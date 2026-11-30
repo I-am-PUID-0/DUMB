@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or CLI Debrid is stopped, updated, or unavailable.">
+  <meta name="description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or Clyde is stopped, updated, or unavailable.">
   
     <meta name="author" content="DUMB Team">
   
@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.36">
+    <meta name="dumb-docs-package-version" content="1.25.37">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
-    <meta name="dumb-docs-release-tag" content="1.25.36">
+    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
+    <meta name="dumb-docs-release-tag" content="1.25.37">
   
 
     
@@ -84,7 +84,7 @@
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Media Library Protection">
-    <meta property="og:description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or CLI Debrid is stopped, updated, or unavailable.">
+    <meta property="og:description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or Clyde is stopped, updated, or unavailable.">
     <meta property="og:url" content="https://dumbarr.com/dev/features/media-library-protection/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -94,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Media Library Protection">
-    <meta name="twitter:description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or CLI Debrid is stopped, updated, or unavailable.">
+    <meta name="twitter:description" content="Protect Plex, Jellyfin, and Emby libraries from destructive scans when rclone, InfiniDysk, Decypharr, Zurg, AltMount, or Clyde is stopped, updated, or unavailable.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -2540,7 +2540,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -4091,7 +4091,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -6205,7 +6205,7 @@
 
 <h1 id="media-library-protection">Media Library Protection<a class="headerlink" href="#media-library-protection" title="Permanent link">&para;</a></h1>
 <p>Media Library Protection reduces the chance that Plex, Jellyfin, or Emby interprets a temporary storage outage as deleted media. It is <strong>enabled by default</strong> and can be disabled globally or per media server.</p>
-<p>The feature covers DUMB-managed storage dependencies such as rclone, InfiniDysk, Decypharr, Zurg, AltMount, and CLI Debrid. DUMB maps each operation to affected media servers through configured mount paths; when it cannot safely narrow the relationship, it protects every enabled media server.</p>
+<p>The feature covers DUMB-managed storage dependencies such as rclone, InfiniDysk, Decypharr, Zurg, AltMount, and Clyde. DUMB maps each operation to affected media servers through configured mount paths; when it cannot safely narrow the relationship, it protects every enabled media server.</p>
 <div class="admonition important">
 <p class="admonition-title">Protection is not a backup</p>
 <p>This feature reduces outage risk but cannot reverse an application database change that already occurred. Keep media-server database/config backups, and avoid exposing the media server directly to mount paths that can disappear without warning.</p>
@@ -6451,11 +6451,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.36</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
+              <span>Documentation release 1.25.37</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
             
             
           </div>

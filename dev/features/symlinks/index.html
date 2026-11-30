@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.36">
+    <meta name="dumb-docs-package-version" content="1.25.37">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
-    <meta name="dumb-docs-release-tag" content="1.25.36">
+    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
+    <meta name="dumb-docs-release-tag" content="1.25.37">
   
 
     
@@ -2661,7 +2661,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -4212,7 +4212,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -6511,7 +6511,7 @@
     Apply --&gt; Verify[Check sample links and playback]</code></pre>
 <p>A successful link repair does not automatically change Sonarr/Radarr root folders or download-client settings. <a href="#do-arr-apps-need-updates-after-symlink-changes">Review Arr paths</a> when the library location changes.</p>
 <h2 id="why-symlinks-matter-in-dumb">Why symlinks matter in DUMB<a class="headerlink" href="#why-symlinks-matter-in-dumb" title="Permanent link">&para;</a></h2>
-<p>In DUMB workflows, services like Decypharr, InfiniDysk, CLI Debrid, and Riven create curated symlink libraries that point to mounted content (for example rclone/DFS paths under <code>/mnt/debrid</code>).</p>
+<p>In DUMB workflows, services like Decypharr, InfiniDysk, Clyde, and Riven create curated symlink libraries that point to mounted content (for example rclone/DFS paths under <code>/mnt/debrid</code>).</p>
 <p>This gives you:</p>
 <ul>
 <li>Clean, curated libraries for media servers</li>
@@ -6576,9 +6576,9 @@ unless you explicitly select and complete the guarded full namespace migration.<
 <li>Arr workflow uses InfiniDysk download-client flow.</li>
 <li>Final libraries are curated symlink paths under InfiniDysk roots or combined roots.</li>
 </ul>
-<h3 id="cli-debrid">CLI Debrid<a class="headerlink" href="#cli-debrid" title="Permanent link">&para;</a></h3>
+<h3 id="cli-debrid">Clyde<a class="headerlink" href="#cli-debrid" title="Permanent link">&para;</a></h3>
 <ul>
-<li>CLI Debrid can create symlinks from mounted content into <code>/mnt/debrid/clid_symlinks</code>.</li>
+<li>Clyde can create symlinks from mounted content into <code>/mnt/debrid/clid_symlinks</code>.</li>
 <li>A frequent use case is cloning/migrating these entries into another symlink tree for downstream import workflows.</li>
 </ul>
 <h3 id="riven">Riven<a class="headerlink" href="#riven" title="Permanent link">&para;</a></h3>
@@ -6684,7 +6684,7 @@ unless you explicitly select and complete the guarded full namespace migration.<
 <ul>
 <li>Decypharr page -&gt; <code>/mnt/debrid/decypharr_symlinks</code></li>
 <li>InfiniDysk page -&gt; <code>/mnt/debrid/infinidysk-symlinks</code></li>
-<li>CLI Debrid page -&gt; <code>/mnt/debrid/clid_symlinks</code></li>
+<li>Clyde page -&gt; <code>/mnt/debrid/clid_symlinks</code></li>
 <li>Riven page -&gt; <code>symlink_library_path</code> (or <code>/mnt/debrid/riven_symlinks</code> fallback)</li>
 </ul>
 <h3 id="backup-manifest-on-apply">Backup manifest on apply<a class="headerlink" href="#backup-manifest-on-apply" title="Permanent link">&para;</a></h3>
@@ -6846,7 +6846,7 @@ changed mount reports an error instead of writing a local fallback.</p>
 <a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="p">]</span>
 <a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">}</span>
 </code></pre></div>
-<h3 id="playbook-c-clone-cli-debrid-symlinks-into-decypharr-tree">Playbook C: Clone CLI Debrid symlinks into Decypharr tree<a class="headerlink" href="#playbook-c-clone-cli-debrid-symlinks-into-decypharr-tree" title="Permanent link">&para;</a></h3>
+<h3 id="playbook-c-clone-cli-debrid-symlinks-into-decypharr-tree">Playbook C: Clone Clyde symlinks into Decypharr tree<a class="headerlink" href="#playbook-c-clone-cli-debrid-symlinks-into-decypharr-tree" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"dry_run"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"root_migrations"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
@@ -6859,7 +6859,7 @@ changed mount reports an error instead of writing a local fallback.</p>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="p">}</span>
 </code></pre></div>
 <p>Use this when you want to seed/import existing curated content into another service’s expected symlink root without deleting originals.</p>
-<h3 id="playbook-d-move-cli-debrid-symlinks-into-decypharr-tree-cutover">Playbook D: Move CLI Debrid symlinks into Decypharr tree (cutover)<a class="headerlink" href="#playbook-d-move-cli-debrid-symlinks-into-decypharr-tree-cutover" title="Permanent link">&para;</a></h3>
+<h3 id="playbook-d-move-cli-debrid-symlinks-into-decypharr-tree-cutover">Playbook D: Move Clyde symlinks into Decypharr tree (cutover)<a class="headerlink" href="#playbook-d-move-cli-debrid-symlinks-into-decypharr-tree-cutover" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"dry_run"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"root_migrations"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
@@ -6872,8 +6872,8 @@ changed mount reports an error instead of writing a local fallback.</p>
 <a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="p">}</span>
 </code></pre></div>
 <p>Use this when you are done with the old tree and want a true move.</p>
-<h3 id="playbook-e-retarget-cli-debrid-symlink-targets-from-clid-mount-to-decypharr-mount">Playbook E: Retarget CLI Debrid symlink targets from <code>clid</code> mount to Decypharr mount<a class="headerlink" href="#playbook-e-retarget-cli-debrid-symlink-targets-from-clid-mount-to-decypharr-mount" title="Permanent link">&para;</a></h3>
-<p>Use custom prefix rewrite on CLI Debrid root:</p>
+<h3 id="playbook-e-retarget-cli-debrid-symlink-targets-from-clid-mount-to-decypharr-mount">Playbook E: Retarget Clyde symlink targets from <code>clid</code> mount to Decypharr mount<a class="headerlink" href="#playbook-e-retarget-cli-debrid-symlink-targets-from-clid-mount-to-decypharr-mount" title="Permanent link">&para;</a></h3>
+<p>Use custom prefix rewrite on Clyde root:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"dry_run"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">"roots"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"/mnt/debrid/clid_symlinks"</span><span class="p">],</span>
@@ -6955,7 +6955,7 @@ changed mount reports an error instead of writing a local fallback.</p>
 </ul>
 </li>
 <li>
-<p>Clone CLI Debrid symlinks into Decypharr tree for import seeding:</p>
+<p>Clone Clyde symlinks into Decypharr tree for import seeding:</p>
 <ul>
 <li>Arr changes usually: <strong>Yes (at least one-time import/discovery)</strong></li>
 <li>Why: Arr did not create these symlinks, so they are usually unknown to Arr until Manual Import (or equivalent discovery/import action).</li>
@@ -7102,7 +7102,7 @@ changed mount reports an error instead of writing a local fallback.</p>
 <p>Related service pages:</p>
 <ul>
 <li><a href="../../services/core/decypharr/">Decypharr</a></li>
-<li><a href="../../services/core/cli-debrid/">CLI Debrid</a></li>
+<li><a href="../../services/core/cli-debrid/">Clyde</a></li>
 <li><a href="../../services/core/infinidysk/">InfiniDysk</a></li>
 <li><a href="../../services/core/riven-backend/">Riven Backend</a></li>
 </ul>
@@ -7188,11 +7188,11 @@ changed mount reports an error instead of writing a local fallback.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.36</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
+              <span>Documentation release 1.25.37</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
             
             
           </div>

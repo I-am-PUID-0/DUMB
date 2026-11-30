@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="932" viewBox="0 0 480 932" role="img" aria-labelledby="title description">
-  <title id="title">CLI Debrid: first playback</title>
-  <desc id="description">Choose CLI Debrid in DUMB onboarding and open its embedded UI. Authorize the selected provider and accounts. Review both content sources and scrapers, then check the selected library folder and test playback of one intended item. CLI Debrid is the application name; these are web interface steps.</desc>
+  <title id="title">Clyde: first playback</title>
+  <desc id="description">Choose Clyde / CLI Debrid in DUMB onboarding and open its embedded UI. Authorize the selected provider and accounts. Review both content sources and scrapers, then check the selected library folder and test playback of one intended item. Clyde is the renamed CLI Debrid application; these are web interface steps.</desc>
   <defs>
     <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M1 1 L8 5 L1 9" fill="none" stroke="#75dce9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
   </defs>
@@ -17,18 +17,18 @@
     .choice { fill: #18394a; stroke: #75dce9; stroke-width: 1.5; }
   </style>
   <rect x="1" y="1" width="478" height="930" rx="24" fill="#142c3f" stroke="#44667d" stroke-width="1.5"/>
-  <text x="28" y="44" class="title">CLI Debrid: first playback</text>
-  <text x="28" y="76" class="subtitle">Use its web interface after onboarding</text>
+  <text x="28" y="44" class="title">Clyde: first playback</text>
+  <text x="28" y="76" class="subtitle">Formerly CLI Debrid · same service</text>
   <rect x="24" y="112" width="432" height="100" rx="16" class="panel"/>
   <circle cx="56" cy="146" r="17" fill="#a8eaf0"/>
   <text x="56" y="154" class="number" text-anchor="middle">1</text>
-  <text x="86" y="154" class="label">Choose CLI Debrid</text>
+  <text x="86" y="154" class="label">Clyde / CLI Debrid</text>
   <text x="44" y="190" class="body">In DUMB Onboarding</text>
   <path d="M240 217 V237" class="arrow"/>
   <rect x="24" y="244" width="432" height="100" rx="16" class="panel"/>
   <circle cx="56" cy="278" r="17" fill="#a8eaf0"/>
   <text x="56" y="286" class="number" text-anchor="middle">2</text>
-  <text x="86" y="286" class="label">Open CLI Debrid</text>
+  <text x="86" y="286" class="label">Open the service</text>
   <text x="44" y="322" class="body">Service page → Embedded UI</text>
   <path d="M240 349 V369" class="arrow"/>
   <rect x="24" y="376" width="432" height="100" rx="16" class="panel"/>

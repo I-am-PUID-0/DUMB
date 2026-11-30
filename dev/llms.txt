@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.36. Source commit: 71ff4f362cebd44071e7194760d22c4695eaeefe. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.36.
+Documentation artifact: release 1.25.37. Source commit: 234668837151c2187a815da9dd487acbe8eb0061. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.37.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -49,7 +49,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [unRAID Deployment](https://dumbarr.com/dev/deployment/unraid/)
 - [Deploy with WSL](https://dumbarr.com/dev/deployment/wsl/)
 - [Authentication FAQ](https://dumbarr.com/dev/faq/authentication/)
-- [CLI Debrid FAQ](https://dumbarr.com/dev/faq/cli-debrid/)
+- [Clyde / CLI Debrid FAQ](https://dumbarr.com/dev/faq/cli-debrid/)
 - [Decypharr FAQ](https://dumbarr.com/dev/faq/decypharr/)
 - [DUMB FAQ](https://dumbarr.com/dev/faq/dumb/)
 - [General FAQ](https://dumbarr.com/dev/faq/general/)
@@ -103,7 +103,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Multi-instance configuration](https://dumbarr.com/dev/reference/instances/)
 - [Service ports](https://dumbarr.com/dev/reference/ports/)
 - [AltMount](https://dumbarr.com/dev/services/core/altmount/)
-- [CLI Debrid](https://dumbarr.com/dev/services/core/cli-debrid/)
+- [Clyde (formerly CLI Debrid)](https://dumbarr.com/dev/services/core/cli-debrid/)
 - [Decypharr](https://dumbarr.com/dev/services/core/decypharr/)
 - [Emby](https://dumbarr.com/dev/services/core/emby/)
 - [Core Services Overview](https://dumbarr.com/dev/services/core/)

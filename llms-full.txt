@@ -2,7 +2,7 @@
 
 > Channel: release. Canonical base: https://dumbarr.com/
 
-Documentation artifact: release 1.25.36. Source commit: 71ff4f362cebd44071e7194760d22c4695eaeefe. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.36.
+Documentation artifact: release 1.25.37. Source commit: 234668837151c2187a815da9dd487acbe8eb0061. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.37.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -7173,6 +7173,10 @@ For truly local/isolated environments (e.g., home lab with no internet exposure)
 Source: https://dumbarr.com/faq/cli-debrid/
 
 # CLI Debrid FAQ
+
+!!! info "Clyde rename and this release"
+
+    CLI Debrid is now [Clyde](https://github.com/godver3/clyde). These answers describe DUMB 2.23.0; keep its dependency and runtime limitations when updating the upstream service. Existing keys, paths, and pins remain meaningful. The [development guide](/dev/services/core/cli-debrid/) explains the newer integration and the existing-install upgrade path.
 
 **Visual guide:** [Follow CLI Debrid's setup and library workflow](../services/core/cli-debrid.md).
 
@@ -17517,6 +17521,10 @@ Source: https://dumbarr.com/services/core/cli-debrid/
 
 # CLI Debrid (Core Service)
 
+!!! info "CLI Debrid is now called Clyde"
+
+    Upstream renamed the project to [Clyde](https://github.com/godver3/clyde). This page documents **DUMB 2.23.0** and retains its original CLI Debrid integration. Keep existing configuration keys, data paths, and source pins. The rename alone does not add the newer Battery, engine, or mount handling to this DUMB release. Review the [development guide](/dev/services/core/cli-debrid/) before choosing a newer upstream layout.
+
 CLI Debrid acquires and upgrades media through Debrid providers. Configure content sources, scrapers, provider credentials, and library paths in CLI Debrid after DUMB installs its runtime and selected dependencies.
 
 
@@ -17984,12 +17992,13 @@ You can control which source revision is deployed by setting:
 The exact commit overrides release and branch selection and disables automatic
 updates until the pin is changed or cleared.
 
-!!! info "Dev releases use the prerelease tag"
+!!! info "Historical prerelease source example"
 
-    CLI Debrid dev builds are published as GitHub prereleases. To track dev, enable
-    `release_version_enabled` and set `release_version` to `prerelease`.
+    The prerelease example below selects a published GitHub prerelease. It does not select the current upstream `dev` branch. Use an enabled `dev` branch selector only when you deliberately want that source, and first review this DUMB release's newer-layout limitations above.
 
-=== "Dev (prerelease)"
+<span id="commit-branch-version-targeting-dev-prerelease"></span>
+
+=== "GitHub prerelease (historical example)"
 
     ```json
     "cli_debrid": {
@@ -23062,6 +23071,10 @@ Open the service from DUMB's **Embedded UI** tab when available. The native URLs
 Source: https://dumbarr.com/services/dependent/cli-battery/
 
 # CLI Battery Configuration
+
+!!! info "Current Clyde embeds Battery"
+
+    CLI Debrid is now [Clyde](https://github.com/godver3/clyde), whose current official sources embed Battery. This page retains **DUMB 2.23.0** guidance for the older standalone integration. A new upstream layout does not give this DUMB release automatic embedded-layout detection; follow the release-specific warning below and preserve older pins or custom commands when intentional.
 
 **CLI Battery** provides metadata services, background processing, and Trakt
 integration for CLI Debrid. Older CLI Debrid layouts run it as a separate

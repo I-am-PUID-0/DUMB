@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Resolve CLI Debrid dependency, Battery layout, HTTP 423, update, and symlink questions, with separate guidance for released and development DUMB.">
+  <meta name="description" content="Understand the Clyde rename, upgrade an existing CLI Debrid install, and resolve source, mount, Battery, and library questions in DUMB.">
   
     <meta name="author" content="DUMB Team">
   
@@ -27,17 +27,17 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.36">
+    <meta name="dumb-docs-package-version" content="1.25.37">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
-    <meta name="dumb-docs-release-tag" content="1.25.36">
+    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
+    <meta name="dumb-docs-release-tag" content="1.25.37">
   
 
     
   
     
       
-        <title>CLI Debrid FAQ - DUMB</title>
+        <title>Clyde / CLI Debrid FAQ - DUMB</title>
       
     
   
@@ -83,8 +83,8 @@
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
-    <meta property="og:title" content="CLI Debrid FAQ">
-    <meta property="og:description" content="Resolve CLI Debrid dependency, Battery layout, HTTP 423, update, and symlink questions, with separate guidance for released and development DUMB.">
+    <meta property="og:title" content="Clyde &#x2f; CLI Debrid FAQ">
+    <meta property="og:description" content="Understand the Clyde rename, upgrade an existing CLI Debrid install, and resolve source, mount, Battery, and library questions in DUMB.">
     <meta property="og:url" content="https://dumbarr.com/dev/faq/cli-debrid/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -93,8 +93,8 @@
     <meta property="og:image:height" content="1024">
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="CLI Debrid FAQ">
-    <meta name="twitter:description" content="Resolve CLI Debrid dependency, Battery layout, HTTP 423, update, and symlink questions, with separate guidance for released and development DUMB.">
+    <meta name="twitter:title" content="Clyde &#x2f; CLI Debrid FAQ">
+    <meta name="twitter:description" content="Understand the Clyde rename, upgrade an existing CLI Debrid install, and resolve source, mount, Battery, and library questions in DUMB.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -122,7 +122,7 @@
           {
             "@type": "ListItem",
             "position": 3,
-            "name": "CLI Debrid",
+            "name": "Clyde / CLI Debrid",
             "item": "https://dumbarr.com/dev/faq/cli-debrid/"
           }
         ]
@@ -175,7 +175,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">CLI Debrid</span>
+          <span class="md-ellipsis">Clyde / CLI Debrid</span>
         </div>
       </div>
     </div>
@@ -2418,7 +2418,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -3983,7 +3983,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -4002,7 +4002,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -4026,6 +4026,50 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#is-clyde-a-different-dumb-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Is Clyde a different DUMB service?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-do-existing-cli-debrid-installations-update-to-clyde" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How do existing CLI Debrid installations update to Clyde?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#does-selecting-prerelease-mean-the-dev-branch" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Does selecting prerelease mean the dev branch?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#should-an-existing-install-switch-to-the-built-in-mount" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Should an existing install switch to the built-in mount?
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#what-does-dumb-start-with-cli-debrid" class="md-nav__link">
@@ -5992,6 +6036,50 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#is-clyde-a-different-dumb-service" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Is Clyde a different DUMB service?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-do-existing-cli-debrid-installations-update-to-clyde" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How do existing CLI Debrid installations update to Clyde?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#does-selecting-prerelease-mean-the-dev-branch" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Does selecting prerelease mean the dev branch?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#should-an-existing-install-switch-to-the-built-in-mount" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Should an existing install switch to the built-in mount?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-does-dumb-start-with-cli-debrid" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6196,13 +6284,26 @@
   
 
 
-<h1 id="cli-debrid-faq">CLI Debrid FAQ<a class="headerlink" href="#cli-debrid-faq" title="Permanent link">&para;</a></h1>
-<p><strong>Visual guide:</strong> <a href="../../services/core/cli-debrid/">Follow CLI Debrid's setup and library workflow</a>.</p>
+<h1 id="cli-debrid-faq">Clyde / CLI Debrid FAQ<a class="headerlink" href="#cli-debrid-faq" title="Permanent link">&para;</a></h1>
+<p><strong>Service guide:</strong> <a href="../../services/core/cli-debrid/">Set up Clyde or upgrade an existing CLI Debrid installation</a>.</p>
+<h2 id="is-clyde-a-different-dumb-service">Is Clyde a different DUMB service?<a class="headerlink" href="#is-clyde-a-different-dumb-service" title="Permanent link">&para;</a></h2>
+<p>Clyde is the renamed CLI Debrid project. DUMB keeps the <code>cli_debrid</code> configuration key, legacy process name, environment variables, and <code>/cli_debrid</code> paths. Keep using your existing service; do not reset it or rename its data to follow the new branding.</p>
+<h2 id="how-do-existing-cli-debrid-installations-update-to-clyde">How do existing CLI Debrid installations update to Clyde?<a class="headerlink" href="#how-do-existing-cli-debrid-installations-update-to-clyde" title="Permanent link">&para;</a></h2>
+<p>Review the saved repository and release, branch, or commit selection, then use the existing service's <strong>Tools → Updates</strong>. Keep a working pin or custom repository unless you intend to change it. Confirm your accounts, database, library paths, and mount settings after installation, then test one item. Follow the <a href="../../services/core/cli-debrid/#upgrade-an-existing-cli-debrid-installation">upgrade steps</a> before changing a working installation.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
+<p>DUMB changes only the exact official <code>godver3/cli_debrid</code> repository alias to <code>godver3/clyde</code>. It preserves your selectors, process name, paths, custom repository, and native configuration. Existing mount settings are not switched to built-in mode by the rename.</p>
+</div>
+<h2 id="does-selecting-prerelease-mean-the-dev-branch">Does selecting prerelease mean the dev branch?<a class="headerlink" href="#does-selecting-prerelease-mean-the-dev-branch" title="Permanent link">&para;</a></h2>
+<p>No. <code>prerelease</code> selects a GitHub prerelease. To install the <code>dev</code> branch, enable branch selection and choose <code>dev</code>. A release tag, <code>main</code>, and <code>dev</code> can resolve to different commits. DUMB installs source; upstream Docker image tags are a different selector. See <a href="../../services/core/cli-debrid/#choose-the-source-deliberately">source selection</a>.</p>
+<h2 id="should-an-existing-install-switch-to-the-built-in-mount">Should an existing install switch to the built-in mount?<a class="headerlink" href="#should-an-existing-install-switch-to-the-built-in-mount" title="Permanent link">&para;</a></h2>
+<p>Only as an intentional migration. Keep a working external mount and its paths during an application upgrade. DUMB's <strong>Auto</strong> mount selection reads retained native settings; fresh recognized Clyde sources expect the built-in arrangement. <strong>Zurg</strong> prepares Zurg/rclone, while <strong>Built-in</strong> and <strong>External</strong> do not create them. Configure actual mount paths and credentials in Clyde. Built-in mounting needs supported source and runtime, FUSE access, mount permissions, and matching media-server paths. A successful source build does not verify those native boundaries. See <a href="../../services/core/cli-debrid/#mount-considerations">mount considerations</a>.</p>
 <h2 id="what-does-dumb-start-with-cli-debrid">What does DUMB start with CLI Debrid?<a class="headerlink" href="#what-does-dumb-start-with-cli-debrid" title="Permanent link">&para;</a></h2>
-<p>The stable/older CLI Debrid workflow includes standalone CLI Battery and Phalanx
-DB, plus the selected Zurg/rclone provider path. DUMB creates and orders those
-dependencies during onboarding. The v0.7.29+ pre-release exception is described
-below.</p>
+<p>Current official Clyde sources embed Battery and do not use the separate Battery API on port <code>5001</code>. Legacy CLI Debrid pins can still need standalone Battery and PhalanxDB. Mount dependencies also depend on the selected workflow; a retained external Zurg/rclone mount still needs those services.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
+<p>DUMB uses source capabilities for setup choices and verifies the installed Battery layout before launching. It suppresses only DUMB's default managed standalone Battery for a recognized embedded layout. Custom Battery commands and source directories retain their configuration.</p>
+</div>
 <h2 id="does-cli-debrid-v0729-still-need-a-separate-cli-battery-process">Does CLI Debrid v0.7.29 still need a separate CLI Battery process?<a class="headerlink" href="#does-cli-debrid-v0729-still-need-a-separate-cli-battery-process" title="Permanent link">&para;</a></h2>
 <p>Not in that upstream pre-release architecture. The
 <a href="https://github.com/godver3/cli_debrid/releases/tag/v0.7.29">v0.7.29 pre-release</a>
@@ -6236,10 +6337,10 @@ removes this separate network hop.</p>
 <h2 id="how-should-i-change-symlink-layouts">How should I change symlink layouts?<a class="headerlink" href="#how-should-i-change-symlink-layouts" title="Permanent link">&para;</a></h2>
 <p>Use the service page's <strong>Symlinks</strong> tools for a dry run, snapshot, retarget, copy, or root migration. Do not bulk-edit link targets first. See <a href="../../features/symlinks/">Symlink Operations</a>.</p>
 <h2 id="how-do-i-troubleshoot-a-failed-update">How do I troubleshoot a failed update?<a class="headerlink" href="#how-do-i-troubleshoot-a-failed-update" title="Permanent link">&para;</a></h2>
-<p>Check the CLI Debrid update status and service logs, then verify the selected release/branch still exists. DUMB preserves <code>/cli_debrid/data</code> while replacing application code. Use <strong>Override + install</strong> only when you intentionally want DUMB to reinstall the configured target.</p>
+<p>Check the update status and <strong>Service Logs</strong>, then verify the selected repository and release, branch, or exact commit still exists. Preserve <code>/cli_debrid/data</code> and any custom absolute data paths. A failed engine build, unsupported installed layout, or mount error needs its specific diagnostic; do not reset the database or enable legacy Battery to bypass it. Use <strong>Override + install</strong> only when you intentionally want DUMB to reinstall the configured target.</p>
 <h2 id="related-pages">Related pages<a class="headerlink" href="#related-pages" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="../../services/core/cli-debrid/">CLI Debrid service guide</a></li>
+<li><a href="../../services/core/cli-debrid/">Clyde / CLI Debrid service guide</a></li>
 <li><a href="../../services/dependent/cli-battery/">CLI Battery</a></li>
 <li><a href="../../services/dependent/phalanx-db/">Phalanx DB</a></li>
 <li><a href="../../features/auto-update/">Auto-update</a></li>
@@ -6325,11 +6426,11 @@ removes this separate network hop.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.36</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
+              <span>Documentation release 1.25.37</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
             
             
           </div>

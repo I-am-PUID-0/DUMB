@@ -28,7 +28,7 @@
   <circle cx="56" cy="278" r="17" fill="#a8eaf0"/>
   <text x="56" y="286" class="number" text-anchor="middle">2</text>
   <text x="86" y="286" class="label">Workflow apps</text>
-  <text x="44" y="322" class="body">Arr apps, Riven or CLI Debrid</text>
+  <text x="44" y="322" class="body">Arr apps, Riven or Clyde</text>
   <path d="M240 349 V369" class="arrow"/>
   <rect x="24" y="376" width="432" height="100" rx="16" class="panel"/>
   <circle cx="56" cy="410" r="17" fill="#a8eaf0"/>

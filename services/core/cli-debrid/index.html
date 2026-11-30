@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.36">
+    <meta name="dumb-docs-package-version" content="1.25.37">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
-    <meta name="dumb-docs-release-tag" content="1.25.36">
+    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
+    <meta name="dumb-docs-release-tag" content="1.25.37">
   
 
     
@@ -130,7 +130,7 @@
           {
             "@type": "ListItem",
             "position": 4,
-            "name": "CLI Debrid",
+            "name": "Clyde (CLI Debrid)",
             "item": "https://dumbarr.com/services/core/cli-debrid/"
           }
         ]
@@ -183,7 +183,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">CLI Debrid</span>
+          <span class="md-ellipsis">Clyde (CLI Debrid)</span>
         </div>
       </div>
     </div>
@@ -2324,7 +2324,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -2343,7 +2343,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -4077,7 +4077,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -6182,6 +6182,10 @@
 
 
 <h1 id="cli-debrid-core-service">CLI Debrid (Core Service)<a class="headerlink" href="#cli-debrid-core-service" title="Permanent link">&para;</a></h1>
+<div class="admonition info">
+<p class="admonition-title">CLI Debrid is now called Clyde</p>
+<p>Upstream renamed the project to <a href="https://github.com/godver3/clyde">Clyde</a>. This page documents <strong>DUMB 2.23.0</strong> and retains its original CLI Debrid integration. Keep existing configuration keys, data paths, and source pins. The rename alone does not add the newer Battery, engine, or mount handling to this DUMB release. Review the <a href="/dev/services/core/cli-debrid/">development guide</a> before choosing a newer upstream layout.</p>
+</div>
 <p>CLI Debrid acquires and upgrades media through Debrid providers. Configure content sources, scrapers, provider credentials, and library paths in CLI Debrid after DUMB installs its runtime and selected dependencies.</p>
 <p>For an upstream CLI Debrid layout with embedded Battery, DUMB 2.23.0 does not detect the replacement automatically. Review the <a href="../../../faq/cli-debrid/#does-cli-debrid-v0729-still-need-a-separate-cli-battery-process">CLI Debrid FAQ</a> before enabling that layout.</p>
 <h2 id="first-start">First start<a class="headerlink" href="#first-start" title="Permanent link">&para;</a></h2>
@@ -6574,11 +6578,11 @@ Use <code>symlink_backup_retention_count</code> to keep only the newest N schedu
 <p>The exact commit overrides release and branch selection and disables automatic
 updates until the pin is changed or cleared.</p>
 <div class="admonition info">
-<p class="admonition-title">Dev releases use the prerelease tag</p>
-<p>CLI Debrid dev builds are published as GitHub prereleases. To track dev, enable
-<code>release_version_enabled</code> and set <code>release_version</code> to <code>prerelease</code>.</p>
+<p class="admonition-title">Historical prerelease source example</p>
+<p>The prerelease example below selects a published GitHub prerelease. It does not select the current upstream <code>dev</code> branch. Use an enabled <code>dev</code> branch selector only when you deliberately want that source, and first review this DUMB release's newer-layout limitations above.</p>
 </div>
-<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="commit-branch-version-targeting-dev-prerelease" name="__tabbed_1" type="radio" /><input id="commit-branch-version-targeting-stable-latest-release" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="commit-branch-version-targeting-dev-prerelease">Dev (prerelease)</label><label for="commit-branch-version-targeting-stable-latest-release">Stable (latest release)</label></div>
+<p><span id="commit-branch-version-targeting-dev-prerelease"></span></p>
+<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="commit-branch-version-targeting-github-prerelease-historical-example" name="__tabbed_1" type="radio" /><input id="commit-branch-version-targeting-stable-latest-release" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="commit-branch-version-targeting-github-prerelease-historical-example">GitHub prerelease (historical example)</label><label for="commit-branch-version-targeting-stable-latest-release">Stable (latest release)</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">"cli_debrid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
@@ -6722,11 +6726,11 @@ updates until the pin is changed or cleared.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.36</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
+              <span>Documentation release 1.25.37</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
             
             
           </div>

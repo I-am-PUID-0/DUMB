@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Configure CLI Debrid in DUMB for Debrid automation, Trakt and Plex discovery, scraping, upgrades, symlink libraries, and service integrations.">
+  <meta name="description" content="Set up Clyde, upgrade an existing CLI Debrid installation without renaming its data, and choose a compatible source and mount workflow in DUMB.">
   
     <meta name="author" content="DUMB Team">
   
@@ -27,17 +27,17 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.36">
+    <meta name="dumb-docs-package-version" content="1.25.37">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
-    <meta name="dumb-docs-release-tag" content="1.25.36">
+    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
+    <meta name="dumb-docs-release-tag" content="1.25.37">
   
 
     
   
     
       
-        <title>CLI Debrid - DUMB</title>
+        <title>Clyde (formerly CLI Debrid) - DUMB</title>
       
     
   
@@ -83,8 +83,8 @@
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
-    <meta property="og:title" content="CLI Debrid">
-    <meta property="og:description" content="Configure CLI Debrid in DUMB for Debrid automation, Trakt and Plex discovery, scraping, upgrades, symlink libraries, and service integrations.">
+    <meta property="og:title" content="Clyde (formerly CLI Debrid)">
+    <meta property="og:description" content="Set up Clyde, upgrade an existing CLI Debrid installation without renaming its data, and choose a compatible source and mount workflow in DUMB.">
     <meta property="og:url" content="https://dumbarr.com/dev/services/core/cli-debrid/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -93,8 +93,8 @@
     <meta property="og:image:height" content="1024">
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="CLI Debrid">
-    <meta name="twitter:description" content="Configure CLI Debrid in DUMB for Debrid automation, Trakt and Plex discovery, scraping, upgrades, symlink libraries, and service integrations.">
+    <meta name="twitter:title" content="Clyde (formerly CLI Debrid)">
+    <meta name="twitter:description" content="Set up Clyde, upgrade an existing CLI Debrid installation without renaming its data, and choose a compatible source and mount workflow in DUMB.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -130,7 +130,7 @@
           {
             "@type": "ListItem",
             "position": 4,
-            "name": "CLI Debrid",
+            "name": "Clyde (CLI Debrid)",
             "item": "https://dumbarr.com/dev/services/core/cli-debrid/"
           }
         ]
@@ -183,7 +183,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">CLI Debrid</span>
+          <span class="md-ellipsis">Clyde (CLI Debrid)</span>
         </div>
       </div>
     </div>
@@ -2448,7 +2448,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -2467,7 +2467,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde (CLI Debrid)
 
     
   </span>
@@ -2491,6 +2491,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#upgrade-an-existing-cli-debrid-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Upgrade an existing CLI Debrid installation
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#first-start" class="md-nav__link">
@@ -2562,7 +2573,7 @@
   <a href="#what-cli-debrid-does" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What CLI Debrid Does
+        What Clyde does
       </span>
     </span>
   </a>
@@ -2595,7 +2606,7 @@
   <a href="#mount-considerations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Mount Considerations
+        Mount considerations
       </span>
     </span>
   </a>
@@ -4254,7 +4265,7 @@
   <span class="md-ellipsis">
     
   
-  CLI Debrid
+  Clyde / CLI Debrid
 
     
   </span>
@@ -6135,6 +6146,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#upgrade-an-existing-cli-debrid-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Upgrade an existing CLI Debrid installation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#first-start" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6204,7 +6226,7 @@
   <a href="#what-cli-debrid-does" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What CLI Debrid Does
+        What Clyde does
       </span>
     </span>
   </a>
@@ -6237,7 +6259,7 @@
   <a href="#mount-considerations" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Mount Considerations
+        Mount considerations
       </span>
     </span>
   </a>
@@ -6504,8 +6526,22 @@
   
 
 
-<h1 id="cli-debrid-core-service">CLI Debrid (Core Service)<a class="headerlink" href="#cli-debrid-core-service" title="Permanent link">&para;</a></h1>
-<p>CLI Debrid acquires and upgrades media through Debrid providers. Configure content sources, scrapers, provider credentials, and library paths in CLI Debrid after DUMB installs its runtime and selected dependencies.</p>
+<h1 id="cli-debrid-core-service">Clyde (formerly CLI Debrid)<a class="headerlink" href="#cli-debrid-core-service" title="Permanent link">&para;</a></h1>
+<p>Clyde is the renamed CLI Debrid project. It watches your chosen content sources, finds releases, and organizes a library for your media server. Current upstream versions support Debrid and Usenet; the available features depend on the source you install.</p>
+<p>DUMB continues to use the <code>cli_debrid</code> service key, <strong>CLI Debrid</strong> process name, <code>CLI_DEBRID_*</code> environment variables, and existing <code>/cli_debrid</code> paths. A card or log using the old name can still belong to Clyde. The documentation URLs stay the same.</p>
+<h2 id="upgrade-an-existing-cli-debrid-installation">Upgrade an existing CLI Debrid installation<a class="headerlink" href="#upgrade-an-existing-cli-debrid-installation" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Keep your existing DUMB service and data. Do not reset the service, rename its folders, or create a second Clyde configuration block. Retain a backup of your persistent configuration and databases before an upstream update.</li>
+<li>Open the service's <strong>DUMB Config</strong> and review the repository, release, branch, and exact-commit selection. Keep a working pin or custom repository unless you deliberately intend to change it. The official repository is now <a href="https://github.com/godver3/clyde"><code>godver3/clyde</code></a>; the old GitHub URL redirects there.</li>
+<li>Open <strong>Tools → Updates</strong>. Check the offered version and release notes, then choose <strong>Install update</strong>, or the configured-target install control for a saved pin. Review any playback or library-protection prompt before continuing.</li>
+<li>After the update, open <strong>Service Logs</strong> and <strong>Embedded UI</strong>. Confirm that the existing accounts, library, and mount settings are still present. Finish any native Clyde migration or setup prompt for the selected version.</li>
+<li>Confirm the mount is readable, inspect one existing library item, then add and play one intended test item. Keep your existing mount arrangement until you intentionally migrate it.</li>
+</ol>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
+<p>DUMB migrates the exact official repository alias <code>godver3/cli_debrid</code> to <code>godver3/clyde</code>. It retains the source selector, process name, data paths, native application configuration, and custom repositories. This repository-name change does not itself rewrite a database or switch an existing installation to Clyde's built-in mount.</p>
+</div>
+<p>Upstream's <a href="https://github.com/godver3/clyde#renamed-from-cli_debrid">rename notice</a> concerns the application identity. Other changes accumulated between your installed revision and the target still need review.</p>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
 <details class="geek-details">
@@ -6533,32 +6569,33 @@ start Battery first again.</p>
 </div>
 <h2 id="first-start">First start<a class="headerlink" href="#first-start" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Choose <strong>CLI Debrid</strong> in DUMB onboarding and select its provider, supporting services and library paths. Reopen onboarding with <strong>Settings → Launch Onboarding</strong> if needed.</li>
-<li>Open the CLI Debrid service card. Wait for its selected supporting services to start; on <strong>DUMB Config</strong>, choose <strong>Start</strong> if CLI Debrid is stopped. Select <strong>Embedded UI</strong> to open its setup interface.</li>
-<li>Authorize the accounts you use. Choose your content sources, which tell CLI Debrid what you want, and scrapers, which find matching sources. Review quality and collection rules before enabling large lists.</li>
-<li>Review <strong>Original Files Path</strong> and the collection mode in CLI Debrid. Use <strong>Symlinked/Local</strong> if it should create an organized linked library; use <strong>Plex</strong> if it should monitor the chosen Plex libraries. See <a href="#mount-considerations">Mount Considerations</a> for screenshots and the path checks.</li>
+<li>Choose <strong>Clyde (formerly CLI Debrid)</strong> in DUMB onboarding. Review its source and <strong>Mount backend</strong>, then select the provider, supporting services, and library paths for that arrangement. Reopen onboarding with <strong>Settings → Launch Onboarding</strong> if needed.</li>
+<li>Open the Clyde service card (it may still be labeled <strong>CLI Debrid</strong>). Wait for its selected supporting services to start; on <strong>DUMB Config</strong>, choose <strong>Start</strong> if CLI Debrid is stopped. Select <strong>Embedded UI</strong> to open its setup interface.</li>
+<li>For current Clyde, DUMB's provider step is optional: configure the Debrid or Usenet accounts you use in Clyde's native setup. The managed Zurg path remains Real-Debrid-specific. Choose your content sources, which tell Clyde what you want, and scrapers, which find matching sources. Review quality and collection rules before enabling large lists.</li>
+<li>In Clyde's setup, choose the mount and library arrangement you actually use. Configure provider credentials, content sources, scrapers, and quality rules there. Review <a href="#mount-considerations">mount considerations</a> before accepting a default path; upstream standalone-container examples are not DUMB path defaults.</li>
 <li>Add the chosen organized library folder to your media server. If using Plex authorization, configure and start Plex first, then verify the saved Plex URL remains reachable.</li>
 <li>Add one intended item to your chosen source. Watch it progress through the queues, confirm it appears in the expected media library, and play it before importing large lists.</li>
 </ol>
-<p>Check the CLI Battery layout note above before selecting an upstream development release. A running CLI Debrid service does not prove that its sources, scrapers and library are ready.</p>
+<p>Current official Clyde releases embed Battery; they do not need the standalone port-<code>5001</code> service. Older pinned CLI Debrid layouts remain supported. Check the installed-layout note above before changing sources. A running process does not prove that its sources, scrapers, mount, and library are ready.</p>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
 <h2 id="setup-checklist-and-remaining-work">Setup checklist and remaining work<a class="headerlink" href="#setup-checklist-and-remaining-work" title="Permanent link">&para;</a></h2>
-<p>Review the selected source's standalone/integrated Battery layout and PhalanxDB choice. Dependencies and installation are separate from native content, collection, scraper and library choices. Finish those tasks and validate a real import/playback.</p>
+<p>Review the selected source's Battery and mount capabilities. Current embedded layouts do not need standalone Battery or its legacy PhalanxDB dependency. Installation remains separate from native provider, content, collection, scraper, and library choices. Finish those tasks and validate a real import and playback.</p>
 <p>Requires the backend setup-arrangement capability. See <a href="../../../features/setup-checklist/">Setup checklist and automation</a> for retained tasks, coverage and safe retries.</p>
 </div>
 <h2 id="workflow-diagram">Workflow diagram<a class="headerlink" href="#workflow-diagram" title="Permanent link">&para;</a></h2>
 <figure class="docs-visual">
-<p><img alt="CLI Debrid setup from DUMB onboarding through account authorization, content and scraper choices, collection folders and playback" src="../../../assets/images/guides/cli-debrid-user-workflow.svg" /></p>
+<p><img alt="Clyde, formerly CLI Debrid, setup from DUMB onboarding through account authorization, content and scraper choices, collection folders and playback" src="../../../assets/images/guides/cli-debrid-user-workflow.svg" /></p>
 <figcaption class="docs-visual-caption">Content sources decide what to collect; scrapers find it. Finish both, then check collection paths and play one item.</figcaption>
 </figure>
 <details class="geek-details">
-<summary>Geek details: how requests, providers, mounts and libraries connect</summary>
+<summary>Geek details: external WebDAV/rclone library layout</summary>
+<p>This diagram describes the retained external-mount workflow. It does not represent Clyde's built-in mount.</p>
 <pre class="mermaid"><code>%%{ init: { "flowchart": { "curve": "basis" } } }%%
 flowchart TD
     A([Request sources:&lt;br/&gt;Seerr, Trakt,&lt;br/&gt;Plex Watchlist])
     B[[Prowlarr / Indexers]]
-    C[CLI Debrid]
+    C[Clyde / CLI Debrid]
     D@{shape: cloud, label: "Debrid providers"}
     E[Zurg or Decypharr&lt;br/&gt;WebDAV]
     F[(Rclone WebDAV Mount&lt;br/&gt;Root Path:&lt;br/&gt;/mnt/debrid/clid)]
@@ -6583,7 +6620,7 @@ flowchart TD
 </details>
 <hr />
 <h2 id="service-relationships">Service Relationships<a class="headerlink" href="#service-relationships" title="Permanent link">&para;</a></h2>
-<p>CLI Debrid collects items from the sources you choose and organizes them for your media server. Its selected supporting services start through DUMB; Zilean is an optional scraper. Keep dependencies enabled for the installed CLI Debrid layout described above.</p>
+<p>Clyde collects items from the sources you choose and organizes them for your media server. Dependencies follow the selected and installed layout. Zilean is an optional scraper. Keep a legacy Battery or external mount dependency only when that workflow uses it.</p>
 <details class="geek-details">
 <summary>Geek details: service classification and runtime dependencies</summary>
 <table>
@@ -6600,11 +6637,11 @@ flowchart TD
 </tr>
 <tr>
 <td>Depends On</td>
-<td>Stable/older releases: <a href="../../dependent/cli-battery/">CLI Battery</a>; provider path: <a href="../../dependent/rclone/">rclone</a> and <a href="../../dependent/zurg/">Zurg</a></td>
+<td>Older standalone layouts: <a href="../../dependent/cli-battery/">CLI Battery</a>; external provider path when selected: <a href="../../dependent/rclone/">rclone</a> and <a href="../../dependent/zurg/">Zurg</a></td>
 </tr>
 <tr>
 <td>Optional</td>
-<td><a href="../../dependent/phalanx-db/">Phalanx DB</a>, <a href="../../optional/zilean/">Zilean</a></td>
+<td><a href="../../dependent/phalanx-db/">Phalanx DB</a> for legacy layouts that use it; <a href="../../optional/zilean/">Zilean</a></td>
 </tr>
 <tr>
 <td>Exposes UI</td>
@@ -6622,7 +6659,7 @@ flowchart TD
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLI Debrid"</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="nt">"repo_owner"</span><span class="p">:</span><span class="w"> </span><span class="s2">"godver3"</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cli_debrid"</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"clyde"</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span><span class="nt">"release_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"v0.6.07"</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
@@ -6631,40 +6668,41 @@ flowchart TD
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">    </span><span class="nt">"suppress_logging"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="nt">"log_level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"INFO"</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">    </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5000</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">    </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">    </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="nt">"auto_update_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">    </span><span class="nt">"symlink_backup_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">    </span><span class="nt">"symlink_backup_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">168</span><span class="p">,</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="w">    </span><span class="nt">"symlink_backup_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="w">    </span><span class="nt">"symlink_backup_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/config/symlink-repair/snapshots/cli-debrid-{timestamp}.json"</span><span class="p">,</span>
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="w">    </span><span class="nt">"symlink_backup_include_broken"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="w">    </span><span class="nt">"symlink_backup_retention_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="w">    </span><span class="nt">"symlink_backup_roots"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="w">        </span><span class="s2">"/mnt/debrid/clid_symlinks"</span>
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="w">    </span><span class="p">],</span>
-<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a><span class="w">    </span><span class="nt">"clear_on_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a><span class="w">    </span><span class="nt">"exclude_dirs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="w">        </span><span class="s2">"/cli_debrid/data"</span>
-<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="w">    </span><span class="p">],</span>
-<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="w">    </span><span class="nt">"platforms"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a><span class="w">        </span><span class="s2">"python"</span>
-<a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a><span class="w">    </span><span class="p">],</span>
-<a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a><span class="w">    </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a><span class="w">        </span><span class="s2">"/cli_debrid/venv/bin/python"</span><span class="p">,</span>
-<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a><span class="w">        </span><span class="s2">"main.py"</span>
-<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a><span class="w">    </span><span class="p">],</span>
-<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a><span class="w">    </span><span class="nt">"config_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid"</span><span class="p">,</span>
-<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="w">    </span><span class="nt">"config_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/config/config.json"</span><span class="p">,</span>
-<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a><span class="w">    </span><span class="nt">"log_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/logs/debug.log"</span><span class="p">,</span>
-<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a><span class="w">    </span><span class="nt">"env"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a><span class="w">        </span><span class="nt">"USER_CONFIG"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/config/"</span><span class="p">,</span>
-<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a><span class="w">        </span><span class="nt">"USER_LOGS"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/logs/"</span><span class="p">,</span>
-<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a><span class="w">        </span><span class="nt">"USER_DB_CONTENT"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/db_content/"</span><span class="p">,</span>
-<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a><span class="w">        </span><span class="nt">"CLI_DEBRID_PORT"</span><span class="p">:</span><span class="w"> </span><span class="s2">"{port}"</span>
-<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a><span class="p">}</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">    </span><span class="nt">"mount_backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"auto"</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">    </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="w">    </span><span class="nt">"auto_update_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">    </span><span class="nt">"symlink_backup_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="w">    </span><span class="nt">"symlink_backup_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">168</span><span class="p">,</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="w">    </span><span class="nt">"symlink_backup_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="w">    </span><span class="nt">"symlink_backup_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/config/symlink-repair/snapshots/cli-debrid-{timestamp}.json"</span><span class="p">,</span>
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="w">    </span><span class="nt">"symlink_backup_include_broken"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="w">    </span><span class="nt">"symlink_backup_retention_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="w">    </span><span class="nt">"symlink_backup_roots"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="w">        </span><span class="s2">"/mnt/debrid/clid_symlinks"</span>
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a><span class="w">    </span><span class="p">],</span>
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a><span class="w">    </span><span class="nt">"clear_on_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="w">    </span><span class="nt">"exclude_dirs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="w">        </span><span class="s2">"/cli_debrid/data"</span>
+<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="w">    </span><span class="p">],</span>
+<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a><span class="w">    </span><span class="nt">"platforms"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a><span class="w">        </span><span class="s2">"python"</span>
+<a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a><span class="w">    </span><span class="p">],</span>
+<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a><span class="w">    </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a><span class="w">        </span><span class="s2">"/cli_debrid/venv/bin/python"</span><span class="p">,</span>
+<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a><span class="w">        </span><span class="s2">"main.py"</span>
+<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a><span class="w">    </span><span class="p">],</span>
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="w">    </span><span class="nt">"config_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid"</span><span class="p">,</span>
+<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a><span class="w">    </span><span class="nt">"config_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/config/config.json"</span><span class="p">,</span>
+<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a><span class="w">    </span><span class="nt">"log_file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/logs/debug.log"</span><span class="p">,</span>
+<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a><span class="w">    </span><span class="nt">"env"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a><span class="w">        </span><span class="nt">"USER_CONFIG"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/config/"</span><span class="p">,</span>
+<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a><span class="w">        </span><span class="nt">"USER_LOGS"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/logs/"</span><span class="p">,</span>
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a><span class="w">        </span><span class="nt">"USER_DB_CONTENT"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/cli_debrid/data/db_content/"</span><span class="p">,</span>
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a><span class="w">        </span><span class="nt">"CLI_DEBRID_PORT"</span><span class="p">:</span><span class="w"> </span><span class="s2">"{port}"</span>
+<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a><span class="w">    </span><span class="p">}</span>
 <a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a><span class="p">}</span>
+<a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a><span class="p">}</span>
 </code></pre></div>
 <h3 id="key-configuration-fields">Key configuration fields<a class="headerlink" href="#key-configuration-fields" title="Permanent link">&para;</a></h3>
 <ul>
@@ -6675,6 +6713,7 @@ flowchart TD
 <li><code>commit_sha</code>: Build an exact CLI Debrid revision from its full 40-character GitHub SHA.</li>
 <li><code>log_level</code>, <code>suppress_logging</code>: Logging controls.</li>
 <li><code>port</code>: Flask web interface port.</li>
+<li><code>mount_backend</code>: <code>auto</code>, <code>builtin</code>, <code>zurg</code>, or <code>external</code>; see <a href="#mount-considerations">mount considerations</a>. This selects DUMB's dependency handling, not provider credentials or native mount paths.</li>
 <li><code>env</code>: Environment variable configuration used by CLI Debrid.</li>
 <li><code>env.CLI_DEBRID_BATTERY_PORT</code>: Battery API port consumed by standalone CLI Debrid layouts. It is not present in the untouched template; DUMB creates/synchronizes it from <code>cli_battery.port</code> during setup and config updates. The embedded layout does not use this network hop.</li>
 <li><code>clear_on_update</code>, <code>exclude_dirs</code>: Clean old files during update while protecting data dirs.</li>
@@ -6704,12 +6743,13 @@ changing their contents or ownership.</p>
 <hr />
 </details>
 </div>
-<h2 id="what-cli-debrid-does">What CLI Debrid Does<a class="headerlink" href="#what-cli-debrid-does" title="Permanent link">&para;</a></h2>
+<h2 id="what-cli-debrid-does">What Clyde does<a class="headerlink" href="#what-cli-debrid-does" title="Permanent link">&para;</a></h2>
+<p>The feature overview and older interface examples below remain useful when maintaining existing layouts. For current native controls and new capabilities, use <a href="https://godver3.github.io/cli_docs/configuration/required/">Clyde's own configuration guide</a>.</p>
 <h3 id="intelligent-automation">Intelligent Automation<a class="headerlink" href="#intelligent-automation" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Monitors your Plex library or local folder structure (symlinked library)</li>
 <li>Scrapes for content from various sources (Zilean, Jackett, Torrentio, Nyaa, Media Fusion)</li>
-<li>Downloads new or upgraded content using Debrid providers</li>
+<li>Acquires new or upgraded releases using the providers supported by the installed source</li>
 <li>Optionally leverages webhook notifications from Seerr or Zurg to trigger updates</li>
 </ul>
 <h3 id="supported-features">Supported Features<a class="headerlink" href="#supported-features" title="Permanent link">&para;</a></h3>
@@ -6717,7 +6757,7 @@ changing their contents or ownership.</p>
 <li>Content Sources: MDBList, Trakt, Seerr</li>
 <li>Upgrading: Queue system for quality upgrades</li>
 <li>Web UI: Web dashboard for real-time monitoring and control</li>
-<li>Metadata: Cached locally in the <code>cli_battery</code></li>
+<li>Metadata: Cached locally; current Clyde embeds Battery, while older layouts use the separate service</li>
 <li>Notifications: Optional support for Discord, Email, Telegram, NTFY</li>
 <li>Scraping Tuning: Manual test interface to evaluate scraper priorities</li>
 </ul>
@@ -6798,14 +6838,33 @@ selecting an upstream version that embeds Battery.</p>
 <a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a><span class="p">}</span>
 </code></pre></div>
 </details>
-<div class="admonition note">
-<p class="admonition-title">While listed as optional, the onboarding process will treat it as a dependent service and enable it by default. You can disable it from the <a href="../../dumb/dumb-frontend/">DUMB Frontend</a> if desired</p>
-</div>
+<p>PhalanxDB belongs to legacy metadata workflows that use it. Current embedded Clyde does not need it simply because the service used to be called CLI Debrid. Review the dependencies offered for your selected source before enabling it.</p>
 <p>Phalanx DB provides distributed metadata storage via Hyperswarm. It is optional but can enhance metadata resilience and syncing.</p>
 <hr />
-<h2 id="mount-considerations">Mount Considerations<a class="headerlink" href="#mount-considerations" title="Permanent link">&para;</a></h2>
-<p>CLI Debrid can create symlinks to be used in the media server, or if using the rclone mounts directly in the media server it can monitor the Plex libraries for completed items.</p>
-<p>In both cases, ensure the appropriate path for the rclone or zurg mount is used when adding the <code>Original Files Path</code>.</p>
+<h2 id="mount-considerations">Mount considerations<a class="headerlink" href="#mount-considerations" title="Permanent link">&para;</a></h2>
+<p>Clyde needs readable provider storage. Current upstream offers its own built-in mount as well as external mount integrations. These are different arrangements; changing the application name does not migrate an existing mount.</p>
+<h3 id="choose-dumbs-mount-arrangement">Choose DUMB's mount arrangement<a class="headerlink" href="#choose-dumbs-mount-arrangement" title="Permanent link">&para;</a></h3>
+<ol>
+<li>In onboarding or the service's <strong>DUMB Config</strong>, review <strong>Mount backend</strong>. Keep <strong>Auto</strong> for an existing installation unless you intend to change its arrangement; it reads the retained native mount settings. A fresh, recognized current Clyde source expects the built-in mount in Auto mode.</li>
+<li>Choose <strong>Zurg</strong> if DUMB should prepare its Zurg and rclone provider path. Choose <strong>Built-in</strong> for Clyde's own engine, or <strong>External</strong> for a mount you configure separately. Built-in and External do not create new Zurg/rclone dependencies.</li>
+<li>Save the DUMB selection. Open <strong>Embedded UI</strong> and configure the actual <strong>Mount</strong> settings in Clyde, including the provider and paths. DUMB's selector does not fill in native mount paths or provider credentials.</li>
+<li>Start the selected arrangement, check <strong>Service Logs</strong> and Clyde's mount status, then verify that both Clyde and your media server can read an intended file. Test playback before enabling large imports.</li>
+</ol>
+<p>Changing the selector is not an automatic migration. Existing native settings and explicitly enabled services remain yours to review; do not disable a shared external mount while other services still use it.</p>
+<ul>
+<li><strong>Existing external mount:</strong> retain the working Zurg/rclone or other supported arrangement and its paths. Keep its DUMB dependencies enabled. Verify Clyde and your media server see the same files before changing anything.</li>
+<li><strong>Built-in mount:</strong> use only with a Clyde source and DUMB runtime that support it. It needs the container's FUSE device and mount permissions, compatible host mount propagation, and paths visible to the media server. Selecting a source or passing a build is not proof that host mounting and playback work.</li>
+<li><strong>Library mode:</strong> use Clyde's native setup to choose a direct mounted library or an organized symlink tree. A symlink library and its provider mount are separate paths; preserve both when upgrading.</li>
+</ul>
+<p>The <a href="https://godver3.github.io/cli_docs/integrations/builtin-mount/">upstream built-in mount guide</a> explains native settings. Its standalone Docker paths and image tags do not replace your DUMB settings. A separate <code>cli_mount</code> container described upstream is also distinct from DUMB's existing Zurg/rclone workflow.</p>
+<details class="geek-details">
+<summary>Technical details: built-in engine, cache, and listeners</summary>
+<p>For a verified current official Clyde source, DUMB prepares the optional Go engine with CGO support and uses a private Supervisor runtime to manage only Clyde's application and engine. The normal managed <code>main.py</code> command is adapted at launch; custom commands and repositories are not rewritten. Supervisor is not a replacement for DUMB's other process management.</p>
+<p>The engine cache defaults to <code>engine-cache</code> inside the configured <code>USER_DB_CONTENT</code> directory: normally <code>/cli_debrid/data/db_content/engine-cache</code>, persisted with <code>/data/cli_debrid</code>. An explicit cache path in Clyde's native configuration is retained after path and access checks. Unsafe protected paths are refused; the launcher creates permitted missing storage directories as the service user. The engine API uses loopback port <code>8283</code>. WebDAV uses <code>8284</code> only when you deliberately enable it and configure credentials in Clyde; those listeners are not automatically published Docker host ports.</p>
+<p>Host <code>/dev/fuse</code>, mount permissions, volume propagation, and media-server visibility must still be correct. Source/build and controlled-process checks do not prove a native FUSE mount, provider streaming, or playback.</p>
+</details>
+<h3 id="existing-zurgrclone-and-legacy-ui-examples">Existing Zurg/rclone and legacy UI examples<a class="headerlink" href="#existing-zurgrclone-and-legacy-ui-examples" title="Permanent link">&para;</a></h3>
+<p>The screenshots below show an older CLI Debrid interface and DUMB's external-mount layout. Use them to understand the path relationship; current Clyde labels and native setup screens may differ. For this arrangement, set <strong>Original Files Path</strong> to the actual mounted provider files.</p>
 <div class="admonition note">
 <p class="admonition-title">Original Files Path</p>
 <p>The <code>Original Files Path</code> is relative to the paths inside the container.</p>
@@ -6949,53 +7008,55 @@ Use <code>symlink_backup_retention_count</code> to keep only the newest N schedu
 </ul>
 <p>The exact commit overrides release and branch selection and disables automatic
 updates until the pin is changed or cleared.</p>
-<div class="admonition info">
-<p class="admonition-title">Dev releases use the prerelease tag</p>
-<p>CLI Debrid dev builds are published as GitHub prereleases. To track dev, enable
-<code>release_version_enabled</code> and set <code>release_version</code> to <code>prerelease</code>.</p>
-</div>
-<div class="tabbed-set tabbed-alternate" data-tabs="1:2"><input checked="checked" id="commit-branch-version-targeting-dev-prerelease" name="__tabbed_1" type="radio" /><input id="commit-branch-version-targeting-stable-latest-release" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="commit-branch-version-targeting-dev-prerelease">Dev (prerelease)</label><label for="commit-branch-version-targeting-stable-latest-release">Stable (latest release)</label></div>
-<div class="tabbed-content">
-<div class="tabbed-block">
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">"cli_debrid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">    </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLI Debrid"</span><span class="p">,</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">"repo_owner"</span><span class="p">:</span><span class="w"> </span><span class="s2">"godver3"</span><span class="p">,</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cli_debrid"</span><span class="p">,</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nt">"release_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"prerelease"</span><span class="p">,</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">    </span><span class="nt">"branch_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">    </span><span class="nt">"branch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"main"</span><span class="p">,</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">    </span><span class="nt">"suppress_logging"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">    </span><span class="nt">"log_level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"INFO"</span><span class="p">,</span>
-<a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="w">    </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5000</span><span class="p">,</span>
-<a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="w">    </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="w">    </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span>
-<a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="p">}</span>
+<p><span id="commit-branch-version-targeting-dev-prerelease"></span>
+<span id="commit-branch-version-targeting-stable-latest-release"></span></p>
+<h3 id="choose-the-source-deliberately">Choose the source deliberately<a class="headerlink" href="#choose-the-source-deliberately" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Desired source</th>
+<th>DUMB selection</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Latest stable GitHub release</td>
+<td>Clear <code>commit_sha</code>; disable branch and fixed release selectors</td>
+<td>Follows the latest non-prerelease release in the official repository</td>
+</tr>
+<tr>
+<td>An exact release</td>
+<td>Enable <code>release_version_enabled</code> and enter the exact upstream tag</td>
+<td>Retains that tag until you change it; keep older tags when their layout is intentional</td>
+</tr>
+<tr>
+<td>Main or development branch</td>
+<td>Enable <code>branch_enabled</code> and set <code>branch</code> to <code>main</code> or <code>dev</code></td>
+<td>Uses that branch's source; the branches can have different versions and capabilities</td>
+</tr>
+<tr>
+<td>Exact source revision</td>
+<td>Set a full <code>commit_sha</code></td>
+<td>Immutable pin; overrides release and branch choices</td>
+</tr>
+</tbody>
+</table>
+<p><code>prerelease</code> selects a GitHub prerelease; it does not mean the <code>dev</code> branch. A release tag, <code>main</code>, and <code>dev</code> can point to different commits even when a version string looks similar. Review <a href="../../../features/auto-update/">source selection and update modes</a> and the target's release notes.</p>
+<p>The upstream Docker tags <code>:latest</code>, <code>:dev</code>, and <code>:main</code> describe standalone Clyde images. DUMB installs Clyde source inside the DUMB image; choose the corresponding DUMB source selector instead of copying an upstream image tag into a release field.</p>
+<p>For example, this source fragment selects the official <code>dev</code> branch. It deliberately changes the source and is not a required rename migration:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"cli_debrid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="nt">"repo_owner"</span><span class="p">:</span><span class="w"> </span><span class="s2">"godver3"</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"clyde"</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">    </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nt">"branch_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nt">"branch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dev"</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="p">}</span>
 </code></pre></div>
-</div>
-<div class="tabbed-block">
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">"cli_debrid"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">    </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLI Debrid"</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span><span class="nt">"repo_owner"</span><span class="p">:</span><span class="w"> </span><span class="s2">"godver3"</span><span class="p">,</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cli_debrid"</span><span class="p">,</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">    </span><span class="nt">"release_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"v0.6.07"</span><span class="p">,</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">    </span><span class="nt">"branch_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="w">    </span><span class="nt">"branch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"main"</span><span class="p">,</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">    </span><span class="nt">"suppress_logging"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="w">    </span><span class="nt">"log_level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"INFO"</span><span class="p">,</span>
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="w">    </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">5000</span><span class="p">,</span>
-<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="w">    </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="w">    </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span>
-<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="p">}</span>
-</code></pre></div>
-</div>
-</div>
-</div>
+<p>Keep the <code>cli_debrid</code> key and your existing data, environment, process, and native application settings when adapting this fragment. Use <strong>Save to File</strong>, then install the configured target from <strong>Tools → Updates</strong> when you are ready for a restart.</p>
 <hr />
 </details>
 <h2 id="access">Access<a class="headerlink" href="#access" title="Permanent link">&para;</a></h2>
@@ -7012,10 +7073,11 @@ updates until the pin is changed or cleared.</p>
 <hr />
 <h2 id="additional-resources">Additional Resources<a class="headerlink" href="#additional-resources" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="https://github.com/godver3/cli_debrid">CLI Debrid GitHub</a></li>
-<li><a href="https://github.com/godver3/cli_debrid/tree/main/cli_battery">CLI Battery GitHub</a></li>
+<li><a href="https://github.com/godver3/clyde">Clyde GitHub</a></li>
+<li><a href="https://godver3.github.io/cli_docs/">Clyde setup and feature documentation</a></li>
+<li><a href="https://github.com/godver3/cli_debrid/commit/ef4deb5bbed60826ef2aaa48be0ecb17250ea87e">Historical standalone Battery rewrite</a></li>
 <li><a href="https://github.com/godver3/phalanx_db_hyperswarm">Phalanx DB GitHub</a></li>
-<li><a href="https://discord.gg/ynqnXGJ4hU">Join the CLI Debrid Community on Discord</a></li>
+<li><a href="https://discord.gg/ynqnXGJ4hU">Join the Clyde community on Discord</a></li>
 </ul>
 
 
@@ -7098,11 +7160,11 @@ updates until the pin is changed or cleared.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.36</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
+              <span>Documentation release 1.25.37</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
             
             
           </div>
