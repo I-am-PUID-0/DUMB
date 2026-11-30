@@ -2,8 +2,11 @@
 
 import copy
 import json
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -11,6 +14,8 @@ from unittest.mock import Mock
 from utils.infinidysk_v2_arr_clients import (
     ArrClientReconciliationError,
     _fingerprint,
+    _passes,
+    _request,
     capture_arr_bindings,
     reconcile_arr_bindings,
 )
@@ -533,6 +538,130 @@ class ArrClientManagerBoundaryTests(unittest.TestCase):
         self.assertIn(
             "FRONTEND_BACKEND_API_KEY", self.fixture.config.get("infinidysk")["env"]
         )
+
+
+class SavedClientTestResponseTests(unittest.TestCase):
+    def setUp(self):
+        self.client = {"id": 4, "fields": [{"name": "apiKey", "value": "********"}]}
+        self.scope = {"api_version": "v3", "process_name": "Fixture Sonarr"}
+        self.body = json.dumps("{}").encode()
+        self.status = 200
+        self.seen = []
+        test = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                payload = json.loads(
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                negotiated = self.headers.get("Accept") == "application/json"
+                test.seen.append((self.path, self.headers.get("Accept"), payload))
+                body = test.body if negotiated else b"{}"
+                self.send_response(test.status)
+                self.send_header(
+                    "Content-Type",
+                    "application/json; charset=utf-8" if negotiated else "text/plain",
+                )
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(
+            target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+        )
+        thread.start()
+
+        def close():
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+            self.assertFalse(
+                thread.is_alive(), "The fixture HTTP server must terminate"
+            )
+
+        self.addCleanup(close)
+        self.server_port = server.server_port
+        self.connection = (
+            f"http://127.0.0.1:{server.server_port}",
+            "arr-fixture-only-token",
+        )
+
+    def test_http_content_negotiation_accepts_encoded_empty_saved_test(self):
+        origin, token = self.connection
+        parsed = _request(
+            origin, token, "v3", "downloadclient/test", "POST", self.client
+        )
+        self.assertIsInstance(parsed, str)
+        self.assertEqual(parsed, "{}")
+        self.assertTrue(_passes(_request, self.connection, self.scope, self.client))
+        self.assertEqual(
+            self.seen,
+            [("/api/v3/downloadclient/test", "application/json", self.client)] * 2,
+        )
+        plain = HTTPConnection("127.0.0.1", self.server_port, timeout=2)
+        try:
+            plain.request(
+                "POST",
+                "/api/v3/downloadclient/test",
+                body=json.dumps(self.client).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            response = plain.getresponse()
+            self.assertEqual(response.headers["Content-Type"], "text/plain")
+            self.assertEqual(json.loads(response.read()), {})
+        finally:
+            plain.close()
+
+    def test_http_error_status_and_nonempty_encoded_body_still_fail(self):
+        for status, body in (
+            (400, json.dumps("{}").encode()),
+            (500, json.dumps("{}").encode()),
+            (200, json.dumps('{"error":"connection rejected"}').encode()),
+            (200, json.dumps('[{"errorMessage":"connection rejected"}]').encode()),
+        ):
+            with self.subTest(status=status, body=body):
+                self.status, self.body = status, body
+                self.assertFalse(
+                    _passes(_request, self.connection, self.scope, self.client)
+                )
+
+    def test_response_variants_accept_only_empty_success_containers(self):
+        for result in (None, {}, [], "{}", "[]", " \t{}\n"):
+            with self.subTest(success=result):
+                self.assertTrue(
+                    _passes(
+                        Mock(return_value=result),
+                        self.connection,
+                        self.scope,
+                        self.client,
+                    )
+                )
+        for result in (
+            "",
+            "not JSON",
+            "null",
+            "false",
+            "0",
+            '"{}"',
+            "[" * 2000 + "]" * 2000,
+            '{"error":"connection rejected"}',
+            '[{"error":"connection rejected"}]',
+            {"error": "connection rejected"},
+            [{"error": "connection rejected"}],
+        ):
+            with self.subTest(failure=result):
+                self.assertFalse(
+                    _passes(
+                        Mock(return_value=result),
+                        self.connection,
+                        self.scope,
+                        self.client,
+                    )
+                )
 
 
 if __name__ == "__main__":

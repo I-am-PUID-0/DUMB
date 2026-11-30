@@ -85,6 +85,46 @@ class RecurringArrTests(unittest.TestCase):
         self.assertNotIn("arr-fixture-only-token", raw)
         self.assertEqual(json.loads(raw)[sync._OWNER]["client_id"], 4)
 
+    def test_encoded_empty_success_binds_exact_client_and_still_rejects_drift(self):
+        self.fixture.success = "{}"
+        original = copy.deepcopy(self.fixture.client)
+        other = copy.deepcopy(self.fixture.other)
+        self.ledger().write_text(json.dumps({"unrelated.integration": {"keep": True}}))
+        self.ledger().chmod(0o600)
+        result = self.run_sync()[0]
+        self.assertTrue(result["connection_verified"])
+        self.assertFalse(result["changed"])
+        self.assertEqual(result["client_id"], 4)
+        self.assertEqual(self.fixture.client, original)
+        self.assertEqual(self.fixture.other, other)
+        self.assertEqual(self.fixture.puts, [])
+        self.create.assert_not_called()
+        ledger = self.ledger().read_text()
+        self.assertEqual(json.loads(ledger)["unrelated.integration"], {"keep": True})
+        self.assertEqual(json.loads(ledger)[sync._OWNER]["client_id"], 4)
+        self.assertNotIn(self.key, ledger)
+        self.assertNotIn("arr-fixture-only-token", ledger)
+        self.fixture.client["tags"] = [22]
+        with self.assertRaisesRegex(ArrClientReconciliationError, "scope changed"):
+            self.run_sync()
+        self.assertEqual(self.fixture.client["tags"], [22])
+        self.assertEqual(self.fixture.puts, [])
+        self.assertEqual(self.ledger().read_text(), ledger)
+
+    def test_nonempty_encoded_test_preserves_unowned_client_and_truthful_review(self):
+        self.fixture.success = '{"error":"connection rejected"}'
+        original = copy.deepcopy(self.fixture.client)
+        result = self.run_sync(continue_on_review=True)[0]
+        self.assertEqual(result["reason_code"], "proof_missing")
+        self.assertFalse(result["retryable"])
+        self.assertIn("could not verify", result["message"])
+        self.assertIn("Only if", result["message"])
+        self.assertNotIn("save, then Test", result["message"])
+        self.assertEqual(self.fixture.client, original)
+        self.assertEqual(self.fixture.puts, [])
+        self.assertFalse(self.ledger().exists())
+        self.create.assert_not_called()
+
     def test_broken_unowned_client_is_never_adopted_or_changed(self):
         self.fixture.stored_key = fixtures._SOURCE_ALIAS
         with self.assertRaisesRegex(ArrClientReconciliationError, "no verified"):

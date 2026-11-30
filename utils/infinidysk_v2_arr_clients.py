@@ -261,6 +261,14 @@ def _passes(request, connection, scope, client):
         result = _call(
             request, connection, scope, "downloadclient/test", "POST", client
         )
+        if isinstance(result, str):
+            # Sonarr's JSON formatter can encode its empty success body twice.
+            # Decode once, accepting only the original empty-container contract.
+            try:
+                decoded = json.loads(result)
+            except (ValueError, RecursionError):
+                return False
+            return isinstance(decoded, (dict, list)) and not decoded
         return result in (None, {}, [])
     except ArrClientReconciliationError:
         return False

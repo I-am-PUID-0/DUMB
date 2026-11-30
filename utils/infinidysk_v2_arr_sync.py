@@ -375,10 +375,10 @@ def _sync_arr_clients(
 
 def _review_result(scope, error):
     message = (
-        "This older InfiniDysk connection has no DUMB ownership record and its saved connection test failed. "
-        "In this Arr's download-client settings, copy the InfiniDysk download-client key from DUMB Config "
-        "(env: INFINIDYSK__SAB__API_KEY), save, then Test. DUMB can verify and remember that working connection "
-        "on the next synchronization. Existing downloader settings were preserved."
+        "DUMB could not verify this older InfiniDysk connection's saved Test and has no verified ownership record. "
+        "Existing downloader settings were preserved. Test the existing saved client in this Arr's download-client settings. "
+        "Only if Arr reports a credential error, check its key against DUMB Config "
+        "(env: INFINIDYSK__SAB__API_KEY). DUMB can verify and remember a working connection on the next synchronization."
         if error.reason_code == "proof_missing"
         else str(error)
     )
