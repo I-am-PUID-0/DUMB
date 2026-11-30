@@ -6,11 +6,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from utils import infinidysk_v2_update as native_update
 from utils.infinidysk_v2_runtime import MARKER
 from utils.infinidysk_v2_update import (
     NativeUpdateError,
@@ -842,6 +844,227 @@ class NativeRuntimeUpdateTests(unittest.TestCase):
             self.update(prepare_launch=lambda: False)
         with self.assertRaises(NativeUpdateRecoveryRequired):
             native_runtime_restore_metadata(self.service, self.journals)
+
+    def test_service_owned_state_preserves_ownership_through_updates_and_history(self):
+        record_installed_release(self.service, self.old, self.journals)
+        owner = self.journals.stat()
+        controller = 0 if owner.st_uid else 1001
+        with patch.object(native_update.os, "geteuid", return_value=controller):
+            first = self.update()
+            self.new = self.artifact(self.candidate, "v2.0.0-beta.8", b"next program")
+            second = self.update()
+        self.assertEqual(second["state"], "completed")
+        self.assertEqual(read_installed_release(self.service, self.journals), self.new)
+        history = list(self.journals.glob("*.history"))
+        self.assertEqual(len(history), 1)
+        self.assertEqual(json.loads(history[0].read_text()), first)
+        for path in (self.journals, *self.journals.iterdir()):
+            info = path.stat()
+            self.assertEqual((info.st_uid, info.st_gid), (owner.st_uid, owner.st_gid))
+            self.assertEqual(
+                stat.S_IMODE(info.st_mode), 0o700 if path.is_dir() else 0o600
+            )
+        self.assertEqual(
+            self.runtime.joinpath("infinidysk").read_bytes(), b"next program"
+        )
+
+
+class NativeJournalOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state = self.root / "state"
+        self.state.mkdir(mode=0o700)
+        self.path = self.state / "native-runtime-fixture.json"
+        self.lock = self.path.with_suffix(".lock")
+        self.lock.write_text("")
+        self.lock.chmod(0o600)
+
+    def test_service_owned_private_state_accepts_a_different_controller(self):
+        before = (self.state.stat(), self.lock.stat())
+        owner = before[0].st_uid
+        controllers = {0, owner + 1} - {owner}
+        for controller in controllers:
+            with (
+                self.subTest(controller=controller),
+                patch.object(native_update.os, "geteuid", return_value=controller),
+                patch.object(native_update.os, "chown") as chown,
+                patch.object(native_update.os, "fchown") as fchown,
+            ):
+                with native_update._journal_lock(self.path):
+                    pass
+                chown.assert_not_called()
+                fchown.assert_not_called()
+        after = (self.state.stat(), self.lock.stat())
+        for previous, current in zip(before, after):
+            self.assertEqual(
+                (previous.st_ino, previous.st_uid, previous.st_gid, previous.st_mode),
+                (current.st_ino, current.st_uid, current.st_gid, current.st_mode),
+            )
+
+    def test_replaced_lock_is_refused_before_entering_the_transaction(self):
+        original_flock = native_update.fcntl.flock
+        retained = self.state / "retained-lock"
+
+        def replace_lock(descriptor, operation):
+            original_flock(descriptor, operation)
+            self.lock.rename(retained)
+            self.lock.write_text("")
+            self.lock.chmod(0o600)
+
+        entered = False
+        with patch.object(native_update.fcntl, "flock", side_effect=replace_lock):
+            with self.assertRaises(NativeUpdateError):
+                with native_update._journal_lock(self.path):
+                    entered = True
+        self.assertFalse(entered)
+        self.assertTrue(retained.is_file())
+        self.assertTrue(self.lock.is_file())
+
+    def test_unsafe_lock_types_permissions_and_links_are_preflight_refusals(self):
+        for kind in ("permissions", "symlink", "hardlink", "directory", "fifo"):
+            with self.subTest(kind=kind):
+                self.lock.unlink()
+                retained = self.state / f"retained-{kind}"
+                if kind == "directory":
+                    self.lock.mkdir()
+                elif kind == "fifo":
+                    os.mkfifo(self.lock, 0o600)
+                elif kind == "symlink":
+                    retained.write_text("preserve target")
+                    self.lock.symlink_to(retained)
+                else:
+                    self.lock.write_text("")
+                    self.lock.chmod(0o644 if kind == "permissions" else 0o600)
+                    if kind == "hardlink":
+                        os.link(self.lock, retained)
+                with self.assertRaises(native_update.NativeUpdatePreflightError):
+                    with native_update._journal_lock(self.path):
+                        self.fail("Unsafe lock entered the transaction")
+                if kind == "symlink":
+                    self.assertEqual(retained.read_text(), "preserve target")
+                if kind == "directory":
+                    self.lock.rmdir()
+                    self.lock.touch(mode=0o600)
+
+    def test_foreign_lock_owner_is_not_trusted(self):
+        original_fstat = os.fstat
+
+        def foreign_owner(descriptor):
+            value = original_fstat(descriptor)
+            if stat.S_ISREG(value.st_mode):
+                fields = list(value)
+                fields[4] = value.st_uid + 2000
+                return os.stat_result(fields)
+            return value
+
+        with patch.object(native_update.os, "fstat", side_effect=foreign_owner):
+            with self.assertRaises(native_update.NativeUpdatePreflightError):
+                with native_update._journal_lock(self.path):
+                    self.fail("A foreign lock entered the transaction")
+
+    def test_permissive_or_foreign_root_is_not_repaired(self):
+        original_lstat = Path.lstat
+
+        def foreign_owner(path, *args, **kwargs):
+            value = original_lstat(path, *args, **kwargs)
+            if path == self.state:
+                fields = list(value)
+                fields[4] = value.st_uid + 2000
+                return os.stat_result(fields)
+            return value
+
+        self.state.chmod(0o755)
+        with self.assertRaises(native_update.NativeUpdatePreflightError):
+            with native_update._journal_lock(self.path):
+                self.fail("A permissive state directory entered the transaction")
+        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o755)
+        self.state.chmod(0o700)
+        with patch.object(Path, "lstat", new=foreign_owner):
+            with self.assertRaises(native_update.NativeUpdatePreflightError):
+                with native_update._journal_lock(self.path):
+                    self.fail("A foreign state directory entered the transaction")
+
+    def test_concurrent_writer_cannot_replace_or_remove_the_held_lock(self):
+        inode = self.lock.stat().st_ino
+        with native_update._journal_lock(self.path):
+            with self.assertRaises(native_update.NativeUpdatePreflightError):
+                with native_update._journal_lock(self.path):
+                    self.fail("A concurrent writer entered the transaction")
+            self.assertEqual(self.lock.stat().st_ino, inode)
+        with native_update._journal_lock(self.path):
+            self.assertEqual(self.lock.stat().st_ino, inode)
+
+    def test_lock_replacement_after_admission_requires_recovery(self):
+        retained = self.state / "retained-lock"
+        with self.assertRaises(NativeUpdateRecoveryRequired):
+            with native_update._journal_lock(self.path):
+                self.lock.rename(retained)
+                self.lock.touch(mode=0o600)
+        self.assertTrue(retained.is_file())
+        self.assertTrue(self.lock.is_file())
+
+    def test_root_permission_change_after_admission_requires_recovery(self):
+        with self.assertRaises(NativeUpdateRecoveryRequired):
+            with native_update._journal_lock(self.path):
+                self.state.chmod(0o755)
+        self.state.chmod(0o700)
+
+    def test_root_owner_change_between_trusted_owners_requires_recovery(self):
+        original_lstat = Path.lstat
+        controller = self.state.stat().st_uid + 1
+        changed = False
+
+        def changed_owner(path, *args, **kwargs):
+            value = original_lstat(path, *args, **kwargs)
+            if path == self.state and changed:
+                fields = list(value)
+                fields[4] = controller
+                return os.stat_result(fields)
+            return value
+
+        with patch.object(native_update.os, "geteuid", return_value=controller):
+            with patch.object(Path, "lstat", new=changed_owner):
+                with self.assertRaises(NativeUpdateRecoveryRequired):
+                    with native_update._journal_lock(self.path):
+                        changed = True
+
+    def test_journal_replacement_during_write_preserves_both_records(self):
+        self.path.write_text("original journal")
+        self.path.chmod(0o600)
+        retained = self.state / "retained-journal"
+        original_fsync = os.fsync
+        replaced = False
+
+        def replace_journal(descriptor):
+            nonlocal replaced
+            original_fsync(descriptor)
+            if not replaced:
+                replaced = True
+                self.path.rename(retained)
+                self.path.write_text("replacement journal")
+                self.path.chmod(0o600)
+
+        with native_update._journal_lock(self.path) as guard:
+            with patch.object(native_update.os, "fsync", side_effect=replace_journal):
+                with self.assertRaises(NativeUpdateRecoveryRequired):
+                    native_update._save_record(self.path, {}, guard, "prepared")
+        self.assertEqual(self.path.read_text(), "replacement journal")
+        self.assertEqual(retained.read_text(), "original journal")
+        self.assertEqual(list(self.state.glob("*.tmp")), [])
+
+    def test_root_replacement_blocks_writes_to_either_directory(self):
+        retained = self.root / "retained-state"
+        with self.assertRaises(NativeUpdateRecoveryRequired):
+            with native_update._journal_lock(self.path) as guard:
+                self.state.rename(retained)
+                self.state.mkdir(mode=0o700)
+                with self.assertRaises(NativeUpdateRecoveryRequired):
+                    native_update._save_record(self.path, {}, guard, "prepared")
+        self.assertFalse(self.path.exists())
+        self.assertFalse((retained / self.path.name).exists())
+        self.assertTrue((retained / self.lock.name).is_file())
 
 
 if __name__ == "__main__":

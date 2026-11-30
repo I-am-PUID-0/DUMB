@@ -22,7 +22,7 @@ import time
 from utils.infinidysk_v2_runtime import MARKER, MAX_BINARY, runtime_dir
 from utils.infinidysk_v2_releases import compare_releases, release_tag
 from utils.infinidysk_v2_space_control import identity, rename_exclusive
-from utils.private_files import atomic_write_private_text, read_private_text
+from utils.private_files import read_private_text
 from utils.infinidysk_release_controls import selected_release
 
 _FORMAT = "native-runtime-update-v1"
@@ -54,6 +54,10 @@ class NativeUpdateError(ValueError):
         self.stage = stage
         self.launched = self.receipt.get("launched") is True
         self.recovery_required = False
+
+
+class NativeUpdatePreflightError(NativeUpdateError):
+    """Journal admission failed before any process or runtime callback ran."""
 
 
 class NativeUpdateRecoveryRequired(NativeUpdateError):
@@ -421,39 +425,188 @@ def native_runtime_restore_metadata(service, journal_root, *, data_root="/data")
 accepted_native_runtime_metadata = native_runtime_restore_metadata
 
 
+def _journal_stamp(value):
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_uid,
+        value.st_gid,
+    )
+
+
+def _journal_file_stamp(value):
+    return _journal_stamp(value) + (
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+def _private_journal_root(root):
+    _direct(root)
+    value = root.lstat()
+    parent_owner = root.parent.stat().st_uid
+    if (
+        not stat.S_ISDIR(value.st_mode)
+        or value.st_uid not in {os.geteuid(), parent_owner}
+        or stat.S_IMODE(value.st_mode) & 0o077
+    ):
+        raise NativeUpdateRecoveryRequired(
+            "The native update journal directory is not private to its controller or owning service."
+        )
+    return value, parent_owner
+
+
+class _JournalGuard:
+    """Bind private journal writes to the directory and lock actually admitted."""
+
+    def __init__(self, root, root_fd, owner, parent_owner, descriptor, lock_name):
+        self.root = root
+        self.root_fd = root_fd
+        self.owner = (owner.st_uid, owner.st_gid)
+        self.parent_owner = parent_owner
+        self.root_stamp = _journal_stamp(owner)
+        self.descriptor = descriptor
+        self.lock_name = lock_name
+        self.lock_stamp = _journal_stamp(os.fstat(descriptor))
+
+    def verify(self):
+        try:
+            owner, parent_owner = _private_journal_root(self.root)
+            locked = os.fstat(self.descriptor)
+            named = os.stat(self.lock_name, dir_fd=self.root_fd, follow_symlinks=False)
+            if (
+                parent_owner != self.parent_owner
+                or _journal_stamp(owner) != self.root_stamp
+                or _journal_stamp(os.fstat(self.root_fd)) != self.root_stamp
+                or _journal_stamp(locked) != self.lock_stamp
+                or _journal_stamp(named) != self.lock_stamp
+                or locked.st_nlink != 1
+                or named.st_nlink != 1
+            ):
+                raise NativeUpdateRecoveryRequired()
+        except (OSError, ValueError, TypeError):
+            raise NativeUpdateRecoveryRequired(
+                "The private native update journal directory or lock changed."
+            ) from None
+
+    def write(self, name, content, *, exclusive=False):
+        self.verify()
+        owner = self.owner
+        previous = None
+        if not exclusive:
+            try:
+                existing = os.stat(name, dir_fd=self.root_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                if (
+                    not stat.S_ISREG(existing.st_mode)
+                    or existing.st_nlink != 1
+                    or existing.st_uid not in {os.geteuid(), owner[0]}
+                    or stat.S_IMODE(existing.st_mode) & 0o077
+                ):
+                    raise NativeUpdateRecoveryRequired()
+                owner = (existing.st_uid, existing.st_gid)
+                previous = _journal_file_stamp(existing)
+        temporary = name if exclusive else f".{name}.{secrets.token_hex(16)}.tmp"
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+            dir_fd=self.root_fd,
+        )
+        try:
+            os.fchmod(descriptor, 0o600)
+            if os.geteuid() == 0:
+                os.fchown(descriptor, *owner)
+            with os.fdopen(descriptor, "w") as handle:
+                descriptor = -1
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            self.verify()
+            if not exclusive:
+                try:
+                    current = _journal_file_stamp(
+                        os.stat(name, dir_fd=self.root_fd, follow_symlinks=False)
+                    )
+                except FileNotFoundError:
+                    current = None
+                if current != previous:
+                    raise NativeUpdateRecoveryRequired(
+                        "The native update journal changed before its next stage was saved."
+                    )
+                os.replace(
+                    temporary, name, src_dir_fd=self.root_fd, dst_dir_fd=self.root_fd
+                )
+            self.verify()
+            os.fsync(self.root_fd)
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if not exclusive:
+                try:
+                    os.unlink(temporary, dir_fd=self.root_fd)
+                except FileNotFoundError:
+                    pass
+
+
 @contextmanager
 def _journal_lock(path):
-    root = path.parent
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    root_identity = _directory(root)
-    value = root.lstat()
-    if value.st_uid != os.geteuid() or stat.S_IMODE(value.st_mode) & 0o077:
-        raise NativeUpdateRecoveryRequired(
-            "The native update journal directory is not private to its controller."
-        )
-    lock = path.with_suffix(".lock")
-    descriptor = os.open(
-        lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600
-    )
+    root_fd = descriptor = None
     try:
-        value = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(value.st_mode)
-            or value.st_nlink != 1
-            or value.st_uid != os.geteuid()
-            or stat.S_IMODE(value.st_mode) & 0o077
-        ):
-            raise NativeUpdateRecoveryRequired()
         try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise NativeUpdateRecoveryRequired(
-                "Another native runtime update owns its journal."
+            root = _direct(path.parent)
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            owner, parent_owner = _private_journal_root(root)
+            root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            if _journal_stamp(os.fstat(root_fd)) != _journal_stamp(owner):
+                raise NativeUpdateRecoveryRequired()
+            name = path.with_suffix(".lock").name
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            try:
+                descriptor = os.open(
+                    name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=root_fd
+                )
+            except FileExistsError:
+                descriptor = os.open(name, flags, dir_fd=root_fd)
+            else:
+                if os.geteuid() == 0:
+                    os.fchown(descriptor, owner.st_uid, owner.st_gid)
+            locked = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(locked.st_mode)
+                or locked.st_nlink != 1
+                or locked.st_uid not in {os.geteuid(), owner.st_uid}
+                or stat.S_IMODE(locked.st_mode) & 0o077
+            ):
+                raise NativeUpdateRecoveryRequired()
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise NativeUpdatePreflightError(
+                    "Another native runtime update owns its journal."
+                ) from None
+            guard = _JournalGuard(root, root_fd, owner, parent_owner, descriptor, name)
+            guard.verify()
+        except (OSError, ValueError, TypeError) as error:
+            raise NativeUpdatePreflightError(
+                str(error)
+                if isinstance(error, NativeUpdateError)
+                else "Native update journal admission could not be verified."
             ) from None
-        _same(root, root_identity)
-        yield root_identity
+        try:
+            yield guard
+        finally:
+            guard.verify()
     finally:
-        os.close(descriptor)
+        if descriptor is not None:
+            os.close(descriptor)
+        if root_fd is not None:
+            os.close(root_fd)
 
 
 def _call(callback, *args):
@@ -477,37 +630,23 @@ def _owned_callback(record, callback, *args):
         _UPDATE_OWNER.reset(token)
 
 
-def _archive_journal(path, record):
+def _archive_journal(path, record, journal_identity):
     """Keep prior terminal receipts when a later update takes the current slot."""
     history = path.parent / f"{path.stem}-{record['id']}.history"
     encoded = json.dumps(record, sort_keys=True)
+    journal_identity.verify()
     if history.exists() or history.is_symlink():
         if read_private_text(history, max_bytes=32768) != encoded:
             raise NativeUpdateRecoveryRequired()
+        journal_identity.verify()
         return
-    descriptor = os.open(
-        history, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
-    )
-    with os.fdopen(descriptor, "w") as handle:
-        handle.write(encoded)
-        handle.flush()
-        os.fsync(handle.fileno())
-    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    journal_identity.write(history.name, encoded, exclusive=True)
 
 
 def _save_record(path, record, journal_identity, stage, *, state="active"):
-    _same(path.parent, journal_identity)
+    journal_identity.verify()
     record.update(stage=stage, state=state, updated_at=int(time.time()))
-    atomic_write_private_text(path, json.dumps(record, sort_keys=True))
-    descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    journal_identity.write(path.name, json.dumps(record, sort_keys=True))
 
 
 def _restore(
@@ -630,7 +769,7 @@ def perform_native_update(
             _artifact(candidate, metadata, new_identity)
             old_bindings = _bindings(runtime)
             if previous_record:
-                _archive_journal(path, previous_record)
+                _archive_journal(path, previous_record, journal_identity)
             identifier = secrets.token_hex(16)
             previous = runtime.parent / f".{runtime.name}.dumb-previous-{identifier}"
             record = {

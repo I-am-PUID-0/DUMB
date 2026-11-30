@@ -186,8 +186,10 @@ class NativeUpdateIntegrationTests(unittest.TestCase):
     @contextmanager
     def stage(self, service, plan, *, uid, gid):
         self.events.append("stage")
-        yield self.candidate, self.metadata
-        self.events.append("stage_closed")
+        try:
+            yield self.candidate, self.metadata
+        finally:
+            self.events.append("stage_closed")
 
     def perform(self, service, directory, metadata, **callbacks):
         self.assertEqual(Path(directory), self.candidate)
@@ -478,6 +480,194 @@ class NativeUpdateIntegrationTests(unittest.TestCase):
         self.assertEqual(self.config["release_version"], "latest")
 
     @isolated_update_test
+    def test_journal_preflight_refusal_preserves_verified_running_service(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture(running=True)
+        self.patches["journal"].return_value = {
+            "state": "completed",
+            "recovery_required": False,
+        }
+        self.patches["perform"].side_effect = NativeUpdatePreflightError(
+            "Another native runtime update owns its journal."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch",
+            return_value=True,
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_update_preflight")
+        self.assertIn("owns its journal", payload["message"])
+        validate.assert_called_once_with(
+            self.original,
+            updater._native_runtime_journal_root(),
+            data_root=str(self.root),
+        )
+        self.assertEqual(self.patches["journal"].call_count, 2)
+        updater.process_handler.stop_process.assert_not_called()
+        updater.process_handler._set_restart_disabled.assert_not_called()
+        updater.process_handler.start_prepared_process.assert_not_called()
+        self.assertIn("InfiniDysk", updater.process_handler.process_names)
+        self.assertEqual(self.config, self.original)
+        self.manager.save_config.assert_not_called()
+        self.assertIn("stage_closed", self.events)
+
+    @isolated_update_test
+    def test_journal_preflight_refusal_preserves_intentionally_stopped_service(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture()
+        self.patches["perform"].side_effect = NativeUpdatePreflightError(
+            "The native update journal directory is not private."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch",
+            return_value=True,
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_update_preflight")
+        validate.assert_called_once()
+        updater.process_handler.stop_process.assert_not_called()
+        updater.process_handler._set_restart_disabled.assert_not_called()
+        updater.process_handler.start_prepared_process.assert_not_called()
+        self.assertFalse(updater.process_handler.process_names)
+
+    @isolated_update_test
+    def test_preflight_refusal_rechecks_for_new_interrupted_journal(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture(running=True)
+        self.patches["journal"].side_effect = [
+            None,
+            {"state": "active", "recovery_required": True, "launched": False},
+        ]
+        self.patches["perform"].side_effect = NativeUpdatePreflightError(
+            "Another native runtime update owns its journal."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch"
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_not_called()
+        updater.process_handler.stop_process.assert_called_once_with(
+            "InfiniDysk", disable_restart=True
+        )
+        updater.process_handler._set_restart_disabled.assert_called_once_with(
+            "InfiniDysk", True
+        )
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
+    def test_preflight_refusal_requires_valid_current_artifact(self):
+        from utils.infinidysk_v2_update import (
+            NativeUpdatePreflightError,
+            NativeUpdateRecoveryRequired,
+        )
+
+        updater = self.fixture(running=True)
+        self.patches["perform"].side_effect = NativeUpdatePreflightError(
+            "The native update journal lock could not be acquired."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch",
+            side_effect=NativeUpdateRecoveryRequired(),
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_called_once()
+        updater.process_handler.stop_process.assert_called_once()
+        updater.process_handler._set_restart_disabled.assert_called_once()
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
+    def test_preflight_refusal_cannot_ignore_unreadable_journal(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture(running=True)
+        self.patches["journal"].side_effect = [
+            None,
+            {"state": "recovery_required", "recovery_required": True},
+        ]
+        self.patches["perform"].side_effect = NativeUpdatePreflightError(
+            "The native update journal lock could not be acquired."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch"
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_not_called()
+        updater.process_handler.stop_process.assert_called_once()
+        updater.process_handler._set_restart_disabled.assert_called_once()
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
+    def test_preflight_refusal_cannot_preserve_after_stop_attempt(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture(running=True)
+        updater.process_handler.stop_process.side_effect = None
+        updater.process_handler.stop_process.return_value = False
+
+        def refused_after_stop_attempt(*args, **callbacks):
+            with self.assertRaises(ValueError):
+                callbacks["stop_current"]()
+            raise NativeUpdatePreflightError("fixture refused after stop attempt")
+
+        self.patches["perform"].side_effect = refused_after_stop_attempt
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch"
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_not_called()
+        updater.process_handler._set_restart_disabled.assert_called_once()
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
+    def test_preflight_refusal_during_recovery_keeps_recovery_guard(self):
+        from utils.infinidysk_v2_update import NativeUpdatePreflightError
+
+        updater = self.fixture(running=True)
+        self.patches["journal"].return_value = {
+            "state": "recovery_required",
+            "recovery_required": True,
+            "launched": True,
+            "was_running": True,
+            "release": self.metadata["release"],
+            "target_selector": "latest",
+        }
+        self.patches["resume"].side_effect = NativeUpdatePreflightError(
+            "Another native runtime update owns its journal."
+        )
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch"
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_not_called()
+        updater.process_handler.stop_process.assert_called_once()
+        updater.process_handler._set_restart_disabled.assert_called_once()
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
+    def test_empty_recovery_receipt_is_not_preflight_authority(self):
+        from utils.infinidysk_v2_update import NativeUpdateRecoveryRequired
+
+        updater = self.fixture(running=True)
+        self.patches["perform"].side_effect = NativeUpdateRecoveryRequired()
+        with patch(
+            "utils.infinidysk_v2_update.validate_native_update_launch"
+        ) as validate:
+            payload = self.update(manual=True)
+        self.assertEqual(payload["reason"], "native_runtime_recovery")
+        validate.assert_not_called()
+        updater.process_handler.stop_process.assert_called_once()
+        updater.process_handler._set_restart_disabled.assert_called_once()
+        updater.process_handler.start_prepared_process.assert_not_called()
+
+    @isolated_update_test
     def test_postlaunch_failure_retains_new_runtime_without_generic_rollback(self):
         from utils.infinidysk_v2_update import NativeUpdateRecoveryRequired
 
@@ -500,6 +690,12 @@ class NativeUpdateIntegrationTests(unittest.TestCase):
         self.assertEqual(payload["status"], "error")
         self.assertEqual(payload["reason"], "native_runtime_recovery")
         self.assertTrue(payload["can_retry_update"])
+        updater.process_handler.stop_process.assert_called_once_with(
+            "InfiniDysk", disable_restart=True
+        )
+        updater.process_handler._set_restart_disabled.assert_called_once_with(
+            "InfiniDysk", True
+        )
         updater.start_process.assert_not_called()
         updater._recover_pending_snapshot.assert_not_called()
         self.manager.save_config.assert_not_called()

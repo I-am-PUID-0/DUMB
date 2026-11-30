@@ -3810,10 +3810,12 @@ class Update:
         )
         from utils.infinidysk_v2_update import (
             NativeUpdateError,
+            NativeUpdatePreflightError,
             NativeUpdateRecoveryRequired,
             native_update_state,
             perform_native_update,
             resume_native_update,
+            validate_native_update_launch,
         )
 
         token = None
@@ -3911,6 +3913,7 @@ class Update:
             else process_name in self.process_handler.process_names
         )
         stopped = recovering
+        stop_attempted = False
 
         def verify_admission():
             with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
@@ -3934,7 +3937,8 @@ class Update:
                     )
 
         def stop_current():
-            nonlocal stopped
+            nonlocal stopped, stop_attempted
+            stop_attempted = True
             if process_name in self.process_handler.process_names:
                 result = self.process_handler.stop_process(
                     process_name, disable_restart=True
@@ -4049,7 +4053,45 @@ class Update:
                 "message": f"Updated native InfiniDysk to {plan['release']}.",
                 "current_version": plan["release"],
             }
-        except NativeUpdateRecoveryRequired as error:
+        except (NativeUpdatePreflightError, NativeUpdateRecoveryRequired) as error:
+            if (
+                isinstance(error, NativeUpdatePreflightError)
+                and not recovering
+                and not stop_attempted
+                and not error.launched
+                and not error.receipt
+            ):
+                # Only a refused journal admission can preserve the running
+                # process. Re-read accepted state: an interrupted update or
+                # changed artifact must still follow the recovery path below.
+                try:
+                    fresh = native_update_state(
+                        original, self._native_runtime_journal_root()
+                    )
+                    terminal = fresh is None or (
+                        fresh.get("state") in {"completed", "restored"}
+                        and fresh.get("recovery_required") is False
+                    )
+                    if terminal and validate_native_update_launch(
+                        original,
+                        self._native_runtime_journal_root(),
+                        data_root=CONFIG_MANAGER.get("data_root") or "/data",
+                    ):
+                        self.logger.warning(
+                            "Native update preflight refused for %s: %s",
+                            process_name,
+                            error,
+                        )
+                        return {
+                            "status": "error",
+                            "reason": "native_update_preflight",
+                            "message": (
+                                f"{error} The installed runtime was preserved; "
+                                "no replacement was launched."
+                            ),
+                        }
+                except (OSError, ValueError, TypeError):
+                    pass
             try:
                 if process_name in self.process_handler.process_names:
                     self.process_handler.stop_process(
