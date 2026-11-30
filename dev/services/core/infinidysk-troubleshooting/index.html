@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.37">
+    <meta name="dumb-docs-package-version" content="1.25.38">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="234668837151c2187a815da9dd487acbe8eb0061">
-    <meta name="dumb-docs-release-tag" content="1.25.37">
+    <meta name="dumb-docs-build-commit" content="6857b93fcc994db7a7b9667eb0127100b149ccb4">
+    <meta name="dumb-docs-release-tag" content="1.25.38">
   
 
     
@@ -2755,6 +2755,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         InfiniDysk starts but its port is already open
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#native-infinidysk-2-reports-a-dead-mount" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native InfiniDysk 2 reports a dead mount
       </span>
     </span>
   </a>
@@ -6013,6 +6024,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#native-infinidysk-2-reports-a-dead-mount" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native InfiniDysk 2 reports a dead mount
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#compare-infinidysk-performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6261,6 +6283,22 @@ stack readiness open until InfiniDysk's real backend returns <code>Healthy</code
 legitimate migration. Open InfiniDysk's embedded UI to view its migration progress.
 If the state never advances, inspect InfiniDysk logs and available storage before
 deciding whether recovery is required.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
+<h2 id="native-infinidysk-2-reports-a-dead-mount">Native InfiniDysk 2 reports a dead mount<a class="headerlink" href="#native-infinidysk-2-reports-a-dead-mount" title="Permanent link">&para;</a></h2>
+<p>A crashed native process can leave a FUSE mount reporting <code>Transport endpoint
+is not connected</code>. During the next native 2.x start, DUMB can recover that
+mount only when kernel mount information confirms the exact configured path,
+InfiniDysk filesystem and expected user/group, with no nested mounts and with
+the native data lock available. It rechecks the mount identity before
+detaching it, then checks the underlying directory before starting InfiniDysk.
+This detaches the dead filesystem; it does not delete library or database data.</p>
+<p>Live, foreign, changed or uncertain mounts remain blocked. If startup still
+refuses the path, inspect the reported owner and mount error instead of
+force-unmounting it or changing ownership. Migration previews and prerequisite
+checks remain read-only and do not perform this recovery. See
+<a href="../../../features/infinidysk-v2-migration/#mount-and-library-continuity">mount and library continuity</a>.</p>
+</div>
 <h2 id="compare-infinidysk-performance">Compare InfiniDysk performance<a class="headerlink" href="#compare-infinidysk-performance" title="Permanent link">&para;</a></h2>
 <p>Open the InfiniDysk service page's <strong>AI Assist</strong> tab and choose <strong>Performance</strong> to compare a selected window with the previous matching period or with the period before the latest DUMB-saved setting change.</p>
 <p>In addition to generic logs and process metrics, DUMB can read the maintained fork's <code>metrics.sqlite</code> and <code>db.sqlite</code> in read-only mode. The evidence includes queue worker settings, segment success/missing/error/retry rates, provider latency, read-session activity, queue completion/failure timing, long-running queue processors, and busy-period throughput.</p>
@@ -6386,11 +6424,11 @@ If you manage permissions manually, review these settings after integration.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.37</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.37">Release notes</a>
+              <span>Documentation release 1.25.38</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.38">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;234668837151c2187a815da9dd487acbe8eb0061" title="Documentation source commit 234668837151c2187a815da9dd487acbe8eb0061">Source 23466883</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6857b93fcc994db7a7b9667eb0127100b149ccb4" title="Documentation source commit 6857b93fcc994db7a7b9667eb0127100b149ccb4">Source 6857b93f</a>
             
             
           </div>
