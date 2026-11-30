@@ -593,6 +593,7 @@ def _validate_data_bootstrap(
 
 
 def build_v2_environment(service, data_root="/data", uid=1000, gid=1000):
+    from utils.infinidysk_v2_environment import validate_native_environment
     from utils.infinidysk_v2_sab import canonical_sab_environment
 
     auth_policy = compatibility_auth_environment(service)
@@ -638,7 +639,7 @@ def build_v2_environment(service, data_root="/data", uid=1000, gid=1000):
     if auth.get("webdav_password"):
         env["INFINIDYSK__WEBDAV__USER"] = auth["webdav_username"]
         env["INFINIDYSK__WEBDAV__PASSWORD"] = auth["webdav_password"]
-    return env
+    return validate_native_environment(env)
 
 
 def read_native_credentials(service, data_root="/data"):
@@ -666,8 +667,10 @@ def _native_database_boot(service, data_root):
 
 
 def _selected_database_url(service, data, saved):
+    from utils.infinidysk_v2_environment import native_database_environment_url
+
     url = (
-        (service.get("env") or {}).get("INFINIDYSK_DATABASE_URL")
+        native_database_environment_url(service)
         or saved.get("url")
         or f"sqlite:{data / 'infinidysk.sqlite'}"
     )
@@ -964,6 +967,8 @@ def prepare_v2_launch(
     data_root="/data",
     rclone_instances=None,
     allow_v1_import=False,
+    recover_stale_mount=False,
+    logger=None,
 ):
     for valid, error in (
         validate_active_v2_selection(service),
@@ -1004,14 +1009,32 @@ def prepare_v2_launch(
         if private.exists() or private.is_symlink():
             native_auth(service, data_root)
         if service.get("mount_backend", "rclone") == "fuse":
+            if recover_stale_mount:
+                valid, error = validate_fuse_prerequisites(uid)
+                if not valid:
+                    return False, error
+                from utils.infinidysk_v2_mount_recovery import (
+                    recover_disconnected_native_mount,
+                )
+
+                valid, error = recover_disconnected_native_mount(
+                    service.get("mount_path") or "/mnt/debrid/infinidysk",
+                    native_data,
+                    uid,
+                    gid,
+                    logger=logger,
+                )
+                if not valid:
+                    return False, error
             valid, error = validate_native_mount_target(
                 service.get("mount_path") or "/mnt/debrid/infinidysk"
             )
             if not valid:
                 return False, error
-            valid, error = validate_fuse_prerequisites(uid)
-            if not valid:
-                return False, error
+            if not recover_stale_mount:
+                valid, error = validate_fuse_prerequisites(uid)
+                if not valid:
+                    return False, error
         elif rclone_instances is not None:
             valid, error = validate_rclone_topology(service, rclone_instances)
             if not valid:
@@ -1039,7 +1062,7 @@ def prepare_v2_launch(
 
 
 def configure_v2_runtime(process_handler, process_name, service):
-    del process_handler, process_name
+    del process_name
     from utils.config_loader import CONFIG_MANAGER
 
     uid, gid = int((CONFIG_MANAGER.get("puid") or 1000)), int(
@@ -1052,6 +1075,8 @@ def configure_v2_runtime(process_handler, process_name, service):
         gid,
         data_root=data_root,
         rclone_instances=(CONFIG_MANAGER.get("rclone") or {}).get("instances", {}),
+        recover_stale_mount=True,
+        logger=process_handler.logger,
     )
     if not valid:
         return False, error

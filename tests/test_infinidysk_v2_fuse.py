@@ -240,6 +240,23 @@ class RuntimeFusePrerequisiteTests(unittest.TestCase):
         self.assertFalse(self.mount.exists())
         self.assertFalse(Path(self.service["v2_data_dir"]).exists())
 
+    def test_generic_preparation_never_detaches_but_managed_startup_can_recover(self):
+        with patch(
+            "utils.infinidysk_v2_mount_recovery.recover_disconnected_native_mount",
+            return_value=(False, "recovery refused"),
+        ) as recover:
+            valid, reason = runtime.prepare_v2_launch(
+                self.service, os.geteuid(), os.getegid()
+            )
+            self.assertTrue(valid, reason)
+            recover.assert_not_called()
+            valid, reason = runtime.prepare_v2_launch(
+                self.service, os.geteuid(), os.getegid(), recover_stale_mount=True
+            )
+            self.assertFalse(valid)
+            self.assertEqual(reason, "recovery refused")
+            recover.assert_called_once()
+
     def test_historical_rclone_runtime_does_not_require_fuse_prerequisites(self):
         self.service["mount_backend"] = "rclone"
         self.device.unlink()

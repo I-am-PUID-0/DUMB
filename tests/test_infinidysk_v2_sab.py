@@ -10,6 +10,7 @@ from unittest.mock import Mock
 from utils.infinidysk_v2_sab import (
     NativeSabKeyError,
     SAB_ENV_NAME,
+    SAB_FILE_ENV_NAME,
     adopt_prepared_sab_key,
     adopt_running_sab_key,
     canonical_sab_environment,
@@ -87,6 +88,51 @@ class NativeSabConfigurationTests(unittest.TestCase):
         self.service["env"]["INFINIDYSK__sab__api_key"] = "other-fixture"
         with self.assertRaises(NativeSabKeyError):
             canonical_sab_environment(self.service)
+
+    def test_file_key_adoption_never_persists_the_revealed_secret_or_direct_alias(self):
+        self.service["env"]["INFINIDYSK__sab__api_key_file"] = "/run/secrets/sab-key"
+        self.service["env"][SAB_ENV_NAME] = ""
+        self.assertEqual(
+            adopt_running_sab_key(self.manager, self.service, self.key), self.key
+        )
+        self.assertEqual(
+            self.service["env"],
+            {"TZ": "UTC", SAB_FILE_ENV_NAME: "/run/secrets/sab-key"},
+        )
+        self.assertNotIn(self.key, json.dumps(self.service))
+        self.manager.save_config.reset_mock()
+        rotated = "fixture-rotated-file-credential"
+        self.assertEqual(
+            adopt_running_sab_key(self.manager, self.service, rotated), rotated
+        )
+        self.manager.save_config.assert_not_called()
+
+    def test_direct_and_file_key_conflict_is_refused_without_secret_values(self):
+        self.service["env"].update(
+            {SAB_ENV_NAME: self.key, SAB_FILE_ENV_NAME: "/run/secrets/sab-key"}
+        )
+        original = copy.deepcopy(self.service)
+        with self.assertRaises(NativeSabKeyError) as error:
+            adopt_running_sab_key(self.manager, self.service, self.key)
+        self.assertNotIn(self.key, str(error.exception))
+        self.assertEqual(self.service, original)
+        self.manager.save_config.assert_not_called()
+
+    def test_fresh_file_key_does_not_require_a_database_copy(self):
+        self.service["env"][SAB_FILE_ENV_NAME] = "/run/secrets/sab-key"
+        adopt_prepared_sab_key(
+            self.service, "/not-opened.sqlite", require_stored_match=False
+        )
+        self.assertEqual(self.service["env"][SAB_FILE_ENV_NAME], "/run/secrets/sab-key")
+        self.assertNotIn(SAB_ENV_NAME, self.service["env"])
+
+    def test_whole_sab_file_override_is_not_silently_replaced(self):
+        self.service["env"]["INFINIDYSK__SAB_FILE"] = "/run/secrets/sab-settings"
+        original = copy.deepcopy(self.service)
+        self.assertEqual(canonical_sab_environment(self.service), original["env"])
+        with self.assertRaises(NativeSabKeyError):
+            adopt_running_sab_key(self.manager, self.service, self.key)
+        self.assertEqual(self.service, original)
 
     def test_ignored_lowercase_prefix_cannot_rotate_native_key(self):
         self.service["env"]["infinidysk__SAB__API_KEY"] = "ignored-fixture-key"

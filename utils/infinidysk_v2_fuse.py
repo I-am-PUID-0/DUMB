@@ -23,6 +23,8 @@ _PUBLIC_PREPARATION_REASONS = frozenset(
         FUSE_POLICY_REQUIRED,
         FUSE_POLICY_UNREADABLE,
         FUSE_UID_REQUIRED,
+        "Native mount recovery could not establish exclusive ownership; the existing mount was preserved",
+        "Disconnected native mount recovery failed; startup remains blocked",
         "Native FUSE requires /dev/fuse and fusermount3",
         "Native mount path must be an absolute dedicated directory",
         "Native mount path crosses a symbolic link",

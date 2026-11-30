@@ -602,6 +602,8 @@ class ProcessHandler:
                     rclone_instances=(CONFIG_MANAGER.get("rclone") or {}).get(
                         "instances", {}
                     ),
+                    recover_stale_mount=True,
+                    logger=self.logger,
                 )
                 if not success:
                     return False, error

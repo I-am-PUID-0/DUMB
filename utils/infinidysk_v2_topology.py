@@ -88,6 +88,13 @@ def mount_records(path="/proc/self/mountinfo"):
                 "filesystem": filesystem[0],
                 "source": decode(filesystem[1]),
                 "shared": any(x.startswith("shared:") for x in fields[6:]),
+                "mount_id": fields[0],
+                "parent_id": fields[1],
+                "device": fields[2],
+                "root": decode(fields[3]),
+                "options": (
+                    set(filesystem[2].split(",")) if len(filesystem) > 2 else set()
+                ),
             }
         )
     return records
@@ -120,15 +127,16 @@ def validate_native_mount_target(path, records=None):
             raise ValueError(
                 "Native mount path must be an absolute dedicated directory"
             )
-        for parent in (target, *target.parents):
-            if parent.is_symlink():
-                raise ValueError("Native mount path crosses a symbolic link")
+        # Inspect the kernel namespace before touching a disconnected FUSE root.
         for record in mount_records() if records is None else records:
             mounted = Path(record["path"])
             if mounted == target or target in mounted.parents:
                 raise ValueError(
                     "Native mount target is occupied; stop and unmount its verified owner first"
                 )
+        for parent in (target, *target.parents):
+            if parent.is_symlink():
+                raise ValueError("Native mount path crosses a symbolic link")
         if target.exists() and (not target.is_dir() or any(target.iterdir())):
             raise ValueError("Native mount target must be an empty directory")
         return True, None

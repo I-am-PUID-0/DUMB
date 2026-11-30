@@ -13,6 +13,7 @@ from utils.infinidysk_v2_credentials import MAX_KEY, MAX_SAB_SETTINGS, _read_set
 from utils.infinidysk_migration_admission import INFINIDYSK_MIGRATION_ADMISSION_LOCK
 
 SAB_ENV_NAME = "INFINIDYSK__SAB__API_KEY"
+SAB_FILE_ENV_NAME = f"{SAB_ENV_NAME}_FILE"
 
 
 class NativeSabKeyError(ValueError):
@@ -41,7 +42,7 @@ def configured_sab_key(service):
     for name, value in environment.items():
         if not isinstance(name, str) or not name.startswith("INFINIDYSK__"):
             continue
-        if name.upper() == "INFINIDYSK__SAB":
+        if name.upper() in {"INFINIDYSK__SAB", "INFINIDYSK__SAB_FILE"}:
             raise NativeSabKeyError(
                 "Use individual native SAB environment settings instead of a whole SAB section override."
             )
@@ -51,7 +52,33 @@ def configured_sab_key(service):
         raise NativeSabKeyError(
             "Conflicting native download-client API-key environment aliases need review."
         )
-    return values[0] if values else None
+    key = values[0] if values else None
+    if key is not None and _configured_sab_file(environment) is not None:
+        raise NativeSabKeyError(
+            "Set the native download-client API key directly or with "
+            "INFINIDYSK__SAB__API_KEY_FILE, not both."
+        )
+    return key
+
+
+def _configured_sab_file(environment):
+    values = [
+        value
+        for name, value in environment.items()
+        if isinstance(name, str)
+        and name.startswith("INFINIDYSK__")
+        and name.upper() == SAB_FILE_ENV_NAME
+    ]
+    if not values:
+        return None
+    if (
+        any(not isinstance(value, str) or not value.startswith("/") for value in values)
+        or len(set(values)) != 1
+    ):
+        raise NativeSabKeyError(
+            "The native download-client API-key file setting needs one absolute path."
+        )
+    return values[0]
 
 
 def canonical_sab_environment(service):
@@ -60,7 +87,7 @@ def canonical_sab_environment(service):
     if isinstance(environment, dict) and any(
         isinstance(name, str)
         and name.startswith("INFINIDYSK__")
-        and name.upper() == "INFINIDYSK__SAB"
+        and name.upper() in {"INFINIDYSK__SAB", "INFINIDYSK__SAB_FILE"}
         for name in environment
     ):
         # Existing native whole-section overrides remain valid at launch. They
@@ -68,17 +95,20 @@ def canonical_sab_environment(service):
         # leaf or change their precedence as a side effect of this integration.
         return dict(environment)
     key = configured_sab_key(service)
+    file = _configured_sab_file(environment)
     environment = {
         name: value
         for name, value in environment.items()
         if not (
             isinstance(name, str)
             and name.startswith("INFINIDYSK__")
-            and name.upper() == SAB_ENV_NAME
+            and name.upper() in {SAB_ENV_NAME, SAB_FILE_ENV_NAME}
         )
     }
     if key is not None:
         environment[SAB_ENV_NAME] = key
+    if file is not None:
+        environment[SAB_FILE_ENV_NAME] = file
     return environment
 
 
@@ -93,7 +123,8 @@ def _managed_environment(service, effective):
         )
     environment = canonical_sab_environment(service)
     environment.pop("FRONTEND_BACKEND_API_KEY", None)
-    environment[SAB_ENV_NAME] = configured or effective
+    if _configured_sab_file(environment) is None:
+        environment[SAB_ENV_NAME] = configured or effective
     return environment
 
 
@@ -131,12 +162,18 @@ def adopt_running_sab_key(config_manager, service, effective, *, expected_servic
                 raise NativeSabKeyError(
                     "The native download-client key could not be saved; managed Arr clients were not changed."
                 ) from None
-        return environment[SAB_ENV_NAME]
+        return configured_sab_key(service) or _key(effective)
 
 
 def adopt_prepared_sab_key(service, database, *, require_stored_match=True):
     """Adopt only the accepted stopped native candidate before config exposure."""
     configured = configured_sab_key(service)
+    if not require_stored_match and _configured_sab_file(service.get("env") or {}):
+        # File-backed native settings are deliberately absent from its database.
+        # Preserve that authority; readiness reveals the effective key later.
+        service["env"] = canonical_sab_environment(service)
+        service["env"].pop("FRONTEND_BACKEND_API_KEY", None)
+        return
     if not require_stored_match and configured is not None:
         # Native deliberately omits environment-controlled paths from persisted
         # settings. A fresh install can use this explicit key with no stored key.
