@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.35. Source commit: d4da4edc9aa01c8be7843bb45ef51206188b25d3. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.35.
+Documentation artifact: release 1.25.36. Source commit: 71ff4f362cebd44071e7194760d22c4695eaeefe. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.36.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -14405,11 +14405,13 @@ DUMB retires the old major-migration and provider-conversion rollback actions;
 their retained backups are not deleted. Later recovery should use a compatible
 backup rather than starting an older binary against a newer database.
 
-A failure before the replacement is started restores the previous program
-files. A failure after launch retains the replacement, previous program files
-and update journal, and stops automatic runtime rollback. After resolving the
-reported problem, retry **Update** to start and verify that same retained
-replacement. This retry does not download another release or repeat the major
+If DUMB refuses an update during its initial checks and verifies that the
+installed runtime is still safe, it leaves an already-running service running.
+A failure after replacement but before the new program starts restores
+the previous program files. A failure after launch retains the replacement,
+previous program files and update journal, and stops automatic runtime rollback.
+After resolving the reported problem, retry **Update** to start and verify that
+same retained replacement. This retry does not download another release or repeat the major
 migration. The installed-release record cannot bypass an unfinished update:
 its retained configuration and recovery evidence must still pass the stricter
 recovery checks. Interrupted work before launch or changed recovery evidence

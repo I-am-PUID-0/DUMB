@@ -2,12 +2,12 @@
   "channel": "release",
   "version": "2.23.0",
   "documentation": {
-    "version": "1.25.35",
+    "version": "1.25.36",
     "kind": "release",
-    "commit": "d4da4edc9aa01c8be7843bb45ef51206188b25d3",
-    "tag": "1.25.35",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.35",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/d4da4edc9aa01c8be7843bb45ef51206188b25d3",
+    "commit": "71ff4f362cebd44071e7194760d22c4695eaeefe",
+    "tag": "1.25.36",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.36",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/71ff4f362cebd44071e7194760d22c4695eaeefe",
     "dirty": false
   },
   "pages": [

@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.35">
+    <meta name="dumb-docs-package-version" content="1.25.36">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="d4da4edc9aa01c8be7843bb45ef51206188b25d3">
-    <meta name="dumb-docs-release-tag" content="1.25.35">
+    <meta name="dumb-docs-build-commit" content="71ff4f362cebd44071e7194760d22c4695eaeefe">
+    <meta name="dumb-docs-release-tag" content="1.25.36">
   
 
     
@@ -7565,11 +7565,13 @@ update. Starting a newer binary can upgrade its database schema. At that point
 DUMB retires the old major-migration and provider-conversion rollback actions;
 their retained backups are not deleted. Later recovery should use a compatible
 backup rather than starting an older binary against a newer database.</p>
-<p>A failure before the replacement is started restores the previous program
-files. A failure after launch retains the replacement, previous program files
-and update journal, and stops automatic runtime rollback. After resolving the
-reported problem, retry <strong>Update</strong> to start and verify that same retained
-replacement. This retry does not download another release or repeat the major
+<p>If DUMB refuses an update during its initial checks and verifies that the
+installed runtime is still safe, it leaves an already-running service running.
+A failure after replacement but before the new program starts restores
+the previous program files. A failure after launch retains the replacement,
+previous program files and update journal, and stops automatic runtime rollback.
+After resolving the reported problem, retry <strong>Update</strong> to start and verify that
+same retained replacement. This retry does not download another release or repeat the major
 migration. The installed-release record cannot bypass an unfinished update:
 its retained configuration and recovery evidence must still pass the stricter
 recovery checks. Interrupted work before launch or changed recovery evidence
@@ -7684,11 +7686,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.35</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.35">Release notes</a>
+              <span>Documentation release 1.25.36</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.36">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;d4da4edc9aa01c8be7843bb45ef51206188b25d3" title="Documentation source commit d4da4edc9aa01c8be7843bb45ef51206188b25d3">Source d4da4edc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;71ff4f362cebd44071e7194760d22c4695eaeefe" title="Documentation source commit 71ff4f362cebd44071e7194760d22c4695eaeefe">Source 71ff4f36</a>
             
             
           </div>
