@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.38">
+    <meta name="dumb-docs-package-version" content="1.25.39">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="6857b93fcc994db7a7b9667eb0127100b149ccb4">
-    <meta name="dumb-docs-release-tag" content="1.25.38">
+    <meta name="dumb-docs-build-commit" content="a6d032b2b9988cc6d59f4ceac786446ea654a475">
+    <meta name="dumb-docs-release-tag" content="1.25.39">
   
 
     
@@ -7463,18 +7463,23 @@ resolved. A later normal restart starts a fresh reconciliation attempt.</p>
 <p>An older completed installation without a binding can be recognized only when
 its managed instance, exact client identity, local endpoint and category match
 and its saved connection test already passes. A broken or ambiguous unowned
-client is kept intact. Even when DUMB Config already contains the correct native
-key, DUMB needs your one-time review before managing that older connection:</p>
+client is kept intact. If DUMB asks you to review an older connection:</p>
 <ol>
-<li>In InfiniDysk's <strong>DUMB Config</strong>, copy the private value of
-   <code>env.INFINIDYSK__SAB__API_KEY</code>.</li>
-<li>In the affected Arr's <strong>Settings → Download Clients</strong>, edit the existing
+<li>In the affected Arr's <strong>Settings → Download Clients</strong>, open the existing
    InfiniDysk client. Verify its host, port and category belong to this
-   InfiniDysk installation, then correct only its API key and save.</li>
-<li>Run <strong>Test</strong> on the saved client. Once that test passes, DUMB can verify and
-   remember the working connection on its next synchronization, including the
-   next normal restart of that managed Arr.</li>
+   InfiniDysk installation, then run <strong>Test</strong> with its unchanged saved settings.</li>
+<li>If <strong>Test passes</strong>, leave the working API key and all other settings unchanged.</li>
+<li>Only if Test reports an <strong>authentication or credential error</strong>, compare the
+   client's API key with the canonical SAB download key configured in
+   InfiniDysk's <strong>DUMB Config</strong> at <code>env.INFINIDYSK__SAB__API_KEY</code> (or its
+   configured secret file when using <code>_FILE</code>). Correct only the API key if
+   necessary, save, then run <strong>Test</strong> again.</li>
+<li>For other failures, follow the actual Test error rather than replacing the
+   credentials.</li>
 </ol>
+<p>Once the saved client passes, DUMB can verify and remember the working
+connection on its next synchronization, including the next normal restart of
+that managed Arr.</p>
 <p>Review each affected Arr separately; a working connection in one application
 does not repair another application's saved settings. External/unmanaged Arr
 instances also need manual review and remain outside automatic management. The
@@ -7708,11 +7713,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.38</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.38">Release notes</a>
+              <span>Documentation release 1.25.39</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.39">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6857b93fcc994db7a7b9667eb0127100b149ccb4" title="Documentation source commit 6857b93fcc994db7a7b9667eb0127100b149ccb4">Source 6857b93f</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a6d032b2b9988cc6d59f4ceac786446ea654a475" title="Documentation source commit a6d032b2b9988cc6d59f4ceac786446ea654a475">Source a6d032b2</a>
             
             
           </div>
