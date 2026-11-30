@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -554,6 +556,111 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 {"port": 1234},
             )
         )
+
+
+class ClydeReadinessTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        for directory in ("utilities", "engine/cmd/clid-engine", "cli_battery/app"):
+            (self.root / directory).mkdir(parents=True)
+        for relative, content in {
+            "main.py": "pass\n",
+            "utilities/builtin_engine.py": (
+                "def startup(settings=None): pass\n"
+                "def control(action): pass\n"
+                "def state(): pass\n"
+                "def config_path(): pass\n"
+                "def cache_dir(settings): pass\n"
+                "def mount_path(settings): pass\n"
+            ),
+            "engine/go.mod": "module example.invalid/readiness\n",
+            "engine/cmd/clid-engine/main.go": "package main\n",
+            "cli_battery/app/__init__.py": "from .direct_api import DirectAPI\n",
+            "cli_battery/app/direct_api.py": "class DirectAPI: pass\n",
+        }.items():
+            (self.root / relative).write_text(content)
+        self.config = {
+            "repo_owner": "godver3",
+            "repo_name": "clyde",
+            "config_dir": str(self.root),
+            "command": [str(self.root / "venv/bin/python"), "main.py"],
+            "port": 5017,
+        }
+        self.monitor = ServiceHealthMonitor(cache_ttl_seconds=0)
+
+    @patch("utils.service_health.requests.request")
+    def test_current_clyde_login_page_confirms_local_app_readiness(self, request):
+        request.return_value = FakeResponse(
+            body="<!doctype html><html><title>Clyde login</title></html>",
+            content_type="text/html",
+        )
+        result = self.monitor.check("cli_debrid", "CLI Debrid", self.config)
+        self.assertEqual(result["status"], "healthy")
+        self.assertTrue(result["healthy"])
+        self.assertEqual(result["details"]["endpoint"], "/auth/login")
+        request.assert_called_once_with(
+            "GET",
+            "http://127.0.0.1:5017/auth/login",
+            auth=None,
+            allow_redirects=False,
+            stream=True,
+            timeout=2.5,
+        )
+
+    @patch("utils.service_health.requests.request")
+    def test_current_clyde_parent_alive_without_http_app_is_unhealthy(self, request):
+        request.side_effect = probe_requests.RequestException("connection refused")
+        result = self.monitor.check(
+            "cli_debrid", "CLI Debrid", self.config, process_identity=123
+        )
+        self.assertEqual(result["status"], "unhealthy")
+        self.assertFalse(result["healthy"])
+        self.assertIn("did not respond", result["reason"])
+        self.assertEqual(result["details"]["endpoint"], "/auth/login")
+
+    @patch("utils.service_health.requests.request")
+    def test_clyde_login_redirects_and_auth_policy_degrade_without_login_or_restart(
+        self, request
+    ):
+        for code in (302, 401, 403):
+            with self.subTest(code=code):
+                request.return_value = FakeResponse(status_code=code, body="Login")
+                result = self.monitor.check("cli_debrid", "CLI Debrid", self.config)
+                self.assertEqual(result["status"], "degraded")
+                self.assertTrue(result["healthy"])
+                self.assertEqual(result["details"]["http_status"], code)
+                self.assertIsNone(request.call_args.kwargs["auth"])
+                self.assertFalse(request.call_args.kwargs["allow_redirects"])
+
+    @patch("utils.service_health.requests.request")
+    def test_custom_clyde_commands_and_forks_keep_pid_only_health(self, request):
+        for changes in (
+            {"repo_owner": "example-maintainer"},
+            {"repo_name": "different-source"},
+            {"command": [str(self.root / "venv/bin/python"), "custom.py"]},
+            {"command": ["python", "main.py"]},
+        ):
+            with self.subTest(changes=changes):
+                result = self.monitor.check(
+                    "cli_debrid", "CLI Debrid", {**self.config, **changes}
+                )
+                self.assertIsNone(result)
+        request.assert_not_called()
+
+    @patch("utils.service_health.requests.request")
+    def test_legacy_cli_without_current_native_contract_keeps_pid_only_health(
+        self, request
+    ):
+        (self.root / "utilities/builtin_engine.py").unlink()
+        config = {
+            **self.config,
+            "release_version_enabled": True,
+            "release_version": "v0.6.07",
+        }
+        self.assertIsNone(self.monitor.check("cli_debrid", "CLI Debrid", config))
+        request.assert_not_called()
 
 
 if __name__ == "__main__":

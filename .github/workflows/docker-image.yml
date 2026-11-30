@@ -180,7 +180,7 @@ jobs:
 
           SYS_STATS_TAG=$(latest_tag EnterpriseDB/system_stats)
           ZILEAN_TAG=$(latest_tag iPromKnight/zilean)
-          CLI_DEBRID_TAG=$(latest_tag godver3/cli_debrid)
+          CLI_DEBRID_TAG=$(latest_tag godver3/clyde)
           RCLONE_RELEASE=$(latest_tag rclone/rclone)
           RCLONE_TAG=${RCLONE_RELEASE#v}
           ZURG_REF=$(github_api https://api.github.com/repos/debridmediamanager/zurg-testing/commits/main | jq -er '.sha')

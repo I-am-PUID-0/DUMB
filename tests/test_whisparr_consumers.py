@@ -559,7 +559,10 @@ class WhisparrConsumerTests(unittest.TestCase):
         template = json.loads((ROOT / "utils/dumb_config.json").read_text())
         template_path = self.root / "template.json"
         template_path.write_text(json.dumps({"whisparr": template["whisparr"]}))
-        manager = SimpleNamespace(default_config_path=str(template_path))
+        manager = SimpleNamespace(
+            default_config_path=str(template_path),
+            get=lambda _key, default=None: default,
+        )
         with patch.object(process_router, "CONFIG_MANAGER", manager):
             result = asyncio.run(process_router.get_core_services(logger=self.logger))
         metadata = next(

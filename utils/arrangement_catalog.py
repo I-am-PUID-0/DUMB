@@ -99,7 +99,7 @@ SERVICE_NAMES = {
     "authelia": "Authelia",
     "bazarr": "Bazarr",
     "cli_battery": "CLI Battery",
-    "cli_debrid": "CLI Debrid",
+    "cli_debrid": "Clyde (formerly CLI Debrid)",
     "cloudflared": "Cloudflared",
     "decypharr": "Decypharr",
     "emby": "Emby",
@@ -222,8 +222,8 @@ MANUAL_TASKS = {
     "cli_debrid": (
         (
             "native_setup",
-            "Complete CLI Debrid application setup",
-            "Open CLI Debrid and select content sources, collection mode, original/symlink paths and scraper choices. Review the selected source's Battery topology.",
+            "Complete Clyde application setup",
+            "Open Clyde (formerly CLI Debrid) and select content sources, collection mode, mount/library paths and scraper choices. Current sources integrate metadata Battery; older pinned sources may need its standalone companion. Existing settings are preserved.",
             True,
         ),
     ),

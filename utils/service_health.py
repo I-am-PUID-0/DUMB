@@ -304,6 +304,18 @@ class ServiceHealthMonitor:
             return self._resolve_rclone_probe(config)
 
         spec = HTTP_PROBES.get(config_key)
+        if config_key == "cli_debrid":
+            from utils.cli_debrid_runtime import cli_default_launch_is_managed
+            from utils.cli_source_capabilities import cli_source_supports_builtin
+
+            if cli_default_launch_is_managed(config) and cli_source_supports_builtin(
+                config, installed=True
+            ):
+                # The scoped supervisor can survive a failed primary app. Probe
+                # only its public local login page, never providers or content.
+                spec = HttpProbe(
+                    "Clyde application readiness", "/auth/login", required_text="<html"
+                )
         if config_key == "infinidysk":
             from utils.infinidysk_v2_topology import is_v2
 

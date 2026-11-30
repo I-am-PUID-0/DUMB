@@ -239,7 +239,6 @@ def _dependencies(key, cfg):
         {
             "riven_backend": ["postgres"],
             "riven_frontend": ["riven_backend"],
-            "cli_debrid": ["zurg", "rclone"],
             "infinidysk": ["rclone"],
             "zilean": ["postgres"],
             "pgadmin": ["postgres"],
@@ -258,9 +257,14 @@ def _dependencies(key, cfg):
     if key == "decypharr" and cfg.get("mount_type") == "external_rclone":
         dependencies.append("rclone")
     if key == "cli_debrid":
-        from utils.cli_source_capabilities import effective_battery_mode
+        from utils.cli_source_capabilities import (
+            cli_mount_backend,
+            effective_battery_mode,
+        )
 
-        if effective_battery_mode(cfg) == "standalone":
+        if cli_mount_backend(cfg) == "zurg":
+            dependencies += ["zurg", "rclone"]
+        if effective_battery_mode(cfg, installed=False) == "standalone":
             dependencies.append("cli_battery")
         if cfg.get("use_phalanx_db", False):
             dependencies.append("phalanx_db")
@@ -1497,22 +1501,31 @@ def build_plan(
                 _field(
                     resource,
                     "battery_mode",
-                    "CLI Battery topology",
+                    "Metadata Battery layout",
                     "select",
                     "Choose the layout supported by the selected source. "
                     + source_capability["evidence"]
                     + ". Standalone and integrated Battery are distinct; do not enable both by accident.",
-                    required=effective_battery_mode(cfg) is None,
-                    default=effective_battery_mode(cfg),
+                    required=effective_battery_mode(cfg, installed=False) is None,
+                    default=effective_battery_mode(cfg, installed=False),
                     options=[
-                        {"value": "standalone", "label": "Standalone CLI Battery"},
+                        {
+                            "value": "standalone",
+                            "label": "Standalone CLI Battery (legacy)",
+                        },
                         {
                             "value": "embedded",
-                            "label": "Battery integrated in CLI Debrid",
+                            "label": "Battery integrated in Clyde",
                         },
                     ],
                 )
             )
+            if source_capability["battery_mode"] in {"embedded", "standalone"}:
+                fields[-1]["options"] = [
+                    choice
+                    for choice in fields[-1]["options"]
+                    if choice["value"] == source_capability["battery_mode"]
+                ]
             fields.append(
                 _field(
                     resource,

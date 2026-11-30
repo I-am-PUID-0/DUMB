@@ -362,7 +362,7 @@
     "enabled": false,
     "process_name": "CLI Debrid",
     "repo_owner": "godver3",
-    "repo_name": "cli_debrid",
+    "repo_name": "clyde",
     "release_version_enabled": false,
     "release_version": "v0.6.07",
     "commit_sha": "",
@@ -406,6 +406,7 @@
     },
     "backup_destination_id": "",
     "battery_mode": "auto",
+    "mount_backend": "auto",
     "use_phalanx_db": false
   },
   "cli_battery": {

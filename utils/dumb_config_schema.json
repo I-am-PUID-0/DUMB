@@ -1317,7 +1317,12 @@
             "standalone",
             "embedded"
           ],
-          "description": "Selected CLI source layout; auto requires confirmation when a new moving source cannot be identified."
+          "description": "Clyde metadata layout. Auto uses the selected official source contract and verifies installed files; legacy sources and custom standalone commands remain supported."
+        },
+        "mount_backend": {
+          "type": "string",
+          "enum": ["auto", "builtin", "zurg", "external"],
+          "description": "Auto preserves the native mount selection; fresh supported Clyde sources use the built-in mount. Zurg provisions the legacy Zurg/rclone arrangement; external uses an existing mount. This setting does not rewrite native library paths or enable the native engine."
         },
         "use_phalanx_db": {
           "type": "boolean",

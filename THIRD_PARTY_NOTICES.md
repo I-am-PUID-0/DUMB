@@ -277,7 +277,7 @@ supply files in the DUMB image did not publish a license or notice file on their
 default branch:
 
 - Zilean: <https://github.com/iPromKnight/zilean>
-- cli_debrid: <https://github.com/godver3/cli_debrid>
+- Clyde (formerly cli_debrid): <https://github.com/godver3/clyde>
 - zurg-testing configuration and script files:
   <https://github.com/debridmediamanager/zurg-testing>
 

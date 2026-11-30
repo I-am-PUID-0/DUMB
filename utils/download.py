@@ -220,6 +220,11 @@ class Downloader:
 
     def get_ref_commit_sha(self, repo_owner, repo_name, ref):
         """Resolve a GitHub branch or tag ref to its underlying commit SHA."""
+        if (
+            str(repo_owner).casefold() == "godver3"
+            and str(repo_name).casefold() == "cli_debrid"
+        ):
+            repo_name = "clyde"
         try:
             encoded_ref = quote(str(ref or "").strip(), safe="")
             if not encoded_ref:
@@ -252,6 +257,11 @@ class Downloader:
         staging_validator=None,
     ):
         try:
+            if (
+                str(repo_owner).casefold() == "godver3"
+                and str(repo_name).casefold() == "cli_debrid"
+            ):
+                repo_name = "clyde"
             logger.info(
                 f"Downloading {process_name} release version: {release_version} from {repo_owner}/{repo_name}"
             )
@@ -645,6 +655,11 @@ class Downloader:
         )
 
     def get_branch(self, repo_owner, repo_name, branch, headers=None):
+        if (
+            str(repo_owner).casefold() == "godver3"
+            and str(repo_name).casefold() == "cli_debrid"
+        ):
+            repo_name = "clyde"
         headers = self.get_headers()
         zip_folder_name = f'{repo_name}-{branch.replace("/", "-").replace("--", "-")}'
         branch_url = f"https://github.com/{repo_owner}/{repo_name}/archive/refs/heads/{branch}.zip"
@@ -658,6 +673,11 @@ class Downloader:
             return None, f"Failed to get branch {branch} from {repo_name}."
 
     def get_commit(self, repo_owner, repo_name, commit_sha, headers=None):
+        if (
+            str(repo_owner).casefold() == "godver3"
+            and str(repo_name).casefold() == "cli_debrid"
+        ):
+            repo_name = "clyde"
         commit_sha = str(commit_sha or "").strip().lower()
         if not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
             return None, "Commit SHA must be a full 40-character hexadecimal value."

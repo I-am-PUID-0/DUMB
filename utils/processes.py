@@ -746,6 +746,7 @@ class ProcessHandler:
                     if not result:
                         return False, error
 
+            clyde_supervised = False
             if key == "cli_debrid" and isinstance(config_for_wait, dict):
                 launch_config = {
                     **config_for_wait,
@@ -803,6 +804,26 @@ class ProcessHandler:
                         self.logger.warning(
                             f"Failed to patch Jellyfin system.xml port: {e}"
                         )
+
+            if key == "cli_debrid" and isinstance(config_for_wait, dict):
+                from utils.clyde_runtime import prepare_clyde_launch
+
+                try:
+                    command, clyde_env = prepare_clyde_launch(
+                        {
+                            **config_for_wait,
+                            "config_dir": config_dir,
+                            "command": command,
+                            "env": env or {},
+                        },
+                        CONFIG_MANAGER.get("data_root", "/data"),
+                        user_id,
+                        group_id,
+                    )
+                    env = {**(env or {}), **clyde_env}
+                    clyde_supervised = bool(clyde_env)
+                except (OSError, ValueError) as error:
+                    return False, f"Clyde launch preparation failed: {error}"
 
             if (
                 key == "infinidysk"
@@ -933,6 +954,10 @@ class ProcessHandler:
                 "bun_build",
                 "bun_migrate",
                 "python_env_setup",
+                "clyde_supervisor_setup",
+                "clyde_engine_build",
+                "clyde_dependency_repair",
+                "clyde_lxml_setup",
                 "install_requirements",
                 "setup_env_and_install",
                 "dotnet_env_restore",
@@ -1023,17 +1048,27 @@ class ProcessHandler:
                 stdout_target = subprocess.DEVNULL
                 stderr_target = subprocess.DEVNULL
 
-            process = subprocess.Popen(
-                command,
-                stdout=stdout_target,
-                stderr=stderr_target,
-                start_new_session=True,
-                cwd=config_dir,
-                universal_newlines=True,
-                bufsize=1,
+            popen_options = {
+                "stdout": stdout_target,
+                "stderr": stderr_target,
+                "start_new_session": True,
+                "cwd": config_dir,
+                "universal_newlines": True,
+                "bufsize": 1,
                 **({} if skip_preexec else _process_identity(user_id, group_id)),
-                env=process_env,
-            )
+                "env": process_env,
+            }
+            if clyde_supervised:
+                from utils.clyde_pipes import clyde_popen
+
+                process = clyde_popen(
+                    command,
+                    capture_uid=user_id,
+                    capture_gid=group_id,
+                    **popen_options,
+                )
+            else:
+                process = subprocess.Popen(command, **popen_options)
 
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
                 native_child = process
@@ -1629,7 +1664,9 @@ class ProcessHandler:
             # verified process-group SIGKILL path handles that child.
             policy.update(max_attempts=1, wait_timeout=10)
         elif key in ("cli_debrid",):
-            policy.update(max_attempts=2, wait_timeout=10)
+            # Clyde's optional native engine needs up to 30 seconds to unmount.
+            # Allow its scoped supervisor to finish before group escalation.
+            policy.update(max_attempts=2, wait_timeout=45)
         return policy
 
     def _log_postgres_connections(self):

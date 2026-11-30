@@ -23,7 +23,12 @@ from utils.setup import (
     _prepare_whisparr_profile_config,
 )
 from utils.core_services import has_core_service
-from utils.cli_debrid_runtime import cli_battery_is_embedded
+from utils.cli_debrid_runtime import (
+    cli_battery_is_embedded,
+    cli_battery_is_managed,
+    cli_battery_topology,
+)
+from utils.cli_source_capabilities import cli_mount_backend, cli_source_capability
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
 from utils.runtime_paths import pyproject_file
@@ -373,7 +378,7 @@ STATIC_URLS_BY_KEY = {
     "pgadmin": "https://www.pgadmin.org",
     "postgres": "https://www.postgresql.org",
     "dumb_api_service": "https://github.com/I-am-PUID-0/DUMB",
-    "cli_battery": "https://github.com/godver3/cli_debrid/tree/main/cli_battery",
+    "cli_battery": "https://github.com/godver3/clyde/tree/v0.7.28/cli_battery",
     "plex": "https://www.plex.tv/",
     "jellyfin": "https://jellyfin.org",
     "emby": "https://emby.media",
@@ -538,8 +543,21 @@ def _effective_core_dependencies(
         deps = [dep for dep in deps if dep not in {"zurg", "rclone"}]
 
     if core_key == "cli_debrid":
-        if cfg.get("battery_mode", "standalone") == "embedded":
+        installed_layout = cli_battery_topology(cfg)
+        battery_config = CONFIG_MANAGER.get("cli_battery", {}) or {}
+        custom_battery = battery_config.get("enabled") and not cli_battery_is_managed(
+            cfg, battery_config
+        )
+        expected_embedded = installed_layout == "unknown" and (
+            cli_source_capability(cfg)["battery_mode"] == "embedded"
+            or cfg.get("battery_mode", "auto") == "embedded"
+        )
+        if not custom_battery and (
+            cli_battery_is_embedded(cfg, battery_config) or expected_embedded
+        ):
             deps = [dep for dep in deps if dep != "cli_battery"]
+        if cli_mount_backend(cfg) != "zurg":
+            deps = [dep for dep in deps if dep not in {"zurg", "rclone"}]
         if not cfg.get("use_phalanx_db", False):
             deps = [dep for dep in deps if dep != "phalanx_db"]
 
@@ -572,9 +590,7 @@ def _onboarding_core_dependencies(
     core_key: str, config_obj: Optional[Dict[str, Any]] = None
 ) -> List[str]:
     deps = _effective_core_dependencies(core_key, config_obj)
-    if (core_key == "decypharr" and "rclone" not in deps) or core_key == "cli_debrid":
-        # Onboarding can install a different source before launch. Retain the
-        # potential legacy Battery dependency; installed embedded runtimes skip it.
+    if core_key == "decypharr" and "rclone" not in deps:
         deps = list(
             dict.fromkeys(list(CORE_SERVICE_DEPENDENCIES.get(core_key, [])) + deps)
         )
@@ -607,7 +623,7 @@ CORE_SERVICE_NAMES = {
     "plex": "Plex Media Server",
     "jellyfin": "Jellyfin Media Server",
     "emby": "Emby Media Server",
-    "cli_debrid": "CLID",
+    "cli_debrid": "Clyde (formerly CLI Debrid)",
     "decypharr": "Decypharr",
     "infinidysk": "InfiniDysk",
     "altmount": "AltMount",
@@ -650,11 +666,12 @@ Riven Backend Service
 
 Documentation: https://dumbarr.com/services/core/riven-backend""",
     "cli_debrid": """\
-CLI Debrid Service
-- Lightweight, Python‑based downloader and streaming‑link creator.
+Clyde (formerly CLI Debrid)
+- Automates collection, release selection and streaming libraries for debrid and Usenet.
 - Integrates tightly with Real‑Debrid, Trakt, Plex, and various scraping services.
 - Automates media collection, quality upgrades, and webhook‑driven triggers.
-- Uses embedded CLI Battery for metadata in newer installed sources; older sources use the standalone CLI Battery process. Phalanx DB is optional for decentralized metadata.
+- Current Clyde sources include metadata Battery inside the application; older pinned CLI Debrid releases can still use standalone CLI Battery.
+- Choose Clyde's built-in mount, the existing Zurg/rclone arrangement, or an existing external mount. Existing native settings and library paths are preserved. Phalanx DB remains optional.
 
 Documentation: https://dumbarr.com/services/core/cli-debrid""",
     "decypharr": """\
@@ -930,7 +947,7 @@ CORE_SERVICE_DEBRID_PROVIDERS = {
 }
 
 SERVICE_OPTION_DESCRIPTIONS = {
-    "battery_mode": "CLI source Battery layout: auto, standalone companion, or integrated in CLI Debrid. Confirm the selected source before enabling a companion.",
+    "battery_mode": "Metadata layout: current Clyde integrates Battery; older CLI Debrid sources may require the standalone companion. Auto verifies the installed source.",
     "use_phalanx_db": "Enable the optional PhalanxDB companion for this CLI arrangement.",
     "whisparr_profiles": "Managed saved Whisparr profiles; version selection remembers separate SQLite libraries and release settings.",
     "whisparr_version": "Whisparr version: v2 or v3 (Eros). Empty detects the existing version. DUMB remembers separate SQLite library profiles when switching; PostgreSQL requires separate instances.",
@@ -1016,9 +1033,41 @@ def _basic_service_fields(
     }
 
 
+def _service_option_choices(service_key, config):
+    if service_key != "cli_debrid":
+        return {}
+    mode = cli_source_capability(config)["battery_mode"]
+    layouts = (
+        [mode] if mode in {"embedded", "standalone"} else ["embedded", "standalone"]
+    )
+    return {
+        "battery_mode": [{"value": "auto", "label": "Automatic (recommended)"}]
+        + [
+            {
+                "value": layout,
+                "label": (
+                    "Integrated metadata Battery"
+                    if layout == "embedded"
+                    else "Standalone CLI Battery (legacy)"
+                ),
+            }
+            for layout in layouts
+        ],
+        "mount_backend": [
+            {"value": "auto", "label": "Automatic: preserve native settings"},
+            {"value": "builtin", "label": "Clyde built-in mount"},
+            {"value": "zurg", "label": "Managed Zurg and rclone"},
+            {"value": "external", "label": "Existing external mount"},
+        ],
+    }
+
+
 ALIAS_TO_KEY = {v.lower(): k for k, v in CORE_SERVICE_NAMES.items()} | {
     v.lower(): k for k, v in OPTIONAL_SERVICES.items()
 }
+ALIAS_TO_KEY.update(
+    {"clid": "cli_debrid", "cli debrid": "cli_debrid", "clyde": "cli_debrid"}
+)
 
 
 def _display_update_status(config_key: str | None, status):
@@ -6068,6 +6117,10 @@ async def get_core_services(
             svc_opt_desc[svc_key] = {
                 field: SERVICE_OPTION_DESCRIPTIONS[field] for field in opts.keys()
             }
+            if svc_key == "cli_debrid" and "mount_backend" in opts:
+                svc_opt_desc[svc_key][
+                    "mount_backend"
+                ] = "Auto preserves Clyde's existing native mount settings. Fresh supported Clyde sources use the built-in mount; Zurg uses DUMB's historical Zurg/rclone arrangement, and external uses your existing mount. Configure matching paths in Clyde before starting collection."
         # Instance option descriptions mirror BASIC_FIELDS
         instance_opt_desc: Dict[str, Dict[str, str]] = {}
         if supports_instances:
@@ -6084,8 +6137,15 @@ async def get_core_services(
                 "dependencies": dependencies,
                 "description": desc,
                 "debrid_providers": providers,
+                "debrid_provider_optional": key == "cli_debrid",
                 "service_options": svc_opts,
                 "service_option_descriptions": svc_opt_desc,
+                "service_option_choices": {
+                    svc_key: _service_option_choices(
+                        svc_key, default_conf.get(svc_key, {})
+                    )
+                    for svc_key in svc_opts
+                },
                 "supports_instances": supports_instances,
                 "instance_options": instance_options,  # only populated if supports_instances
                 "instance_option_descriptions": instance_opt_desc,  # only populated if supports_instances
@@ -6243,6 +6303,9 @@ async def get_optional_services(
                 ),
                 "service_options": svc_opts,
                 "service_option_descriptions": svc_opt_desc,
+                "service_option_choices": _service_option_choices(
+                    key, default_conf.get(key, {})
+                ),
                 "supports_instances": supports_instances,
                 "instance_options": instance_options,
                 "instance_option_descriptions": instance_opt_desc,

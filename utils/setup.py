@@ -9,7 +9,11 @@ from utils.whisparr_settings import (
 from utils import postgres
 from utils.tautulli_update import tautulli_persistent_excludes
 from utils.config_loader import CONFIG_MANAGER
-from utils.cli_debrid_runtime import prepare_cli_debrid_runtime
+from utils.cli_debrid_runtime import (
+    cli_default_launch_is_managed,
+    prepare_cli_debrid_runtime,
+)
+from utils.cli_source_capabilities import cli_source_supports_builtin
 from utils.global_logger import logger
 from utils.download import Downloader, archive_overlay_recovery_paths
 from utils.infinidysk_release_line import (
@@ -12683,6 +12687,83 @@ def setup_python_environment(process_handler, key, config_dir):
                 return False, f"Error installing dependencies with Poetry: {error}"
 
             logger.info(f"Poetry environment setup complete at {venv_path}")
+
+        cli_config = (
+            dict(CONFIG_MANAGER.get("cli_debrid") or {}) if key == "cli_debrid" else {}
+        )
+        cli_config["config_dir"] = config_dir
+        if (
+            key == "cli_debrid"
+            and cli_default_launch_is_managed(cli_config)
+            and cli_source_supports_builtin(cli_config, installed=True)
+        ):
+            # Clyde's upstream requirements still pin Supervisor 4.2.5, which
+            # imports removed pkg_resources on modern setuptools. Repair only
+            # this application's environment, never DUMB's controller venv.
+            success, error = _run_setup_process(
+                "clyde_supervisor_setup",
+                [
+                    python_executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--upgrade",
+                    "supervisor==4.3.0",
+                ],
+                env=base_env,
+            )
+            if not success:
+                return False, f"Clyde process supervisor setup failed: {error}"
+            # Match the image's existing CVE-2026-41066 workaround rather than
+            # downgrading back to lxml 5 on a source update. Only the audited
+            # NyaaPy 0.7 cap is widened, followed by the normal pip check.
+            success, error = _run_setup_process(
+                "clyde_dependency_repair",
+                [
+                    python_executable,
+                    str(Path(__file__).with_name("clyde_dependencies.py")),
+                ],
+                env=base_env,
+            )
+            if not success:
+                return False, f"Clyde dependency compatibility repair failed: {error}"
+            success, error = _run_setup_process(
+                "clyde_lxml_setup",
+                [
+                    python_executable,
+                    "-m",
+                    "pip",
+                    "install",
+                    "--upgrade",
+                    "--no-deps",
+                    "lxml>=6.1.0,<7.0.0",
+                ],
+                env=base_env,
+            )
+            if not success:
+                return False, f"Clyde lxml dependency setup failed: {error}"
+            engine_root = Path(config_dir) / "engine"
+            if (engine_root / "go.mod").is_file():
+                engine_bin = Path(config_dir) / "bin" / "clid-engine"
+                engine_bin.parent.mkdir(parents=True, exist_ok=True)
+                build_env = {**base_env, "CGO_ENABLED": "1"}
+                success, error = _run_setup_process(
+                    "clyde_engine_build",
+                    [
+                        "go",
+                        "-C",
+                        str(engine_root),
+                        "build",
+                        "-trimpath",
+                        "-ldflags=-s -w",
+                        "-o",
+                        str(engine_bin),
+                        "./cmd/clid-engine",
+                    ],
+                    env=build_env,
+                )
+                if not success:
+                    return False, f"Clyde built-in mount engine build failed: {error}"
 
         success, error = _run_setup_process(
             "python_dependency_check",

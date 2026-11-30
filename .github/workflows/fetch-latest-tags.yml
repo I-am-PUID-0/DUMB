@@ -34,7 +34,7 @@ jobs:
           RIVEN_TAG=$(curl -s https://api.github.com/repos/rivenmedia/riven/releases/latest | jq -r .tag_name)
           RIVEN_FRONTEND_TAG=$(curl -s https://api.github.com/repos/rivenmedia/riven-frontend/releases/latest | jq -r .tag_name)
           DUMB_FRONTEND_TAG=$(curl -s https://api.github.com/repos/nicocapalbo/dmbdb/releases/latest | jq -r .tag_name)
-          CLI_DEBRID_TAG=$(curl -s https://api.github.com/repos/godver3/cli_debrid/releases/latest | jq -r .tag_name)
+          CLI_DEBRID_TAG=$(curl -fsSL https://api.github.com/repos/godver3/clyde/releases/latest | jq -er .tag_name)
 
           echo "CLI_DEBRID_TAG=$CLI_DEBRID_TAG" >> $GITHUB_ENV
           echo "ZILEAN_TAG=$ZILEAN_TAG" >> $GITHUB_ENV

@@ -1234,6 +1234,14 @@ class ArrangementRuntime:
                         needs_fuse = True
             if key in {"rclone", "zurg"}:
                 needs_fuse = True
+            if key == "cli_debrid":
+                from utils.cli_source_capabilities import cli_mount_backend
+
+                if (
+                    cli_mount_backend(resource_config(proposed, resource["id"]))
+                    == "builtin"
+                ):
+                    needs_fuse = True
             if key in {"decypharr", "altmount"}:
                 cfg = resource_config(proposed, resource["id"])
                 default_mode = "dfs" if key == "decypharr" else "rclone"

@@ -520,9 +520,13 @@ class StoragePreflightTests(unittest.TestCase):
             "standalone",
         )
         self.assertIsNone(
-            cli_source_capability({"branch_enabled": True, "branch": "dev"})[
-                "battery_mode"
-            ]
+            cli_source_capability(
+                {
+                    "repo_owner": "example-maintainer",
+                    "branch_enabled": True,
+                    "branch": "dev",
+                }
+            )["battery_mode"]
         )
 
 

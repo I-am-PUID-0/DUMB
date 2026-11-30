@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from utils import cli_debrid_runtime as runtime, processes, setup
+from utils.cli_source_capabilities import cli_source_capability
 from utils.dependency_map import build_conditional_dependency_map
 
 
@@ -125,6 +126,7 @@ class CliDebridRuntimeTests(unittest.TestCase):
             )
             namespace = {
                 "cli_battery_is_embedded": runtime.cli_battery_is_embedded,
+                "cli_battery_is_managed": runtime.cli_battery_is_managed,
                 "config": manager,
                 "logger": Mock(),
             }
@@ -206,7 +208,7 @@ class CliDebridRuntimeTests(unittest.TestCase):
                 )
                 handler.start_process.assert_not_called()
 
-    def test_api_graph_omits_embedded_child_but_onboarding_keeps_legacy_option(self):
+    def test_api_and_onboarding_keep_source_specific_battery_and_phalanx_choices(self):
         tree = ast.parse(
             Path(setup.__file__)
             .parents[1]
@@ -242,22 +244,42 @@ class CliDebridRuntimeTests(unittest.TestCase):
                     get=lambda key, default=None: config.get(key, default)
                 ),
                 "cli_battery_is_embedded": runtime.cli_battery_is_embedded,
+                "cli_battery_topology": runtime.cli_battery_topology,
+                "cli_battery_is_managed": runtime.cli_battery_is_managed,
+                "cli_source_capability": cli_source_capability,
+                "cli_mount_backend": runtime.cli_mount_backend,
             }
             exec(  # noqa: S102
                 compile(ast.Module(body=body, type_ignores=[]), "process.py", "exec"),
                 namespace,
             )
-            for topology in ("standalone", "embedded", "unknown"):
+            for topology, selection, expected in (
+                ("embedded", {}, False),
+                (
+                    "standalone",
+                    {"release_version_enabled": True, "release_version": "v0.6.07"},
+                    True,
+                ),
+                (
+                    "unknown",
+                    {"release_version_enabled": True, "release_version": "v0.6.07"},
+                    True,
+                ),
+            ):
+                cli.update(selection)
                 self._source(Path(tmp), topology)
-                self.assertEqual(
-                    topology != "embedded",
-                    "cli_battery"
-                    in namespace["_effective_core_dependencies"]("cli_debrid", cli),
-                )
-                self.assertIn(
-                    "cli_battery",
-                    namespace["_onboarding_core_dependencies"]("cli_debrid", cli),
-                )
+                for function in functions:
+                    deps = namespace[function]("cli_debrid", cli)
+                    self.assertEqual(expected, "cli_battery" in deps)
+                    self.assertNotIn("phalanx_db", deps)
+            self._source(Path(tmp), "embedded")
+            cli["repo_owner"] = "example-owner"
+            cli["battery_mode"] = "embedded"
+            for function in functions:
+                self.assertNotIn("cli_battery", namespace[function]("cli_debrid", cli))
+            battery["command"] = ["python", "operator_battery.py"]
+            for function in functions:
+                self.assertIn("cli_battery", namespace[function]("cli_debrid", cli))
 
     def test_prelaunch_repairs_data_after_setup_tracker_skip_and_refuses_redirect(self):
         for redirected in (False, True):

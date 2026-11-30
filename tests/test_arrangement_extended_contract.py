@@ -146,7 +146,14 @@ class ExtendedSetupContractTests(unittest.TestCase):
                 {"name": "prowlarr", "instance_name": "Indexers"},
                 {
                     "name": "cli_debrid",
-                    "service_options": {"cli_debrid": {"battery_mode": "standalone"}},
+                    "service_options": {
+                        "cli_debrid": {
+                            "battery_mode": "standalone",
+                            "mount_backend": "zurg",
+                            "release_version_enabled": True,
+                            "release_version": "v0.6.07",
+                        }
+                    },
                 },
             ],
             "optional_services": [

@@ -1,10 +1,15 @@
 """Installed CLI Debrid topology and narrowly owned writable runtime paths."""
 
 import ast
+import json
 import os
 from pathlib import Path
 import shlex
 import stat
+
+from utils.cli_source_capabilities import (
+    cli_source_supports_builtin,
+)
 
 
 def cli_battery_is_managed(cli_config, battery_config):
@@ -33,6 +38,25 @@ def cli_battery_is_managed(cli_config, battery_config):
         == os.path.abspath(os.path.join(root, "venv", "bin", "python"))
         and os.path.abspath(os.path.join(battery_root, command[1]))
         == os.path.abspath(os.path.join(root, "cli_battery", "main.py"))
+    )
+
+
+def cli_default_launch_is_managed(config):
+    """Only the existing two-argument native Python launch is DUMB-owned."""
+    root = Path(config.get("config_dir") or "/cli_debrid")
+    command = config.get("command") or []
+    if isinstance(command, str):
+        try:
+            command = shlex.split(command)
+        except ValueError:
+            return False
+    return (
+        isinstance(command, (list, tuple))
+        and len(command) == 2
+        and all(isinstance(part, str) for part in command)
+        and root.is_absolute()
+        and os.path.abspath(command[0]) == str(root / "venv/bin/python")
+        and os.path.abspath(root / command[1]) == str(root / "main.py")
     )
 
 
@@ -78,6 +102,92 @@ def cli_battery_is_embedded(cli_config, battery_config):
         cli_battery_is_managed(cli_config, battery_config)
         and cli_battery_topology(cli_config) == "embedded"
     )
+
+
+def cli_native_config(config):
+    """Bounded native settings read; USER_CONFIG is the native authority."""
+    env = config.get("env") or {}
+    path = (
+        str(Path(env["USER_CONFIG"]) / "config.json")
+        if env.get("USER_CONFIG")
+        else config.get("config_file") or "/user/config/config.json"
+    )
+    opened = False
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        opened = True
+        with os.fdopen(descriptor, "rb") as handle:
+            before = os.fstat(handle.fileno())
+            if (
+                not stat.S_ISREG(before.st_mode)
+                or before.st_nlink != 1
+                or before.st_size > 2 * 1024 * 1024
+            ):
+                raise ValueError(
+                    "Clyde's native configuration must be one bounded regular file."
+                )
+            raw = handle.read(2 * 1024 * 1024 + 1)
+            after = os.fstat(handle.fileno())
+        stamp = lambda value: (
+            value.st_dev,
+            value.st_ino,
+            value.st_mode,
+            value.st_nlink,
+            value.st_size,
+            value.st_mtime_ns,
+            value.st_ctime_ns,
+        )
+        if stamp(before) != stamp(after) or stamp(before) != stamp(Path(path).lstat()):
+            raise ValueError("Clyde's native configuration changed while being read.")
+        if len(raw) > 2 * 1024 * 1024:
+            raise ValueError("Clyde's native configuration is too large to inspect.")
+        native = json.loads(raw)
+        if not isinstance(native, dict):
+            raise ValueError("Clyde's native configuration must be an object.")
+    except FileNotFoundError:
+        if opened:
+            raise ValueError(
+                "Clyde's native configuration disappeared while being read."
+            ) from None
+        return None
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(
+            "Clyde's existing native mount choice could not be read; its configuration was preserved."
+        ) from error
+    return native
+
+
+def cli_mount_backend(config):
+    """Preserve the native mount choice without changing application settings."""
+    selected = str(config.get("mount_backend") or "auto").strip().lower()
+    if selected not in {"auto", "builtin", "zurg", "external"}:
+        raise ValueError("Choose auto, builtin, zurg or external for Clyde's mount.")
+    if selected != "auto":
+        return selected
+    native = cli_native_config(config)
+    if native is None:
+        return "builtin" if cli_source_supports_builtin(config) else "zurg"
+    builtin = native.get("Built-in Mount") or {}
+    usenet = native.get("Usenet Provider") or {}
+    if not isinstance(builtin, dict) or not isinstance(usenet, dict):
+        raise ValueError("Clyde's native mount settings require review.")
+    if (
+        builtin.get("enabled") is True
+        or builtin.get("run_alongside") is True
+        or (
+            usenet.get("enabled") is True
+            and str(usenet.get("provider") or "").lower() == "builtin"
+        )
+    ):
+        return "builtin"
+    if usenet.get("enabled") is True and str(usenet.get("provider") or "").lower() in {
+        "climount",
+        "cli_mount",
+        "nzbdav",
+        "decypharr",
+    }:
+        return "external"
+    return "zurg"
 
 
 def _own_entry(path, uid, gid):

@@ -217,8 +217,11 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
 ####################################################################################################################################################
 FROM base AS cli_debrid-builder
 ARG CLI_DEBRID_TAG
-RUN curl -L https://github.com/godver3/cli_debrid/archive/refs/tags/${CLI_DEBRID_TAG}.zip -o cli_debrid.zip && \
-    unzip cli_debrid.zip && mkdir -p /cli_debrid && mv cli_debrid-*/* /cli_debrid && rm -rf cli_debrid.zip cli_debrid-*/*
+COPY scripts/extract_cli_source.py /tmp/extract_cli_source.py
+RUN test -n "${CLI_DEBRID_TAG}" && \
+    curl -fL --retry 3 "https://github.com/godver3/clyde/archive/refs/tags/${CLI_DEBRID_TAG}.zip" -o /tmp/cli-source.zip && \
+    python3.11 /tmp/extract_cli_source.py /tmp/cli-source.zip /cli_debrid && \
+    rm /tmp/cli-source.zip /tmp/extract_cli_source.py
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     python3.11 -m venv /cli_debrid/venv && \
     /cli_debrid/venv/bin/python -m pip install --upgrade pip setuptools wheel && \
@@ -232,6 +235,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
       "Pillow>=12.2.0" \
       "protobuf>=5.29.6,<6" \
       "requests>=2.33.0" \
+      "supervisor==4.3.0" \
       "urllib3>=2.7.0" \
       "Werkzeug>=3.0.6" && \
     # nyaapy 0.7 caps lxml below 6, but its HTML parsing remains compatible.
@@ -249,6 +253,12 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     find /cli_debrid/venv/lib/python3.11/site-packages -type d \
       \( -name tests -o -name test \) -prune -exec rm -rf '{}' + && \
     rm -rf /cli_debrid/tests /cli_debrid/windows_build.spec /cli_debrid/windows_wrapper.py
+RUN --mount=type=cache,target=/go/pkg/mod,sharing=shared \
+    --mount=type=cache,target=/root/.cache/go-build,sharing=shared \
+    if [ -f /cli_debrid/engine/go.mod ]; then \
+      mkdir -p /cli_debrid/bin && cd /cli_debrid/engine && \
+      CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /cli_debrid/bin/clid-engine ./cmd/clid-engine; \
+    fi
 
 ####################################################################################################################################################
 # Stage 6: requirements-builder

@@ -313,6 +313,27 @@ class DownloaderHelperTests(unittest.TestCase):
         self.assertEqual(folder, f"repo-{commit_sha}")
         fetch.assert_called_once_with(url, self.downloader.get_headers())
 
+    def test_renamed_cli_repository_archive_paths_support_existing_config_and_forks(
+        self,
+    ):
+        sha = "a" * 40
+        with patch.object(
+            self.downloader, "fetch_with_retries", return_value=FakeResponse(200)
+        ) as fetch:
+            for repository in ("cli_debrid", "clyde"):
+                url, folder = self.downloader.get_branch("godver3", repository, "dev")
+                self.assertEqual("clyde-dev", folder)
+                self.assertIn("/godver3/clyde/", url)
+                url, folder = self.downloader.get_commit("godver3", repository, sha)
+                self.assertEqual("clyde-" + sha, folder)
+                self.assertIn("/godver3/clyde/", url)
+            url, folder = self.downloader.get_branch(
+                "example-maintainer", "cli_debrid", "dev"
+            )
+            self.assertEqual("cli_debrid-dev", folder)
+            self.assertIn("/example-maintainer/cli_debrid/", url)
+            self.assertEqual(5, fetch.call_count)
+
     def test_get_commit_rejects_short_or_non_hex_sha_without_network(self):
         with patch.object(self.downloader, "fetch_with_retries") as fetch:
             for value in ("abc1234", "g" * 40, ""):

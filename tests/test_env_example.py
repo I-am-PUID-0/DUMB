@@ -233,6 +233,69 @@ class ConfigLoaderMigrationTests(unittest.TestCase):
             self.assertEqual("infinidysk", persisted["nzbdav"]["repo_name"])
             self.assertTrue(Path(f"{config_path}.bak").is_file())
 
+    def test_clyde_repository_upgrade_preserves_existing_identity_and_source_choices(
+        self,
+    ):
+        manager_class = _load_config_manager_class()
+        for selector in (
+            {"release_version_enabled": True, "release_version": "v0.6.07"},
+            {"branch_enabled": True, "branch": "dev"},
+            {"commit_sha": "a" * 40},
+        ):
+            with self.subTest(selector=selector), tempfile.TemporaryDirectory() as tmp:
+                config = json.loads((ROOT / "utils/dumb_config.json").read_text())
+                cli = config["cli_debrid"]
+                cli.update(
+                    selector,
+                    repo_name="cli_debrid",
+                    enabled=True,
+                    port=5917,
+                    battery_mode="standalone",
+                )
+                cli.pop("mount_backend")
+                cli["env"]["USER_DB_CONTENT"] = "/reserved/retained/data"
+                config["cli_battery"]["enabled"] = True
+                before = json.loads(json.dumps(config))
+                path = Path(tmp) / "config.json"
+                path.write_text(json.dumps(config))
+                manager = manager_class(
+                    file_path=str(path),
+                    schema_path=str(ROOT / "utils/dumb_config_schema.json"),
+                )
+                retained = manager.get("cli_debrid")
+                self.assertEqual("clyde", retained["repo_name"])
+                self.assertEqual("auto", retained["mount_backend"])
+                for key, value in before["cli_debrid"].items():
+                    if key != "repo_name":
+                        self.assertEqual(value, retained[key], key)
+                self.assertEqual(before["cli_battery"], manager.get("cli_battery"))
+                self.assertEqual(
+                    before, json.loads(Path(str(path) + ".bak").read_text())
+                )
+                second = manager_class(
+                    file_path=str(path),
+                    schema_path=str(ROOT / "utils/dumb_config_schema.json"),
+                )
+                self.assertEqual(retained, second.get("cli_debrid"))
+
+    def test_clyde_upgrade_keeps_custom_repository(self):
+        manager_class = _load_config_manager_class()
+        with tempfile.TemporaryDirectory() as tmp:
+            config = json.loads((ROOT / "utils/dumb_config.json").read_text())
+            config["cli_debrid"].update(
+                repo_owner="example-maintainer", repo_name="cli_debrid"
+            )
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps(config))
+            manager = manager_class(
+                file_path=str(path),
+                schema_path=str(ROOT / "utils/dumb_config_schema.json"),
+            )
+            self.assertEqual(
+                "example-maintainer", manager.get("cli_debrid")["repo_owner"]
+            )
+            self.assertEqual("cli_debrid", manager.get("cli_debrid")["repo_name"])
+
     def test_custom_nzbdav_repository_is_preserved(self):
         config_manager = _load_config_manager_class()
         with tempfile.TemporaryDirectory() as temp_dir:

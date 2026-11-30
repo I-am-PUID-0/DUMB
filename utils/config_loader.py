@@ -270,6 +270,19 @@ class ConfigManager:
             bazarr_config_migrated = False
             mediastorm_process_name_migrated = False
             nzbdav_repository_migrated = False
+            clyde_repository_migrated = False
+
+            # GitHub renamed the same repository. Keep all runtime identities,
+            # release selectors and native data intact; custom forks stay put.
+            cli_cfg = existing_config.get("cli_debrid")
+            if (
+                isinstance(cli_cfg, dict)
+                and str(cli_cfg.get("repo_owner") or "").strip().casefold() == "godver3"
+                and str(cli_cfg.get("repo_name") or "").strip().casefold()
+                == "cli_debrid"
+            ):
+                cli_cfg["repo_name"] = "clyde"
+                clyde_repository_migrated = True
 
             # Bazarr treats --config as its data root and stores the YAML file
             # in a nested config directory. Correct DUMB's former default so
@@ -360,6 +373,7 @@ class ConfigManager:
                 or bazarr_config_migrated
                 or mediastorm_process_name_migrated
                 or nzbdav_repository_migrated
+                or clyde_repository_migrated
             ):
                 backup_path = self.file_path + ".bak"
                 shutil.copyfile(self.file_path, backup_path)
