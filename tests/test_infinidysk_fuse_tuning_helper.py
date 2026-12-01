@@ -1038,6 +1038,55 @@ class NativeObservationTests(unittest.TestCase):
             with self.assertRaisesRegex(m.Refused, "ambiguous"):
                 self.native.listener()
 
+    def busy_socket_table(self, name, tail):
+        # Host networking exposes other containers' established sockets too.
+        unrelated = "1: 0100007F:1F90 00000000:0000 01 0 0 0 0 0 0\n" * 7000
+        self.assertGreater(len(unrelated), 262144)
+        (self.proc / "net" / name).write_text("header\n" + unrelated + tail)
+
+    def test_listener_beyond_256_kib_of_shared_network_traffic_is_verified(self):
+        self.busy_socket_table(
+            "tcp", "2: 0100007F:0D80 00000000:0000 0A 0 0 0 0 0 7654\n"
+        )
+        with self.credential_guard():
+            self.native.listener()
+
+    def test_large_socket_table_still_requires_native_listener_ownership(self):
+        self.busy_socket_table(
+            "tcp", "2: 0100007F:0D80 00000000:0000 0A 0 0 0 0 0 7654\n"
+        )
+        (self.proc / "fd" / "7").unlink()
+        with self.credential_guard():
+            with self.assertRaisesRegex(m.Refused, "own the API"):
+                self.native.listener()
+
+    def test_late_duplicate_listener_in_large_ipv4_or_ipv6_table_is_refused(self):
+        for table, address in (
+            ("tcp", "00000000"),
+            ("tcp6", "00000000000000000000000000000000"),
+        ):
+            with self.subTest(table=table):
+                (self.proc / "net" / "tcp").write_text(
+                    "header\n0: 0100007F:0D80 00000000:0000 0A 0 0 0 0 0 7654\n"
+                )
+                (self.proc / "net" / "tcp6").write_text("header\n")
+                duplicate = f"2: {address}:0D80 00000000:0000 0A 0 0 0 0 0 7655\n"
+                if table == "tcp":
+                    duplicate = (
+                        "0: 0100007F:0D80 00000000:0000 0A 0 0 0 0 0 7654\n" + duplicate
+                    )
+                self.busy_socket_table(table, duplicate)
+                with self.credential_guard():
+                    with self.assertRaisesRegex(m.Refused, "ambiguous"):
+                        self.native.listener()
+
+    def test_socket_table_over_16_mib_is_refused_without_partial_acceptance(self):
+        with (self.proc / "net" / "tcp").open("r+b") as table:
+            table.truncate(16 * 1024 * 1024 + 1)
+        with self.credential_guard():
+            with self.assertRaisesRegex(m.Refused, "exceeds its bound"):
+                self.native.listener()
+
 
 class NativeCredentialTests(unittest.TestCase):
     def setUp(self):

@@ -998,7 +998,10 @@ class NativePin:
                 listeners = []
                 for name in ("tcp", "tcp6"):
                     try:
-                        raw = read_at(net, name, 262144)
+                        # Shared/host networking includes other services' sockets.
+                        # Read both complete tables, with a bounded size and the
+                        # helper-wide deadline; never accept a truncated scan.
+                        raw = read_at(net, name, 16 * 1024 * 1024)
                     except FileNotFoundError:
                         require(
                             name == "tcp6",
