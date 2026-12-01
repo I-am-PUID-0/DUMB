@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.39. Source commit: a6d032b2b9988cc6d59f4ceac786446ea654a475. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.39.
+Documentation artifact: release 1.25.40. Source commit: 93c5bd56af66bc829442df43c6dbf36229b21d71. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.40.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -5941,6 +5941,164 @@ router unless two sequential login gates are intentional.
 Source: https://dumbarr.com/dev/changelog/
 
 # Changelog
+
+## [2.24.0](https://github.com/I-am-PUID-0/DUMB/compare/2.23.0...2.24.0) (2026-11-30)
+
+
+### ✨ Features
+
+* **api:** expose backup destination management ([0bcc6c3](https://github.com/I-am-PUID-0/DUMB/commit/0bcc6c3e3d16ad0b450ab8bb0189e52181e8b020))
+* **audiobookshelf:** add managed service lifecycle and onboarding ([f984296](https://github.com/I-am-PUID-0/DUMB/commit/f9842968c29dcbe3999e5af97e7546c047f6efa5))
+* back up and restore selected service instances ([65ccf3f](https://github.com/I-am-PUID-0/DUMB/commit/65ccf3f52dc65e262f768c99089cc57a89b02d7f))
+* **backups:** add direct admission and reuse the cold inventory ([1521207](https://github.com/I-am-PUID-0/DUMB/commit/152120762a697ea9a627a310e1d4481e7c9189c7))
+* **backups:** add safe cancellation and preserve verified archives ([e6346ae](https://github.com/I-am-PUID-0/DUMB/commit/e6346ae32105ac26dcdf9a5837d7b83b3ff64d13))
+* **backups:** add verified archives and restore transactions ([d7e9231](https://github.com/I-am-PUID-0/DUMB/commit/d7e92315344240f4bce3c4e8232a177e1f6e83b8))
+* **backups:** allow trusted shared archive permissions ([7bb2349](https://github.com/I-am-PUID-0/DUMB/commit/7bb2349582894358547fcf15f5d16f1d192851f1))
+* **backups:** coordinate installation backups and recovery ([be8df42](https://github.com/I-am-PUID-0/DUMB/commit/be8df4280e4b1de9ef328f1783e483ee7b71f567))
+* **backups:** register verified container storage destinations ([bca75ae](https://github.com/I-am-PUID-0/DUMB/commit/bca75aebd18cbb7b8d0c542a0ce9162a28f7e76a))
+* **backups:** restore explicitly trusted shared archive files ([91a0c34](https://github.com/I-am-PUID-0/DUMB/commit/91a0c341c9eebfd1f4b9c95074d319ee6b6e3d51))
+* **backups:** restore verified InfiniDysk archive trees ([2e84277](https://github.com/I-am-PUID-0/DUMB/commit/2e84277ac6df5d554133dc63490e87111e75346b))
+* **backups:** stream optional Zstandard installation archives ([2c469c3](https://github.com/I-am-PUID-0/DUMB/commit/2c469c3cda899dbda825c257d3366fdb7e861630))
+* **backups:** track preview and archive progress ([09e81e8](https://github.com/I-am-PUID-0/DUMB/commit/09e81e8564b6dbafd79010e3804b2e4407bcfdc6))
+* **build:** select the frontend source for development images ([36dfe5f](https://github.com/I-am-PUID-0/DUMB/commit/36dfe5fc46381284ad196555456d053b93ff3b26))
+* **clyde:** support upstream rename and existing-install upgrades ([3710f3a](https://github.com/I-am-PUID-0/DUMB/commit/3710f3a122d6fb84e37a2b01a4449e3f4b092a86))
+* **frontend:** report validated image source identity ([6af193c](https://github.com/I-am-PUID-0/DUMB/commit/6af193c9ebf606a895d3163120d452180582449c))
+* **image:** bundle Intel OpenCL runtimes on amd64 ([c1627e6](https://github.com/I-am-PUID-0/DUMB/commit/c1627e6e80dd1c5010f26d779eaaaf63ba782eac))
+* **infinidysk:** add native v2 runtime and guided migration ([4aa8e91](https://github.com/I-am-PUID-0/DUMB/commit/4aa8e918acbcfd3eca046af606ced8aacb43b94a))
+* **infinidysk:** allow migration without queued downloads ([1ff799d](https://github.com/I-am-PUID-0/DUMB/commit/1ff799d67e24e96b47369d995d323e65baf29d55))
+* **infinidysk:** expose low-space migration and reviewed skips ([29fa3c7](https://github.com/I-am-PUID-0/DUMB/commit/29fa3c7ff64302f9048032e1bec385e3a6473e67))
+* **infinidysk:** expose migration stages and storage work ([8069338](https://github.com/I-am-PUID-0/DUMB/commit/8069338b93c10a7816e93c04bb8443e40f9b851d))
+* **infinidysk:** expose migration storage estimates ([843f30e](https://github.com/I-am-PUID-0/DUMB/commit/843f30ebfdb4b58d1697f85180e5f4a3600ffb58))
+* **infinidysk:** make migration previews resumable ([0fdd1cd](https://github.com/I-am-PUID-0/DUMB/commit/0fdd1cdaad6b8bd12f556079d595bfe50cc8ab5f))
+* **infinidysk:** offload legacy blobs during v2 migration ([7ee7d8b](https://github.com/I-am-PUID-0/DUMB/commit/7ee7d8b1c3d2a3dfcf85fa8352f8bdbcee075249))
+* **infinidysk:** prepare once and activate the reviewed migration ([2a05450](https://github.com/I-am-PUID-0/DUMB/commit/2a0545052c1fffce6fd50d5fa1308727de4055f6))
+* **infinidysk:** reconcile native import reports ([e768163](https://github.com/I-am-PUID-0/DUMB/commit/e7681638f9ef9615494a295f55ef7cf3d33e174b))
+* **infinidysk:** recover archive-backed local storage reuse ([6878bf6](https://github.com/I-am-PUID-0/DUMB/commit/6878bf69e4f63ffc9fdd8807b760d932810a0b53))
+* **infinidysk:** report archive recovery progress ([45e94b7](https://github.com/I-am-PUID-0/DUMB/commit/45e94b775a6629e0ee5961726c44107a8e75c6fa))
+* **infinidysk:** retain migration archives on selected storage ([0de5c99](https://github.com/I-am-PUID-0/DUMB/commit/0de5c992cfa843b6b58f3c7fabccb314365f6915))
+* **infinidysk:** retire validated v1 installations ([8ef9378](https://github.com/I-am-PUID-0/DUMB/commit/8ef9378628f3e465df6ba002069ba8bf6301b959))
+* **infinidysk:** support native v2 embedding and runtime updates ([075fd80](https://github.com/I-am-PUID-0/DUMB/commit/075fd80ef351461337278e870ee75856e2ab2832))
+* **migrations:** add cancellable process supervision ([c3b55fd](https://github.com/I-am-PUID-0/DUMB/commit/c3b55fd7c87c366a50972856eb717b188b13171f))
+* **setup:** add post-start guidance and preserve deferrals ([09a3f54](https://github.com/I-am-PUID-0/DUMB/commit/09a3f54e31742c025dc05811edeae21fad437773))
+* **setup:** add retained automation and guarded native onboarding ([efc2dcb](https://github.com/I-am-PUID-0/DUMB/commit/efc2dcb5c802b270ffe1f526d2a22747fd5a63c2))
+* **symlinks:** use registered storage for backup and restore ([4f5a3cf](https://github.com/I-am-PUID-0/DUMB/commit/4f5a3cf639be6c555e29ad5d6c9586e885680bab))
+* **versioning:** synchronize dev metadata and stamp immutable builds ([f7bac2b](https://github.com/I-am-PUID-0/DUMB/commit/f7bac2bf0997c63aa5e6b4c5c0afb3c5ea821403))
+* **whisparr:** preserve separate libraries when switching versions ([3cdd9b6](https://github.com/I-am-PUID-0/DUMB/commit/3cdd9b6369b7fde578615b47c0620afbf44157cd)), closes [#359](https://github.com/I-am-PUID-0/DUMB/issues/359)
+
+
+### 🐛 Bug Fixes
+
+* **backups:** accept cancelled jobs in destination usage checks ([64258ea](https://github.com/I-am-PUID-0/DUMB/commit/64258eab0aff3a0bd8d30f0a1526386f57326e26))
+* **backups:** accept literal file and symlink inventory roots ([bb9f31e](https://github.com/I-am-PUID-0/DUMB/commit/bb9f31ea1e6591d74d15b1271448582dc4566bf9))
+* **backups:** admit complete archives using available capacity ([25da5c0](https://github.com/I-am-PUID-0/DUMB/commit/25da5c043cec870a9b9683696a158913c170a8e8))
+* **backups:** include pgAgent in the managed lifecycle ([6a3c763](https://github.com/I-am-PUID-0/DUMB/commit/6a3c7638d328f5f0f2f016aceb815889f089f648))
+* **backups:** isolate managed manifest reads from legacy paths ([6a71157](https://github.com/I-am-PUID-0/DUMB/commit/6a711577fd7f2b3b77b30e60ff874aa7c5b96d86))
+* **backups:** normalize inherited SGID on private controller state ([a83e5b8](https://github.com/I-am-PUID-0/DUMB/commit/a83e5b8c21deccc45453271345191e2f82b032f5))
+* **backups:** preserve cold snapshots and actionable recovery ([d1d6116](https://github.com/I-am-PUID-0/DUMB/commit/d1d6116bcbd195599bd27fc6c1b4e5db878e2842))
+* **backups:** preserve storage ownership and guard destination changes ([e029d9e](https://github.com/I-am-PUID-0/DUMB/commit/e029d9eb20fe9902edf1368410273b2ff84734e5))
+* **backups:** recover retained services in dependency order ([75e7259](https://github.com/I-am-PUID-0/DUMB/commit/75e725911b4b3688902bf34615a8b6fa6a00f3a3))
+* **build:** prevent native codec installation races ([7762cf9](https://github.com/I-am-PUID-0/DUMB/commit/7762cf9e54610f104ca4a536a922525e7d79d0a1))
+* **build:** publish selected frontends on the normal dev tag ([99f6541](https://github.com/I-am-PUID-0/DUMB/commit/99f6541150d67c0c1a9faa5af5223480f2ca20bd))
+* **config:** parse PostgreSQL settings without regex backtracking ([13bf3c2](https://github.com/I-am-PUID-0/DUMB/commit/13bf3c2fc27f74288f4e301f16a7c3c5b7b9adfc))
+* **deps:** update OpenTelemetry API security patch ([ee8434d](https://github.com/I-am-PUID-0/DUMB/commit/ee8434d32de80d0454ecd7e83507a0e51b584e71))
+* **deps:** update vulnerable Python dependencies ([470e8ad](https://github.com/I-am-PUID-0/DUMB/commit/470e8ad01994ea01c37a25f5e684ed3c72d08cfa))
+* **infinidysk:** add durable cancellation and recoverable migration status ([c8e067e](https://github.com/I-am-PUID-0/DUMB/commit/c8e067e45205879081549642e23103ad1b7a7993)), closes [#387](https://github.com/I-am-PUID-0/DUMB/issues/387)
+* **infinidysk:** allow healthy migrations to finish on slow storage ([a422955](https://github.com/I-am-PUID-0/DUMB/commit/a42295506cdbf99178b265899bfe77bb0c8e6b67))
+* **infinidysk:** bound migration scan progress writes ([9840915](https://github.com/I-am-PUID-0/DUMB/commit/9840915f2df6dfdd8ce868e712f5a6e73ab456b0))
+* **infinidysk:** correct PostgreSQL snapshot addresses ([5d74879](https://github.com/I-am-PUID-0/DUMB/commit/5d74879c5ccd36ef23d84abecb6078c1a2c7d0a5))
+* **infinidysk:** forward verified census during import validation ([90778cb](https://github.com/I-am-PUID-0/DUMB/commit/90778cb260ae2d08c4aba7a064944a753607b67c))
+* **infinidysk:** guard cleanup against database URI references ([38e1873](https://github.com/I-am-PUID-0/DUMB/commit/38e1873b7eff2866f0080b47ad4ce0ed3e622e3c))
+* **infinidysk:** keep installs and automatic updates on infinidysk 1.x ([#378](https://github.com/I-am-PUID-0/DUMB/issues/378)) ([857143b](https://github.com/I-am-PUID-0/DUMB/commit/857143bf8773b1d3624d9d1815a0c5f6f6f5a856))
+* **infinidysk:** keep migration admission and status responsive ([7e3ad03](https://github.com/I-am-PUID-0/DUMB/commit/7e3ad035e3f27600859ea33554c2a8b14b9e3a8c))
+* **infinidysk:** permit bounded provider reads during isolated import ([8700f3d](https://github.com/I-am-PUID-0/DUMB/commit/8700f3d59c7e129589cdede13726ee1b3b7248a1)), closes [#387](https://github.com/I-am-PUID-0/DUMB/issues/387)
+* **infinidysk:** preserve accepted v2 state during migration recovery ([7e46680](https://github.com/I-am-PUID-0/DUMB/commit/7e46680ccc1c6f66acd7bd0692dff7e9922730b8))
+* **infinidysk:** preserve pooled provider sessions during migration ([9e2b6c6](https://github.com/I-am-PUID-0/DUMB/commit/9e2b6c6e0bc46922e4582470eda62d7bcf24d372))
+* **infinidysk:** preserve source locale during backup verification ([8fea381](https://github.com/I-am-PUID-0/DUMB/commit/8fea381d3f45d7c7a82e974cf24e2de81c18b998))
+* **infinidysk:** preserve valid state during v2 updates ([99ed15b](https://github.com/I-am-PUID-0/DUMB/commit/99ed15b27a70f726743f41326def8108092d3568))
+* **infinidysk:** publish native database conversion progress ([b470b70](https://github.com/I-am-PUID-0/DUMB/commit/b470b70bd2e68389f664aa899f4e9f387b47d355))
+* **infinidysk:** recognize encoded empty Arr test responses ([0e2803f](https://github.com/I-am-PUID-0/DUMB/commit/0e2803ffa8ef44ad36c851d3de455470976440f3))
+* **infinidysk:** record staged files after CIFS write close ([ad75388](https://github.com/I-am-PUID-0/DUMB/commit/ad753887fe61f258e60a4881699a8d430cef4962))
+* **infinidysk:** recover stale mounts and support beta.12 settings ([5dfe033](https://github.com/I-am-PUID-0/DUMB/commit/5dfe033652340fe8dc5957ad9807ba34e2ef4e78))
+* **infinidysk:** repair v2 setup, embedding, and Arr credentials ([7660ea0](https://github.com/I-am-PUID-0/DUMB/commit/7660ea042e1d5b39e4832db65b27e0f1b6ac433d))
+* **infinidysk:** require authentication for compatibility forwarding ([1590070](https://github.com/I-am-PUID-0/DUMB/commit/15900705fb6fe8be8a50285d5bbb7d77913b39fc))
+* **infinidysk:** restore startup for unrecorded v2 installs ([0350345](https://github.com/I-am-PUID-0/DUMB/commit/03503456bf16584af0ec01d525d5ad639a7300d4))
+* **infinidysk:** retain provider diagnostics through migration recovery ([bbcfd8a](https://github.com/I-am-PUID-0/DUMB/commit/bbcfd8a57e357eec1dfeda95699de06f6dfd30a4))
+* **infinidysk:** review omissions and retry paused DUMB stages ([2466a4f](https://github.com/I-am-PUID-0/DUMB/commit/2466a4ffece10ec0c828fb7a40b261d4ca4597fe))
+* **infinidysk:** separate migration admission from background writes ([0d99d98](https://github.com/I-am-PUID-0/DUMB/commit/0d99d9870c613978e0180c24d6c46ae4e63fc88d))
+* **infinidysk:** separate v2 startup from migration recovery ([3914424](https://github.com/I-am-PUID-0/DUMB/commit/3914424eebce48b9eb97bd841eff1b46f8c680f1))
+* **infinidysk:** stabilize online SQLite recovery snapshots ([eb6d4ce](https://github.com/I-am-PUID-0/DUMB/commit/eb6d4ced906b603eada33b0c47754e29dae10298))
+* **infinidysk:** start PostgreSQL installs after SQLite cleanup ([b9292c2](https://github.com/I-am-PUID-0/DUMB/commit/b9292c28b093910f0f699cb2871f4d8c28690199))
+* **infinidysk:** stream complete migration source inventories ([0461dfd](https://github.com/I-am-PUID-0/DUMB/commit/0461dfd5393d733ebcd331921e739318b1121070))
+* **infinidysk:** use standard release version controls ([80fd481](https://github.com/I-am-PUID-0/DUMB/commit/80fd4818f9b9d042d634d6d23077b66c03edbc5f))
+* **infinidysk:** validate installed revisions and finish rollback cleanup ([e321a8b](https://github.com/I-am-PUID-0/DUMB/commit/e321a8bd3b8732be292d5c67117dae54ae37110e))
+* **infinidysk:** verify CIFS staging and report migration I/O ([db2378e](https://github.com/I-am-PUID-0/DUMB/commit/db2378e3387cbd8efc997f7eb12c9e5e93892988))
+* **infinidysk:** verify migration prerequisites and target access ([1b34ad7](https://github.com/I-am-PUID-0/DUMB/commit/1b34ad739a9f7bc5c3aa05e15823a0d663d0af3f))
+* **lifecycle:** preserve configured startup during recovery ([3b4577f](https://github.com/I-am-PUID-0/DUMB/commit/3b4577fe7a1ea777a06a9403cedf758b04a2e3d0))
+* **logs:** preserve InfiniDysk v2 tracing metadata ([a177ed0](https://github.com/I-am-PUID-0/DUMB/commit/a177ed07eb08f4a5beff30bfc8b46212231004ce))
+* **metrics:** close history connections and guard backup persistence ([08cd148](https://github.com/I-am-PUID-0/DUMB/commit/08cd148b2247e5a58240e46147ceb6813a60b313))
+* **pgadmin:** build missing web assets from signed matching source ([56999de](https://github.com/I-am-PUID-0/DUMB/commit/56999dec500ac907c8159115288f16cf39ba1ecf))
+* **pgadmin:** resolve managed web entrypoint on every launch ([2f54279](https://github.com/I-am-PUID-0/DUMB/commit/2f5427990b55b21ceaf21db892fc2e8b17240f52))
+* **postgres:** keep pgAdmin registration failures nonfatal ([757a26f](https://github.com/I-am-PUID-0/DUMB/commit/757a26f2f61684393f21da018c85b8022adf335c))
+* preserve migration history during native validation ([7088ef4](https://github.com/I-am-PUID-0/DUMB/commit/7088ef4a15d0b775451445a805596c304a49b69b))
+* restore CLI Debrid startup and scheduler progress ([9dca917](https://github.com/I-am-PUID-0/DUMB/commit/9dca917440c46d94908c6aa96d45aa5d37491f04))
+* **security:** harden ownership records and transport checks ([75a962e](https://github.com/I-am-PUID-0/DUMB/commit/75a962ebf6c55e1d2a6329152948f4805433ba14))
+* **security:** make the NNTP TLS floor explicit on every path ([3639205](https://github.com/I-am-PUID-0/DUMB/commit/3639205aaaadbacab95ef4bec763ec512ea751ba))
+* **security:** make the NNTP TLS minimum explicit ([2b29200](https://github.com/I-am-PUID-0/DUMB/commit/2b29200453903a4442c6e15d92282061c8031891)), closes [#387](https://github.com/I-am-PUID-0/DUMB/issues/387)
+* **setup:** distinguish unavailable state from missing saved runs ([d392449](https://github.com/I-am-PUID-0/DUMB/commit/d392449ee199160ce9443e79b8644485390210e7))
+* **startup:** preserve pending InfiniDysk migration recovery ([e273d05](https://github.com/I-am-PUID-0/DUMB/commit/e273d05acd87b430d8764f542c00e739252a2665))
+* **state:** preserve private controller ownership at startup ([d757cd2](https://github.com/I-am-PUID-0/DUMB/commit/d757cd2b9dc4f2e969424daa886c008aa93f0825))
+* **updates:** suppress older stable frontend notices ([7f66c94](https://github.com/I-am-PUID-0/DUMB/commit/7f66c94fd21836e7c6b9403276f2b1d375608366))
+* **versioning:** separate the released baseline from dev candidates ([4338d4b](https://github.com/I-am-PUID-0/DUMB/commit/4338d4ba4be5057a50dd8fe1339d52ed95147e55))
+
+
+### ⚡ Performance Improvements
+
+* **infinidysk:** avoid duplicate archive and blob reads ([5763d8e](https://github.com/I-am-PUID-0/DUMB/commit/5763d8e2c640e5a261aaadc041c738c673fc96ef))
+
+
+### 📖 Documentation
+
+* prefer GHCR container image references ([b138f91](https://github.com/I-am-PUID-0/DUMB/commit/b138f911dadb0dca505aff1e13103fc5f8af67d4))
+* showcase the DUMB frontend in the README ([5d1ea00](https://github.com/I-am-PUID-0/DUMB/commit/5d1ea009791705d34c261c28c9fe7a7b15d61061))
+
+
+### 🚀 CI/CD Pipeline
+
+* install FFmpeg for real workflow decoder tests ([f7c2731](https://github.com/I-am-PUID-0/DUMB/commit/f7c2731989097db66fb3020feada5fd2b6c78c32))
+
+
+### 🛠️ Build System
+
+* **deps-dev:** bump pre-commit from 4.6.2 to 4.7.0 ([#364](https://github.com/I-am-PUID-0/DUMB/issues/364)) ([9160f9d](https://github.com/I-am-PUID-0/DUMB/commit/9160f9d17f311b0c3131e4e445e9e1fc7cbed86b))
+* **deps-dev:** bump ruff from 0.17.0 to 0.17.4 ([#366](https://github.com/I-am-PUID-0/DUMB/issues/366)) ([f989bb9](https://github.com/I-am-PUID-0/DUMB/commit/f989bb92d8fa567ca417de2cc9b72022092668c2))
+* **deps-dev:** bump ruff from 0.17.4 to 0.17.5 ([#391](https://github.com/I-am-PUID-0/DUMB/issues/391)) ([ec0bd6a](https://github.com/I-am-PUID-0/DUMB/commit/ec0bd6a9cf185d2880cb6df0218b51204b0935da))
+* **deps-dev:** bump ruff from 0.17.5 to 0.17.6 ([#399](https://github.com/I-am-PUID-0/DUMB/issues/399)) ([c99ebdb](https://github.com/I-am-PUID-0/DUMB/commit/c99ebdb7583c8436cc6fc9fbafec5f9b0441593c))
+* **deps:** bump actions/setup-python from 7.0.0 to 7.1.0 ([#376](https://github.com/I-am-PUID-0/DUMB/issues/376)) ([2cb2f23](https://github.com/I-am-PUID-0/DUMB/commit/2cb2f23fed8a12fb792d236f5eb70700cf396dd9))
+* **deps:** bump apprise from 2.0.1 to 2.1.0 ([#384](https://github.com/I-am-PUID-0/DUMB/issues/384)) ([e9d3c87](https://github.com/I-am-PUID-0/DUMB/commit/e9d3c879f26ef596017f27f2da575c230b2e47a6))
+* **deps:** bump apprise from 2.1.0 to 2.2.0 ([#385](https://github.com/I-am-PUID-0/DUMB/issues/385)) ([f4dd3ec](https://github.com/I-am-PUID-0/DUMB/commit/f4dd3ec157bce1edc84e2d0743a9f79fa218dffc))
+* **deps:** bump docker/login-action from 4.6.0 to 4.8.0 ([#381](https://github.com/I-am-PUID-0/DUMB/issues/381)) ([9cd51e8](https://github.com/I-am-PUID-0/DUMB/commit/9cd51e81324cfbe158d9406961d5f7bf0a1177b6))
+* **deps:** bump fastapi from 0.143.0 to 0.162.0 ([#372](https://github.com/I-am-PUID-0/DUMB/issues/372)) ([5f3925e](https://github.com/I-am-PUID-0/DUMB/commit/5f3925e7945c9dc382cd31fc007ad2870abc6ec1))
+* **deps:** bump fastapi from 0.162.0 to 0.162.2 ([#386](https://github.com/I-am-PUID-0/DUMB/issues/386)) ([36a4d6c](https://github.com/I-am-PUID-0/DUMB/commit/36a4d6cbbd85e0f6be6bf46617b918d09425cb18))
+* **deps:** bump fastapi from 0.162.2 to 0.162.5 ([#392](https://github.com/I-am-PUID-0/DUMB/issues/392)) ([716c224](https://github.com/I-am-PUID-0/DUMB/commit/716c2248d80359320793e736a67177d816a2b081))
+* **deps:** bump fastapi from 0.162.5 to 0.162.7 ([#393](https://github.com/I-am-PUID-0/DUMB/issues/393)) ([61e71ae](https://github.com/I-am-PUID-0/DUMB/commit/61e71ae1ab37d9798c45aac82954578a0fe281df))
+* **deps:** bump fastapi from 0.162.7 to 0.163.1 ([#394](https://github.com/I-am-PUID-0/DUMB/issues/394)) ([2b97d51](https://github.com/I-am-PUID-0/DUMB/commit/2b97d51e97a471809d0007df22f818bac6a19f24))
+* **deps:** bump fastapi from 0.163.1 to 0.165.0 ([#400](https://github.com/I-am-PUID-0/DUMB/issues/400)) ([a4368a6](https://github.com/I-am-PUID-0/DUMB/commit/a4368a6ee65957a6ab64d27e176eec5facfa5169))
+* **deps:** bump passlib from 1.7.4 to 1.9.5 ([#406](https://github.com/I-am-PUID-0/DUMB/issues/406)) ([4694795](https://github.com/I-am-PUID-0/DUMB/commit/46947951384fcadf8c2f5f6cc82cf20086cc1829))
+* **deps:** bump pydantic from 2.14.1 to 2.14.3 ([#383](https://github.com/I-am-PUID-0/DUMB/issues/383)) ([6d0ddcf](https://github.com/I-am-PUID-0/DUMB/commit/6d0ddcf2cc88589db0781291d0ad67f828b49564))
+* **deps:** bump pydantic from 2.14.3 to 2.14.4 ([#402](https://github.com/I-am-PUID-0/DUMB/issues/402)) ([355eec3](https://github.com/I-am-PUID-0/DUMB/commit/355eec3727a5c1083639f430f71bcefa79d2df87))
+* **deps:** bump pyyaml from 6.0.3 to 6.0.4 ([#403](https://github.com/I-am-PUID-0/DUMB/issues/403)) ([19bfbae](https://github.com/I-am-PUID-0/DUMB/commit/19bfbaedf5928c357a887bae596d9d2cb556337b))
+* **deps:** bump regex from 2026.11.15 to 2026.11.19 ([#401](https://github.com/I-am-PUID-0/DUMB/issues/401)) ([61e0e18](https://github.com/I-am-PUID-0/DUMB/commit/61e0e1816e59fa179678ab5b92a006874904e961))
+* **deps:** bump regex from 2026.11.19 to 2026.11.25 ([#407](https://github.com/I-am-PUID-0/DUMB/issues/407)) ([0140547](https://github.com/I-am-PUID-0/DUMB/commit/0140547420b743c9934b604700c2eda9d9bef009))
+* **deps:** bump regex from 2026.11.9 to 2026.11.15 ([83cd39d](https://github.com/I-am-PUID-0/DUMB/commit/83cd39d64935d214ca4bc32f8d9d957b54619f8d))
+* **deps:** bump regex from 2026.9.29 to 2026.11.9 ([#388](https://github.com/I-am-PUID-0/DUMB/issues/388)) ([db2133a](https://github.com/I-am-PUID-0/DUMB/commit/db2133aadfec5486acb3748fccebeba9ee3923ed))
+* **deps:** bump scalar-fastapi from 1.10.0 to 1.10.1 ([#398](https://github.com/I-am-PUID-0/DUMB/issues/398)) ([7cc3a80](https://github.com/I-am-PUID-0/DUMB/commit/7cc3a80844b3ba2003709fdf0b94cc8a23ec4089))
+* **deps:** bump scalar-fastapi from 1.10.1 to 1.12.0 ([#405](https://github.com/I-am-PUID-0/DUMB/issues/405)) ([e9da318](https://github.com/I-am-PUID-0/DUMB/commit/e9da3180b92ee21bb766b810e08b8813e0967460))
+* **deps:** bump scalar-fastapi from 1.9.1 to 1.9.3 ([#390](https://github.com/I-am-PUID-0/DUMB/issues/390)) ([553af45](https://github.com/I-am-PUID-0/DUMB/commit/553af454048ae4b11d2b9532214d3eaf31e4fa89))
+* **deps:** bump scalar-fastapi from 1.9.3 to 1.10.0 ([90d2540](https://github.com/I-am-PUID-0/DUMB/commit/90d2540a8a96f6257bbd643a5b0cd6a8276a345b))
+* **deps:** bump starlette from 1.7.0 to 1.10.0 ([#369](https://github.com/I-am-PUID-0/DUMB/issues/369)) ([fba376a](https://github.com/I-am-PUID-0/DUMB/commit/fba376aa08a0ae1752dd36c283aa3e0a272c6b5b))
+* **deps:** bump websockets from 17.2 to 17.4 ([#371](https://github.com/I-am-PUID-0/DUMB/issues/371)) ([38befc3](https://github.com/I-am-PUID-0/DUMB/commit/38befc311cc9a0bf637b1aaedb224c53c0124dbc))
+* **deps:** merge reviewed regex update ([#396](https://github.com/I-am-PUID-0/DUMB/issues/396)) ([5c9c365](https://github.com/I-am-PUID-0/DUMB/commit/5c9c365acb57432281698061ad357ef82327a383))
+* **deps:** merge reviewed Scalar update ([#397](https://github.com/I-am-PUID-0/DUMB/issues/397)) ([9edff88](https://github.com/I-am-PUID-0/DUMB/commit/9edff8830b608ebc1a83142bf98731f1af0d740b))
 
 ## [2.23.0](https://github.com/I-am-PUID-0/DUMB/compare/2.22.1...2.23.0) (2026-10-13)
 
