@@ -1164,6 +1164,11 @@ class ProcessHandler:
             from utils.infinidysk_v2_arr_sync import schedule_arr_sync
 
             schedule_arr_sync(self, key, config_for_wait)
+            from utils.infinidysk_v2_fuse_tuning import schedule_fuse_tuning
+
+            schedule_fuse_tuning(
+                self, key, config_for_wait, process, internal_name, CONFIG_MANAGER
+            )
             return True, None
 
         except Exception as e:
@@ -1438,6 +1443,16 @@ class ProcessHandler:
                     False,
                     "An InfiniDysk native migration owns the service lifecycle",
                 )
+        from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
+
+        if not cancel_fuse_tuning(self, process_name):
+            self.logger.error(
+                "Native stop refused because its FUSE tuning helper could not be reaped."
+            )
+            return (
+                False,
+                "FUSE tuning helper termination requires review; the native process was not signalled.",
+            )
         intentional_pid = None
         try:
             process_description = process_name
@@ -1726,7 +1741,16 @@ class ProcessHandler:
             self.logger.warning("Failed to query PostgreSQL connections: %s", e)
 
     def shutdown(self, signum=None, frame=None, exit_code=0):
+        previous_shutdown = self.shutting_down
         self.shutting_down = True
+        from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
+
+        if not cancel_fuse_tuning(self):
+            self.shutting_down = previous_shutdown
+            self.logger.error(
+                "Shutdown refused because its FUSE tuning helper could not be reaped; managed processes and mounts were preserved."
+            )
+            return False
         with self.startup_lock:
             self.startup_phase = "shutting_down"
             self.startup_complete_event.set()
