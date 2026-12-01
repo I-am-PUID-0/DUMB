@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.41. Source commit: fa75026b2d18babb4fc4f73e659ceedc9ad43d9f. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.41.
+Documentation artifact: release 1.25.42. Source commit: fc99062b33fde2ac053b331c0d3e15fd3e1d2d3d. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.42.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -13986,6 +13986,8 @@ information. Live, foreign, nested or uncertain mounts, and a native data lock h
 another process, still block startup. This recovery does not run during
 migration previews or prerequisite checks. See
 [native dead-mount recovery](../services/core/infinidysk-troubleshooting.md#native-infinidysk-2-reports-a-dead-mount).
+For performance warnings after a successful native mount, see
+[automatic native FUSE tuning](../services/core/infinidysk-troubleshooting.md#native-infinidysk-2-reports-fuse-tuning-warnings).
 
 For symlinks, compare raw targets and verify they resolve through the selected
 mount. For STRM files, preserve identity/signing material and the original
@@ -24537,6 +24539,11 @@ If the state never advances, inspect InfiniDysk logs and available storage befor
 deciding whether recovery is required.
 
 
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
 ## Native InfiniDysk 2 reports a dead mount
 
 A crashed native process can leave a FUSE mount reporting `Transport endpoint
@@ -24552,6 +24559,31 @@ refuses the path, inspect the reported owner and mount error instead of
 force-unmounting it or changing ownership. Migration previews and prerequisite
 checks remain read-only and do not perform this recovery. See
 [mount and library continuity](../../features/infinidysk-v2-migration.md#mount-and-library-continuity).
+
+## Native InfiniDysk 2 reports FUSE tuning warnings
+
+Builds with DUMB's automatic native FUSE tuning apply the effective performance
+settings selected in InfiniDysk to its mounted filesystem. DUMB checks the running
+service and its exact mount before adjusting readahead, background requests and
+the congestion limit. It follows accepted setting changes and new mounts while
+preserving the configured service UID/GID, including an Unraid installation
+configured with `99:100`.
+
+The standard rootful [Docker FUSE configuration](../../deployment/docker.md#3-download-and-edit-the-compose-file)
+provides the required device, capability and security settings. No extra host
+bind, Docker socket or host service is needed. Do not change `PUID` to `0`, enable
+privileged mode or grant additional capabilities to the native InfiniDysk process.
+
+A native startup warning can appear before DUMB applies tuning. Check DUMB's
+later tuning result and kernel-value readback in the logs; the earlier warning
+alone does not mean the mount failed. If a rootless deployment, custom security
+profile or unavailable kernel interface prevents tuning, DUMB reports an
+explanatory warning and leaves the service running. Follow that warning and check
+the existing FUSE permissions; do not force changes to unrelated mounts or global
+kernel settings. Mount readiness and actual playback still need their own checks.
+
+</div>
+
 
 
 ## Compare InfiniDysk performance

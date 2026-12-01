@@ -2,7 +2,7 @@
 
 > Channel: release. Canonical base: https://dumbarr.com/
 
-Documentation artifact: release 1.25.41. Source commit: fa75026b2d18babb4fc4f73e659ceedc9ad43d9f. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.41.
+Documentation artifact: release 1.25.42. Source commit: fc99062b33fde2ac053b331c0d3e15fd3e1d2d3d. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.42.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
