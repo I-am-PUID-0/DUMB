@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.25.0](https://github.com/I-am-PUID-0/DUMB/compare/2.24.0...2.25.0) (2026-12-01)
+
+
+### ✨ Features
+
+* **infinidysk:** apply native FUSE tuning inside DUMB ([f6d051d](https://github.com/I-am-PUID-0/DUMB/commit/f6d051d7a1e297a44b5bdfa83f148b96ea817c29))
+
+
+### 🐛 Bug Fixes
+
+* keep backup checks responsive and revalidate cleanup aliases ([78eb7ff](https://github.com/I-am-PUID-0/DUMB/commit/78eb7ff1efc76d4423a1f9959a505100364d9894))
+* tolerate busy network namespaces during FUSE tuning ([483fd55](https://github.com/I-am-PUID-0/DUMB/commit/483fd5557cee36662168e355a58f631a5d107f99))
+
+
+### 🤡 Other Changes
+
+* **dev:** track next release 2.25.0 ([c5e369c](https://github.com/I-am-PUID-0/DUMB/commit/c5e369ca3f513293f04dacf2f06ea1a41a52b6cf))
+
 ## [2.24.0](https://github.com/I-am-PUID-0/DUMB/compare/2.23.0...2.24.0) (2026-11-30)
 
 
