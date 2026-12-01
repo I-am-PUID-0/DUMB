@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Availability of Setup Checklist and Automation in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+  <meta name="description" content="Preview DUMB setup automation, reuse provider accounts, choose exact connections and libraries, and resume manual or failed setup tasks safely.">
   
     <meta name="author" content="DUMB Team">
   
@@ -14,6 +14,10 @@
     <link rel="canonical" href="https://dumbarr.com/features/setup-checklist/">
   
   
+    <link rel="prev" href="../startup-lifecycle/">
+  
+  
+    <link rel="next" href="../auto-update/">
   
   
     
@@ -23,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -74,13 +78,13 @@
     
     
     
-      <meta name="robots" content="noindex, follow">
+      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Setup Checklist and Automation">
-    <meta property="og:description" content="Availability of Setup Checklist and Automation in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta property="og:description" content="Preview DUMB setup automation, reuse provider accounts, choose exact connections and libraries, and resume manual or failed setup tasks safely.">
     <meta property="og:url" content="https://dumbarr.com/features/setup-checklist/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -90,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Setup Checklist and Automation">
-    <meta name="twitter:description" content="Availability of Setup Checklist and Automation in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta name="twitter:description" content="Preview DUMB setup automation, reuse provider accounts, choose exact connections and libraries, and resume manual or failed setup tasks safely.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -110,7 +114,23 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "Setup Checklist and Automation",
+            "name": "Use DUMB",
+            "item": "https://dumbarr.com/frontend/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Tasks",
+            "item": "https://dumbarr.com/features/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Setup Checklist \u0026 Automation",
             "item": "https://dumbarr.com/features/setup-checklist/"
           }
         ]
@@ -163,7 +183,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">Setup Checklist and Automation</span>
+          <span class="md-ellipsis">Setup Checklist & Automation</span>
         </div>
       </div>
     </div>
@@ -174,14 +194,14 @@
       
       <div class="docs-tools" data-docs-root="../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.23.0">
+          <summary aria-label="Documentation version: Latest release 2.24.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.23.0</span>
+            <span class="docs-version-number">2.24.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../features/setup-checklist/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../dev/features/setup-checklist/" data-docs-version="dev">
               Development <small>2.24.0</small>
@@ -333,6 +353,8 @@
   
   
   
+    
+  
   
     
       
@@ -359,7 +381,7 @@
     
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../frontend/" class="md-tabs__link">
           
   
@@ -1052,6 +1074,8 @@
       
   
   
+    
+  
   
   
     
@@ -1079,16 +1103,19 @@
     
     
       
+        
+        
+      
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1111,14 +1138,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1279,6 +1306,8 @@
                   
   
   
+    
+  
   
   
     
@@ -1324,20 +1353,31 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1360,14 +1400,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3_7">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1396,6 +1436,64 @@
     
   
   Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
 
     
   </span>
@@ -1557,6 +1655,216 @@
                   
   
   
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-an-arrangement-then-review-its-requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose an arrangement, then review its requirements
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-starting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before starting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-the-running-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Connect the running apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#share-provider-accounts-without-entering-credentials-twice" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Share provider accounts without entering credentials twice
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-progress-and-finish-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Follow progress and finish later
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-automation-coverage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Understand automation coverage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#infinidysk-generation-and-mount-choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk generation and mount choices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-infinidysk-arrs-and-plex" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Example: InfiniDysk, Arrs and Plex
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-still-needs-a-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What still needs a decision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#readiness-scope-and-authorization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Readiness scope and authorization
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#preserve-existing-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Preserve existing installations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related-pages" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Related pages
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
   
   
     <li class="md-nav__item">
@@ -1657,6 +1965,35 @@
     
   
   PostgreSQL Migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../infinidysk-v2-migration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-up-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 Upgrade
 
     
   </span>
@@ -3223,6 +3560,8 @@
       
         
       
+        
+      
     
     
     
@@ -3353,6 +3692,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/audiobookshelf/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Audiobookshelf
 
     
   </span>
@@ -4660,6 +5028,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4711,6 +5087,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../api/setup/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../api/updates/" class="md-nav__link">
         
   
@@ -4750,6 +5155,64 @@
     
   
   Symlinks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation backups
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup storage
 
     
   </span>
@@ -4837,6 +5300,35 @@
     
   
   InfiniDysk migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/infinidysk-v2/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
 
     
   </span>
@@ -5533,6 +6025,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -5544,6 +6041,146 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-an-arrangement-then-review-its-requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose an arrangement, then review its requirements
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#before-starting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Before starting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-the-running-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Connect the running apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#share-provider-accounts-without-entering-credentials-twice" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Share provider accounts without entering credentials twice
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-progress-and-finish-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Follow progress and finish later
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-automation-coverage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Understand automation coverage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#infinidysk-generation-and-mount-choices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk generation and mount choices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-infinidysk-arrs-and-plex" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Example: InfiniDysk, Arrs and Plex
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-still-needs-a-decision" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What still needs a decision
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#readiness-scope-and-authorization" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Readiness scope and authorization
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#preserve-existing-installations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Preserve existing installations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related-pages" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Related pages
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -5561,6 +6198,143 @@
   
 
 
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../../frontend/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Use DUMB
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Tasks
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
               
               <article class="md-content__inner md-typeset">
                 <a id="__skip" tabindex="-1"></a>
@@ -5570,10 +6344,9 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.23.0</strong>
+      <strong>DUMB 2.24.0</strong>
       
-        <span class="docs-channel-badge" data-channel="dev">Development-only feature</span>
-        <span>Not included in released DUMB 2.23.0.</span>
+        <span>For the latest stable release.</span>
       
     </aside>
   
@@ -5584,10 +6357,405 @@
   
 
 
-<h1 id="setup-checklist-and-automation">Setup Checklist and Automation<a class="headerlink" href="#setup-checklist-and-automation" title="Permanent link">&para;</a></h1>
-<p>This feature is not included in DUMB 2.23.0.</p>
-<p><a class="md-button md-button--primary" href="https://dumbarr.com/dev/features/setup-checklist/">Read the development guide</a></p>
-<p>Use the documentation selector in the header to change channels. Check your DUMB image and API version before following development instructions.</p>
+<h1 id="setup-checklist-and-automation">Setup checklist and automation<a class="headerlink" href="#setup-checklist-and-automation" title="Permanent link">&para;</a></h1>
+<p>DUMB can install services and configure many of their connections. The setup checklist records what DUMB can configure, what needs your input, what was applied, and which checks actually passed. A running process alone does not establish that a download, import, request, or playback workflow works.</p>
+<p>This experience requires a DUMB API advertising <code>setup_arrangements</code> and a compatible frontend. Older backends retain service-start onboarding and show that they cannot retain or verify a complete arrangement checklist.</p>
+<h2 id="choose-an-arrangement-then-review-its-requirements">Choose an arrangement, then review its requirements<a class="headerlink" href="#choose-an-arrangement-then-review-its-requirements" title="Permanent link">&para;</a></h2>
+<p>Categories describe roles: download workflows, library automation, media servers and playback, requests and discovery, access and security, databases and administration, and utilities and interfaces.</p>
+<p>The review distinguishes <strong>Chosen by you</strong>, <strong>Required dependency</strong>, and <strong>Optional companion</strong>. A media server is a choice; a database or mount helper can become required by another selection. The existing Core, Optional and Dependent documentation sections are catalogs, not a statement that every core service is mandatory.</p>
+<p>Choose the complete arrangement you want. DUMB prepares the selected instance configuration before reconciling connections, so a provider-first selection does not depend on an Arr already existing when its provider starts.</p>
+<h2 id="before-starting">Before starting<a class="headerlink" href="#before-starting" title="Permanent link">&para;</a></h2>
+<p>Onboarding first collects the apps and essential installation choices. Confirm
+runtime, mount and storage requirements, review the plan, then choose <strong>Start
+services</strong>. The optional <strong>Walk me through setup</strong> guide becomes useful after
+startup, when the apps can advertise their real choices. Experienced users can
+instead open <strong>Show connection settings before startup</strong>; app sections start
+collapsed and unfinished choices remain on the saved checklist.</p>
+<p><strong>Review your setup</strong> shows the apps you chose, their purposes and a collapsed
+list of supporting services. It explains what DUMB will do when you start and
+counts required connection tasks separately from optional work that can wait.
+Confirmed blocking checks remain visible. Saved connection choices, technical
+checks, the detailed checklist and the masked configuration payload are collapsed
+until you choose to inspect them. The review keeps you in onboarding rather than
+sending you to an app that has not started yet.</p>
+<h2 id="connect-the-running-apps">Connect the running apps<a class="headerlink" href="#connect-the-running-apps" title="Permanent link">&para;</a></h2>
+<p>The guide retains incomplete work when a prerequisite or account still needs attention:</p>
+<pre class="mermaid"><code>flowchart TD
+    accTitle: Finish connections without losing unfinished tasks
+    accDescr: Refresh prerequisites, apply or check an exact connection, and retain incomplete work when it must be finished later.
+    Open["Open Walk me through setup"] --&gt; Task["Review the current task and its result"]
+    Task --&gt; Ready{"Required app choices available?"}
+    Ready --&gt;|No| Prepare["Finish the app's account or prerequisite setup"]
+    Prepare --&gt; Refresh["Refresh app choices and status"]
+    Refresh --&gt; Task
+    Ready --&gt;|Yes| Choices["Choose the exact instances, paths and options"]
+    Choices --&gt; Action["Apply or check this step deliberately"]
+    Action --&gt; Result{"Task still needs attention?"}
+    Result --&gt;|No| Next["Continue to another task"]
+    Result --&gt;|Yes| Now{"Can you finish it now?"}
+    Now --&gt;|Yes| Choices
+    Now --&gt;|No| Later["Do this later: keep the unfinished task"]
+    Later --&gt; Next</code></pre>
+<p>Choose <strong>Walk me through setup</strong> on the saved setup panel to work through one
+task at a time. From onboarding, it opens the separate <strong>Connect your apps</strong> page
+without discarding the saved run or unfinished work. The dashboard and service
+pages also offer the guide. <strong>Finish connecting your apps</strong> shows what the current
+task does, its result and any earlier steps it needs. It collects decisions DUMB
+cannot safely infer:</p>
+<ul>
+<li>Exact Arr and media-server instances to connect.</li>
+<li>Authorized application credentials or an explicitly selected external server.</li>
+<li>Actual quality profiles, root folders, default/4K request routes and languages advertised by the applications.</li>
+<li>Library names, content types and paths, including permission to create a library only when missing.</li>
+<li>Provider accounts and connection allocations.</li>
+<li>Whether an existing connection may be adopted into DUMB management.</li>
+</ul>
+<p>For example, select the Arr instance before choosing its quality profile and
+library folder. A download location is where the downloader presents completed
+files; a library folder is where the Arr application organizes the collection.
+Both paths must be meaningful to the application that uses them. Provider
+credentials retrieve content; indexer credentials find it. One does not replace
+the other.</p>
+<p><strong>Needed for this connection</strong> means the task is required before that connection
+can be finished. <strong>Optional</strong> work can be omitted; enable <strong>Include optional
+workflow checks</strong> when you want to inspect the separately authorized tests.
+Neither label proves that a connection has been tested. <strong>Show full checklist</strong>
+lets experienced users work directly with the saved tasks, grouped by app.</p>
+<p>Existing external Radarr, Sonarr, Lidarr and Whisparr servers can be registered under <strong>Existing external services</strong>. Give each a stable ID, its direct API base URL and an authorized API key. Select those exact references in supported connection assignments. Discovery is read-only; permission to change an external server's configuration is a separate choice. Supported tasks can configure native download clients, root folders and explicit remote-path mappings after preview and approval. You must create and authorize the actual mounts and enter paths in the correct server's namespace. DUMB does not install or restart an external server.</p>
+<p>Lists such as external servers and indexers have individual entries with guided fields. Choosing an installed indexer definition refreshes its advertised settings, including masked credential inputs. Entries omitted from a later draft do not authorize deleting native settings.</p>
+<p>Choices refresh as you select targets. Some profiles, roots or generated keys are
+discoverable only after first start or initial account setup. An unavailable menu
+explains what must be ready first. Use <strong>Do this later</strong> to retain the unfinished
+task. After the app is ready, <strong>Recheck this step</strong> or <strong>Refresh app choices and
+status</strong> retrieves its current choices and result. DUMB does not offer invented
+profiles or treat an instance named <code>1080p</code> as a configured quality profile.</p>
+<p>An empty list of compatible Arr applications requires selecting or registering
+the intended library app. If you do not want that connection, leave it off.
+Starting unrelated services does not add a missing application to this list.</p>
+<p><strong>See another task</strong> lets you move through the guide without claiming the current
+task succeeded. <strong>Pause walkthrough</strong> closes the guide; it does not cancel work
+already accepted by DUMB. Choose <strong>Resume guided setup</strong> from the dashboard or a
+matching service page to continue the saved run. Skipping this optional guide
+does not complete required connection tasks.</p>
+<p>Supported Jellyfin and Emby library forms offer <strong>Scan this new library after creation</strong>, off by default. Review the paths before enabling it. The choice authorizes the initial scan only when DUMB creates that library; it does not rescan an existing library. An empty newly created library may need this initialization before native file-change notifications can discover its first item.</p>
+<p><strong>No media server</strong> and <strong>External server</strong> are different guided decisions. DUMB carries the chosen default into the advertised connection fields for selected request and maintenance services; you can review or change each connection. External URLs must be reachable from DUMB; a hostname or path that works in your browser or on the Docker host may not work inside the container. Keep TLS certificate verification enabled unless you have reviewed the specific connection. An external private network address also requires explicit endpoint authorization.</p>
+<h2 id="share-provider-accounts-without-entering-credentials-twice">Share provider accounts without entering credentials twice<a class="headerlink" href="#share-provider-accounts-without-entering-credentials-twice" title="Permanent link">&para;</a></h2>
+<p>When several selected clients use the same Usenet account, enter it once and choose <strong>Reuse accounts from</strong> that client on the others. The backend resolves the reference to protected account information; the browser does not receive the stored password.</p>
+<p>Set each client's allocation and, when known, the account's total connection limit. An account limited to ten concurrent connections could allocate five to InfiniDysk and five to Decypharr. Allocating ten to both would exceed that limit. Include consumers outside DUMB when deciding the available budget. DUMB validates declared selections; it cannot discover every external consumer.</p>
+<p>Provider accounts provide Usenet access. They do not create or authenticate indexer accounts.</p>
+<h2 id="follow-progress-and-finish-later">Follow progress and finish later<a class="headerlink" href="#follow-progress-and-finish-later" title="Permanent link">&para;</a></h2>
+<p>The checklist is available during setup, on the dashboard, and on matching
+service pages. On the dashboard and service pages, it starts as a compact setup
+summary. It shows unfinished required and optional work, checked tasks and
+separate manual confirmations. Select <strong>Setup checklist</strong> or <strong>Show</strong> to expand
+the panel. Errors and
+backup/recovery holds remain visible while it is collapsed.</p>
+<p>The expanded checklist starts with <strong>Task status → Needs attention</strong>, focusing
+on unfinished work. Saved but unchecked choices, deferred tasks and failed
+checks remain in that view. Choose <strong>All tasks</strong> to include completed work, or
+<strong>Checked or confirmed</strong> to review checked tasks and manual confirmations.
+Manual confirmation remains distinct from a passed connection check.</p>
+<p>Tasks are grouped by app, with each app group collapsed initially. Choose an
+app from <strong>App</strong> to focus and open its group, or use <strong>All apps</strong> to browse the
+groups. Service pages already scope the checklist to that service or instance.
+Task rows show a short summary; open a task for its instructions and controls.
+Opening another task closes the previous task's details.</p>
+<p>The optional guided setup remains available from the expanded panel. Choosing
+<strong>Show full checklist</strong> after onboarding opens the checklist directly; it does
+not make you reopen the compact summary first. Collapsing or filtering the view
+does not cancel accepted work or change the saved setup results.</p>
+<p>Each action reports automation, configuration, verification, missing input and
+an explanation. After startup, app links open in a new tab so the checklist
+stays available. Last-checked and scheduled-retry times include a timezone, and
+attempt counts appear after work has been attempted. Status refreshes continue
+during active work and around scheduled retries even while the panel is
+collapsed.</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Walk me through setup</strong> / <strong>Resume guided setup</strong></td>
+<td>Opens the optional walkthrough for the saved run.</td>
+</tr>
+<tr>
+<td><strong>Pause walkthrough</strong></td>
+<td>Saves the walkthrough position and closes it without cancelling accepted work.</td>
+</tr>
+<tr>
+<td><strong>Do this later</strong></td>
+<td>Retains the walkthrough task as unfinished.</td>
+</tr>
+<tr>
+<td><strong>Show full checklist</strong></td>
+<td>Opens the retained checklist directly, grouped by app and focused on unfinished work.</td>
+</tr>
+<tr>
+<td><strong>Task status</strong></td>
+<td>Switches between <strong>Needs attention</strong>, <strong>All tasks</strong>, and <strong>Checked or confirmed</strong>.</td>
+</tr>
+<tr>
+<td><strong>App</strong></td>
+<td>Focuses one app and opens its task group; <strong>All apps</strong> offers all groups.</td>
+</tr>
+<tr>
+<td><strong>Configure this step</strong></td>
+<td>Opens the advertised guided inputs.</td>
+</tr>
+<tr>
+<td><strong>Apply configuration</strong></td>
+<td>Submits deliberate changes for that action.</td>
+</tr>
+<tr>
+<td><strong>Preview changes</strong></td>
+<td>Inspects current settings and shows proposed field changes without applying them.</td>
+</tr>
+<tr>
+<td><strong>Run this check</strong></td>
+<td>Runs the selected optional check within the scope and limits you supplied.</td>
+</tr>
+<tr>
+<td><strong>Retry this action</strong></td>
+<td>Retries only the selected action.</td>
+</tr>
+<tr>
+<td><strong>Recheck</strong> / <strong>Recheck connections</strong></td>
+<td>Runs available checks and refreshes results.</td>
+</tr>
+<tr>
+<td><strong>Retry incomplete automatic steps</strong></td>
+<td>Retries incomplete supported automatic work.</td>
+</tr>
+<tr>
+<td><strong>I completed this manually</strong> / <strong>I completed this in the app</strong></td>
+<td>Records your confirmation; it does not mark a connection test passed.</td>
+</tr>
+<tr>
+<td><strong>Do later</strong></td>
+<td>Retains unfinished work. Deferring required work does not complete it.</td>
+</tr>
+<tr>
+<td><strong>View latest setup</strong></td>
+<td>Loads the backend's latest saved arrangement run.</td>
+</tr>
+<tr>
+<td><strong>Continue to dashboard</strong></td>
+<td>Leaves onboarding while retaining unfinished tasks.</td>
+</tr>
+</tbody>
+</table>
+<p>There is no success timer or forced redirect. Leaving onboarding changes a navigation preference, not verification. A backend restart or browser change does not turn interrupted work into success. Correct rejected credentials in the relevant task and retry it rather than restarting unrelated applications.</p>
+<p>Manual confirmation can let you continue through the walkthrough, but it stays
+separate from verified checks. A failed connection check remains unfinished even
+after you confirm that you performed the app's setup.</p>
+<h3 id="during-an-installation-backup-or-recovery">During an installation backup or recovery<a class="headerlink" href="#during-an-installation-backup-or-recovery" title="Permanent link">&para;</a></h3>
+<p>Setup checks and configuration pause while an installation backup, restore or
+recovery controls application data. This is an expected hold, not a failed
+connection check or lost setup run. Previously loaded results and the remembered
+run remain available; the pause does not clear the open panel's input draft.
+Use <strong>Open Backup and restore for status</strong> to inspect the operation.</p>
+<p>Finish the offered recovery action, then return to setup and retry the affected task. Keep any previously entered choices; reopening onboarding does not release a backup/recovery hold.</p>
+<details class="geek-details">
+<summary>Technical details: request handling during a persistence hold</summary>
+<p>The checklist suppresses ordinary result requests and disables its configuration
+controls while a known hold is active, then refreshes when that hold ends.
+A hold reported by the backend before global status is available is checked
+again periodically. Other authentication, gateway and unrelated conflict errors
+keep their normal error/retry behavior; they are not relabeled as a backup hold.
+The hold does not itself log you out: session verification and refresh remain
+available while the retained backup/recovery state is reviewed. Complete that
+recovery before retrying setup changes; rerunning onboarding does not release it.</p>
+</details>
+<h3 id="if-the-checklist-cannot-load">If the checklist cannot load<a class="headerlink" href="#if-the-checklist-cannot-load" title="Permanent link">&para;</a></h3>
+<p>No saved setup run is a normal result for an existing installation that has not
+used the retained setup workflow. The dashboard does not require you to rerun
+onboarding to dismiss that empty state.</p>
+<p>A failed lookup is different: DUMB cannot establish whether a saved run exists.
+The checklist retains any previously loaded results and offers a retry, including
+when no results have loaded yet. Its error identifies the request and, when
+available, its HTTP status and a safe explanation. It does not discard saved
+state or treat an unavailable request as completed setup.</p>
+<ul>
+<li>Authentication failures require restoring the browser's login session.</li>
+<li>An unreachable API or gateway failure requires checking API/proxy availability.</li>
+<li>A private-state ownership or permissions failure requires checking controller
+  access to its setup state. Startup preserves controller-owned state separately
+  from the application PUID/PGID; do not delete the saved records to silence it.</li>
+</ul>
+<p>The startup/readiness banner is separate from retained setup actions. A green
+process tile does not establish that every configured service endpoint is ready.
+See <a href="../startup-lifecycle/">Startup lifecycle</a> for phases and readiness checks.</p>
+<h2 id="understand-automation-coverage">Understand automation coverage<a class="headerlink" href="#understand-automation-coverage" title="Permanent link">&para;</a></h2>
+<p>Coverage counts <strong>applicable required setup actions</strong>, including required manual work. Automatic work, automatic work after input, manual work, applied configuration and verified checks are separate counts.</p>
+<p>New API-based connections can initially appear as <strong>Needs review</strong> until DUMB recognizes the installed application's supported contract. Coverage is provisional during this discovery; unknown versions do not count as supported automation. The guided inputs and deliberate Apply control remain available, and unsupported results retain manual instructions.</p>
+<p>Where available, DUMB probes the running application's version/capabilities and validates its authenticated settings interface. A release name, branch, successful version response or healthy process alone does not prove that a connection contract is supported. Results describe the checks actually performed; manually confirmed work remains unverified.</p>
+<p>AltMount settings authorization is separate from its download-client API key. On recognized guarded versions, the checklist can create the first administrator only after explicit consent and a native zero-user check; you can also use its native UI. Existing accounts are never recreated. DUMB retains an authorized expiring settings session privately and removes the temporary administrator password after successful authorization. WebDAV credential changes need a fresh masked preview and approval, coordination of external consumers, and an explicitly authorized AltMount-only restart when its internal rclone mount needs rebuilding. An expired settings session needs a new login. See <a href="../../services/core/altmount/#setup-checklist-and-remaining-work">AltMount setup</a>.</p>
+<p>Process health does not complete an action. Manual confirmation is distinguished from machine verification. Optional work you did not choose does not inflate the denominator.</p>
+<p>These are unweighted action counts for the plan version. They do not measure time saved, playback quality, feature completeness, or the proportion of an entire media workflow tested.</p>
+<h2 id="infinidysk-generation-and-mount-choices">InfiniDysk generation and mount choices<a class="headerlink" href="#infinidysk-generation-and-mount-choices" title="Permanent link">&para;</a></h2>
+<p>InfiniDysk 1 remains the default and uses rclone. With the advertised setup
+runtime capability, selecting InfiniDysk 2 offers historical rclone or native
+FUSE and a required handoff to the existing guarded native wizard. Setup cannot
+start while that transition is pending. Complete the wizard's preview and
+acknowledgements, then refresh the plan. Existing v1 data still requires its
+major migration; changing a setup field does not authorize it.</p>
+<p>An existing generation 2 installation retains its actual mount choice and
+consumer-visible path. A FUSE plan excludes the associated rclone dependency;
+it still needs FUSE access and consumer namespace checks. Generation 2 native
+provider/account, Arr connection and import-strategy tasks remain manual where
+no audited adapter exists. DUMB does not run generation 1 settings automation
+against the native runtime or count those tasks as verified.</p>
+<p>Keep existing media paths, symlinks and STRM origins under review. The mount
+choice alone does not rewrite them or prove external playback. See the
+<a href="../infinidysk-v2-migration/">InfiniDysk 2 guide</a>.</p>
+<h2 id="example-infinidysk-arrs-and-plex">Example: InfiniDysk, Arrs and Plex<a class="headerlink" href="#example-infinidysk-arrs-and-plex" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Select InfiniDysk, the Arr instances, Plex and desired companions.</li>
+<li>Assign each Arr to its intended provider workflow.</li>
+<li>Enter or reference provider accounts and connection budgets.</li>
+<li>Choose actual roots, profiles and libraries as they become available.</li>
+<li>Review the automatic service, mount and Arr connection actions.</li>
+<li>Start setup, then finish remaining provider, indexer, Plex authorization and library tasks.</li>
+<li>Run the offered checks. You can authorize the optional bounded workflow test when supported, then separately review your real request and playback behavior before relying on the complete arrangement.</li>
+</ol>
+<p>Prowlarr adds explicit Arr application assignments. Seerr or Pulsarr adds chosen request/watchlist routes; administrator authorization and policy decisions remain separate from making a connection.</p>
+<h2 id="what-still-needs-a-decision">What still needs a decision<a class="headerlink" href="#what-still-needs-a-decision" title="Permanent link">&para;</a></h2>
+<p>The actual checklist depends on selections and supported application interfaces:</p>
+<details class="geek-details">
+<summary>Technical details: automation coverage by service</summary>
+<table>
+<thead>
+<tr>
+<th>Services</th>
+<th>DUMB can handle or guide</th>
+<th>Decisions or checks that remain yours</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Decypharr, InfiniDysk 1, AltMount</td>
+<td>Provider inputs/references, selected Arr clients, categories, roots and managed mounts; supported guarded AltMount account/WebDAV setup</td>
+<td>Account limits, indexer accounts, administrator/import decisions, credential-rotation/restart consent, external mounts and real imports</td>
+</tr>
+<tr>
+<td>InfiniDysk 2</td>
+<td>Guarded native installation/migration handoff, detected runtime/mount topology and path prerequisites</td>
+<td>Native provider/account, Arr-link and import-strategy configuration until an audited generation 2 adapter is advertised; external playback and real imports</td>
+</tr>
+<tr>
+<td>Radarr, Sonarr, Lidarr, Whisparr</td>
+<td>Selected workflow links and discovered connection choices; supported Lidarr existing-root quality/metadata defaults</td>
+<td>Content and quality/language/upgrade policy; a tier in a name does not configure it</td>
+</tr>
+<tr>
+<td>Prowlarr and supported native Arr indexers</td>
+<td>Explicit Arr assignments, schema-backed private/Usenet indexer inputs, preserved native definitions, connection tests and reviewed adoption</td>
+<td>Indexer accounts, selected definitions, categories/tags and deliberate enablement/synchronization policy</td>
+</tr>
+<tr>
+<td>NeutArr</td>
+<td>Selected owned Arr connections and opt-out reconciliation</td>
+<td>Search schedules, limits and upgrade policy; intentional user disables remain preserved</td>
+</tr>
+<tr>
+<td>Profilarr</td>
+<td>Selected Arr connections, supported profile-database linking, discovered profile selections and reviewed synchronization</td>
+<td>Database repository/account authorization, exact profile/format policy and deliberate synchronization</td>
+</tr>
+<tr>
+<td>Seerr, Pulsarr</td>
+<td>Supported authorized media-server/Arr links and explicit profile/root/default routing</td>
+<td>First account authorization, permissions, approvals, quotas, watchlists and notifications; Pulsarr metadata credentials where required</td>
+</tr>
+<tr>
+<td>Bazarr</td>
+<td>Selected Sonarr/Radarr links, supported discovered language/profile choices and reviewed native subtitle-provider credential settings</td>
+<td>Your provider accounts and native login/search test; deliberate activation can activate existing schedules</td>
+</tr>
+<tr>
+<td>Maintainerr</td>
+<td>Supported selected application connections</td>
+<td>Review and activation of retention, unmonitoring and deletion rules; connections never authorize cleanup</td>
+</tr>
+<tr>
+<td>Tautulli</td>
+<td>Readiness-aware Plex connection setup where supported</td>
+<td>Administrator setup, Plex authorization, notifications and retention</td>
+</tr>
+<tr>
+<td>Plex, Jellyfin, Emby, Audiobookshelf</td>
+<td>Guarded first administrator for Jellyfin/Audiobookshelf, focused Plex claim, and supported authenticated library creation/reuse</td>
+<td>Emby's first administrator remains in its native UI; account authorization, sharing, playback/remote access, host GPU devices and real playback checks remain explicit</td>
+</tr>
+<tr>
+<td>Riven Backend, Riven Frontend</td>
+<td>Source-aware provider handoff, database/backend key/schema/version checks and selected media-server connection</td>
+<td>Updater enablement, content sources, scrapers/ranking, library policy and final browser origin</td>
+</tr>
+<tr>
+<td>Clyde / legacy CLI Debrid</td>
+<td>Source-compatible Battery and mount dependencies</td>
+<td>Native provider/content/scraper/collection choices, matching mount paths, and a real playback check</td>
+</tr>
+<tr>
+<td>rclone, Zurg</td>
+<td>Managed configuration and mount/provider links</td>
+<td>Host FUSE/device/bind permissions, access from consumers and optional scan hooks</td>
+</tr>
+<tr>
+<td>mediastorm</td>
+<td>Supported primary-administrator session, explicit initial-password replacement, metadata keys, selected managed/native provider and search-source handoff with readback</td>
+<td>Authorized account/provider/indexer choices and budgets; real client/import/playback checks remain separate</td>
+</tr>
+<tr>
+<td>AIOStreams</td>
+<td>Selected Prowlarr/Zilean presets and InfiniDysk/AltMount playback settings in an explicitly chosen encrypted profile, plus public-origin readiness</td>
+<td>Profile password/creation consent, compatible playback credentials and public origins; final Stremio installation and preferences</td>
+</tr>
+<tr>
+<td>Traefik, Traefik Proxy Admin, Authelia, Cloudflared</td>
+<td>Runtime dependencies, bootstrap panels and reviewed native TPA domain/application routes</td>
+<td>First TPA administrator, DNS, certificate/tunnel settings, notifier setup, identity enrollment and deliberate SSO/protection choices</td>
+</tr>
+<tr>
+<td>PostgreSQL, pgAdmin, Zilean</td>
+<td>Managed database/runtime configuration and supported pgAdmin PostgreSQL registration through its official provisioning CLI</td>
+<td>Backup/restore policy, database password on pgAdmin's first connection and Zilean's initial index population</td>
+</tr>
+</tbody>
+</table>
+</details>
+<p>Unavailable or unrecognized interfaces remain manual, unsupported or needing review. DUMB does not guess successful integration.</p>
+<h2 id="readiness-scope-and-authorization">Readiness scope and authorization<a class="headerlink" href="#readiness-scope-and-authorization" title="Permanent link">&para;</a></h2>
+<p>Readiness checks do not recursively enumerate remote libraries, scan media collections, or write probe files into media paths. A remote mount, timeout, inaccessible path or consumer namespace that cannot be checked is <strong>Not verified</strong>. It is not a green result and is not automatically a confirmed failure. Review the explanation and perform the indicated consumer-side check.</p>
+<p>An optional <strong>consumer path</strong> check can inspect explicitly selected paths from a tracked application's filesystem namespace and effective user/group permissions. Run it deliberately from its retained task. A sample-file read is bounded by your byte limit; remote access also requires explicit authorization. Results distinguish path access, content actually read and a bounded versus complete sample. This does not establish playback or import success, and it does not write a probe file into your library. Missing namespace access remains unverified.</p>
+<p>The optional <strong>workflow test</strong> has stronger side effects and separate authorization. Choose the provider, an unmonitored native item with no existing file, media server, authorized sample NZB, download-size limit, timeout and cleanup policy. Reserve that item for the test and leave it unchanged until the run finishes. Preview the exact proposal, authorize the download/import/refresh scope, then choose <strong>Run this check</strong>. Audiobookshelf requires explicit approval of its containing-library scan. Jellyfin and Emby can also use a containing-library scan when you explicitly authorize it; this can initialize a fresh library whose first item is not discoverable through a file-change notification alone. If the installed interface scans all server libraries, DUMB requires separate permission for that larger scope when more than one library exists. Changing those choices needs a fresh preview. Results report separate download, native import, media refresh, bounded stream/decoded-frame and owned-artifact cleanup stages. A partial check does not verify the whole workflow. Rechecking reads the retained test state; it does not start another download. Starting setup or retrying other work never authorizes this test. If cleanup needs attention, select the offered cleanup-only recovery to remove artifacts owned by the recorded test. It does not start another download or import; it may refresh the removed test entry in the media server.</p>
+<p>Fresh-account actions require explicit administrator input and evidence that the application is still uninitialized. They do not reset existing accounts. DUMB exchanges temporary administrator credentials for a dedicated application key, then removes the submitted administrator password from retained inputs after successful verification. Resulting application keys stay in protected backend setup state; public responses contain presence markers rather than reusable secrets.</p>
+<p>Plex claim tokens are short-lived. Request a fresh token in the retained account task after Plex is ready; retry that task without reinstalling unrelated services. An already claimed server keeps its account.</p>
+<p>A Tautulli connection change may require a restart to take effect. DUMB requests explicit permission for that restart; opening or rechecking the checklist does not authorize it.</p>
+<p>New library-protection policies created during arrangement setup remain disabled until you review the mount scope and deliberately enable them. Existing configured policies keep their settings. Review the selected media server, credentials and affected paths in <a href="../media-library-protection/">Media Library Protection</a> before enabling a new policy.</p>
+<p>Battery and mount capabilities are source-specific. DUMB distinguishes the official Clyde repository from custom sources, then verifies the installed runtime before launch. A branch name alone does not prove that an unknown source embeds Battery or supports the built-in engine. Preserve existing native mount settings when upgrading; complete any unsupported/custom arrangement manually. See the <a href="../../services/core/cli-debrid/">Clyde upgrade and mount guide</a>.</p>
+<h2 id="preserve-existing-installations">Preserve existing installations<a class="headerlink" href="#preserve-existing-installations" title="Permanent link">&para;</a></h2>
+<p>Existing applications are not fresh merely because you selected them. Accounts, libraries and unowned connections must be reused, preserved or explicitly adopted. Library creation does not authorize deletion or replacement of existing paths.</p>
+<p>For supported existing connections, choose <strong>Preview changes</strong> to inspect current and proposed field values. The table identifies DUMB-managed fields and settings needing your approval; credentials are hidden. Approve the specific proposal before applying an adoption. Changing a choice invalidates that approval. If the native configuration changes after inspection, refresh the preview and review the new proposal. Approval does not authorize unrelated fields, target instances or policy changes.</p>
+<p>Setup is not a database migration. Use separate <a href="../arr-postgres-migration/">SQLite-to-PostgreSQL migration</a>, namespace migration or <a href="../service-reset/">reset/removal</a> tools where required.</p>
+<p>Setup previews can send entered credentials to protected backend inputs before
+you choose <strong>Start services</strong>. Setup records and protected inputs live under
+<code>/config/.dumb-setup</code>; include them in private configuration backups and protect
+them as credential-bearing data. Browser persistence retains only the run
+identifier and walkthrough position/preferences, not passwords or unfinished
+credential drafts.</p>
+<h2 id="related-pages">Related pages<a class="headerlink" href="#related-pages" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../../frontend/onboarding/">Onboarding wizard</a></li>
+<li><a href="../../frontend/service-pages/">Service pages</a></li>
+<li><a href="../../api/process/">Process management API</a></li>
+<li><a href="../startup-lifecycle/">Startup lifecycle</a></li>
+</ul>
 
 
 
@@ -5626,6 +6794,36 @@
 <footer class="md-footer">
   
     
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../startup-lifecycle/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Startup lifecycle">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Previous</span>
+              <div class="md-ellipsis">Startup lifecycle</div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../auto-update/" class="md-footer__link md-footer__link--next" aria-label="Next: Auto-update">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Next</span>
+              <div class="md-ellipsis">Auto-update</div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
   
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid docs-footer-meta">
@@ -5639,11 +6837,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>

@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Availability of Backup Storage in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+  <meta name="description" content="Register local or mounted NAS storage for installation backups, InfiniDysk upgrades and symlink snapshots while keeping active databases and recovery state local.">
   
     <meta name="author" content="DUMB Team">
   
@@ -14,6 +14,10 @@
     <link rel="canonical" href="https://dumbarr.com/features/backup-storage/">
   
   
+    <link rel="prev" href="../configuration/">
+  
+  
+    <link rel="next" href="../installation-backups/">
   
   
     
@@ -23,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -74,13 +78,13 @@
     
     
     
-      <meta name="robots" content="noindex, follow">
+      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Backup Storage">
-    <meta property="og:description" content="Availability of Backup Storage in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta property="og:description" content="Register local or mounted NAS storage for installation backups, InfiniDysk upgrades and symlink snapshots while keeping active databases and recovery state local.">
     <meta property="og:url" content="https://dumbarr.com/features/backup-storage/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -90,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Backup Storage">
-    <meta name="twitter:description" content="Availability of Backup Storage in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta name="twitter:description" content="Register local or mounted NAS storage for installation backups, InfiniDysk upgrades and symlink snapshots while keeping active databases and recovery state local.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -110,6 +114,22 @@
           {
             "@type": "ListItem",
             "position": 2,
+            "name": "Use DUMB",
+            "item": "https://dumbarr.com/frontend/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Tasks",
+            "item": "https://dumbarr.com/features/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 4,
             "name": "Backup Storage",
             "item": "https://dumbarr.com/features/backup-storage/"
           }
@@ -174,14 +194,14 @@
       
       <div class="docs-tools" data-docs-root="../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.23.0">
+          <summary aria-label="Documentation version: Latest release 2.24.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.23.0</span>
+            <span class="docs-version-number">2.24.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../features/backup-storage/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../dev/features/backup-storage/" data-docs-version="dev">
               Development <small>2.24.0</small>
@@ -333,6 +353,8 @@
   
   
   
+    
+  
   
     
       
@@ -359,7 +381,7 @@
     
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../frontend/" class="md-tabs__link">
           
   
@@ -1052,6 +1074,8 @@
       
   
   
+    
+  
   
   
     
@@ -1079,16 +1103,19 @@
     
     
       
+        
+        
+      
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1111,14 +1138,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1279,6 +1306,8 @@
                   
   
   
+    
+  
   
   
     
@@ -1324,20 +1353,31 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1360,14 +1400,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3_7">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1396,6 +1436,168 @@
     
   
   Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#storage-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Storage at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#register-an-existing-destination" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Register an existing destination
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#manage-saved-destinations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manage saved destinations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cold-archives-and-local-working-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cold archives and local working storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verification and recovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
 
     
   </span>
@@ -1560,6 +1762,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../setup-checklist/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../auto-update/" class="md-nav__link">
         
   
@@ -1657,6 +1888,35 @@
     
   
   PostgreSQL Migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../infinidysk-v2-migration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-up-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 Upgrade
 
     
   </span>
@@ -3223,6 +3483,8 @@
       
         
       
+        
+      
     
     
     
@@ -3353,6 +3615,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/audiobookshelf/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Audiobookshelf
 
     
   </span>
@@ -4660,6 +4951,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4711,6 +5010,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../api/setup/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../api/updates/" class="md-nav__link">
         
   
@@ -4750,6 +5078,64 @@
     
   
   Symlinks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation backups
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup storage
 
     
   </span>
@@ -4837,6 +5223,35 @@
     
   
   InfiniDysk migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/infinidysk-v2/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
 
     
   </span>
@@ -5533,6 +5948,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -5544,6 +5964,69 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#storage-at-a-glance" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Storage at a glance
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#register-an-existing-destination" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Register an existing destination
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#manage-saved-destinations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manage saved destinations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cold-archives-and-local-working-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cold archives and local working storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verification and recovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -5561,6 +6044,143 @@
   
 
 
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../../frontend/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Use DUMB
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Tasks
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
               
               <article class="md-content__inner md-typeset">
                 <a id="__skip" tabindex="-1"></a>
@@ -5570,10 +6190,9 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.23.0</strong>
+      <strong>DUMB 2.24.0</strong>
       
-        <span class="docs-channel-badge" data-channel="dev">Development-only feature</span>
-        <span>Not included in released DUMB 2.23.0.</span>
+        <span>For the latest stable release.</span>
       
     </aside>
   
@@ -5584,10 +6203,202 @@
   
 
 
-<h1 id="backup-storage">Backup Storage<a class="headerlink" href="#backup-storage" title="Permanent link">&para;</a></h1>
-<p>This feature is not included in DUMB 2.23.0.</p>
-<p><a class="md-button md-button--primary" href="https://dumbarr.com/dev/features/backup-storage/">Read the development guide</a></p>
-<p>Use the documentation selector in the header to change channels. Check your DUMB image and API version before following development instructions.</p>
+<h1 id="backup-storage">Backup storage<a class="headerlink" href="#backup-storage" title="Permanent link">&para;</a></h1>
+<p>Register a named destination for <strong>installation backups</strong>, <strong>InfiniDysk 2
+major-migration archives</strong> or <strong>standalone and scheduled symlink snapshots</strong>.
+Open <strong>Settings → Backups and restore</strong> for the central controls. These appear when the
+backend advertises the corresponding storage capabilities. Existing backup
+paths remain the default until you explicitly select a registered destination.</p>
+<h2 id="storage-at-a-glance">Storage at a glance<a class="headerlink" href="#storage-at-a-glance" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Storage</th>
+<th>Suitable for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Local, private storage</td>
+<td>Active databases, controller recovery state, inventory/restore scratch</td>
+</tr>
+<tr>
+<td>Registered local or already-mounted NAS directory</td>
+<td>Closed installation/migration archives and symlink snapshots</td>
+</tr>
+<tr>
+<td>Host directory not mounted into DUMB</td>
+<td>Unavailable until exposed through the deployment</td>
+</tr>
+</tbody>
+</table>
+<p>Registering a destination does not make it the default or move an existing backup. Choose it explicitly in the operation or save it in the relevant schedule.</p>
+<h2 id="register-an-existing-destination">Register an existing destination<a class="headerlink" href="#register-an-existing-destination" title="Permanent link">&para;</a></h2>
+<p>Make the directory visible to DUMB before registering or selecting it:</p>
+<pre class="mermaid"><code>flowchart TD
+    accTitle: Register storage before selecting it for backups
+    accDescr: Expose an existing directory to the container, pass the destination preview, register it, and explicitly select it for an operation or schedule.
+    Host["Prepare local or mounted NAS storage"] --&gt; Visible["Expose its existing directory inside DUMB"]
+    Visible --&gt; Enter["Enter a unique destination ID and container-visible path"]
+    Enter --&gt; Preview["Preview destination"]
+    Preview --&gt; Passed{"Checks passed?"}
+    Passed --&gt;|No| Fix["Resolve the path, mount or permission blocker"]
+    Fix --&gt; Preview
+    Passed --&gt;|Yes| Register["Register destination"]
+    Register --&gt; Select["Select it for the operation or save the schedule"]
+    Select --&gt; Verify["Review the chosen destination before running"]</code></pre>
+<p>The directory must already exist inside the DUMB container. A host-only path
+is insufficient. Mount NFS/SMB storage on the host and expose it to the container
+through your normal deployment configuration before registration. DUMB does not
+mount network shares or request their credentials.</p>
+<ol>
+<li>Expand <strong>Register a backup destination</strong> in
+   <strong>Settings → Backups and restore</strong>, the InfiniDysk migration panel or the
+   Symlink operations panel.</li>
+<li>Enter a unique identifier, an optional display name and an existing
+   container-visible path.
+   For a trusted destination with fixed/shared permissions, review
+   <strong>Allow shared archive permissions</strong>, described below. It starts unchecked.</li>
+<li>Select <strong>Preview destination</strong>, review its checks, then <strong>Register destination</strong>.
+   A failed check stays visible so you can correct it and retry.</li>
+<li>Select the destination for the current operation. The separate <strong>Global default</strong>
+   controls show the saved destination; use <strong>Set global default</strong> or
+   <strong>Clear global default</strong> deliberately. Registration alone changes neither
+   that preference nor any service's backup selection.</li>
+</ol>
+<p><strong>Use global default</strong> explicitly adopts that saved preference. Clearing the
+global default blocks future operations using that choice until you select a
+new default or an explicit destination. An existing custom backup path remains
+active when the legacy/local choice is selected.
+Saving a symlink schedule applies its selected destination to that schedule;
+changing a draft selection does not save it. Use a new identifier when moving
+an existing registered root to another directory or filesystem.</p>
+<h2 id="manage-saved-destinations">Manage saved destinations<a class="headerlink" href="#manage-saved-destinations" title="Permanent link">&para;</a></h2>
+<p>Backends supporting destination management show <strong>Registered destinations</strong>
+with each destination's path, default badge, last check and any blockers.
+<strong>Not checked</strong>, <strong>Available at last check</strong> and <strong>Unavailable at last check</strong>
+describe the latest explicit check; listing or refreshing the catalog does not
+probe the NAS. Select <strong>Check availability</strong> to check the current mount.
+An operation error stays with its destination until you address it.</p>
+<ul>
+<li><strong>Edit</strong> changes the display name, enabled state and, when supported, shared
+  archive-permission consent. The identifier and path stay fixed. Select
+  <strong>Save changes</strong> or <strong>Cancel</strong>; editing does not move files or change another
+  operation's destination/default. A name change can be saved without reaching
+  the storage.</li>
+<li><strong>Remove registration</strong> opens a review. <strong>Confirm remove registration</strong>
+  removes the saved choice, while archive files, the owned marker and local
+  ownership/catalog receipts remain. It does not delete backups.</li>
+<li>Disabling or removing a destination is blocked while a saved default,
+  configured consumer, active operation or retained recovery still needs it.
+  Review the listed reason: change the relevant selection or finish/recover
+  the operation first. Do not purge recovery records to bypass a blocker.</li>
+</ul>
+<p>To use a removed destination's retained catalog again with the same DUMB
+configuration, register the same identifier and original storage path.
+The original identifier stays associated with that owned storage; use a new
+identifier for a different root. If the old controller state/catalog is
+unavailable, installation restore also supports an existing
+<a href="../installation-backups/#restore-an-existing-or-fresh-installation">mounted archive file</a>.</p>
+<h3 id="mount-checks-after-a-container-update">Mount checks after a container update<a class="headerlink" href="#mount-checks-after-a-container-update" title="Permanent link">&para;</a></h3>
+<p>Linux can assign a different device number to the same mounted share after a
+container is recreated. Current backends can recognize that change when the
+registered storage coordinates, directory identity/permissions and owned
+marker still match. Existing archive ownership and references stay intact;
+you do not need to remove the destination for this device-number change alone.</p>
+<p>A mount change while the same controller is running remains blocked until
+reviewed. After <strong>Check availability</strong>, an eligible destination offers
+<strong>Review mount change</strong>. Compare the registered and observed storage, confirm
+that it is the same archive storage containing the retained backups, then
+select <strong>Confirm controller mount check</strong>. A review expires after five minutes;
+changed storage or settings require a fresh review. A disabled destination can
+be reviewed without enabling it, then enabled separately.</p>
+<p>This refreshes the controller's check for the same owned storage. It cannot
+adopt a different share, directory or marker, move backups, or bypass permission
+checks. Missing/replaced storage remains blocked. Check the host mount and
+container-visible path before retrying; DUMB never writes into the local
+directory underneath an absent registered mount.</p>
+<h2 id="cold-archives-and-local-working-storage">Cold archives and local working storage<a class="headerlink" href="#cold-archives-and-local-working-storage" title="Permanent link">&para;</a></h2>
+<p>Local directories and already-mounted NFS/SMB directories can hold closed
+archive files. DUMB requires restrictive POSIX permissions by default. A trusted
+mount or deliberately shared local directory can instead use
+<strong>Allow shared archive permissions</strong> when the backend supports it. This applies
+only to the selected destination, including its managed markers, temporary exports and
+completed artifacts; existing profiles keep the restrictive default.</p>
+<p>Some SMB mounts report fixed directory/file modes even when the server applies
+separate access controls. Observed modes and registration warnings are not proof
+of NAS ACL privacy. See the
+<a href="https://docs.kernel.org/admin-guide/cifs/usage.html#samba-considerations">Linux CIFS documentation</a>.
+Enabling the option acknowledges that you trust the mount/share's
+access controls. DUMB does not change the existing mount's ownership or
+permissions, verify server ACLs, or encrypt these exports.</p>
+<p>Archives and partial exports can contain configuration credentials,
+identity/signing keys and database data. Restrict access to the share and its
+clients before registering it, protect downloaded copies, and keep an independent
+backup with a tested restore procedure. DUMB's local catalog and controller
+recovery state still require private local permissions.</p>
+<p>Active SQLite databases, migration control state, the inventory manifest and
+import/database-restore scratch stay on verified local storage. SQLite WAL
+requires local shared-memory and locking behavior and does not support network
+filesystems. See the <a href="https://www.sqlite.org/wal.html">SQLite WAL documentation</a>.
+Selecting NAS archive storage therefore does not remove local working-space
+requirements. Review each filesystem's capacity before starting.</p>
+<p>The registered-storage consumers are the tools listed above.
+Existing Arr PostgreSQL migration backups, native PostgreSQL recovery snapshots,
+application-managed backups and runtime-install rollback transactions keep
+their existing locations and settings.</p>
+<p>For a managed installation archive, scheduling and fresh-container recovery,
+see <a href="../installation-backups/">Installation backup and restore</a>. Configuration
+<code>.bak</code> copies, service-reset configuration backups and migration recovery bundles
+remain separate tools. Protect host deployment files, external systems and media
+through their independent backup/restore plans.</p>
+<h2 id="verification-and-recovery">Verification and recovery<a class="headerlink" href="#verification-and-recovery" title="Permanent link">&para;</a></h2>
+<p>After a backup completes, check that it appears in the relevant archive or snapshot picker. Open its receipt and confirm that verification passed. If the destination is unavailable, restore the original mount and use <strong>Check availability</strong> before retrying.</p>
+<details class="geek-details">
+<summary>Technical details: artifact identity, verification, and catalog publication</summary>
+<p>DUMB records the selected root's identity and writes only its own managed
+artifacts. Exports use newly created temporary files, complete-byte
+checksum/readback verification and atomic publication. The selected permission
+policy does not bypass file-type, owned-identity or checksum checks. The manifest
+browser lists registered artifacts rather than browsing arbitrary NAS files. Opening or downloading a
+managed artifact verifies its content again; the list's checksum records the
+completed export verification.</p>
+</details>
+<p>For registered destinations, a missing or replaced mount blocks use instead of
+writing into the local directory underneath an absent NAS mount. Legacy custom
+paths retain their existing behavior until you select registered storage. After
+an interruption, preserve the job, partial-export evidence and original source,
+then restore storage availability and review the offered recovery action.
+Network availability and server durability still depend on your deployment.</p>
+<p>Managed backups use opaque references. Select them through the picker or use
+the authenticated download API; the reference is not a website URL or a
+filesystem path. By default, InfiniDysk creates its local import candidate from
+the original source; automated major rollback starts the retained originals
+until that rollback is explicitly retired.</p>
+<p>The migration panel's <strong>Migration backup location</strong> selects the recovery
+archive location. Selecting a share alone does not move the original v1 data.
+On supporting backends, <strong>Reuse v1 directory</strong> avoids a second local source copy;
+<strong>Move legacy blobs to migration backup location</strong> also copies and verifies
+legacy blob input on that storage before releasing its owned local files.
+Both require a registered destination on a different filesystem and a reviewed
+plan.</p>
+<p>The verified archive is the v1 recovery source in both modes. Expanded legacy
+input is a separate working copy, so the share needs capacity for both when
+offload is selected. Active SQLite, DUMB control state and PostgreSQL verification
+scratch remain local. Rollback restores v1 from the archive and can remove the
+owned v2 candidate to make room first. Keep the destination mounted through the
+operation and any recovery; a missing expanded input does not replace or
+invalidate the separate verified archive. DUMB attempts to remove only its
+recorded unchanged working copy after accepted import or completed v1 restoration.
+A retained staging-cleanup warning does not authorize deleting changed files.
+See <a href="../infinidysk-v2-migration/#choose-migration-storage">migration storage choices</a>.</p>
+<p>Scheduled symlink retention removes only that process's scheduled managed
+snapshots. Manual snapshots are retained separately from automatic pruning.
+A symlink snapshot records link paths and targets; protect the referenced
+media and application databases through their normal backup plans.</p>
+<p>See <a href="../infinidysk-v2-migration/">InfiniDysk 2 installation and upgrade</a>,
+<a href="../symlinks/">Symlink operations</a> and the
+<a href="../../api/process/#registered-backup-storage">Process Management API</a>.</p>
 
 
 
@@ -5626,6 +6437,36 @@
 <footer class="md-footer">
   
     
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../configuration/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Configuration">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Previous</span>
+              <div class="md-ellipsis">Configuration</div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../installation-backups/" class="md-footer__link md-footer__link--next" aria-label="Next: Installation Backup &amp; Restore">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Next</span>
+              <div class="md-ellipsis">Installation Backup & Restore</div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
   
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid docs-footer-meta">
@@ -5639,11 +6480,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>

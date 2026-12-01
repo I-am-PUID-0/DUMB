@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -193,7 +193,7 @@
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../../faq/cli-debrid/" data-docs-version="release">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../../dev/faq/cli-debrid/" data-docs-version="dev" aria-current="true">
               Development <small>2.24.0</small>
@@ -6273,7 +6273,7 @@
       </span>
       <strong>DUMB 2.24.0</strong>
       
-        <span>Dev labels mark additions beyond the released 2.23.0 docs.</span>
+        <span>Dev labels mark additions beyond the released 2.24.0 docs.</span>
       
     </aside>
   
@@ -6290,20 +6290,14 @@
 <p>Clyde is the renamed CLI Debrid project. DUMB keeps the <code>cli_debrid</code> configuration key, legacy process name, environment variables, and <code>/cli_debrid</code> paths. Keep using your existing service; do not reset it or rename its data to follow the new branding.</p>
 <h2 id="how-do-existing-cli-debrid-installations-update-to-clyde">How do existing CLI Debrid installations update to Clyde?<a class="headerlink" href="#how-do-existing-cli-debrid-installations-update-to-clyde" title="Permanent link">&para;</a></h2>
 <p>Review the saved repository and release, branch, or commit selection, then use the existing service's <strong>Tools → Updates</strong>. Keep a working pin or custom repository unless you intend to change it. Confirm your accounts, database, library paths, and mount settings after installation, then test one item. Follow the <a href="../../services/core/cli-debrid/#upgrade-an-existing-cli-debrid-installation">upgrade steps</a> before changing a working installation.</p>
-<div class="docs-dev-section">
-<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
 <p>DUMB changes only the exact official <code>godver3/cli_debrid</code> repository alias to <code>godver3/clyde</code>. It preserves your selectors, process name, paths, custom repository, and native configuration. Existing mount settings are not switched to built-in mode by the rename.</p>
-</div>
 <h2 id="does-selecting-prerelease-mean-the-dev-branch">Does selecting prerelease mean the dev branch?<a class="headerlink" href="#does-selecting-prerelease-mean-the-dev-branch" title="Permanent link">&para;</a></h2>
 <p>No. <code>prerelease</code> selects a GitHub prerelease. To install the <code>dev</code> branch, enable branch selection and choose <code>dev</code>. A release tag, <code>main</code>, and <code>dev</code> can resolve to different commits. DUMB installs source; upstream Docker image tags are a different selector. See <a href="../../services/core/cli-debrid/#choose-the-source-deliberately">source selection</a>.</p>
 <h2 id="should-an-existing-install-switch-to-the-built-in-mount">Should an existing install switch to the built-in mount?<a class="headerlink" href="#should-an-existing-install-switch-to-the-built-in-mount" title="Permanent link">&para;</a></h2>
 <p>Only as an intentional migration. Keep a working external mount and its paths during an application upgrade. DUMB's <strong>Auto</strong> mount selection reads retained native settings; fresh recognized Clyde sources expect the built-in arrangement. <strong>Zurg</strong> prepares Zurg/rclone, while <strong>Built-in</strong> and <strong>External</strong> do not create them. Configure actual mount paths and credentials in Clyde. Built-in mounting needs supported source and runtime, FUSE access, mount permissions, and matching media-server paths. A successful source build does not verify those native boundaries. See <a href="../../services/core/cli-debrid/#mount-considerations">mount considerations</a>.</p>
 <h2 id="what-does-dumb-start-with-cli-debrid">What does DUMB start with CLI Debrid?<a class="headerlink" href="#what-does-dumb-start-with-cli-debrid" title="Permanent link">&para;</a></h2>
 <p>Current official Clyde sources embed Battery and do not use the separate Battery API on port <code>5001</code>. Legacy CLI Debrid pins can still need standalone Battery and PhalanxDB. Mount dependencies also depend on the selected workflow; a retained external Zurg/rclone mount still needs those services.</p>
-<div class="docs-dev-section">
-<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
 <p>DUMB uses source capabilities for setup choices and verifies the installed Battery layout before launching. It suppresses only DUMB's default managed standalone Battery for a recognized embedded layout. Custom Battery commands and source directories retain their configuration.</p>
-</div>
 <h2 id="does-cli-debrid-v0729-still-need-a-separate-cli-battery-process">Does CLI Debrid v0.7.29 still need a separate CLI Battery process?<a class="headerlink" href="#does-cli-debrid-v0729-still-need-a-separate-cli-battery-process" title="Permanent link">&para;</a></h2>
 <p>Not in that upstream pre-release architecture. The
 <a href="https://github.com/godver3/cli_debrid/releases/tag/v0.7.29">v0.7.29 pre-release</a>
@@ -6311,10 +6305,7 @@ includes a
 <a href="https://github.com/godver3/cli_debrid/commit/ef4deb5bbed60826ef2aaa48be0ecb17250ea87e">CLI Battery rewrite</a>
 that imports Battery as an in-process Python module instead of running its Flask
 service on port <code>5001</code>.</p>
-<div class="docs-dev-section">
-<p class="docs-dev-section-label">Development update · not in the released 2.23.0 docs</p>
 <p>DUMB inspects the installed CLI Debrid files. For a recognized embedded layout it removes the managed standalone Battery dependency and skips that separate process, even if its saved toggle remains enabled. Older layouts that still provide <code>cli_battery/main.py</code> need the standalone service. A missing entrypoint alone does not prove the embedded layout; an unrecognized installation needs repair.</p>
-</div>
 <h2 id="why-is-cli-battery-on-a-separate-port">Why is CLI Battery on a separate port?<a class="headerlink" href="#why-is-cli-battery-on-a-separate-port" title="Permanent link">&para;</a></h2>
 <p>A standalone Battery service is separate from the CLI Debrid interface. DUMB configures the connection automatically, so you should not need to edit its port just to use CLI Debrid.</p>
 <details class="geek-details">
@@ -6426,11 +6417,11 @@ removes this separate network hop.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>

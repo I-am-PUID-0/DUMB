@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Availability of Setup API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+  <meta name="description" content="Preview a DUMB service arrangement, start a retained setup run, and apply or recheck individual actions using backend-advertised schemas.">
   
     <meta name="author" content="DUMB Team">
   
@@ -14,6 +14,10 @@
     <link rel="canonical" href="https://dumbarr.com/api/setup/">
   
   
+    <link rel="prev" href="../process/">
+  
+  
+    <link rel="next" href="../updates/">
   
   
     
@@ -23,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -74,13 +78,13 @@
     
     
     
-      <meta name="robots" content="noindex, follow">
+      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Setup API">
-    <meta property="og:description" content="Availability of Setup API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta property="og:description" content="Preview a DUMB service arrangement, start a retained setup run, and apply or recheck individual actions using backend-advertised schemas.">
     <meta property="og:url" content="https://dumbarr.com/api/setup/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -90,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Setup API">
-    <meta name="twitter:description" content="Availability of Setup API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta name="twitter:description" content="Preview a DUMB service arrangement, start a retained setup run, and apply or recheck individual actions using backend-advertised schemas.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -110,7 +114,31 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "Setup API",
+            "name": "Geek reference",
+            "item": "https://dumbarr.com/reference/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "API",
+            "item": "https://dumbarr.com/api/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Workflows",
+            "item": "https://dumbarr.com/api/setup/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 5,
+            "name": "Setup automation",
             "item": "https://dumbarr.com/api/setup/"
           }
         ]
@@ -163,7 +191,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">Setup API</span>
+          <span class="md-ellipsis">Setup automation</span>
         </div>
       </div>
     </div>
@@ -174,14 +202,14 @@
       
       <div class="docs-tools" data-docs-root="../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.23.0">
+          <summary aria-label="Documentation version: Latest release 2.24.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.23.0</span>
+            <span class="docs-version-number">2.24.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../api/setup/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../dev/api/setup/" data-docs-version="dev">
               Development <small>2.24.0</small>
@@ -465,6 +493,8 @@
   
   
   
+    
+  
   
     
       
@@ -483,7 +513,7 @@
     
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../reference/" class="md-tabs__link">
           
   
@@ -1324,6 +1354,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -1396,6 +1434,64 @@
     
   
   Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
 
     
   </span>
@@ -1560,6 +1656,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../features/setup-checklist/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../features/auto-update/" class="md-nav__link">
         
   
@@ -1657,6 +1782,35 @@
     
   
   PostgreSQL Migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/infinidysk-v2-migration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-up-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 Upgrade
 
     
   </span>
@@ -3223,6 +3377,8 @@
       
         
       
+        
+      
     
     
     
@@ -3353,6 +3509,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/audiobookshelf/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Audiobookshelf
 
     
   </span>
@@ -4173,6 +4358,8 @@
       
   
   
+    
+  
   
   
     
@@ -4192,16 +4379,19 @@
     
     
       
+        
+        
+      
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -4224,14 +4414,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4268,17 +4458,20 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="">
             
   
   
@@ -4464,6 +4657,8 @@
                   
   
   
+    
+  
   
   
     
@@ -4505,14 +4700,17 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -4535,14 +4733,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6_3" id="__nav_6_3_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6_3">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4645,8 +4843,10 @@
                   
   
   
+    
   
   
+  
     
     
       
@@ -4660,6 +4860,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4669,11 +4877,11 @@
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" checked>
         
           
           <label class="md-nav__link" for="__nav_6_3_5" id="__nav_6_3_5_label" tabindex="0">
@@ -4694,7 +4902,7 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6_3_5">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4703,6 +4911,139 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-fields-and-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Plan fields and response
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-and-retry-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Start and retry a run
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#apply-or-recheck-an-action" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Apply or recheck an action
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-and-retained-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status and retained state
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
               
                 
                   
@@ -4750,6 +5091,64 @@
     
   
   Symlinks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation backups
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup storage
 
     
   </span>
@@ -4837,6 +5236,35 @@
     
   
   InfiniDysk migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../infinidysk-v2/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
 
     
   </span>
@@ -5153,10 +5581,13 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
       
         
         
@@ -5183,7 +5614,7 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6_4" id="__nav_6_4_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6_4" id="__nav_6_4_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
@@ -5533,6 +5964,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -5544,6 +5980,69 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#routes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#plan-fields-and-response" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Plan fields and response
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-and-retry-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Start and retry a run
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#apply-or-recheck-an-action" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Apply or recheck an action
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-and-retained-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status and retained state
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -5561,6 +6060,159 @@
   
 
 
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../../reference/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Geek reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    API
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="././" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Workflows
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
               
               <article class="md-content__inner md-typeset">
                 <a id="__skip" tabindex="-1"></a>
@@ -5570,10 +6222,9 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.23.0</strong>
+      <strong>DUMB 2.24.0</strong>
       
-        <span class="docs-channel-badge" data-channel="dev">Development-only feature</span>
-        <span>Not included in released DUMB 2.23.0.</span>
+        <span>For the latest stable release.</span>
       
     </aside>
   
@@ -5585,9 +6236,96 @@
 
 
 <h1 id="setup-api">Setup API<a class="headerlink" href="#setup-api" title="Permanent link">&para;</a></h1>
-<p>This feature is not included in DUMB 2.23.0.</p>
-<p><a class="md-button md-button--primary" href="https://dumbarr.com/dev/api/setup/">Read the development guide</a></p>
-<p>Use the documentation selector in the header to change channels. Check your DUMB image and API version before following development instructions.</p>
+<p>Endpoint paths below are backend-native. Add <code>/api</code> when using the dashboard gateway, for example <code>http://localhost:3005/api/process/capabilities</code>.</p>
+<details class="geek-details">
+<summary>A reviewed plan becomes a retained run</summary>
+<p>A setup run reports automatic work and manual actions separately. Deferring an action does not make required work complete.</p>
+<pre class="mermaid"><code>flowchart TD
+    Capability["Check setup capability and advertised schema"] --&gt; Plan["POST setup plan with current selections"]
+    Plan --&gt; Review["Review choices, actions and missing inputs"]
+    Review --&gt; Start["Start the reviewed plan with an idempotency key"]
+    Start --&gt; Automatic["Inspect automatic work and retained action state"]
+    Automatic --&gt; Action["Preview, explicitly apply or complete manual actions"]
+    Action --&gt; Recheck["Recheck and read independent verification evidence"]</code></pre>
+</details>
+<h2 id="routes">Routes<a class="headerlink" href="#routes" title="Permanent link">&para;</a></h2>
+<p>Available when <code>GET /process/capabilities</code> advertises <code>setup_arrangements=true</code>. Browser requests use the usual <code>/api</code> prefix.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Endpoint</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/plan</code></td>
+<td>Validate selections, discover choices and preview actions without changing application settings.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/runs</code></td>
+<td>Start the reviewed plan with a stable client idempotency key.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/process/setup/runs/latest</code></td>
+<td>Read the latest run; 404 when none exists.</td>
+</tr>
+<tr>
+<td>GET</td>
+<td><code>/process/setup/runs/{run_id}</code></td>
+<td>Read a retained run.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/runs/{run_id}/retry</code></td>
+<td>Retry incomplete automatic work.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/runs/{run_id}/recheck</code></td>
+<td>Recheck and refresh discoverable inputs.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/runs/{run_id}/cancel</code></td>
+<td>Request cancellation of setup work; this is not service removal.</td>
+</tr>
+<tr>
+<td>POST</td>
+<td><code>/process/setup/runs/{run_id}/actions/{action_id}</code></td>
+<td>Preview, apply, recheck, defer or confirm an action.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="plan-fields-and-response">Plan fields and response<a class="headerlink" href="#plan-fields-and-response" title="Permanent link">&para;</a></h2>
+<p>The plan extends existing onboarding selections with <code>arrangement: {values: {}, intent: {}}</code>. Use exact flat keys from <code>arrangement_schema.fields</code>; these identify resources and are not object paths. The schema supplies types, choices, defaults and conditional visibility. Nested <code>object</code> fields advertise relative child keys under <code>fields</code>; <code>list</code> fields advertise row fields under <code>item_fields</code>. Do not invent profile IDs or strip instance/options fields and retry arbitrary validation errors.</p>
+<p>Responses include service identities/roles, actions, independent execution and verification, missing inputs, editable fields, links, schema and coverage. Credential-bearing values use presence markers. Never submit <code>[configured]</code> as a replacement credential.</p>
+<h3 id="native-infinidysk-runtime-handoff">Native InfiniDysk runtime handoff<a class="headerlink" href="#native-infinidysk-runtime-handoff" title="Permanent link">&para;</a></h3>
+<p>InfiniDysk runtime choices additionally require
+<code>setup_infinidysk_runtime_choices=true</code> and <code>setup_infinidysk_runtime_protocol=1</code>,
+plus the native workflow's API/version/protocol capabilities. The advertised
+arrangement fields are <code>infinidysk::runtime_generation</code> and
+<code>infinidysk::mount_backend</code>. These describe the proposed setup; generic
+<code>service_options</code> cannot authorize a major transition or replace native paths.
+A required <code>native_transition</code> action supplies
+<code>native_transition: {runtime_generation: "2", mode: "fresh" | "migrate", mount_backend: "rclone" | "fuse"}</code>
+for the existing guarded native wizard. It is a handoff, not a new execution
+endpoint or approval. Setup start remains blocked until that transition has
+completed and a fresh plan confirms the actual configuration. Existing native
+installations retain their detected topology; generation 1 settings adapters do
+not run against generation 2.</p>
+<h2 id="start-and-retry-a-run">Start and retry a run<a class="headerlink" href="#start-and-retry-a-run" title="Permanent link">&para;</a></h2>
+<p>Start accepts <code>{"plan_id": "&lt;reviewed-plan-id&gt;", "idempotency_key": "&lt;stable-client-request-id&gt;"}</code>. Keep the same key when retrying an uncertain response; changed choices need a fresh reviewed plan.</p>
+<h2 id="apply-or-recheck-an-action">Apply or recheck an action<a class="headerlink" href="#apply-or-recheck-an-action" title="Permanent link">&para;</a></h2>
+<p>An action request has <code>{"operation": "apply", "values": {}}</code>; other operations are <code>recheck</code>, <code>defer</code> and <code>confirm</code>. Actions advertising <code>previewable=true</code> also accept <code>preview</code>, an inspection without native application writes. The returned <code>evidence.changes</code> describes current/proposed fields with secrets hidden; adoption consent includes the advertised source's <code>adoption_preview_id</code> and <code>adopt_existing</code> fields and is bound to that proposal. Refresh stale proposals before applying them. Manual confirmation is user attestation, not machine verification. Deferring required work does not complete it.</p>
+<p>Actions advertising <code>explicit_only=true</code> require a deliberate action-level Apply. Starting or retrying the arrangement does not authorize consumer-file or workflow probes. Use their advertised scope, authorization and size/time-limit fields and retain partial or unavailable verification honestly.</p>
+<h2 id="status-and-retained-state">Status and retained state<a class="headerlink" href="#status-and-retained-state" title="Permanent link">&para;</a></h2>
+<p>Run statuses include <code>pending</code>, <code>running</code>, <code>waiting_input</code>, <code>partial</code>, <code>complete</code>, <code>failed</code> and <code>interrupted</code>. Use returned status/results, not timers or process counts. Protect backups of <code>/config/.dumb-setup</code> as credential-bearing state.</p>
+<p>See <a href="../../features/setup-checklist/">Setup checklist and automation</a> for account reuse, manual tasks and coverage.</p>
 
 
 
@@ -5626,6 +6364,36 @@
 <footer class="md-footer">
   
     
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../process/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Process Management">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Previous</span>
+              <div class="md-ellipsis">Process Management</div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../updates/" class="md-footer__link md-footer__link--next" aria-label="Next: Updates">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Next</span>
+              <div class="md-ellipsis">Updates</div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
   
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid docs-footer-meta">
@@ -5639,11 +6407,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>

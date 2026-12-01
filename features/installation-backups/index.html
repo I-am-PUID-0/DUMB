@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Availability of Installation Backup and Restore in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+  <meta name="description" content="Back up a whole DUMB installation or selected service instances, schedule verified archives, and restore the reviewed state from mounted storage.">
   
     <meta name="author" content="DUMB Team">
   
@@ -14,6 +14,10 @@
     <link rel="canonical" href="https://dumbarr.com/features/installation-backups/">
   
   
+    <link rel="prev" href="../backup-storage/">
+  
+  
+    <link rel="next" href="../usage/">
   
   
     
@@ -23,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -74,13 +78,13 @@
     
     
     
-      <meta name="robots" content="noindex, follow">
+      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Installation Backup and Restore">
-    <meta property="og:description" content="Availability of Installation Backup and Restore in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta property="og:description" content="Back up a whole DUMB installation or selected service instances, schedule verified archives, and restore the reviewed state from mounted storage.">
     <meta property="og:url" content="https://dumbarr.com/features/installation-backups/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -90,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Installation Backup and Restore">
-    <meta name="twitter:description" content="Availability of Installation Backup and Restore in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta name="twitter:description" content="Back up a whole DUMB installation or selected service instances, schedule verified archives, and restore the reviewed state from mounted storage.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -110,7 +114,23 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "Installation Backup and Restore",
+            "name": "Use DUMB",
+            "item": "https://dumbarr.com/frontend/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "Tasks",
+            "item": "https://dumbarr.com/features/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Installation Backup \u0026 Restore",
             "item": "https://dumbarr.com/features/installation-backups/"
           }
         ]
@@ -163,7 +183,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">Installation Backup and Restore</span>
+          <span class="md-ellipsis">Installation Backup & Restore</span>
         </div>
       </div>
     </div>
@@ -174,14 +194,14 @@
       
       <div class="docs-tools" data-docs-root="../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.23.0">
+          <summary aria-label="Documentation version: Latest release 2.24.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.23.0</span>
+            <span class="docs-version-number">2.24.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../features/installation-backups/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../dev/features/installation-backups/" data-docs-version="dev">
               Development <small>2.24.0</small>
@@ -333,6 +353,8 @@
   
   
   
+    
+  
   
     
       
@@ -359,7 +381,7 @@
     
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../frontend/" class="md-tabs__link">
           
   
@@ -1052,6 +1074,8 @@
       
   
   
+    
+  
   
   
     
@@ -1079,16 +1103,19 @@
     
     
       
+        
+        
+      
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1111,14 +1138,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1279,6 +1306,8 @@
                   
   
   
+    
+  
   
   
     
@@ -1324,20 +1353,31 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -1360,14 +1400,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_3_7" id="__nav_3_7_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_3_7">
               <span class="md-nav__icon md-icon"></span>
               
@@ -1403,6 +1443,234 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose a task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-an-installation-backup-contains" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What an installation backup contains
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-the-installation-or-selected-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose the installation or selected services
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-an-archive-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose an archive format
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#create-a-backup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Create a backup
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unclassified-data-in-a-backup-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Unclassified data in a backup preview
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schedule-backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schedule backups
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restore-an-existing-or-fresh-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Restore an existing or fresh installation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#startup-and-private-recovery-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Startup and private recovery state
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Related tools
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
     </li>
   
 
@@ -1560,6 +1828,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../setup-checklist/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../auto-update/" class="md-nav__link">
         
   
@@ -1657,6 +1954,35 @@
     
   
   PostgreSQL Migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../infinidysk-v2-migration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-up-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 Upgrade
 
     
   </span>
@@ -3223,6 +3549,8 @@
       
         
       
+        
+      
     
     
     
@@ -3353,6 +3681,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/audiobookshelf/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Audiobookshelf
 
     
   </span>
@@ -4660,6 +5017,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4711,6 +5076,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../api/setup/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../api/updates/" class="md-nav__link">
         
   
@@ -4750,6 +5144,64 @@
     
   
   Symlinks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation backups
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup storage
 
     
   </span>
@@ -4837,6 +5289,35 @@
     
   
   InfiniDysk migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/infinidysk-v2/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
 
     
   </span>
@@ -5533,6 +6014,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -5544,6 +6030,135 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choose-a-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose a task
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-an-installation-backup-contains" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What an installation backup contains
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-the-installation-or-selected-services" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose the installation or selected services
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#choose-an-archive-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choose an archive format
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#create-a-backup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Create a backup
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unclassified-data-in-a-backup-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Unclassified data in a backup preview
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schedule-backups" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schedule backups
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restore-an-existing-or-fresh-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Restore an existing or fresh installation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#startup-and-private-recovery-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Startup and private recovery state
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#related-tools" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Related tools
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -5561,6 +6176,143 @@
   
 
 
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../../frontend/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Use DUMB
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Tasks
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
               
               <article class="md-content__inner md-typeset">
                 <a id="__skip" tabindex="-1"></a>
@@ -5570,10 +6322,9 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.23.0</strong>
+      <strong>DUMB 2.24.0</strong>
       
-        <span class="docs-channel-badge" data-channel="dev">Development-only feature</span>
-        <span>Not included in released DUMB 2.23.0.</span>
+        <span>For the latest stable release.</span>
       
     </aside>
   
@@ -5584,10 +6335,514 @@
   
 
 
-<h1 id="installation-backup-and-restore">Installation Backup and Restore<a class="headerlink" href="#installation-backup-and-restore" title="Permanent link">&para;</a></h1>
-<p>This feature is not included in DUMB 2.23.0.</p>
-<p><a class="md-button md-button--primary" href="https://dumbarr.com/dev/features/installation-backups/">Read the development guide</a></p>
-<p>Use the documentation selector in the header to change channels. Check your DUMB image and API version before following development instructions.</p>
+<h1 id="installation-backup-and-restore">Installation backup and restore<a class="headerlink" href="#installation-backup-and-restore" title="Permanent link">&para;</a></h1>
+<p>Open <strong>Settings → Backups and restore</strong> to manage installation archives and
+shared backup destinations. This requires a backend advertising installation
+backup protocol <code>1</code>; older backends continue to expose their existing tools.</p>
+<h2 id="choose-a-task">Choose a task<a class="headerlink" href="#choose-a-task" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Start here</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Make an archive</td>
+<td><a href="#create-a-backup">Create a backup</a></td>
+</tr>
+<tr>
+<td>Protect or restore individual apps</td>
+<td><a href="#choose-the-installation-or-selected-services">Choose the installation or selected services</a></td>
+</tr>
+<tr>
+<td>Keep a recurring archive</td>
+<td><a href="#schedule-backups">Schedule backups</a></td>
+</tr>
+<tr>
+<td>Recover an installation</td>
+<td><a href="#restore-an-existing-or-fresh-installation">Restore an existing or fresh installation</a></td>
+</tr>
+<tr>
+<td>Resolve a held startup</td>
+<td><a href="#startup-and-private-recovery-state">Startup and private recovery state</a></td>
+</tr>
+</tbody>
+</table>
+<p>Review coverage and storage before the first backup. Archives contain credentials and keys, and are not encrypted.</p>
+<pre class="mermaid"><code>flowchart LR
+    Settings[Open Settings Backups and restore] --&gt; Choose[Choose destination and archive format]
+    Choose --&gt; Preview[Preview backup and review coverage]
+    Preview --&gt; Confirm[Confirm downtime and backup]
+    Confirm --&gt; Wait[Wait for verification and service resume]
+    Wait --&gt; Check[Check saved archive and application access]</code></pre>
+<h2 id="what-an-installation-backup-contains">What an installation backup contains<a class="headerlink" href="#what-an-installation-backup-contains" title="Permanent link">&para;</a></h2>
+<p>The preview inventories DUMB configuration, authentication and signing state,
+managed application configuration and persistent data, managed databases, and
+configured symlink state. Existing data belonging to disabled services is
+included when it is discovered. Review the actual roots and exclusions rather
+than assuming that a process's working directory is its complete data directory.</p>
+<p>Plex DBRepair's native installation and database directories are included from
+the nested <code>plex.dbrepair</code> settings when they exist, including when scheduled
+repair is disabled. The default installation directory is <code>/data/dbrepair</code>.
+Its supported <code>install_dir</code> and <code>databases_path</code> settings supplement the
+existing Plex database coverage; see the
+<a href="../../services/core/plex-media-server/">Plex configuration guide</a>. A command's
+working directory alone does not add its contents to the archive.</p>
+<p>Media content, mounted remote libraries, external services and databases,
+container images, host deployment files and separate log/cache stores are outside
+the installation archive. Application-owned logs, artwork, blob stores and caches
+inside an included data root may still be included. Preserve your Compose/Portainer deployment, bind mounts
+and external systems separately. A symlink's target text is preserved without
+copying the referenced media. Recognized STRM, subtitle, metadata and artwork
+sidecars in managed library-link directories are included. Actual media files
+and unrecognized regular payloads in those directories remain blockers; DUMB
+identifies the path instead of silently omitting it. DUMB refuses unsupported
+or ambiguous state instead of silently reporting a complete backup.</p>
+<details class="geek-details">
+<summary>Technical details: aliases, archive metadata, and unsupported file types</summary>
+<p>A managed file or selected service alias is archived as a literal entry, so a
+final symlink is preserved without copying its target. A sibling alias under
+<code>data_root</code> pointing to an already-covered managed directory is also preserved
+as literal link state; its target is not copied again. Archive storage
+locations and intermediate directories must still be verifiable without
+following symlinks. An ancestry error identifies the component that failed and
+the reason; clearing it must not require deleting or retargeting service aliases.</p>
+<p>Both supported archive formats preserve regular files, directories, literal symlinks,
+normal POSIX ownership/permissions and modification times. Hardlinks are stored
+as independent files. Extended attributes, ACLs, special permission bits and
+unresolved nested mounts are blockers. Nested controller-auth paths or an
+inventory that exceeds the restorable transaction budget also require review;
+the utility does not silently discard that state.</p>
+</details>
+<p>Archives contain credentials and private keys and are not encrypted.
+Restrict access to the destination, partial exports and downloaded copies;
+shared storage permission consent does not prove confidentiality.</p>
+<h2 id="choose-storage">Choose storage<a class="headerlink" href="#choose-storage" title="Permanent link">&para;</a></h2>
+<p>In <strong>Backup destination</strong>, expand <strong>Register a backup destination</strong>.
+Register an existing container-visible directory, then explicitly select that
+destination or <strong>Use global default</strong>. The separate <strong>Global default</strong> controls
+show, set or clear the saved preference. See
+<a href="../backup-storage/">Backup storage</a> for registration and mount requirements.</p>
+<p>An already-mounted NFS/SMB directory can hold closed archives when it passes the
+storage checks. Enable <strong>Allow shared archive permissions</strong> during registration
+only when you trust the destination's access controls; it starts unchecked and
+restrictive POSIX checks remain the default.
+DUMB does not mount shares or change their existing ownership/permissions.
+Active database and private recovery working files remain local. A missing or
+replaced destination mount blocks the operation;
+DUMB does not write into an underlying local directory as a fallback.</p>
+<p>A configured backup profile cannot use a managed persistence root itself or a
+directory containing one. This includes unselected or disabled profiles:
+excluding such a backup location would hide application state from the archive.
+Review the reported paths and correct the conflicting profile. A separate
+destination or a dedicated child archive directory can still be used when it
+passes the storage checks.</p>
+<h2 id="choose-the-installation-or-selected-services">Choose the installation or selected services<a class="headerlink" href="#choose-the-installation-or-selected-services" title="Permanent link">&para;</a></h2>
+<p>Backends supporting individual-service backups show <strong>What would you like to
+protect?</strong> on <strong>Back up now</strong> and <strong>Schedule</strong>:</p>
+<ul>
+<li><strong>Entire DUMB installation</strong> keeps the existing complete-installation flow,
+  including DUMB settings and accounts.</li>
+<li><strong>Selected services</strong> lets you choose one or more configured service
+  instances. For example, two Radarr instances appear separately. The archive
+  includes only their supported settings, persistent files, library-link state
+  and managed databases. It excludes other apps and DUMB accounts.</li>
+</ul>
+<p>Choose at least one available instance, then preview the backup. The review
+shows the exact files, managed database count and applications that may pause.
+Dependent apps can pause with a selected service so they cannot change its
+state during copying. The shared PostgreSQL server stays online; supported
+service databases use separate verified exports rather than a cluster-directory
+copy. A service archive still contains that app's credentials and private data,
+and is not encrypted.</p>
+<p>An unavailable choice explains its blocker. DUMB refuses ambiguous shared
+directories, external databases or persistence it cannot assign safely to the
+selected instance. When apps share supported application data, <strong>Back up
+together with</strong> identifies the other owners. Select those apps as well to create
+one bundle; DUMB does not add services silently. DUMB control-plane services,
+the shared PostgreSQL cluster, and InfiniDysk 1 using PostgreSQL require the
+complete-installation tool. Existing whole-installation archives
+remain whole-installation restores; they cannot be treated as service archives.</p>
+<h3 id="restore-a-service-bundle">Restore a service bundle<a class="headerlink" href="#restore-a-service-bundle" title="Permanent link">&para;</a></h3>
+<p>Select the archive on <strong>Restore</strong>. Its label identifies either the whole
+installation or the saved services. Choose <strong>Preview restore</strong>, then review and
+confirm what will be replaced.</p>
+<p>A service archive restores <strong>exactly the instances saved together in that
+archive</strong>. Selecting a subset of an existing bundle is not supported. The
+instances and their supported persistence paths must still match the current
+installation; recreate a removed instance's configuration before previewing its
+restore. Use a complete-installation archive to recover an entire replacement
+installation instead.</p>
+<p>A lost application data directory can be restored when its instance and path
+are still configured. A missing standalone file needs its parent directory to
+exist. DUMB does not retarget missing aliases to a different location.</p>
+<p>For an app using managed PostgreSQL, restore into its existing database server.
+If that app's database was removed, recreate it through normal managed-service
+setup before requesting a restore preview. Use a whole-installation backup to
+rebuild or recover the shared PostgreSQL server.</p>
+<details class="geek-details">
+<summary>Technical details: PostgreSQL restore boundary</summary>
+<p>Service database restore requires the recorded managed PostgreSQL cluster
+identity to match the running cluster. Its database targets must already exist
+and remain owned by the selected services. A service archive cannot recreate a
+missing database, replace the shared cluster or remap its contents to another
+cluster. Changed or unproven identity and ownership remain restore blockers.</p>
+</details>
+<p>DUMB preserves unrelated apps and your DUMB accounts. Only selected writers
+and affected dependent apps pause, and previously running affected apps resume
+after a successful service restore. A container restart is not normally needed
+for this flow.</p>
+<p>If the DUMB controller restarted while recovery was pending, finish the offered
+recovery action first, then follow its container-restart instruction. This lets
+normal startup safely resume the rest of the installation too.</p>
+<p>If a service restore stops before replacement commits, follow its offered
+rollback to recover the original service state. If replacement has committed
+and only cleanup or application resumption fails, <strong>Finish service restore</strong>
+keeps the restored data and completes that recovery. Enter the phrase DUMB
+shows; do not restart another restore or remove its retained recovery files.</p>
+<p>Use an updated dashboard and backend to create and review service archives.
+Older backends reject their new archive format. The service choice is hidden when
+the connected backend does not support it; normal installation backups remain
+available.</p>
+<h2 id="choose-an-archive-format">Choose an archive format<a class="headerlink" href="#choose-an-archive-format" title="Permanent link">&para;</a></h2>
+<p>Uncompressed <code>.tar</code> is the default. When the backend supports Zstandard,
+manual backups and the schedule can each select compressed <code>.tar.zst</code> archives.
+Choose the format before requesting a preview; changing it requires a new
+review. Older backends retain uncompressed backups.</p>
+<p>Zstandard streams directly to the selected destination without making a
+complete uncompressed archive on local disk first. Compression can reduce
+storage and transfer volume, but requires CPU time and may save little for
+already-compressed data. It does not encrypt the archive or make shared storage
+private. Each archive remains a complete, standalone backup; compression adds
+neither incremental backups nor deduplication.</p>
+<p>Capacity checks remain conservative: they reserve an uncompressed archive
+estimate plus overhead, without assuming a compression ratio. A preview can
+therefore block for space even if the actual compressed output might fit.
+Local inventory/verification ledgers and restore staging still require their
+own working space.</p>
+<p>DUMB verifies the stored archive bytes and the complete logical contents before
+publishing either format. Restore detects compression from the file contents,
+not its filename; existing uncompressed archives remain supported.</p>
+<h2 id="create-a-backup">Create a backup<a class="headerlink" href="#create-a-backup" title="Permanent link">&para;</a></h2>
+<p>Plan for application downtime. Once DUMB stops managed applications, playback, imports, scans, and service UIs remain unavailable until archive checks and service resume finish. The API and frontend stay available through their direct ports. Large data sets or slow storage can take hours; there is no promised finish time.</p>
+<p>Use direct frontend/API access before starting. Managed proxies and tunnels can stop with the applications, making their public routes unavailable.</p>
+<ol>
+<li>Select a destination, what to protect, and archive format in <strong>Settings → Backups and restore</strong>.</li>
+<li>Choose <strong>Preview backup</strong> to review roots, exclusions, estimated space, and blockers while applications remain running.</li>
+<li>Stop external writers, including another container sharing the same state.</li>
+<li>Review the downtime, credential-handling, and external-state acknowledgements, enter the displayed phrase, and select <strong>Start reviewed backup</strong>.</li>
+<li>Follow the admitted job through archive verification and service resume.</li>
+<li>Check both the saved archive receipt and application availability before leaving the operation.</li>
+</ol>
+<p>On backends advertising <code>installation_backup_direct_start</code>, <strong>Back up without preview</strong> skips the live file/size census. It still requires the acknowledgements. DUMB checks coverage, stops the previously running applications, and uses one cold inventory for capacity and archiving. A reviewed start also uses this cold inventory rather than repeating a full live census. Scheduled backups use the same direct path.</p>
+<p>If capacity is insufficient, the operation fails before archive payload is written and attempts to resume applications. Measured capacity, required space, and missing space are shown when supported. An admitted scheduled failure waits for its normal interval; transient admission blockers can retry after five minutes.</p>
+<h3 id="follow-progress-and-confirm-the-result">Follow progress and confirm the result<a class="headerlink" href="#follow-progress-and-confirm-the-result" title="Permanent link">&para;</a></h3>
+<p>The application-wide notice survives navigation and refresh. <strong>Preparing installation backup</strong> describes the admission recheck before an archive job is accepted; it does not mean applications have already stopped. After admission, the job reports its current stage and elapsed time.</p>
+<p>Do not stop DUMB or its host while the operation is active. A lost connection or proxy timeout does not prove failure or cancellation. Reconnect through the direct frontend/API and refresh status before submitting another operation. Direct-start retries retain their request identity, and a consumed preview cannot start a second job.</p>
+<table>
+<thead>
+<tr>
+<th>Result</th>
+<th>Meaning and next action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Archive verified and saved</td>
+<td>Source consistency, logical archive checks, stored-byte readback, and catalog publication passed; service resume may still be running</td>
+</tr>
+<tr>
+<td>Completed</td>
+<td>Review the receipt and verify resumed application health</td>
+</tr>
+<tr>
+<td>Archive saved, recovery required</td>
+<td>Keep the receipt; use <strong>Finish backup recovery</strong> to resume services rather than repeating the backup</td>
+</tr>
+<tr>
+<td>Failed before publication</td>
+<td>Partial output is not a verified backup; follow the recovery guidance</td>
+</tr>
+<tr>
+<td>Publication interrupted / unconfirmed</td>
+<td>Inspect the catalog and recovery details before assuming an archive exists or is absent</td>
+</tr>
+</tbody>
+</table>
+<p>DUMB resumes only applications that were running before the backup, in dependency order, with storage mounts ready before their consumers. Previously stopped services remain stopped. A failed resume does not invalidate an already verified and catalogued archive.</p>
+<details class="geek-details">
+<summary>Technical details: progress phases and consistency checks</summary>
+<pre class="mermaid"><code>flowchart LR
+    Admit[Validate operation and reserve persistence] --&gt; Stop[Stop previously running writers]
+    Stop --&gt; Inventory[Inventory stable source]
+    Inventory --&gt; Archive[Stream archive to destination]
+    Archive --&gt; Verify[Check source and read back archive]
+    Verify --&gt; Publish[Publish archive and catalog receipt]
+    Publish --&gt; Resume[Resume prior services in dependency order]</code></pre>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>What its counters measure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Inventorying</td>
+<td>Entries and logical source sizes; no archive transfer</td>
+</tr>
+<tr>
+<td>Archiving</td>
+<td>Stored archive stream, including headers, padding, and manifest</td>
+</tr>
+<tr>
+<td>Checking source</td>
+<td>A second source read/hash pass to detect changed data</td>
+</tr>
+<tr>
+<td>Verifying</td>
+<td>Readback of the stored archive</td>
+</tr>
+</tbody>
+</table>
+<p>For Zstandard, archive-stream bytes are compressed stored bytes. Source-size and hash counters are uncompressed file data. Counters reset between phases; a percentage describes only a phase with a known total. It is not an overall percentage or a reliable finish-time estimate. A phase reaching its total can still leave later checks and service resume outstanding.</p>
+<p>Worker timestamps report actual work updates. Polling status does not itself advance inventory or transfer progress. Older backends can show only stage and elapsed time.</p>
+<p>Seerr Sync and Metrics storage operations reserve installation persistence for their complete operations, including SQLite connection cleanup. A busy cycle can delay admission. During the backup hold, those controller writes pause and resume through their normal schedules after the hold ends.</p>
+<p>There is no fixed overall file-count or payload-size ceiling. Individual path, nesting, record, metadata, and restorable-transaction checks still apply. Local space is needed for verification ledgers and later restore staging in addition to archive capacity. A large NAS destination does not remove those requirements.</p>
+<p>Whole-installation database consistency requires a stopped <a href="https://www.postgresql.org/docs/current/backup-file.html">PostgreSQL cluster</a> and quiescent <a href="https://sqlite.org/howtocorrupt.html#_backup_or_restore_while_a_transaction_is_active">SQLite databases and journals</a>. Selected-service backups instead use verified exports for supported managed PostgreSQL databases while the server stays online.</p>
+</details>
+<h3 id="if-service-resume-needs-attention">If service resume needs attention<a class="headerlink" href="#if-service-resume-needs-attention" title="Permanent link">&para;</a></h3>
+<p>Follow the job's exact recovery action and verify the affected service's logs before retrying a backup. For PostgreSQL, a literal <code>{postgres_config_dir}</code> in a launch error indicates an older launcher that failed to expand its configured placeholders; it is separate from archive consistency. Update through the normal image path and preserve existing database state.</p>
+<p>A pgAdmin connection-registration warning can require account or connection review even when its web service is running. DUMB preserves existing accounts/definitions; it does not replace them to clear the warning.</p>
+<p>A successful archive checksum describes recorded bytes. Keep an independent copy and rehearse restore before relying on the archive for disaster recovery.</p>
+<h3 id="follow-or-cancel-a-backup-preview">Follow or cancel a backup preview<a class="headerlink" href="#follow-or-cancel-a-backup-preview" title="Permanent link">&para;</a></h3>
+<p>On backends with tracked backup-preview support, the progress notice shows the
+current stage and managed root, entries scanned, logical bytes inventoried and
+elapsed time. These are inventory counters, not bytes already copied to an
+archive. DUMB does not show a percentage or remaining-time estimate before it
+knows the complete scope. A quiet counter while a filesystem call is pending
+does not by itself mean that the scan failed.</p>
+<p>You can leave Settings and return, or refresh the browser, to reconnect to the
+same preview while the DUMB controller remains running. The interface checks
+its retained status and result rather than automatically starting another scan.
+Completion is reported with the same notification style as a user-run update;
+review the returned blockers and capacity report before confirming a backup.</p>
+<p><strong>Cancel preview</strong> requests a cooperative stop. Wait until the status reports
+<strong>Cancelled</strong>: an in-flight filesystem operation can need time to return, and
+the temporary local inventory must be cleaned up before the scan releases its
+lock. Cancellation does not stop applications, create an archive or remove
+application files. Closing the tab alone does not request cancellation.</p>
+<p>Preview tracking is held by the running controller, not a resumable disk job.
+After a DUMB restart, request a new preview explicitly. A completed review's
+15-minute confirmation window begins after the scan finishes, not when scanning
+starts. There is no fixed scan-duration limit.</p>
+<p>Starting the confirmed backup rechecks the reviewed coverage. With direct-start support, DUMB does not repeat the complete live file census; its later cold inventory supplies the authoritative size. Older backends can repeat a longer live recheck. The preparation notice reconnects after refresh, and archive-job progress starts after admission.</p>
+<p>Older backends keep the synchronous preview flow. Its spinner and elapsed time
+indicate a pending request, but cannot provide scan counters, reconnection or
+cancellation. Keep that page open to receive its result; refreshing it does not
+reliably stop the backend scan.</p>
+<p>Estimates are not a reservation: another process can consume space afterward.
+Admission is checked again during the operation, and failed or incomplete
+output is never advertised as a verified backup.</p>
+<p>If the connection drops after a start request, the operation may already have
+been accepted. Reconnect through direct frontend/API access and refresh status
+before submitting another operation. Keep the recorded job identity when one
+was received.</p>
+<p>The archive list reports completed archives separately from running or failed
+jobs. Record the selected archive and retain an independent copy before relying
+on it for disaster recovery. A checksum verifies the recorded bytes; a successful
+restore rehearsal remains the practical test of your recovery procedure.</p>
+<h3 id="cancel-a-running-backup">Cancel a running backup<a class="headerlink" href="#cancel-a-running-backup" title="Permanent link">&para;</a></h3>
+<p>On backends advertising backup cancellation, <strong>Cancel backup</strong> requests a
+cooperative stop for a manual or scheduled installation backup. Keep the
+container running and wait for <strong>Cancelled</strong>. An in-flight filesystem or network
+operation can take time to return before the worker reaches a cancellation
+checkpoint.</p>
+<p>This job control becomes available after admission. The earlier coverage and
+capacity recheck has not stopped applications or admitted an archive job, so it
+does not offer that job's cancel action. Closing the page does not cancel a
+submitted start request; keep monitoring its preparation and accepted job state.</p>
+<p>DUMB stops archive work, removes only the unpublished output owned by that job,
+and attempts to resume the previously running applications in dependency order.
+It does not restore an archive or replace application data. Existing completed
+archives remain available. If services cannot resume safely, the job reports
+<strong>Recovery required</strong> and retains its recovery evidence instead of claiming that
+cancellation restored service availability.</p>
+<p>Cancellation closes before the verified archive is published. The control is
+unavailable once the job has passed that boundary, after completion, and for
+installation restores. Closing the browser does not cancel a job. Older backends
+can expose <strong>Cancel preview</strong> without supporting cancellation of an actual
+backup; those are separate operations.</p>
+<h2 id="unclassified-data-in-a-backup-preview">Unclassified data in a backup preview<a class="headerlink" href="#unclassified-data-in-a-backup-preview" title="Permanent link">&para;</a></h2>
+<p>A preview can stop on an unrecognized child of <code>data_root</code>, even when that
+directory is empty. Current backends identify the first unclassified path and
+entry type in the blocker; long or unusual paths are escaped and can be marked
+as truncated. The backup job has not started and managed services have not
+been stopped.</p>
+<p>The inventory follows supported application persistence settings. There is no
+generic application/media classification wizard or arbitrary include/exclude
+switch for this guard. Review the reported path and its owning service's
+actual configuration. Do not add unrelated settings, rename, move or delete
+state just to clear the warning. If an existing DUMB-managed path is missing
+from coverage, retain it and report its path and owning tool so that its
+persistence can be qualified. Custom state and external media require their
+own backup/deployment review; DUMB does not silently omit them or sweep them
+into an installation archive.</p>
+<h2 id="schedule-backups">Schedule backups<a class="headerlink" href="#schedule-backups" title="Permanent link">&para;</a></h2>
+<p>Scheduling is off by default. Enable it deliberately, choose its destination,
+installation or service scope, interval, archive format and retention, then select
+<strong>Save backup schedule</strong>. Check the next scheduled run and use <strong>Reload saved
+schedule</strong> to verify the saved choices. The schedule keeps its own service and
+format choices; changing a manual backup does not change it.
+Each manual or scheduled run
+creates a full, standalone archive; incremental or deduplicated installation
+backups are not currently supported. Scheduled backups use the same
+coverage, quiescence, admission and verification checks as manual backups, so
+schedule them during a suitable maintenance window.</p>
+<p>Saving or enabling a schedule requires reviewing the same downtime warning as
+a manual backup. Every scheduled run stops the managed applications until its
+backup and resume stages finish, which may extend beyond the intended window.
+The global backup notice shows scheduled activity too. Changing or disabling
+the schedule does not cancel an already-running job; use that job's supported
+<strong>Cancel backup</strong> control and wait for its terminal result.</p>
+<p>Missed or blocked jobs remain visible. A schedule does not bypass startup,
+another active operation, unavailable storage or insufficient space. Retention
+applies only to verified scheduled archives for the same exact service bundle
+or whole-installation scope. Changing the selected services does not remove
+another bundle's archives or whole-installation archives. Manual archives and
+other tools' backups are retained separately.</p>
+<h2 id="restore-an-existing-or-fresh-installation">Restore an existing or fresh installation<a class="headerlink" href="#restore-an-existing-or-fresh-installation" title="Permanent link">&para;</a></h2>
+<p>A preview verifies the archive before you confirm downtime and replacement:</p>
+<pre class="mermaid"><code>flowchart TD
+    accTitle: Preview a restore before replacing installation state
+    accDescr: Keep an independent backup, verify a trusted archive and its destination, confirm replacement and follow the retained result or recovery action.
+    Backup["Keep a separate backup of the current installation"] --&gt; Mounts["Prepare the required image and container mounts"]
+    Mounts --&gt; Select["Select a trusted archive or mounted archive file"]
+    Select --&gt; Preview["Request and review restore preview"]
+    Preview --&gt; Compatible{"Archive, paths and compatibility checks passed?"}
+    Compatible --&gt;|No| Resolve["Resolve the blocker; keep existing state intact"]
+    Resolve --&gt; Preview
+    Compatible --&gt;|Yes| Confirm["Confirm downtime, acknowledgements and replacement"]
+    Confirm --&gt; Job["Follow the retained restore job"]
+    Job --&gt; Result{"Restore completed?"}
+    Result --&gt;|No| Recovery["Preserve retained state and follow the offered recovery"]
+    Result --&gt;|Yes| Restart["Restart when instructed and verify login, mounts and apps"]</code></pre>
+<p>A restore replaces managed state and requires downtime. Keep a separate backup
+of the current installation and keep external writers stopped throughout the
+operation, including any other DUMB container using the same mounted state.
+Restore only archives whose origin you trust.</p>
+<ol>
+<li>Provision the required container image and original container-visible mounts.
+   For a fresh installation, open the backup/restore entry before rerunning
+   onboarding or enabling application services.</li>
+<li>Select a catalogued archive, or enter the container-visible path of an
+   installation archive already mounted into the container. The mounted-file
+   option does not require the old installation's local catalog receipts.
+   If that file has fixed/shared permissions, review its origin and access
+   controls before enabling <strong>Allow shared archive permissions</strong>. This is an
+   independent checkbox for the mounted file and starts unchecked.
+   Catalogued archives use their registered destination's permission policy.</li>
+<li>Request a restore preview. Review archive integrity, application data roots,
+   container/database compatibility, destination identity, space requirements,
+   and any existing data that would be replaced.</li>
+<li>Complete the displayed acknowledgements and confirmation phrase, then start.</li>
+<li>Follow the retained job. After a successful restore, restart the container
+   when instructed so DUMB reloads the restored configuration and authentication.</li>
+<li>Verify login, mounts, application databases, imports and playback before
+   retiring the independent backup.</li>
+</ol>
+<p>The restore cannot recreate host mounts or a missing external database.
+Incompatible paths, architecture or database state are blockers. Restored
+authentication can require the original installation's login after restart.
+Keep the original registry image digest with your deployment files; archive
+compatibility metadata does not recreate or pin the container image itself.</p>
+<p>Restore preview reads and verifies the complete archive. Large NAS archives can
+take several minutes; the interface reports verification in progress and does
+not automatically submit another request. This read-only phase does not stop
+applications. Restore staging is also verified before managed writers are stopped
+and live state is replaced.</p>
+<p>Archives are checked before extraction into private local staging. Paths,
+checksums and file types are validated; archive links cannot direct extraction
+outside that staging tree. The restore retains rollback evidence for replaced
+state. Where a job advertises <strong>Rollback</strong>, the control is available only after
+an eligible completed, failed or recovery-required state; it cannot run while
+that job is queued or running. This is recovery of retained state; use the
+separate supported <strong>Cancel backup</strong> control for an active backup. It does not
+cancel an active restore. A failure during read-only verification does not stop applications.
+Before live replacement, DUMB attempts to resume any writers it stopped if the
+operation fails. Once replacement has started, or if the previous running set
+cannot be safely resumed, DUMB keeps applications blocked for recovery instead
+of starting them against a mixture of old and restored data. Use the offered
+rollback/recovery action and retain its files until recovery completes.</p>
+<p>For a failed installation backup, <strong>Finish backup recovery</strong> continues the
+retained service/startup recovery. The original application data remains in
+place: this action does not install applications or restore an archive. Follow
+any container-restart instruction before expecting services to resume. If the
+archive was already verified and saved, its receipt remains available through
+this recovery; an application-startup failure does not invalidate that archive.
+Older
+frontends label this same guarded action <strong>Rollback</strong>; the displayed
+job-specific confirmation is still required. For a restore, <strong>Request reviewed rollback</strong>
+instead returns the retained application state from before live replacement.
+After an instructed restart, refresh status; a recovered job can still show the
+failed backup's historical error without indicating another failure.</p>
+<p>A change during a cold archive means the stopped-state assumptions were not
+met. DUMB also checks the complete source again after streaming. If that final
+check fails, the job error identifies a representative added, removed or changed
+path, naming the metadata fields that changed or indicating changed file
+contents. This is a limited sample, not a complete list of changes. Paths are
+escaped for display; field values, file contents and checksums are not included
+in the diagnostic.</p>
+<p>Retain the path and job error, then identify what can still write to that path,
+including another container or host process sharing the directory. Resolve the
+actual writer before requesting a fresh preview and backup. An older generic
+error alone cannot identify the changed entry or its writer. The failed output
+is not a verified backup; do not delete state or edit the job to force acceptance.
+Follow the service-resume or recovery guidance above. An operation still marked
+queued or running is not eligible for rollback, even if its displayed stage or
+error indicates failure. If it cannot reach a terminal recovery state, preserve
+its records and request diagnosis.</p>
+<h2 id="startup-and-private-recovery-state">Startup and private recovery state<a class="headerlink" href="#startup-and-private-recovery-state" title="Permanent link">&para;</a></h2>
+<p>DUMB checks its local installation-recovery records before normal applications
+start. If those records require recovery or cannot be trusted, only the API and
+already-installed frontend start. Service actions can return <code>409</code> while this
+installation-wide hold is active; the recovery banner identifies the blocked
+controller rather than an individual application's startup failure.</p>
+<p>Normal sign-in, session refresh and stateless session verification remain
+available during this hold. A held service/setup request does not itself mean
+that the browser's credentials expired. Use the retained recovery details
+through direct frontend/API access; unrelated configuration and service
+mutations remain blocked.</p>
+<p>Newer frontends recognize this installation hold during the normal
+post-login/onboarding check and open <strong>Settings → Backups and restore</strong>. This
+does not mark onboarding complete or perform rollback. With an older frontend,
+open and reload <code>/settings#backups</code> directly to reach that recovery entry;
+normal login is still required. Unrelated API or authentication errors retain
+their own diagnostics.</p>
+<p>Some configuration mounts give new directories a group-inheritance bit
+(<strong>SGID</strong>), even when DUMB creates them with private <code>0700</code> permissions. Current
+builds recognize that inheritance on otherwise private, eligible controller
+state and clear it after a complete safety check. New installation-control
+folders are created with controller ownership and mode <code>0700</code>. This repair does
+not make shared or writable recovery payloads trustworthy: unexpected owners,
+shared/special file permissions, links and changed mounts still require review.
+The diagnostic distinguishes ownership, permission and mount failures.</p>
+<p>Preserve <code>/config/installation-backups</code>, its job records and referenced backups
+when investigating a hold. Use the relevant retained recovery action, then
+restart when instructed. Do not delete the directory, purge databases or apply
+recursive ownership/permission changes to clear the banner. A
+<a href="../infinidysk-v2-migration/#progress-cancellation-and-recovery">major InfiniDysk migration</a>
+has its own job, cancellation and rollback flow.</p>
+<h2 id="related-tools">Related tools<a class="headerlink" href="#related-tools" title="Permanent link">&para;</a></h2>
+<ul>
+<li><a href="../symlinks/">Symlink operations</a> provides smaller link snapshots and schedules.</li>
+<li><a href="../infinidysk-v2-migration/">InfiniDysk 2 installation and upgrade</a> has its own
+  major-upgrade archive and rollback workflow.</li>
+<li>Application-native backup/export tools and external systems keep their own
+  recovery contracts.</li>
+</ul>
 
 
 
@@ -5626,6 +6881,36 @@
 <footer class="md-footer">
   
     
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../backup-storage/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Backup Storage">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Previous</span>
+              <div class="md-ellipsis">Backup Storage</div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../usage/" class="md-footer__link md-footer__link--next" aria-label="Next: Usage">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Next</span>
+              <div class="md-ellipsis">Usage</div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
   
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid docs-footer-meta">
@@ -5639,11 +6924,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>

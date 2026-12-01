@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
       <url>
         <loc>https://dumbarr.com/</loc>
@@ -16,6 +16,9 @@
         <loc>https://dumbarr.com/api/auth/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/api/backup-storage/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/api/config/</loc>
       </url>
       <url>
@@ -23,6 +26,12 @@
       </url>
       <url>
         <loc>https://dumbarr.com/api/infinidysk-migration/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/api/infinidysk-v2/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/api/installation-backups/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/api/logs/</loc>
@@ -47,6 +56,9 @@
       </url>
       <url>
         <loc>https://dumbarr.com/api/seerr-sync/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/api/setup/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/api/symlinks/</loc>
@@ -175,6 +187,9 @@
         <loc>https://dumbarr.com/features/auto-update/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/features/backup-storage/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/features/configuration/</loc>
       </url>
       <url>
@@ -184,7 +199,13 @@
         <loc>https://dumbarr.com/features/ffprobe-monitor/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/features/infinidysk-v2-migration/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/features/install-cache/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/features/installation-backups/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/features/media-library-protection/</loc>
@@ -203,6 +224,9 @@
       </url>
       <url>
         <loc>https://dumbarr.com/features/service-reset/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/features/setup-checklist/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/features/startup-lifecycle/</loc>
@@ -359,6 +383,9 @@
       </url>
       <url>
         <loc>https://dumbarr.com/services/optional/aiostreams/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/services/optional/audiobookshelf/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/services/optional/authelia/</loc>

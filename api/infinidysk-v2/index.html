@@ -6,7 +6,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Availability of InfiniDysk 2 API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+  <meta name="description" content="Use guarded native InfiniDysk 2 installation, major upgrade, consumer recovery, PostgreSQL conversion, and v1 retirement workflows.">
   
     <meta name="author" content="DUMB Team">
   
@@ -14,6 +14,10 @@
     <link rel="canonical" href="https://dumbarr.com/api/infinidysk-v2/">
   
   
+    <link rel="prev" href="../infinidysk-migration/">
+  
+  
+    <link rel="next" href="../config/">
   
   
     
@@ -23,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.40">
+    <meta name="dumb-docs-package-version" content="1.25.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="93c5bd56af66bc829442df43c6dbf36229b21d71">
-    <meta name="dumb-docs-release-tag" content="1.25.40">
+    <meta name="dumb-docs-build-commit" content="fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">
+    <meta name="dumb-docs-release-tag" content="1.25.41">
   
 
     
@@ -74,13 +78,13 @@
     
     
     
-      <meta name="robots" content="noindex, follow">
+      <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     
     <meta property="og:type" content="website">
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="InfiniDysk 2 API">
-    <meta property="og:description" content="Availability of InfiniDysk 2 API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta property="og:description" content="Use guarded native InfiniDysk 2 installation, major upgrade, consumer recovery, PostgreSQL conversion, and v1 retirement workflows.">
     <meta property="og:url" content="https://dumbarr.com/api/infinidysk-v2/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -90,7 +94,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="InfiniDysk 2 API">
-    <meta name="twitter:description" content="Availability of InfiniDysk 2 API in the released DUMB documentation. Open the development guide for features that have not shipped yet.">
+    <meta name="twitter:description" content="Use guarded native InfiniDysk 2 installation, major upgrade, consumer recovery, PostgreSQL conversion, and v1 retirement workflows.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -110,7 +114,31 @@
           {
             "@type": "ListItem",
             "position": 2,
-            "name": "InfiniDysk 2 API",
+            "name": "Geek reference",
+            "item": "https://dumbarr.com/reference/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "API",
+            "item": "https://dumbarr.com/api/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 4,
+            "name": "Workflows",
+            "item": "https://dumbarr.com/api/setup/"
+          }
+          
+          ,
+          {
+            "@type": "ListItem",
+            "position": 5,
+            "name": "InfiniDysk 2 upgrade",
             "item": "https://dumbarr.com/api/infinidysk-v2/"
           }
         ]
@@ -163,7 +191,7 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic docs-header-spacer" aria-hidden="true"></div>
         <div class="md-header__topic" data-md-component="header-topic">
-          <span class="md-ellipsis">InfiniDysk 2 API</span>
+          <span class="md-ellipsis">InfiniDysk 2 upgrade</span>
         </div>
       </div>
     </div>
@@ -174,14 +202,14 @@
       
       <div class="docs-tools" data-docs-root="../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.23.0">
+          <summary aria-label="Documentation version: Latest release 2.24.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.23.0</span>
+            <span class="docs-version-number">2.24.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../api/infinidysk-v2/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.23.0</small>
+              Latest release <small>2.24.0</small>
             </a>
             <a href="../../dev/api/infinidysk-v2/" data-docs-version="dev">
               Development <small>2.24.0</small>
@@ -465,6 +493,8 @@
   
   
   
+    
+  
   
     
       
@@ -483,7 +513,7 @@
     
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href="../../reference/" class="md-tabs__link">
           
   
@@ -1324,6 +1354,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -1396,6 +1434,64 @@
     
   
   Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup Storage
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-archive-restore" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h2M20 8v11a2 2 0 0 1-2 2h-2M9 15l3-3 3 3M12 12v9"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation Backup & Restore
 
     
   </span>
@@ -1560,6 +1656,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../features/setup-checklist/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-checks" viewBox="0 0 24 24"><path d="M13 5h8M13 12h8M13 19h8M3 17l2 2 4-4M3 7l2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../features/auto-update/" class="md-nav__link">
         
   
@@ -1657,6 +1782,35 @@
     
   
   PostgreSQL Migration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/infinidysk-v2-migration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-up-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 Upgrade
 
     
   </span>
@@ -3223,6 +3377,8 @@
       
         
       
+        
+      
     
     
     
@@ -3353,6 +3509,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/audiobookshelf/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Audiobookshelf
 
     
   </span>
@@ -4173,6 +4358,8 @@
       
   
   
+    
+  
   
   
     
@@ -4192,16 +4379,19 @@
     
     
       
+        
+        
+      
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -4224,14 +4414,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4268,17 +4458,20 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
       
         
         
         <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
         
           
-          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="">
             
   
   
@@ -4464,6 +4657,8 @@
                   
   
   
+    
+  
   
   
     
@@ -4505,14 +4700,17 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" checked>
         
           
           <div class="md-nav__link md-nav__container">
@@ -4535,14 +4733,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6_3" id="__nav_6_3_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
         
-          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6_3">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4645,8 +4843,10 @@
                   
   
   
+    
   
   
+  
     
     
       
@@ -4660,6 +4860,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -4669,11 +4877,11 @@
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" checked>
         
           
           <label class="md-nav__link" for="__nav_6_3_5" id="__nav_6_3_5_label" tabindex="0">
@@ -4694,7 +4902,7 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="false">
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="true">
             <label class="md-nav__title" for="__nav_6_3_5">
               <span class="md-nav__icon md-icon"></span>
               
@@ -4703,6 +4911,35 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../setup/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Setup automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -4750,6 +4987,64 @@
     
   
   Symlinks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation-backups/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation backups
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backup-storage/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Backup storage
 
     
   </span>
@@ -4844,6 +5139,95 @@
   
 
       </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  InfiniDysk 2 upgrade
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#infinidysk-2-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2 workflows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
     </li>
   
 
@@ -5153,10 +5537,13 @@
       
       
         
+          
+          
+        
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
       
         
         
@@ -5183,7 +5570,7 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_6_4" id="__nav_6_4_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_6_4" id="__nav_6_4_label" tabindex="">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
@@ -5533,6 +5920,11 @@
                       
                     
                     
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
                   
                   <div class="md-sidebar__inner">
                     
@@ -5544,6 +5936,25 @@
   
     
   
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#infinidysk-2-workflows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2 workflows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
   
 </nav>
                   </div>
@@ -5561,6 +5972,159 @@
   
 
 
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../../reference/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Geek reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    API
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../setup/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Workflows
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
               
               <article class="md-content__inner md-typeset">
                 <a id="__skip" tabindex="-1"></a>
@@ -5570,10 +6134,9 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.23.0</strong>
+      <strong>DUMB 2.24.0</strong>
       
-        <span class="docs-channel-badge" data-channel="dev">Development-only feature</span>
-        <span>Not included in released DUMB 2.23.0.</span>
+        <span>For the latest stable release.</span>
       
     </aside>
   
@@ -5585,9 +6148,1176 @@
 
 
 <h1 id="infinidysk-2-api">InfiniDysk 2 API<a class="headerlink" href="#infinidysk-2-api" title="Permanent link">&para;</a></h1>
-<p>This feature is not included in DUMB 2.23.0.</p>
-<p><a class="md-button md-button--primary" href="https://dumbarr.com/dev/api/infinidysk-v2/">Read the development guide</a></p>
-<p>Use the documentation selector in the header to change channels. Check your DUMB image and API version before following development instructions.</p>
+<p>Endpoint paths below are backend-native. Add <code>/api</code> when using the dashboard gateway, for example <code>http://localhost:3005/api/process/capabilities</code>.</p>
+<details class="geek-details">
+<summary>Prepared activation keeps review tied to one candidate</summary>
+<p>Use this path only when prepared activation is advertised. The candidate that is reviewed is the same retained job later activated; cleanup is a separate decision after cutover verification.</p>
+<pre class="mermaid"><code>flowchart TD
+    Gate["Check API version, protocol and capabilities"] --&gt; Preview["Preview the source-bound upgrade plan"]
+    Preview --&gt; Prepare["Prepare and verify a retained candidate"]
+    Prepare --&gt; Review["Review that job's proof and import report"]
+    Review --&gt; Activate["Explicitly activate the same prepared job"]
+    Activate --&gt; Verify["Inspect retained status and verify consumers and playback"]
+    Verify --&gt; Recovery["Resolve any retained consumer recovery"]
+    Recovery --&gt; Cleanup["Separately review v1 retirement and recovery limits"]</code></pre>
+</details>
+<h2 id="infinidysk-2-workflows">InfiniDysk 2 workflows<a class="headerlink" href="#infinidysk-2-workflows" title="Permanent link">&para;</a></h2>
+<p>These routes are independent of the existing NzbDAV namespace migration and
+generation 1 PostgreSQL adapter. See the
+<a href="../../features/infinidysk-v2-migration/">InfiniDysk 2 upgrade guide</a> for downtime,
+containment, mount/library checks and recovery limits. Paths below are relative
+to the DUMB API; the dashboard accesses them through its <code>/api</code> proxy prefix.</p>
+<p>Clients require a valid <code>api_version &gt;= 2.24.0</code>, explicit boolean
+<code>infinidysk_v2=true</code>, <code>infinidysk_v2_migration=true</code> and numeric
+<code>infinidysk_v2_migration_protocol=1</code>. Native PostgreSQL conversion also requires
+<code>infinidysk_v2_postgres=true</code>. Missing, malformed, older or unknown versions and
+protocols disable mutations. Retained job/recovery displays remain independent
+of those new-operation controls.</p>
+<p>Managed PostgreSQL destination preparation additionally requires strict boolean
+<code>infinidysk_v2_postgres_prepare_target: true</code> and numeric
+<code>infinidysk_v2_postgres_prepare_target_protocol: 1</code>. This grants the explicit
+preparation action only; a destination preview remains read-only.</p>
+<p>The strict boolean <code>infinidysk_v2_prepared_activation: true</code> selects the default
+prepare-once workflow. Clients prepare and review one candidate, then explicitly
+activate that same job. With the capability absent, retain the legacy separate
+test/start workflow. InfiniDysk's native engines perform the major data-format
+conversion and the later optional v2 SQLite-to-PostgreSQL conversion; DUMB
+coordinates snapshots, checks, containment, activation and recovery.</p>
+<h3 id="embedded-ui-metadata-and-normal-runtime-updates">Embedded UI metadata and normal runtime updates<a class="headerlink" href="#embedded-ui-metadata-and-normal-runtime-updates" title="Permanent link">&para;</a></h3>
+<p>Embedded native UI routing requires the strict boolean
+<code>infinidysk_v2_embedded_ui_adapter: true</code> and numeric
+<code>infinidysk_v2_embedded_ui_protocol: 1</code>, alongside the runtime capability.
+The embedded proxy looks up one enabled service through
+<code>GET /config/embedded-ui-routing/{normalized_service}</code>. This read-only endpoint
+does not require dashboard authentication: an iframe request cannot attach the
+dashboard's browser-stored bearer token. Its response contains only <code>name</code>,
+<code>config_key</code>, <code>runtime_generation</code> and <code>embedded_ui_protocol</code>; it exposes no
+addresses, ports, paths, credentials or full service inventory. The dashboard
+server fetches this metadata directly from DUMB, rather than trusting a
+browser-supplied service header, and expires each service result after five
+seconds. Failed refreshes cannot reuse an expired routing decision.</p>
+<p>The separate <code>GET /config/service-ui?metadata_only=true</code> inventory remains
+protected by dashboard authentication and does not regenerate Traefik
+configuration. Both backend and dashboard need the matching embedded-routing
+implementation; an older backend without the minimal endpoint cannot enable
+the new adapter.</p>
+<p>The adapter forwards the embedded UI through DUMB while keeping native
+sessions separate from dashboard credentials. Direct UI addresses, Public URL,
+signed playback queries and existing output files are unchanged. Password
+sign-in is available in the embedded view; external SSO requires compatible
+provider/callback configuration and may use the separate native UI instead.</p>
+<p>Normal post-activation runtime updates require
+<code>infinidysk_v2_runtime_updates: true</code> and
+<code>infinidysk_v2_runtime_updates_protocol: 1</code>. They use the existing
+<code>POST /process/update-check</code> and <code>POST /process/update-install</code> routes.
+Existing-source migration preparation and recovery remain fixed to the verified
+<code>v2.0.0-beta.6</code> importer. Fresh installation uses the saved official v2 release
+selection, defaulting to latest. Completed migration activation releases its
+internal pin once required recovery and restart work are finished. The active
+service uses standard <code>release_version</code> and
+<code>release_version_enabled</code> fields, with <code>runtime_generation: "2"</code> selecting the
+native installer. Disabled release selection follows latest; enabled selection
+uses the exact v2 tag, or follows latest when blank or <code>latest</code>. Only official
+v2 releases are eligible; branch and commit selectors are not native sources.</p>
+<p>A separate private installed-release record retains the exact verified artifact
+for the installed runtime and resolved data location. It is recorded after
+initial installation, activation and successful updates. Routine startup reuses
+that release; if a container rebuild removes the program directory, restoration
+uses its recorded release and hashes rather than resolving latest. Ordinary
+configuration or environment edits do not invalidate this record. Legacy
+completed update receipts can also authorize exact-release restoration despite
+ordinary configuration or selector changes. Neither path bypasses an unfinished
+update's stricter recovery checks. Once this release evidence is recorded,
+latest is resolved for a requested update, not for ordinary startup.
+For legacy installations without either record, ordinary startup restores missing
+program files using the configured official v2 release selection, then records
+the verified installed release. This compatibility path applies to both migrated
+and fresh v2 installations; major-migration history is not required and conversion
+does not repeat. Present invalid records and unfinished updates remain blocked;
+they cannot fall through to configured-release restoration.</p>
+<p>Configuration loading automatically converts the older <code>v2_release_version</code>
+setting into the standard fields. New clients should submit the standard fields
+and use the normalized configuration returned by the backend. Historical major
+migration and native PostgreSQL rollback actions recorded with the old format
+are unavailable, rather than being converted. Their archives and source plans
+are retained, and DUMB may record the one-time migration-pin release. New native
+update journals retain their normal recovery behavior.</p>
+<p>A runtime update can retire historical major/provider rollback actions before
+the new binary is allowed to open the database. Retained archives are not
+removed. A retired job exposes <code>rollback_unavailable_reason</code>, and direct
+rollback requests are also refused. After a post-launch failure, update status
+uses <code>reason: "native_runtime_recovery"</code>; <code>can_retry_update: true</code> authorizes
+an explicit retry through the existing install route for the same retained
+replacement. Interrupted prelaunch work or changed evidence remains blocked.</p>
+<h3 id="major-installation-and-upgrade">Major installation and upgrade<a class="headerlink" href="#major-installation-and-upgrade" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Route</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/status</code></td>
+<td>Current generation, fresh/migration mode, mount choices, eligibility and latest retained job</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/preview</code></td>
+<td>Review a source-bound plan and receive a short-lived authorization</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/preview/start</code></td>
+<td>Start a background preview using the same options as <code>/preview</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/preview/task</code></td>
+<td>Retrieve the latest preview task</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/preview/task/{task_id}</code></td>
+<td>Poll one preview task and retrieve its completed result</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/preview/task/{task_id}/cancel</code></td>
+<td>Request cancellation of that preview without stopping services</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/prepare</code></td>
+<td>Prepare and verify one retained candidate for explicit activation</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/activate</code></td>
+<td>Activate that same prepared job after current proof and confirmation checks</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/rehearse</code></td>
+<td>Legacy separate test using the contained native importer</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/start</code></td>
+<td>Legacy eligible fresh install or guarded major cutover</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/jobs/{job_id}</code></td>
+<td>Retrieve one persisted job as <code>{"job": {...}}</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/jobs/{job_id}/report</code></td>
+<td>Read the retained native import report as plain text with <code>Cache-Control: no-store</code></td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/cancel</code></td>
+<td>Request cooperative cancellation of the exact active major job and protected source recovery</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/retry-stage</code></td>
+<td>Retry the current paused DUMB checkpoint while its original worker still owns the job</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/rollback</code></td>
+<td>Restore the exact retained major-migration source when authorized</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/retry-consumers</code></td>
+<td>Verify/restart the owned exposed v2 target and retry only retained pending consumers</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/finish-consumer-recovery</code></td>
+<td>Acknowledge leaving pending consumers stopped after verified v2 delivery</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/cleanup/preview</code></td>
+<td>Review owned v1 removal paths and retained backups after a validated cutover</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/cleanup</code></td>
+<td>Retire automated rollback and remove only the approved unchanged v1 entries</td>
+</tr>
+</tbody>
+</table>
+<p>Preview body:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"migrate"</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"mount_backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rclone"</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">"import_strategy"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preserve"</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>mode</code> is <code>migrate</code> or <code>fresh</code>; fresh mode cannot overwrite an existing source.
+<code>mount_backend</code> is <code>rclone</code> or explicit <code>fuse</code>. The initial major workflow accepts
+only <code>import_strategy: "preserve"</code>; it does not regenerate existing outputs.
+The exact consumer-visible mount path is retained. Generation 2 uses separate
+runtime/data directories. <code>mode: "migrate"</code> uses the fixed verified beta.6
+importer; <code>mode: "fresh"</code> uses the saved <code>release_version</code> and
+<code>release_version_enabled</code> controls. These release controls belong to the service
+configuration, not the preview body. Disabled selection, or enabled blank or
+<code>latest</code>, selects the latest official v2 release, including beta releases; an
+enabled exact v2 tag selects that release. Preparation retains the selected
+artifact for activation rather than resolving latest again.</p>
+<h4 id="queued-download-policy">Queued-download policy<a class="headerlink" href="#queued-download-policy" title="Permanent link">&para;</a></h4>
+<p>For a backend advertising the strict boolean
+<code>infinidysk_v2_queue_omission: true</code>, an existing-source preview can request
+<code>omit_queued_downloads: true</code>. This optional boolean defaults to <code>false</code>. Selecting it requires
+<code>mode: "migrate"</code>. It is not an option for fresh installation or
+native v2 PostgreSQL conversion. Clients must hide the choice and omit the field
+when the capability is absent, even if a stale form value remains selected.</p>
+<p>The default requires an empty v1 <code>QueueItems</code> table. Known live queued work blocks
+the preview before large inventory/capacity walks. A second authoritative check
+runs after quiescence, before PostgreSQL snapshot and full source fingerprints.
+An unavailable live observation is not an empty queue.</p>
+<p>Optional <code>preview.source_queue</code> and <code>job.source_queue</code> contain:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>policy</code></td>
+<td><code>require_empty</code> or explicit <code>omit_from_v2</code></td>
+</tr>
+<tr>
+<td><code>observed_count</code></td>
+<td>Nonnegative count, or <code>null</code> when unavailable</td>
+</tr>
+<tr>
+<td><code>observed_at</code></td>
+<td>Observation time in Unix seconds, or <code>null</code></td>
+</tr>
+<tr>
+<td><code>observation</code></td>
+<td><code>live</code>, <code>unavailable</code> or authoritative <code>captured</code></td>
+</tr>
+<tr>
+<td><code>omitted_count</code></td>
+<td><code>null</code> until the separate importer input is verified, then the actual nonnegative omitted count</td>
+</tr>
+<tr>
+<td><code>source_queue_preserved</code></td>
+<td><code>true</code>: the original/recovery queue records remain preserved</td>
+</tr>
+</tbody>
+</table>
+<p>The live count can change before capture. Omission applies to the whole captured
+queue and is bound to the reviewed option; it is not a failed-job heuristic.
+The backend records the captured identities/digest privately. It derives a
+separate closed, queue-free native importer database while preserving the
+original source database, complete archive/dump, media and history. Native
+acceptance still requires zero imported queued jobs. No live API/SQL deletion
+or blob cleanup is part of this option.</p>
+<p>The explicit choice uses the current preview and confirmation requirements; it
+adds no extra acknowledgement. Its value is pinned to the prepared job; changing
+it needs a new review and preparation. The legacy flow also invalidates the old
+test proof when options change. Rollback restores the original queued work, as
+does a completed legacy test. Successful v2 activation does not carry those jobs
+over; external Arr producers can submit them again. <code>source_queue_preserved</code> is specific to queue evidence and does not claim
+that low-space reuse kept every original file locally.</p>
+<h4 id="low-space-migration">Low-space migration<a class="headerlink" href="#low-space-migration" title="Permanent link">&para;</a></h4>
+<p>A supporting backend advertises
+<code>infinidysk_v2_low_space_migration: true</code>. For an existing-data migration only,
+the optional boolean <code>reclaim_source_space: true</code> selects guarded reuse of the
+local v1 data tree after full archive verification. It requires an explicit
+registered <code>backup_destination_id</code> on a different filesystem and a supported
+local source/candidate layout. Omit the field or use <code>false</code> to retain the
+default local-source recovery. Clients must not send this option to older
+backends or treat archive selection alone as permission to reuse source data.</p>
+<p>A low-space preview includes <code>source_storage</code> with
+<code>mode: "archive_recovery"</code>, <code>reclaim_source_space: true</code> and
+<code>rollback_requires_archive: true</code>. Its <code>required_acknowledgements</code> additionally
+requires <code>archive_recovery</code>. Source recovery or rollback can release the exact
+owned candidate before restoring original v1 files from the retained archive.
+Recovery refuses an unavailable/replaced archive or changed owned path.
+The capacity review retains actual free-space readings and includes remaining
+local database, verification and safety requirements. Reuse removes a complete
+candidate-copy allocation; it does not remove native output growth. New v2
+metadata and retained v1 blobs can coexist, so native headroom also includes at
+least a comparable full source-tree logical allocation. This remains an estimate
+because the native metadata/compression formats differ. Recovery checks local
+restore capacity before releasing the owned candidate and again after removal.</p>
+<h4 id="external-legacy-blob-staging">External legacy blob staging<a class="headerlink" href="#external-legacy-blob-staging" title="Permanent link">&para;</a></h4>
+<p>For a backend advertising the strict boolean
+<code>infinidysk_v2_external_blob_staging: true</code>, an existing-data preview can also
+request <code>offload_legacy_blobs: true</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"migrate"</span><span class="p">,</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"mount_backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rclone"</span><span class="p">,</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"import_strategy"</span><span class="p">:</span><span class="w"> </span><span class="s2">"preserve"</span><span class="p">,</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"backup_destination_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"migration_archive"</span><span class="p">,</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"reclaim_source_space"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"offload_legacy_blobs"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="p">}</span>
+</code></pre></div>
+<p>This option requires <code>mode: "migrate"</code>, <code>reclaim_source_space: true</code> and the
+registered recovery archive on a different filesystem. Omit it for ordinary
+reuse. Archive selection or the older low-space capability alone does not
+authorize offload. The major status response can additionally advertise
+<code>capabilities.external_blob_staging: true</code>; clients must gate the new option
+using its explicit capability rather than the backend version alone.</p>
+<p>The preview retains <code>source_storage.mode: "archive_recovery"</code> and adds
+<code>source_storage.offload_legacy_blobs: true</code> for the chosen mode.
+<code>required_acknowledgements</code> additionally requires <code>external_blob_staging</code>.
+Use the acknowledgements returned by that preview for preparation, or for the legacy test/start flow.</p>
+<p>DUMB verifies the cold recovery archive, copies and verifies a separate expanded
+legacy blob input at the destination, then releases only the corresponding owned
+local blob files. Public job stages distinguish <code>staging_blobs</code>,
+<code>verifying_blob_staging</code> and <code>releasing_local_blobs</code>. The importer reads the
+staged input while active SQLite, control state and PostgreSQL verification
+scratch remain local. The archive remains the authoritative v1 rollback source;
+a missing or damaged expanded copy does not substitute for that archive.</p>
+<p>Capacity reporting includes <code>external_blob_staging</code> for the expanded input
+on the destination and <code>native_import_growth</code> for local v2 output, in addition
+to the recovery archive and other working requirements. The same destination
+therefore needs room for both the archive and expanded input.</p>
+<p><code>capacity.phases</code> contains objects with <code>phase</code>, <code>status</code> and <code>filesystems</code>.
+The phases are <code>before_blob_release</code> and <code>after_blob_release</code>; the flattened
+<code>capacity.filesystems</code> rows also identify their <code>phase</code>. Each row's
+<code>free_bytes</code> remains the measured filesystem value. Preview can separately
+report <code>projected_released_bytes</code> and <code>projected_available_bytes</code>, with
+<code>release_is_projected: true</code>; these are estimates, not increased observed free
+space or a reservation. The worker checks fresh actual capacity after unlinking
+the verified owned local files, without projected release credit, before import.
+Source moves or symlinks created outside this workflow are not an offload
+request.</p>
+<p>After accepted import or completed v1 restoration, DUMB attempts cleanup of
+only the recorded, unchanged expanded input. The verified recovery archive
+remains retained. A missing, changed or otherwise unremovable staging copy can
+leave <code>job.staging_cleanup_required: true</code> without invalidating an accepted
+import or blocking restoration from the valid archive. Preserve the warning
+and retained evidence; it does not authorize deleting a replacement directory.</p>
+<h4 id="storage-work-comparison">Storage work comparison<a class="headerlink" href="#storage-work-comparison" title="Permanent link">&para;</a></h4>
+<p>Supporting previews and public jobs can expose optional <code>storage_work</code> with
+<code>protocol: 1</code>. It describes the file I/O that differs between storage choices;
+it is not an elapsed-time forecast, an eligibility result or permission to
+select a different layout. The status response can advertise
+<code>capabilities.migration_storage_work: true</code>.
+<code>comparison_basis: "logical_io_same_storage"</code> identifies this work model;
+<code>ranking: "not_estimated"</code> and null per-path <code>preparation_order</code> values explicitly
+avoid an unsupported fastest-to-slowest ordering.</p>
+<p>Source quantities <code>source_data_bytes</code>, <code>source_total_bytes</code> and
+<code>legacy_blob_bytes</code> can be null when unavailable. <code>archive_bytes</code> uses the
+retained archive's measured size when available; before that, source logical
+size is only a lower bound, identified by <code>archive_bytes_is_minimum</code>.
+Archive headers, runtime files and database snapshot artifacts can make the
+actual archive larger. <code>archive_storage_type</code> identifies <code>local</code>, <code>network</code> or
+<code>unknown</code>; it is not a speed measurement.</p>
+<p><code>selected_path</code> identifies the selected layout. <code>paths</code> describes <code>keep_local</code>,
+<code>reuse_local</code> and <code>external_blobs</code>, with their selection and separate
+<code>preparation</code>, <code>activation</code> and <code>restoration</code> I/O legs. A leg contains an authored
+<code>id</code>, nullable <code>read_bytes</code> and <code>write_bytes</code>, <code>storage</code> of <code>local</code> or <code>archive</code>,
+an integer <code>passes</code>, and a boolean <code>minimum</code>. Read/write quantities already total
+all of that leg's passes; do not multiply them by <code>passes</code> again. A minimum is a
+lower work bound, not a promise that no further I/O occurs.</p>
+<p>Keep-local preparation copies the candidate and checks the retained local
+source. Reuse avoids that copy but adds archive verification before reuse and
+at acceptance. External blob staging adds archive checks, the blob copy and
+repeated input readback. Activation checks the retained source or archive again
+without repeating native conversion. Reuse/offload restoration needs archive
+verification, extraction and restored-source readback; the older rehearsal flow
+includes that restoration even when its test passes.</p>
+<p>Common recovery-archive creation/readback, initial source and candidate fingerprints,
+runtime verification, database snapshot/restore/export and native provider work
+are outside these comparison legs. File metadata latency, shared-disk contention
+and importer reads also prevent a byte count from establishing a fastest path.
+In particular, reuse can be slower than keeping v1 local when its archive reads
+cross a slow network. No universal preparation or finish-time ranking is
+provided. Reporting uses existing inventory and retained records; it does not
+run a speed benchmark or add a new scan.</p>
+<h4 id="background-preview">Background preview<a class="headerlink" href="#background-preview" title="Permanent link">&para;</a></h4>
+<p>Use the background routes only when the strict boolean
+<code>infinidysk_v2_async_preview: true</code> is advertised. The existing synchronous
+<code>POST /preview</code> remains available for older clients.</p>
+<p>Starting and polling return <code>{"protocol": 1, "task": {...}}</code>. Each task includes
+<code>task_id</code>, <code>status</code>, <code>stage</code>, <code>message</code>, <code>created_at</code>, <code>updated_at</code>, the selected
+<code>options</code>, <code>options_fingerprint</code>, <code>can_cancel</code> and <code>cancel_requested</code>. Major
+workflow status also includes <code>preview_task</code>, so reopening the panel can reconnect
+without submitting another scan. Only the latest task is retained; requesting a
+different or no-longer-retained identity returns HTTP 409.</p>
+<p>An identical request reuses the active task; changing options while it is running
+is refused. An optional <code>request_id</code> (16–128 letters, digits, underscores or
+hyphens) also deduplicates a retry of the latest request after a lost response.
+Reusing that identity with different options is refused. Wait for the active task
+to finish or cancel it before requesting a different preview.</p>
+<p>Preview performs metadata and prerequisite checks while services remain running.
+It does not stop services, copy source data or start the native importer. There is
+no overall preview time limit. Cancellation is cooperative: follow the task until
+it stops. A controller restart marks an unfinished preview as interrupted; it
+does not automatically rerun it or enter migration recovery.</p>
+<p>Task states are <code>queued</code>, <code>running</code>, <code>completed</code>, <code>cancelled</code>, <code>failed</code> and
+<code>interrupted</code>. Only a completed task returns the normal result in <code>task.preview</code>,
+with <code>preview_available: true</code>. An expired or consumed authorization returns
+<code>preview: null</code>, <code>preview_available: false</code> and <code>preview_unavailable_reason</code> of
+<code>expired</code> or <code>consumed</code>; generate a fresh preview before continuing. Status and
+result responses use <code>Cache-Control: no-store, private</code> because a completed
+preview contains its short-lived authorization token.</p>
+<p>The authorization period starts at completion, not when scanning begins. Task
+identity and progress alone never authorize preparation or activation; review that
+completed result and its required acknowledgements first.</p>
+<h4 id="preview-contract">Preview contract<a class="headerlink" href="#preview-contract" title="Permanent link">&para;</a></h4>
+<p>The preview returns <code>protocol</code>, <code>ready</code>, <code>preview_token</code>, <code>expires_at</code>,
+<code>plan_fingerprint</code>, <code>confirmation_text</code>, <code>current</code>, <code>target</code>, <code>checks</code>,
+<code>blockers</code>, <code>warnings</code>, <code>inventory</code>, <code>required_acknowledgements</code> and
+<code>rehearsal_required</code>. The public fingerprint binds the job to its reviewed plan;
+it is not an authorization token. <code>rehearsal_required</code> describes the legacy
+test/start contract; prepared-activation clients select their workflow using the
+strict capability above. Recorded inventory is not proof that unmanaged
+consumers or STRM URLs are absent.</p>
+<h4 id="compatibility-authentication-policy">Compatibility authentication policy<a class="headerlink" href="#compatibility-authentication-policy" title="Permanent link">&para;</a></h4>
+<p>Updated status responses include <code>current.compatibility_auth_policy</code>; previews
+include <code>target.compatibility_auth_policy</code>. When the legacy compatibility relay
+is enabled, it reports
+<code>{"enforced": true, "mode": "required", "reason": "legacy_compatibility_listener"}</code>.
+This is a read-only explanation of the authentication policy DUMB enforces at
+native launch, not a runtime settings probe or a mutation option. With no relay the values are <code>false</code>, <code>null</code> and <code>null</code>.
+The backend rejects conflicting explicit authentication overrides before native
+setup or migration. Older backends may omit the object.</p>
+<h4 id="prepare-once-review-then-activate">Prepare once, review, then activate<a class="headerlink" href="#prepare-once-review-then-activate" title="Permanent link">&para;</a></h4>
+<p>With <code>infinidysk_v2_prepared_activation: true</code>, post the current preview's token,
+exact confirmation and required acknowledgements to <code>/process/infinidysk-v2/prepare</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"preview_token"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;current-preview-token&gt;"</span><span class="p">,</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"confirmation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;server-confirmation&gt;"</span><span class="p">,</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"acknowledgements"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">    </span><span class="nt">"backup"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">    </span><span class="nt">"downtime"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">    </span><span class="nt">"beta"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">    </span><span class="nt">"oidc_policy"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">    </span><span class="nt">"downstream"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="p">}</span>
+</code></pre></div>
+<p>Use only the acknowledgements required by that preview, including any selected
+storage options. Do not send a <code>rehearsal_job_id</code>. Both supported fresh
+installation and existing-source migration can use preparation.</p>
+<p>The persisted job uses <code>mode: "prepare"</code> and <code>prepare_mode: "fresh"</code> or
+<code>"migrate"</code>. After native conversion and DUMB's verification, it reports
+<code>status: "prepared"</code>, <code>stage: "awaiting_activation"</code> and <code>result.validated: true</code>.
+Existing-source jobs retain the verified import report; a fresh installation has
+no legacy import report. This is a deliberate paused review session: the candidate is retained and affected managed applications stay
+stopped. It is neither an activated installation nor a source-restoration error.</p>
+<p>Only a fresh confirmed job advertising <code>can_activate: true</code> admits activation.
+Post its <code>job_id</code> and exact <code>activate_confirmation</code> as <code>confirmation</code> to
+<code>/process/infinidysk-v2/activate</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;prepared-job-id&gt;"</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"confirmation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ACTIVATE INFINIDYSK V2 &lt;prepared-job-id&gt;"</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="p">}</span>
+</code></pre></div>
+<p>For a report requiring omission review, also send
+<code>acknowledgements: {"skipped_media": true}</code> and <code>skip_review_digest</code> matching that
+prepared job's current report. Public samples cannot replace the full retained
+proof. Activation returns the <strong>same job</strong>, still <code>mode: "prepare"</code>, with
+<code>status: "queued"</code> or <code>"running"</code> and <code>stage: "activating"</code>. It uses the already converted
+candidate; it does not rebuild it or repeat native conversion.</p>
+<p>Poll the existing job/status routes through live delivery validation and
+consumer resumption. Acknowledgement alone does not establish completed
+activation. The existing advertised rollback action restores the retained v1
+state when eligible. A missing or invalid proof keeps activation unavailable;
+retain the candidate and recovery evidence.</p>
+<p>A controller restart preserves <code>status: "prepared"</code> and
+<code>stage: "awaiting_activation"</code>. It boots the installed API/frontend in a minimal
+control plane; normal applications and background workers remain held.
+Reconcile the retained job and current guards before offering activation or
+rollback. Neither action is automatic.</p>
+<p>If activation or restoration completes in that minimal boot, the result exposes
+<code>restart_required: true</code>. Activation itself starts the verified target and
+retained affected consumers; the user must then restart DUMB once to initialize
+normal workers and unrelated applications. A prepared review hold alone does not
+request a restart. Retain this instruction on the completed or restored job
+instead of treating its terminal status as proof of full normal startup.</p>
+<h4 id="retry-a-paused-dumb-checkpoint">Retry a paused DUMB checkpoint<a class="headerlink" href="#retry-a-paused-dumb-checkpoint" title="Permanent link">&para;</a></h4>
+<p>Require strict boolean <code>infinidysk_v2_stage_retry: true</code> and numeric
+<code>infinidysk_v2_stage_retry_protocol: 1</code> before opting into failed-step review.
+Send <code>pause_on_stage_error: true</code> with a new <code>/prepare</code>, <code>/rehearse</code> or <code>/start</code>
+request. Omitting the flag preserves the older automatic source-restoration
+behavior. This option does not authorize skipping integrity or ownership checks.</p>
+<p>A supported temporary I/O or database-access failure at a retryable checkpoint
+can publish <code>status: "stage_retry_required"</code>. The original worker stays alive,
+keeps migration admission and waits without automatically repeating the work.
+The job's <code>stage</code> still identifies the failed step. Its bounded <code>stage_retry</code>
+object includes <code>protocol</code>, <code>operation</code>, <code>stage</code>, <code>label</code>, <code>attempt</code>, <code>state</code>,
+<code>failed_at</code> and an operator-facing <code>message</code>. <code>state: "waiting"</code> denotes a pending
+decision. The panel must not display an old throughput or finish estimate as
+live progress while the worker is waiting.</p>
+<p>Only offer retry when the current job advertises <code>can_retry_stage: true</code> or
+<code>actions.retry_stage: true</code>. The client includes the server-issued attempt
+authorization from <code>confirmation_texts.retry_stage</code> when the user selects retry;
+the user does not need to type it. Post that value with the job identity to
+<code>/process/infinidysk-v2/retry-stage</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;paused-job-id&gt;"</span><span class="p">,</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">"confirmation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;current-confirmation_texts.retry_stage&gt;"</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="p">}</span>
+</code></pre></div>
+<p>Acceptance resumes the failed callable in the same worker and job. It does not
+repeat preceding completed steps or run another native conversion when only a
+later verification failed. The current pass may restart from its beginning;
+this is not byte-offset transfer resumption. An archive-write retry requires
+confirmed removal of the exact owned incomplete file, then restarts the transfer
+while retaining earlier source fingerprints and prepared database files.
+Uncertain cleanup or publication prevents replay. <code>stage_retry.state</code> changes to
+<code>"retrying"</code>, then <code>"completed"</code> after success. Another failure increments
+<code>attempt</code> and requires a fresh confirmation. Replayed, stale or mismatched
+confirmations cannot launch duplicate work. Continue polling the retained job.</p>
+<p>The existing cancellation control remains available when advertised and wakes
+the waiting worker to follow its guarded source-recovery path. Closing the
+panel does not cancel or retry. A controller restart cannot reconstruct this
+live continuation: the job reports <code>"interrupted"</code>, retry is unavailable, and
+the existing retained recovery actions determine what can proceed. This differs
+from the independently verified <code>"prepared"</code> activation checkpoint above.</p>
+<p>Invalid inventory, changed input, unsupported reports, uncertain helper
+termination, cancellation and lost worker ownership are not retry permission.
+Native omissions still use their separate complete-proof review and explicit
+acceptance policy; this endpoint does not retry the native importer's omissions.</p>
+<h4 id="legacy-separate-test-and-start">Legacy separate test and start<a class="headerlink" href="#legacy-separate-test-and-start" title="Permanent link">&para;</a></h4>
+<p>Use this compatibility flow when prepared activation is not advertised.
+Rehearse and start body, using values from the current preview:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"preview_token"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;current-preview-token&gt;"</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"confirmation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MIGRATE INFINIDYSK TO V2"</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">"acknowledgements"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">    </span><span class="nt">"backup"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span><span class="nt">"downtime"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">    </span><span class="nt">"beta"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">    </span><span class="nt">"oidc_policy"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">    </span><span class="nt">"downstream"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="p">},</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="w">  </span><span class="nt">"rehearsal_job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;validated-rehearsal-job-id&gt;"</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="p">}</span>
+</code></pre></div>
+<p>Omit <code>rehearsal_job_id</code> for the rehearsal request and for a fresh installation
+that does not require one. Always use the backend's exact confirmation text;
+fresh mode has a different phrase. A major cutover requires a successful
+rehearsal with <code>status: "rehearsed"</code>, <code>mode: "rehearsal"</code>,
+<code>result.validated: true</code> and the matching
+<code>plan_fingerprint</code>. A successful rehearsal refreshes its reviewed preview's
+expiry for 30 minutes and exposes <code>preview_expires_at</code> as Unix seconds; clients
+can update that preview's countdown without treating a changed plan as approved.
+Changed source facts, failed containment, unexplained native omissions, an
+unsupported source adapter or failed identity/policy proof block
+activation. General external networking remains denied during the contained
+import. Supporting builds permit read-only NNTP article reads only through a
+relay bound to the configured source providers, capped at two connections per
+provider or its lower configured limit, and four overall with one request in
+flight per connection. Active TLS-enabled upstream connections retain certificate and
+hostname verification; insecure legacy TLS overrides are refused. Source and
+affected managed consumers remain quiesced. Temporary relay configuration must
+not replace the normal provider settings used after import; there is no
+unrestricted network fallback.
+The required <code>downstream</code> review covers current Arr/media mount paths, remote
+path mappings, symlinks/STRM origins and stopped external writers/scanners.
+OIDC-configured sources remain blocked until their target policy is verified;
+the acknowledgement is not an authorization to bypass a blocker.</p>
+<p>Prepare/activate and legacy start/rehearse responses, plus <code>status.job</code>, expose
+a public job, including its identity, mode, status, stage, message, fingerprint
+and result. A successful
+cutover uses <code>status: "completed"</code>. The terminal <code>status: "failed_restored"</code>
+confirms the source was restored and permits a fresh preview; recovery flags
+remain authoritative for available actions. Rollback is available only when
+<code>can_rollback</code> or <code>actions.rollback</code> is explicitly true.
+Send <code>job_id</code> and the exact <code>rollback_confirmation_text</code> as <code>confirmation</code> to
+the rollback route. When <code>rollback_requires_discard_ack: true</code>, also send
+<code>acknowledge_discard_v2_writes: true</code> after explicitly reviewing that v2 writes
+will be discarded. A held exposed target does not offer ordinary v1 rollback.
+The default mode retains the original local source;
+low-space recovery restores it from the retained archive. Later 2.x writes are
+not merged back into v1.</p>
+<p>For an offload-enabled job, accepted rollback promptly returns its persisted
+<code>rolling_back</code> job while archive restoration continues in the worker. Poll the
+job route until restoration and service recovery finish; the response does not
+mean v1 is already running. Other existing migration modes retain their
+synchronous rollback behavior. The exact confirmation and any required
+<code>acknowledge_discard_v2_writes</code> consent are checked before either path starts.</p>
+<h4 id="cancellation">Cancellation<a class="headerlink" href="#cancellation" title="Permanent link">&para;</a></h4>
+<p>The <code>infinidysk_v2_cancel: true</code> capability gates new cancellation requests.
+For a job advertising <code>can_cancel: true</code> or <code>actions.cancel: true</code>, send
+<code>{"job_id": "SERVER_JOB_ID", "confirmation": "SERVER_CANCEL_CONFIRMATION"}</code> to
+<code>/process/infinidysk-v2/cancel</code>, using its exact <code>cancel_confirmation_text</code>.
+The response can set <code>cancel_requested: true</code> while the owned worker reaches a
+checkpoint. Repeating that same accepted cancellation is idempotent. If the job
+stops before execution begins, it finishes with <code>status: "cancelled"</code>,
+<code>error: null</code> and <code>result.source_untouched: true</code>: applications were not paused,
+the source was not changed and no restore is needed. Once execution has begun,
+cancellation stops the contained writer and restores the source before reporting
+completion. Poll until the terminal state and recovery flags confirm the
+outcome; the acknowledgement alone does not establish it. If source recovery
+fails, retain the evidence and use the offered rollback action.
+Once <code>activation_exposed: true</code>, cancellation cannot implicitly restore v1;
+follow the current exposed-target recovery actions instead.</p>
+<p><code>status.job</code> prioritizes a retained blocking job over newer completed attempts;
+<code>blocking_job_count</code> explains when other blocked jobs also remain. Updated jobs
+can expose <code>import_progress</code> with a native <code>stage</code>, <code>elapsed_seconds</code>, and
+<code>processed</code>/<code>total</code> counts when the native API provides them. These describe
+native conversion rather than the entire validation/cutover/recovery pipeline.</p>
+<h4 id="job-progress-and-evidence">Job progress and evidence<a class="headerlink" href="#job-progress-and-evidence" title="Permanent link">&para;</a></h4>
+<p>The outer <code>stage</code> and <code>message</code> describe the current DUMB phase.</p>
+<p>Supporting builds also expose optional <code>stage_progress</code> to describe the ordered
+workflow independently of the current phase's counters. It contains:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>protocol</code></td>
+<td><code>1</code> for this workflow-stage contract</td>
+</tr>
+<tr>
+<td><code>tracking</code></td>
+<td><code>recorded</code> for jobs with recorded transitions; <code>legacy</code> when historical transitions are unavailable</td>
+</tr>
+<tr>
+<td><code>steps</code></td>
+<td>Ordered objects containing an authored <code>id</code>, a <code>state</code>, and optional <code>started_at</code> / <code>completed_at</code> timestamps</td>
+</tr>
+<tr>
+<td><code>current_step_id</code></td>
+<td>Current step identity, when available</td>
+</tr>
+</tbody>
+</table>
+<p>Step states are <code>pending</code>, <code>running</code>, <code>completed</code>, <code>failed</code>, <code>interrupted</code>,
+<code>not_run</code> and <code>waiting</code>. The applicable forward-path IDs are <code>check_plan</code>,
+<code>pause_services</code>, <code>source_database</code> (PostgreSQL sources), <code>save_recovery</code>,
+<code>prepare_input</code>, <code>native_import</code>, <code>validate_import</code>, <code>review</code> (prepared
+activation), <code>activate</code> and <code>resume_services</code>. Legacy rehearsals instead include
+<code>restore_v1</code> and <code>cleanup_test</code>. A failure can add a separate <code>restore_v1</code>
+recovery step without completing the unexecuted forward path.</p>
+<p>Completion comes from recorded work milestones. Clients must not infer it from
+the step's position, native <code>done</code>, byte totals or a terminal success/failure
+label. Legacy tracking cannot prove earlier steps completed. A waiting review
+is an explicit user decision point while the affected applications remain
+paused; it is not a stalled worker. These states do not authorize activation,
+restoration or any other mutation, and step counts do not represent a weighted
+overall percentage or time estimate. Older backends and jobs can omit this
+object.</p>
+<p>The status response can advertise <code>capabilities.migration_stage_progress: true</code>.
+A preview can include <code>stage_plan</code> with the same shape and pending steps; this
+is the applicable plan, not recorded execution. Displaying either object does
+not change the existing mutation capabilities or confirmation requirements.</p>
+<p>A terminal job can expose <code>result.source_untouched: true</code> when it stopped before
+migration execution began. DUMB did not pause applications or change the source
+for that attempt, so no restore is needed. A pre-execution cancellation is
+<code>cancelled</code> with <code>error: null</code>; failed preflight checks instead report their
+blocker. Resolve any reported blocker, then obtain a fresh preview before
+preparing again, or before the legacy test/start sequence. Untouched-source
+evidence does not prove successful preparation or authorize activation.</p>
+<p>Supporting builds can expose optional <code>scan_progress</code> during <code>revalidating</code>.
+It describes one existing metadata traversal, without an extra scan to calculate
+progress. An opaque <code>scan_id</code> identifies that scan. Supported <code>phase</code>
+values are <code>reuse_eligibility</code>, <code>source_data</code>, <code>source_runtime</code> and
+<code>legacy_blob_allocation</code>.</p>
+<p>The object contains <code>entries_processed</code>, nullable <code>entries_total</code>,
+<code>total_is_estimate</code>, <code>logical_bytes_processed</code>, <code>elapsed_seconds</code>,
+nullable <code>rate_entries_per_second</code> and <code>estimated_remaining_seconds</code>,
+<code>updated_at</code> and <code>complete</code>. Counts and elapsed/remaining seconds are
+nonnegative integers; a reported rate is finite and positive.
+<code>logical_bytes_processed</code> sums inspected file sizes, not bytes copied or read.
+Prior-review per-root counts are optional estimates; an older aggregate spanning
+multiple roots cannot establish a total for one root.</p>
+<p><code>estimate_scope</code> is always <code>current_scan</code>. An unknown total, insufficient pace
+measurements, an overrun or progress older than 30 seconds suppresses the
+remaining-time estimate. Clients must also suppress it for an unconfirmed,
+completed or different phase/job observation. <code>updated_at</code> records observed
+scan progress, not status polling. These fields never authorize skipping source,
+capacity, cancellation or recovery checks and do not predict the entire test
+or migration duration. Older jobs can omit the object. Preview tasks can also
+expose these bounded observations; unknown totals leave their estimate null.</p>
+<p>Supporting builds can also expose optional <code>io_progress</code> for an existing copy,
+archive or verification pass. Its fixed fields are <code>phase_id</code>, <code>phase</code>, <code>unit</code>,
+<code>processed</code>, nullable <code>total</code>, <code>total_is_estimate</code>, <code>elapsed_seconds</code>,
+nullable <code>rate_per_second</code> and <code>estimated_remaining_seconds</code>, <code>updated_at</code> and
+<code>complete</code>. Counts and timestamps are nonnegative integers; a rate is finite and
+positive in the selected unit per second. <code>phase_id</code> is opaque and changes for
+each pass, including repeated checks of the same archive or input.</p>
+<table>
+<thead>
+<tr>
+<th><code>phase</code></th>
+<th>Outer <code>stage</code></th>
+<th><code>unit</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>source_fingerprint</code></td>
+<td><code>snapshotting</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>archive_inventory</code></td>
+<td><code>archive_inventory</code></td>
+<td><code>entries</code></td>
+</tr>
+<tr>
+<td><code>archive_write</code></td>
+<td><code>archiving</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>archive_readback</code>, <code>archive_recheck</code></td>
+<td><code>verifying_archive</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>archive_restore</code></td>
+<td><code>restoring_archive</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>restore_metadata</code></td>
+<td><code>restoring_metadata</code></td>
+<td><code>entries</code></td>
+</tr>
+<tr>
+<td><code>restore_verify</code></td>
+<td><code>verifying_restored_source</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>blob_copy</code></td>
+<td><code>staging_blobs</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>blob_metadata</code></td>
+<td><code>preparing_blob_staging</code></td>
+<td><code>entries</code></td>
+</tr>
+<tr>
+<td><code>blob_verify_staged</code></td>
+<td><code>verifying_blob_staging</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>blob_verify_source</code></td>
+<td><code>verifying_blob_staging</code></td>
+<td><code>entries</code></td>
+</tr>
+<tr>
+<td><code>blob_release</code></td>
+<td><code>releasing_local_blobs</code></td>
+<td><code>entries</code></td>
+</tr>
+<tr>
+<td><code>blob_verify_input</code></td>
+<td><code>verifying_blob_input</code></td>
+<td><code>bytes</code></td>
+</tr>
+<tr>
+<td><code>blob_cleanup</code></td>
+<td><code>cleaning_blob_staging</code></td>
+<td><code>entries</code></td>
+</tr>
+</tbody>
+</table>
+<p>Archive writing estimates physical output from the existing manifest and tar
+metadata; <code>total_is_estimate</code> distinguishes it from an exact archive-size bound
+used for readback or restoration. Counters observe the existing operation
+without another scan or read solely for progress.</p>
+<p>These observations describe the current pass, not overall completion or
+acceptance. Clients must require a confirmed active job and matching outer stage,
+and suppress rate/ETA for completed, stale or mismatched observations. Pace needs
+at least ten seconds in the phase and measured progress; observations older than
+30 seconds are stale.
+Unknown totals cannot provide remaining time; an overrun suppresses the estimate.
+Status polling does not refresh <code>updated_at</code>. Byte completion alone is not
+verified integrity, successful restoration or permission to start services.
+Older jobs can omit this object.</p>
+<p>A failed input check can expose optional <code>input_integrity</code> with authored <code>code</code>
+equal to <code>recorded_entry_changed</code> or <code>input_content_mismatch</code>, <code>side</code> equal to
+<code>source</code> or <code>staged</code>, <code>entry_type</code> equal to <code>file</code>, <code>directory</code> or <code>other</code>, and a
+64-character lowercase hexadecimal <code>path_digest</code>. <code>changed_fields</code> contains only
+<code>dev</code>, <code>inode</code>, <code>mode</code>, <code>size</code>, <code>mtime_ns</code>, <code>ctime_ns</code>, <code>nlink</code> or <code>sha256</code>.
+Raw paths and expected/actual values are not public fields. The digest helps
+correlate private evidence; it does not authorize retry, cleanup or acceptance.</p>
+<p>Supporting builds additionally expose optional <code>snapshot_progress</code>. Its bounded
+fields can include <code>phase</code>, <code>restore_phase</code>, <code>table</code>, <code>table_index</code>, <code>table_count</code>,
+<code>rows</code>, <code>elapsed_seconds</code>, <code>idle_seconds</code> and <code>stall_warning</code>. These are observations
+of source snapshot and verification work, not an overall migration percentage.
+Unavailable observations are omitted. Older jobs can omit this object entirely.</p>
+<p>Optional <code>affected_services</code> contains the deduplicated managed process names
+retained for this job. It describes historical scope, not proof that those
+services are currently stopped. Clients must read current service status before
+updating indicators; a failed status read must not be treated as confirmed
+running or stopped. Polling status must not replay migration mutations.</p>
+<p>Bulk native import, file copy and database snapshot/restore have no fixed
+overall deadline. Thirty minutes without observable native progress or provider
+reads produces a warning while the worker continues; polling heartbeats alone
+do not establish progress. Actual process or verification failures still block
+acceptance. Startup dependency/readiness checks remain separate from bulk work;
+neither a warning nor a transport timeout authorizes repeating a mutation or
+bypassing retained recovery checks.</p>
+<p>Updated jobs can expose <code>import_report</code> with <code>status</code> equal to <code>accepted</code>,
+<code>review_required</code> or <code>blocked</code>, <code>imported_files</code>, <code>skipped_files</code>,
+<code>reasons</code> entries <code>{reason, count}</code>, <code>skipped</code> entries <code>{path, reason}</code>,
+<code>review_required</code>, <code>review_digest</code> and <code>blocking_reasons</code>.
+The optional sample counts and truncation flags explain bounded public details;
+the complete native report remains in private job storage.</p>
+<p>Supporting jobs also expose optional <code>provider_diagnostics</code> with
+<code>schema_version: 1</code>, <code>recorded_at</code>, <code>final</code>, <code>providers</code> and <code>unbound_failures</code>.
+Each provider has a one-based <code>provider_ordinal</code>, <code>requests</code>, <code>bytes_received</code>,
+<code>retries</code> and a <code>failures</code> count map. Counts are nonnegative safe integers;
+there are at most 64 provider rows. <code>final: true</code> means the bridge stopped and
+the observation was retained, not that migration or recovery finished.
+Failure keys are restricted to <code>dns</code>, <code>connect</code>, <code>tls</code>, <code>authentication</code>,
+<code>connection_limit</code>, <code>timeout</code>, <code>connection_closed</code>, <code>protocol</code>, <code>response_limit</code>,
+<code>provider_reply</code>, <code>article_missing</code>, <code>bridge_capacity</code> and <code>bridge_handshake</code>.
+Unbound failures happened before a provider was selected. No addresses,
+credentials, article IDs or raw exception text are included. These are attempt
+counters: a retry or another provider may have succeeded. They do not change
+import-report acceptance or replace its per-file reasons. The last observation
+remains available during recovery and after failure; older jobs may omit it.</p>
+<p>Supporting reports also expose a bounded <code>import_report.history</code> summary with
+<code>source_rows</code>, <code>completed</code>, <code>failed</code>, <code>unsupported_status</code>, <code>invalid_identity</code>
+and <code>imported_this_attempt</code>. Verified history adds <code>verified_present</code> and
+<code>attempt_count_differs</code>; missing required identities can add <code>missing_completed</code>
+and <code>missing_failed</code> counts. These diagnostics distinguish a per-attempt report
+count from actual preserved history; they do not relax identity checks.</p>
+<p>A prepared job can report <code>import_report.status: "review_required"</code> for fully
+reconciled item-level omissions, including provider/NNTP failures, missing
+articles, source incompatibilities and unfamiliar reported reasons. The report
+must identify every omitted file uniquely and reconcile all imported and skipped
+totals with the source and actual destination. A reason alone grants no consent
+and does not establish that the item cannot be recovered. Activating that same
+candidate requires its current <code>review_digest</code> as <code>skip_review_digest</code> and
+<code>acknowledgements.skipped_media: true</code>. These values authorize only that retained
+candidate and its full verified omission evidence. The user may instead restore
+v1, resolve the reported problems and prepare again. Activation does not retry
+the omitted files or remove them from retained v1 recovery data.</p>
+<p>In the legacy flow, reconciled omissions may complete a validated rehearsal
+with <code>import_report.status: "review_required"</code>. Starting its cutover also requires
+<code>acknowledgements.skipped_media: true</code> and <code>skip_review_digest</code> matching that
+rehearsal's server-issued <code>review_digest</code>. The digest covers every omitted
+identity, path and reason, including entries beyond a public sample. Actual
+cutover omissions may be the same set or a strict subset, including none, only
+with unchanged complete canonical source media/history census and identical
+remaining identities, names, paths and exact reasons. Every required completed
+and failed history identity must still exist in the actual native database;
+a lower per-attempt report count alone is not a history-loss allowance.
+The private complete census also binds referenced metadata/NZB blob contents
+while excluding volatile health scheduling. Changed source facts or stale proof
+require a fresh preparation and review, or a fresh isolated test in the legacy
+flow; public samples cannot reauthorize it.
+Unexplained missing files, ambiguous or changed identities, malformed or
+unrecognized report formats, missing required history, database integrity
+failures and failed containment remain blockers. A provider error or unfamiliar
+reason attached to an exactly reconciled omitted file is not itself an integrity
+failure. The acknowledgement is not a general skip override: it binds the exact
+private identity, name, path and reason evidence under the current proof policy.</p>
+<p>Only the legacy separate-test flow can record <code>candidate_discarded=true</code> after the native
+candidate/group is proven stopped and v1 plus managed consumers are restored.
+Only its full job-owned candidate is removed; receipts, the source archive or
+backup and minimal database proof remain. Default-mode failed rehearsal
+candidates are kept. Low-space recovery can remove its candidate before archive
+restoration. The later cutover still needs its mode's local capacity and fresh
+source checks.</p>
+<h3 id="recover-an-exposed-v2-target-or-pending-consumers">Recover an exposed v2 target or pending consumers<a class="headerlink" href="#recover-an-exposed-v2-target-or-pending-consumers" title="Permanent link">&para;</a></h3>
+<p>These additive protocol 1 controls require
+<code>infinidysk_v2_consumer_recovery: true</code> and numeric
+<code>infinidysk_v2_consumer_recovery_protocol: 1</code>. Keep <code>status: "recovery_required"</code>
+or an interrupted controller's retained state distinct from a request to restore v1:</p>
+<ul>
+<li><code>recovery_kind: "v2_activation"</code> means the v2 target was exposed and may contain
+  new writes, but accepted runtime/mount activation still needs verification.</li>
+<li><code>recovery_kind: "v2_consumers"</code> with <code>activation_committed: true</code> means the
+  healthy native target and delivery mount passed cutover acceptance before
+  downstream service resumption. A later consumer failure retains that cutover.</li>
+<li><code>consumer_recovery</code> contains <code>failed</code> records with <code>process_name</code>, <code>reason_code</code>
+  and a sanitized <code>message</code>, plus <code>pending</code> and <code>resumed</code> process-name arrays.
+  Its boolean <code>ready</code> combines the last verified native health with current
+  registered-process and delivery-mount checks. Status reads do not perform a
+  new native health probe; each recovery action rechecks health before changing
+  state. It does not mean every consumer resumed.</li>
+</ul>
+<p>For an explicitly advertised <code>can_retry_consumers: true</code>, post <code>job_id</code> and the
+exact <code>confirmation_texts.retry_consumers</code> as <code>confirmation</code> to
+<code>/process/infinidysk-v2/retry-consumers</code>. This action can be offered while
+<code>ready: false</code>: it verifies the owned accepted target and can restart its
+provider/mount before retrying only the exact retained pending consumers in
+dependency order. It does not repeat native import or restore v1.</p>
+<p>New major migrations also retain private proof of existing download clients for
+affected, running DUMB-managed Radarr, Sonarr, Lidarr and Whisparr instances.
+Before quiescence, DUMB binds each client to its exact Arr and resource IDs and
+settings fingerprints and requires a passing test of its saved configuration.
+After v2 exposure and consumer resumption, DUMB uses the effective native SAB
+key to verify the same client. Any repair changes only its API-key field on the
+same ID and must pass both the candidate and saved-client tests. It does not
+create clients or adopt resources by name. Failed checks retain consumer
+recovery; the existing retry action can repeat them without another import or
+v1 rollback. Missing proof, ambiguous identities or changed resources require
+review. Keys and raw resources are private and are not added to public job
+responses. This is part of the existing major/consumer-recovery workflow, with
+no additional endpoint or protocol.</p>
+<p>InfiniDysk 1.x can accept its stored API key and the legacy
+<code>FRONTEND_BACKEND_API_KEY</code> separately. Native v2 accepts its single SAB key,
+including a supported <code>INFINIDYSK__SAB__API_KEY</code> override; its administrative key
+is separate. The major migration removes the obsolete frontend/backend variable
+from the active target environment while preserving the v1 source environment.</p>
+<p>For normal generation 2 launches, <code>infinidysk.env.INFINIDYSK__SAB__API_KEY</code> is
+the persisted configured download-client key. A nonblank leaf value is preserved
+and takes precedence at launch. A blank or missing leaf leaves the native key
+unchanged during normal launch. Bounded post-startup reconciliation reads the
+authenticated effective native key and saves it after the first successful
+startup. Prepared migration/fresh-install activation adopts the verified
+candidate key before committing activation. A fresh installation creates its
+key once. This does not use the obsolete
+<code>FRONTEND_BACKEND_API_KEY</code> as a v2 rekey instruction, rotate an existing native
+key or substitute the administrative credential.
+Once adopted, the DUMB configuration is the managed source. A post-startup
+adopted leaf becomes a native environment override on the next launch; it does
+not retroactively change the running process's environment. Explicit key edits
+therefore require saving configuration and restarting the native service.</p>
+<p>Native and enabled core-linked Arr startup/restart hooks schedule bounded
+reconciliation. The effective native key must match the configured key before
+updating exact durable client bindings. Successful migration proof promotes a
+binding for subsequent checks; a previously unbound client needs exact managed
+identity/endpoint/category and a passing saved test before adoption. Broken,
+unknown or conflicting clients remain unchanged for review. Readiness failures
+receive bounded retries; ownership conflicts do not authorize replacement.
+Client-specific failures are reported per managed Arr instance while other
+eligible instances continue reconciliation. A temporary admission/startup guard
+is retryable within the bounded startup attempts; held migration/runtime
+recovery waits for operator input. A genuine restart renews exhausted attempts.
+An older unowned client that already fails its saved Test requires explicit
+review and a one-time correction to the configured SAB key, followed by a
+passing saved-client Test, before a later synchronization can bind it. Merely
+having matching DUMB/native keys does not authorize changing that saved client.
+External or unmanaged clients require manual review. Arr download-client
+verification does not establish native Arr-notification readiness, a successful
+import or playback. These settings and reconciliation use existing configuration
+and lifecycle routes; no new key-management endpoint is introduced.</p>
+<p>Finishing requires both <code>can_finish_consumer_recovery: true</code> and <code>ready: true</code>.
+After reviewing the remaining stopped consumers, post <code>job_id</code>, the exact
+<code>confirmation_texts.finish_consumer_recovery</code> as <code>confirmation</code>, and
+<code>acknowledge_pending_consumers: true</code> to
+<code>/process/infinidysk-v2/finish-consumer-recovery</code>. The job completes with warnings
+and keeps its recovery kind, activation flags and consumer results available
+after reload. Provider conversion, unrelated mutations and v1 cleanup remain
+blocked while recovery is held.</p>
+<p>If the controller booted with only the recovery control plane, a successful
+retry or finish can return <code>result.restart_required: true</code> with a job message
+instructing a DUMB restart. Retained applications can already be running, but
+normal background workers were not initialized on that controller. Restart the
+container when instructed, then refresh status and verify normal startup;
+<code>status: "completed"</code> alone does not remove this requirement.</p>
+<p>Older held activated jobs without the new private target binding require
+manual review, with both v1 and v2 data retained. Possible exposure does not
+itself authorize retry, cancellation, cleanup or ordinary rollback, and the
+backend does not fabricate replacement acceptance evidence for those records.</p>
+<p>Do not infer ordinary rollback or cancel permission from <code>recovery_required</code>.
+After exposure, a healthy completed cutover can separately advertise a manual
+rollback requiring <code>rollback_requires_discard_ack: true</code> and its explicit
+<code>acknowledge_discard_v2_writes</code> request acknowledgement. Missing acknowledgements
+are refused; retained v1 state does not contain later v2 writes.</p>
+<h3 id="retire-a-completed-v1-installation">Retire a completed v1 installation<a class="headerlink" href="#retire-a-completed-v1-installation" title="Permanent link">&para;</a></h3>
+<p>This separate workflow also requires <code>infinidysk_v2_cleanup=true</code> and numeric
+<code>infinidysk_v2_cleanup_protocol=1</code>. It is available only for an eligible completed
+v1-to-v2 cutover, with healthy owned v2 delivery and verified retained backups.
+A fresh generation 2 installation has no old v1 installation to retire.
+Low-space jobs also withhold original-tree cleanup because their source data was
+reused; their archive remains required for rollback.</p>
+<p>Preview with <code>{"job_id": "SERVER_JOB_ID"}</code>. The response supplies the exact
+removal/retention lists, estimated reclaim, expiring <code>preview_token</code>, typed
+<code>confirmation_text</code> and acknowledgement names. Start using those server values:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"SERVER_JOB_ID"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"preview_token"</span><span class="p">:</span><span class="w"> </span><span class="s2">"SERVER_PREVIEW_TOKEN"</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">"confirmation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"SERVER_CONFIRMATION_TEXT"</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">"acknowledgements"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="nt">"playback"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="nt">"test_import"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">    </span><span class="nt">"rollback_retirement"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="p">}</span>
+</code></pre></div>
+<p>Poll the existing job endpoint for cleanup progress. The backend verifies the
+full retained backup and a bounded immutable deletion whitelist before durably
+retiring automated rollback. It then removes only verified original entries.
+Interruption keeps rollback retired; a fresh preview can resume the same
+whitelist. Backups, retirement receipts and PostgreSQL databases remain retained.
+See <a href="../../features/infinidysk-v2-migration/#retire-the-old-v1-installation">Retire the old v1 installation</a>
+for operator checks and recovery limits.</p>
+<h3 id="native-generation-2-postgresql">Native generation 2 PostgreSQL<a class="headerlink" href="#native-generation-2-postgresql" title="Permanent link">&para;</a></h3>
+<p>This existing workflow delegates copy, incremental synchronization and cutover
+to InfiniDysk's built-in database API. It is separate from major prepared
+activation and remains optional after the generation 2 SQLite installation is
+activated and validated. DUMB guards the destination, retains recovery state and observes the
+native engine.</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Route</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code></td>
+<td><code>/process/infinidysk-v2/postgres/status</code></td>
+<td>Reconcile native provider/job state and advertise guarded actions</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/prepare-target</code></td>
+<td>Explicitly create or verify a managed empty destination with the required locale and owner</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/preview</code></td>
+<td>Verify a dedicated empty destination and its physical identity</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/start</code></td>
+<td>Retain recovery state and start native copy/synchronization</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/cutover</code></td>
+<td>Switch only the current synchronized job to PostgreSQL</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/cancel</code></td>
+<td>Cancel the current native job after destination identity checks</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/process/infinidysk-v2/postgres/rollback</code></td>
+<td>Restore the retained SQLite snapshot when its guards permit</td>
+</tr>
+</tbody>
+</table>
+<p>Managed destination preparation and preview use the same request body:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"use_managed_postgres"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"database"</span><span class="p">:</span><span class="w"> </span><span class="s2">"infinidysk_v2"</span><span class="p">}}</span>
+</code></pre></div>
+<p>An external <code>target</code> supplies <code>host</code>, <code>port</code>, <code>database</code>, <code>user</code>, <code>password</code>
+and <code>sslmode</code>. Remote connections require verified TLS or explicit <code>require</code>
+mode. Passwords and connection URLs remain private and are not returned in
+public status. Preview returns the current/target summaries, physical
+<code>target_identity</code> (<code>system_identifier</code>, <code>database_oid</code>, <code>schema</code>), checks and a
+short-lived <code>preview_token</code>/<code>confirmation_text</code>.
+Supporting builds also return an opaque <code>preview_id</code>, retained on the admitted
+job. It identifies the reviewed request without granting mutation authority.</p>
+<p>An explicit <code>prepare-target</code> request requires the configured, running managed
+PostgreSQL service. It creates a new database from <code>template0</code>, with UTF-8,
+<code>C</code> collation and the existing configured owner role. An existing compatible
+empty database is checked and reused; a nonempty or incompatible database is
+refused without modification. System databases and databases configured for
+other services cannot be selected. It does not start or restart services, alter
+roles, copy library data or change the active provider. External destinations
+must be provisioned by their administrator; this action does not accept them.</p>
+<p>Preparation returns <code>protocol: 1</code>, <code>ready: true</code>, <code>created: true</code> for a new
+database (<code>false</code> for reuse), the public <code>target</code>, <code>target_identity</code> and a
+message. The dashboard then calls the separate read-only <code>preview</code> endpoint.
+Preparing a target alone never authorizes copying: review the fresh preview
+and submit the ordinary guarded start request. <code>preview</code> never creates a
+database, including when <code>use_managed_postgres</code> is true.</p>
+<p>If the current provider workflow does not admit a new conversion,
+<code>prepare-target</code> returns <code>409</code> with a specific safe blocking reason in <code>detail</code>.
+When shared lifecycle admission blocks the request, the
+<code>X-DUMB-Admission-Reason</code> response header also supplies a static reason code;
+private operation labels and credentials are not included in that code or the
+public message.
+Refresh native database-conversion status and resolve that reported condition
+before retrying preparation. An unavailable native state, competing migration
+or held recovery must not be treated as evidence that the database is missing.
+The destination guards remain enforced; the error does not authorize manual
+creation, reset or truncation of an existing database.</p>
+<p>Routine installation-only control writes, including metrics, notifications and
+Seerr synchronization history, do not reserve database-conversion admission.
+Actual service/database lifecycle operations, installation backup/restore and
+held recovery retain their guards. Installation backup and rollback still track
+both control-record writers and lifecycle reservations.</p>
+<p>Start requires that token and exact confirmation, plus
+<code>acknowledge_backup: true</code> and <code>acknowledge_destructive_target: true</code>.
+Supporting builds durably record and return a <code>starting</code> job before running
+destination revalidation, SQLite backup, integrity validation and fingerprinting
+in a background worker. <code>GET /postgres/status</code> discovers that job independently
+of the Start response and remains available during preparation. A lost response
+must be reconciled through read-only status, never by automatically repeating
+Start. The dashboard retains only opaque job/pending-request identities across
+reload and uses a matching new job's <code>preview_id</code> to confirm a lost admission.</p>
+<p>Optional job <code>progress</code> is scoped to its current <code>stage</code>. Snapshot copying can
+report <code>unit: "pages"</code>, fingerprinting <code>unit: "bytes"</code>, and native copying
+<code>unit: "rows"</code>. <code>done</code>/<code>total</code> count that pass or the current native <code>table</code>,
+not the whole conversion. Native <code>pending_changes</code> is separate; null or absent
+counts remain unknown. <code>elapsed_seconds</code>, <code>rate_per_second</code>,
+<code>bytes_per_second</code> and <code>eta_seconds</code> are optional measurements. Validation may
+report elapsed time without a measurable total or ETA. Clients must suppress
+estimates when observations are stale or unconfirmed and must not interpret a
+completed table as permission to cut over.</p>
+<p>Supporting builds distinguish job observation from actual work measurements:
+<code>progress.updated_at</code> is the measurement time in epoch seconds,
+<code>progress.estimate_reliable</code> is a strict boolean, and <code>progress.restarts</code> is a
+nonnegative restart count for the current phase. A counter rewind or changed
+total invalidates pace and ETA; do not clamp the visible count to its previous
+maximum. A new phase starts its own counters and restart count. The dashboard
+requires recent confirmed measurements, <code>estimate_reliable: true</code>, zero
+restarts and its measurement warmup before showing pace or ETA. Job/status
+heartbeats cannot refresh the measurement time. Older responses without this
+evidence retain counts and elapsed time without an unproven estimate.</p>
+<p>Online snapshot preparation pins a consistent read-only SQLite view in WAL
+mode while native writers continue. It releases that view immediately after
+copying, before snapshot integrity checks and fingerprinting. DUMB monitors
+source/destination storage headroom, including room for WAL growth. Non-WAL
+mode or insufficient headroom stops preparation before native conversion;
+the source journal mode is not changed.</p>
+<p>Subsequent cutover/cancel/rollback requests use the <strong>current <code>job_id</code></strong>, exact
+text from <code>status.confirmation_texts[action]</code> and both acknowledgements. They
+do not reuse an expired initial preview token after a long synchronization.
+Only strict <code>status.actions[action] == true</code> admits an action; the backend
+rechecks native state, source/target identities and recovery evidence.</p>
+<p>Cancel can truncate the dedicated destination's migration tables. Rollback
+does not merge later PostgreSQL writes into SQLite. Environment-managed
+<code>INFINIDYSK_DATABASE_URL</code> configurations disable native provider moves, and
+direct upstream cleanup routes must not bypass DUMB's checks.</p>
+<p>Confirmed cancellation can return <code>status: "cancelled"</code> and
+<code>cleanup_required: true</code> while SQLite remains usable and ordinary lifecycle is
+unblocked. Bounded cleanup warnings stay private; they can refer to source
+change-capture cleanup as well as destination tables. Keep a nonblocking review
+notice visible without interpreting it as an active transfer. A warning-directed
+managed restart may be appropriate; direct cleanup SQL is not authorized by
+the notice.</p>
+<p>Rollback does not require PostgreSQL connectivity. The wrapper durably records
+the restored SQLite device/inode before startup. A retry after delayed delivery
+checks that same live file rather than replacing newly accepted SQLite writes;
+changed file identity blocks recovery.</p>
+<h3 id="conflicts-and-recovery">Conflicts and recovery<a class="headerlink" href="#conflicts-and-recovery" title="Permanent link">&para;</a></h3>
+<p>An expired/mismatched preview, wrong job, changed source/target or competing
+lifecycle/migration operation returns a conflict (<code>409</code>). A backend below the
+minimum code version rejects mutations (<code>426</code>). Refresh status and obtain a
+fresh preview instead of automatically replaying a failed POST. HTTP timeouts
+do not cancel native workers. Keep retained job identities visible when status
+cannot be confirmed, and disable actions until a valid current response returns.</p>
+<p>Neither workflow falls back to <code>/infinidysk-migration/*</code>,
+<code>/postgres-migration/*</code> or the old <code>/arr-postgres-migration/*</code> routes.</p>
 
 
 
@@ -5626,6 +7356,36 @@
 <footer class="md-footer">
   
     
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../infinidysk-migration/" class="md-footer__link md-footer__link--prev" aria-label="Previous: InfiniDysk migration">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Previous</span>
+              <div class="md-ellipsis">InfiniDysk migration</div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../config/" class="md-footer__link md-footer__link--next" aria-label="Next: Configuration">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">Next</span>
+              <div class="md-ellipsis">Configuration</div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
   
   <div class="md-footer-meta md-typeset">
     <div class="md-footer-meta__inner md-grid docs-footer-meta">
@@ -5639,11 +7399,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.40">Release notes</a>
+              <span>Documentation release 1.25.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;93c5bd56af66bc829442df43c6dbf36229b21d71" title="Documentation source commit 93c5bd56af66bc829442df43c6dbf36229b21d71">Source 93c5bd56</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa75026b2d18babb4fc4f73e659ceedc9ad43d9f" title="Documentation source commit fa75026b2d18babb4fc4f73e659ceedc9ad43d9f">Source fa75026b</a>
             
             
           </div>
