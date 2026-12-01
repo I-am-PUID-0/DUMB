@@ -99,9 +99,7 @@ def configured_service_entries(config):
     return entries
 
 
-def _selected_entries(config, service_ids):
-    from utils.installation_backup_lifecycle import auxiliary_services
-
+def _selected_entries(config, service_ids, *, inventory=None):
     if (
         not isinstance(service_ids, (list, tuple))
         or not service_ids
@@ -112,17 +110,11 @@ def _selected_entries(config, service_ids):
         raise ServiceBackupScopeError(
             "Select one or more unique configured service IDs."
         )
-    configured = {row["id"]: row for row in configured_service_entries(config)}
-    process_owners = {}
-    for key, service in service_entries(config):
-        name = service.get("process_name")
-        if isinstance(name, str) and name:
-            process_owners.setdefault(name, []).append(key)
-    # Reserve native helper names even before their parent services are enabled.
-    auxiliary_names = {"pgAgent"}
-    auxiliary_names.update(
-        service["process_name"] for _key, service in auxiliary_services(config)
-    )
+    if inventory is None:
+        inventory = _ServiceScopeInventory(config)
+    configured = inventory.configured
+    process_owners = inventory.process_owners
+    auxiliary_names = inventory.auxiliary_names
     selected = []
     for identifier in service_ids:
         entry = configured.get(identifier)
@@ -147,8 +139,12 @@ def _selected_entries(config, service_ids):
 
 def service_config_fragment(config, service_ids):
     """Copy selected sections/instances; never include global settings or auth."""
+    return _configuration_fragment(_selected_entries(config, service_ids))
+
+
+def _configuration_fragment(selected):
     fragment = {}
-    for row in _selected_entries(config, service_ids):
+    for row in selected:
         if row["instance_name"] is None:
             fragment[row["key"]] = deepcopy(row["service_config"])
         else:
@@ -171,12 +167,17 @@ def _path(raw):
     return Path(os.path.abspath(raw))
 
 
-def _overlap(first, second, records=()):
+def _overlap(first, second, records=(), *, observations=None):
     if first == second or first in second.parents or second in first.parents:
         return True
     if records:
-        left = _filesystem_coordinate(first, records)
-        right = _filesystem_coordinate(second, records)
+        coordinate = (
+            observations.coordinate
+            if observations is not None
+            else lambda path: _filesystem_coordinate(path, records)
+        )
+        left = coordinate(first)
+        right = coordinate(second)
         if left is not None and right is not None and left[0] == right[0]:
             if (
                 left[1] == right[1]
@@ -185,7 +186,8 @@ def _overlap(first, second, records=()):
             ):
                 return True
     try:
-        left, right = first.stat(), second.stat()
+        observe = observations.stat if observations is not None else Path.stat
+        left, right = observe(first), observe(second)
     except FileNotFoundError:
         return False
     return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
@@ -200,7 +202,8 @@ def _physical(path):
         ) from None
 
 
-def _declared_roots(config, entry, config_parent):
+def _declared_roots(config, entry, config_parent, *, physical=None):
+    physical = physical or _physical
     key, service = entry["key"], entry["service_config"]
     data_root = _path(config.get("data_root") or "/data")
     broad = {Path(value) for value in FORBIDDEN_ROOTS} | {
@@ -278,7 +281,7 @@ def _declared_roots(config, entry, config_parent):
         (_path(value), f"{entry['id']}:link_state", True) for value in libraries
     )
     for path, _role, _link in candidates:
-        if path in broad or _physical(path) in broad:
+        if path in broad or physical(path) in broad:
             raise ServiceBackupScopeError(
                 "A service persistence selector claims a shared system or media root."
             )
@@ -344,6 +347,83 @@ def _restore_hints(restore_roots):
     return result
 
 
+class _ServiceScopeInventory:
+    """Private inventory; filesystem memoization is advisory-choices-only."""
+
+    def __init__(self, config, *, memoize=False):
+        from utils.installation_backup_lifecycle import auxiliary_services
+
+        self._memoize = memoize
+        self.entries = configured_service_entries(config)
+        self.configured = {row["id"]: row for row in self.entries}
+        self.process_owners = {}
+        for key, service in service_entries(config):
+            name = service.get("process_name")
+            if isinstance(name, str) and name:
+                self.process_owners.setdefault(name, []).append(key)
+        self.auxiliary_names = {"pgAgent"}
+        self.auxiliary_names.update(
+            service["process_name"] for _key, service in auxiliary_services(config)
+        )
+        self._physical = {}
+        self._coordinates = {}
+        self._stats = {}
+        self._declarations = None
+        self._declaration_error = None
+        self._records = None
+
+    @property
+    def records(self):
+        from utils.backup_storage import mount_records
+
+        if self._records is None:
+            self._records = mount_records()
+        return self._records
+
+    def physical(self, path):
+        if not self._memoize:
+            return _physical(path)
+        if path not in self._physical:
+            self._physical[path] = _physical(path)
+        return self._physical[path]
+
+    def coordinate(self, path):
+        if not self._memoize:
+            return _filesystem_coordinate(path, self.records)
+        if path not in self._coordinates:
+            self._coordinates[path] = _filesystem_coordinate(path, self.records)
+        return self._coordinates[path]
+
+    def stat(self, path):
+        if not self._memoize:
+            return path.stat()
+        if path not in self._stats:
+            try:
+                self._stats[path] = path.stat()
+            except FileNotFoundError:
+                self._stats[path] = None
+        value = self._stats[path]
+        if value is None:
+            raise FileNotFoundError
+        return value
+
+    def declarations(self, config, config_parent):
+        if self._declaration_error is not None:
+            raise self._declaration_error
+        if self._declarations is None:
+            try:
+                self._declarations = {
+                    row["id"]: _declared_roots(
+                        config, row, config_parent, physical=self.physical
+                    )
+                    for row in self.entries
+                }
+            except (InstallationArchiveError, OSError, ValueError) as error:
+                self._declaration_error = error
+                raise
+        return self._declarations
+
+
 def resolve_service_scope(
     config, service_ids, config_path, state_root, storage=None, *, restore_roots=()
 ):
@@ -354,17 +434,33 @@ def resolve_service_scope(
     roles and service IDs always come from current configuration, never hints.
     Both literal paths and resolved aliases participate in collision detection.
     """
-    from utils.backup_storage import mount_records
+    return _resolve_service_scope(
+        config,
+        service_ids,
+        config_path,
+        state_root,
+        storage,
+        restore_roots=restore_roots,
+        inventory=_ServiceScopeInventory(config),
+    )
 
-    records = mount_records()
+
+def _resolve_service_scope(
+    config,
+    service_ids,
+    config_path,
+    state_root,
+    storage=None,
+    *,
+    restore_roots=(),
+    inventory,
+):
+    records = inventory.records
     hints = _restore_hints(restore_roots)
-    selected = _selected_entries(config, service_ids)
+    selected = _selected_entries(config, service_ids, inventory=inventory)
     identifiers = {row["id"] for row in selected}
     config_parent = _path(str(config_path)).parent
-    declarations = {
-        row["id"]: _declared_roots(config, row, config_parent)
-        for row in configured_service_entries(config)
-    }
+    declarations = inventory.declarations(config, config_parent)
     protected = _controller_paths(config_path, state_root)
     profiles = []
     for profile in (config.get("backup_storage") or {}).get("profiles", {}).values():
@@ -382,10 +478,12 @@ def resolve_service_scope(
     ]
     while queue:
         path, role, link_only, owner = queue.pop(0)
-        physical = _physical(path)
+        physical = inventory.physical(path)
         variants = {path, physical}
         if any(
-            _overlap(candidate, _physical(guard), records)
+            _overlap(
+                candidate, inventory.physical(guard), records, observations=inventory
+            )
             for candidate in variants
             for guard in protected
         ):
@@ -393,7 +491,9 @@ def resolve_service_scope(
                 "A selected service overlaps DUMB configuration, authentication or recovery state."
             )
         if any(
-            _overlap(candidate, _physical(profile), records)
+            _overlap(
+                candidate, inventory.physical(profile), records, observations=inventory
+            )
             for candidate in variants
             for profile in profiles
         ):
@@ -404,8 +504,13 @@ def resolve_service_scope(
             if other in identifiers:
                 continue
             if any(
-                _overlap(candidate, other_path, records)
-                or _overlap(candidate, _physical(other_path), records)
+                _overlap(candidate, other_path, records, observations=inventory)
+                or _overlap(
+                    candidate,
+                    inventory.physical(other_path),
+                    records,
+                    observations=inventory,
+                )
                 for candidate in variants
                 for other_path, _other_role, _other_link in paths
             ):
@@ -528,7 +633,11 @@ def resolve_service_scope(
             {key: value for key, value in row.items() if key != "service_config"}
             for row in selected
         ],
-        "configuration": service_config_fragment(config, service_ids),
+        "configuration": (
+            _configuration_fragment(selected)
+            if inventory._memoize
+            else service_config_fragment(config, service_ids)
+        ),
         "roots": selected_roots,
         "exclusions": [],
     }
@@ -540,13 +649,16 @@ def enumerate_service_choices(
     state_root="/config/installation-backups",
 ):
     """List safe public identity/status metadata, never native settings or secrets."""
+    inventory = _ServiceScopeInventory(config, memoize=True)
     choices = []
-    for entry in configured_service_entries(config):
+    for entry in inventory.entries:
         choice = {key: value for key, value in entry.items() if key != "service_config"}
         selection = [entry["id"]]
         while True:
             try:
-                resolve_service_scope(config, selection, config_path, state_root)
+                _resolve_service_scope(
+                    config, selection, config_path, state_root, inventory=inventory
+                )
             except (InstallationArchiveError, OSError, ValueError) as error:
                 required = getattr(error, "required_service_ids", ())
                 additions = [

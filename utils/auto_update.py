@@ -180,12 +180,20 @@ class Update:
         )
         from utils.installation_backup import installation_backup_blocker
 
-        with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+        # run_pending invokes this while owning the scheduler registry lock.
+        # Lifecycle callbacks can reschedule while holding migration admission;
+        # never wait here in the reverse order. Keep the due marker unchanged
+        # so the recurring job retries, honoring any cancellation/reschedule.
+        if not INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(blocking=False):
+            return False
+        try:
             if installation_backup_blocker():
                 return False
             return self._dispatch_scheduled_work_admitted(
                 kind, process_name, callback, *args
             )
+        finally:
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
 
     def _dispatch_scheduled_work_admitted(self, kind, process_name, callback, *args):
         if self.process_handler.shutting_down:

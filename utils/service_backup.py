@@ -33,7 +33,11 @@ from utils.service_backup_scope import (
     merge_service_config,
     resolve_service_scope,
 )
-from utils.service_backup_postgres import PostgresServiceBackup, service_databases
+from utils.service_backup_postgres import (
+    PostgresServiceBackup,
+    _ServiceDatabaseInventory,
+    service_databases,
+)
 
 SERVICE_SCHEMA = 2
 CONFIG_NAME = "selected-configuration.json"
@@ -133,13 +137,15 @@ class ServiceBackupOperations:
 
     def choices(self):
         manager = self.manager
+        configuration = manager.config
         choices = enumerate_service_choices(
-            manager.config, manager.config_manager.file_path, manager.state_root
+            configuration, manager.config_manager.file_path, manager.state_root
         )
+        databases = _ServiceDatabaseInventory(configuration)
         for row in choices:
             if row["supported"]:
                 try:
-                    service_databases(manager.config, row["key"], row["instance_name"])
+                    databases.selected(row["key"], row["instance_name"])
                 except InstallationArchiveError as error:
                     row.update(supported=False, reason=str(error))
             row["available"] = row.pop("supported")

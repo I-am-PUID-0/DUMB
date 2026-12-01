@@ -307,6 +307,7 @@ class InstallationBackupManager:
         self._cancel_closed = True
         self._rollback_running = False
         self._preview_reader = threading.Lock()
+        self._service_choices_reader = threading.Lock()
         self._preview_statuses = PreviewStatuses(clock=clock, ttl=PREVIEW_TTL)
         self._backup_preparation = None
         self._admission_lock = threading.RLock()
@@ -1117,7 +1118,14 @@ class InstallationBackupManager:
         }, scratch
 
     def service_choices(self):
-        return ServiceBackupOperations(self).choices()
+        if not self._service_choices_reader.acquire(blocking=False):
+            raise InstallationBackupError(
+                "Service backup choices are already being checked; retry shortly."
+            )
+        try:
+            return ServiceBackupOperations(self).choices()
+        finally:
+            self._service_choices_reader.release()
 
     def _backup_preview(self, options, *, progress=None):
         compression = options.get("compression", "none")

@@ -1,4 +1,8 @@
+import asyncio
+
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
+from anyio import CancelScope
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.routing import APIRoute, APIWebSocketRoute
 from scalar_fastapi import get_scalar_api_reference
@@ -148,6 +152,10 @@ def create_app() -> FastAPI:
         get_media_protection_manager
     )
 
+    # A disconnected request must not abandon an acquired migration fence while
+    # its cleanup is queued behind other worker-pool work.
+    admission_cleanups: set[asyncio.Task] = set()
+
     @app.middleware("http")
     async def namespace_mutation_admission(request, call_next):
         """Serialize unsafe API work with full InfiniDysk namespace jobs.
@@ -160,7 +168,7 @@ def create_app() -> FastAPI:
 
         from utils.installation_backup import installation_backup_blocker
 
-        held = installation_backup_blocker()
+        held = await run_in_threadpool(installation_backup_blocker)
         safe_reads = {
             "/process",
             "/process/",
@@ -193,7 +201,7 @@ def create_app() -> FastAPI:
             and not (
                 request.method.upper() == "POST" and request.url.path == "/auth/verify"
             )
-            and installation_backup_blocker()
+            and await run_in_threadpool(installation_backup_blocker)
         ):
             return JSONResponse(
                 status_code=409,
@@ -213,20 +221,46 @@ def create_app() -> FastAPI:
             reserve_infinidysk_external_mutation,
         )
 
-        reservation = None
-        try:
-            reservation = reserve_infinidysk_external_mutation(
+        reservation_state = {"closed": False, "token": None}
+        reservation_lock = threading.Lock()
+
+        def reserve_request():
+            token = reserve_infinidysk_external_mutation(
                 f"API {request.method} {request.url.path}"
             )
-        except InfiniDyskMigrationAdmissionError:
-            return JSONResponse(
-                status_code=409,
-                content={"detail": ACTIVE_NAMESPACE_MIGRATION_BLOCKER},
-            )
+            with reservation_lock:
+                if not reservation_state["closed"]:
+                    reservation_state["token"] = token
+                    return
+            # A direct task cancellation can abandon a worker despite AnyIO's
+            # shield. The worker then owns cleanup of its late reservation.
+            release_infinidysk_external_mutation(token)
+
         try:
+            try:
+                # Admission can wait for another controller thread. Keep that
+                # wait off the event loop and preserve token ownership on cancel.
+                with CancelScope(shield=True):
+                    await run_in_threadpool(reserve_request)
+            except InfiniDyskMigrationAdmissionError:
+                return JSONResponse(
+                    status_code=409,
+                    content={"detail": ACTIVE_NAMESPACE_MIGRATION_BLOCKER},
+                )
             return await call_next(request)
         finally:
-            release_infinidysk_external_mutation(reservation)
+            with reservation_lock:
+                reservation_state["closed"] = True
+                reservation = reservation_state["token"]
+                reservation_state["token"] = None
+            if reservation is not None:
+                cleanup = asyncio.create_task(
+                    run_in_threadpool(release_infinidysk_external_mutation, reservation)
+                )
+                admission_cleanups.add(cleanup)
+                cleanup.add_done_callback(admission_cleanups.discard)
+                with CancelScope(shield=True):
+                    await asyncio.shield(cleanup)
 
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])

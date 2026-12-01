@@ -247,18 +247,23 @@ class PersistenceHoldMessageTests(unittest.TestCase):
         # Extract only the actual middleware into a fresh interpreter: importing
         # the complete app would initialize unrelated controller dependencies.
         script = r"""
-import ast,asyncio,json,sys
+import ast,asyncio,json,sys,threading
 from pathlib import Path
 from types import ModuleType,SimpleNamespace
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 tree=ast.parse(Path("api/api_service.py").read_text())
 node=next(node for node in ast.walk(tree) if isinstance(node,ast.AsyncFunctionDef) and node.name=="namespace_mutation_admission")
 node.decorator_list=[]
 module=ModuleType("utils.installation_backup")
 held=[True]
-module.installation_backup_blocker=lambda:"held" if held[0] else None
+probe_threads=[]
+def blocker():
+    probe_threads.append(threading.get_ident())
+    return "held" if held[0] else None
+module.installation_backup_blocker=blocker
 sys.modules["utils.installation_backup"]=module
-namespace={"JSONResponse":JSONResponse,"_UNSAFE_HTTP_METHODS":frozenset({"POST","PUT","PATCH","DELETE"}),"_requires_namespace_mutation_reservation":lambda *_args:False}
+namespace={"JSONResponse":JSONResponse,"run_in_threadpool":run_in_threadpool,"_UNSAFE_HTTP_METHODS":frozenset({"POST","PUT","PATCH","DELETE"}),"_requires_namespace_mutation_reservation":lambda *_args:False}
 exec(compile(ast.Module(body=[node],type_ignores=[]),"api/api_service.py","exec"),namespace)
 reached=[]
 async def downstream(request):
@@ -289,6 +294,7 @@ async def prove():
     held[0]=False
     response=await guard(SimpleNamespace(method="GET",url=SimpleNamespace(path="/process/setup/runs/latest")),downstream)
     assert response.status_code==200
+    assert probe_threads and all(identifier!=threading.get_ident() for identifier in probe_threads)
 asyncio.run(prove())
 """
         result = subprocess.run(

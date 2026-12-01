@@ -301,6 +301,52 @@ def _unqualified_local_names(config, key, instance_name, service):
     return []
 
 
+class _ServiceDatabaseInventory:
+    """Request-local specs and conservative ownership, never an admission proof."""
+
+    def __init__(self, config):
+        self.config = config
+        self.entries = []
+        self._fallback = {}
+        for key, instance, service in _entries(config):
+            try:
+                specs = _specifications(config, key, instance, service)
+            except Exception as error:
+                specs = error
+            self.entries.append(((key, instance), service, specs))
+
+    def selected(self, key, instance_name=None):
+        selected = None
+        owners = {}
+        target = (key, instance_name)
+        for owner, service, specs in self.entries:
+            if isinstance(specs, Exception):
+                if not isinstance(specs, ServicePostgresError) or owner == target:
+                    raise specs
+                if owner not in self._fallback:
+                    self._fallback[owner] = _unqualified_local_names(
+                        self.config, *owner, service
+                    )
+                names = self._fallback[owner]
+            else:
+                if owner == target:
+                    selected = specs
+                names = [spec["database"] for spec in specs]
+            for name in names:
+                owners.setdefault(name, []).append(owner)
+        if selected is None:
+            raise ServicePostgresError(
+                "The selected service instance no longer exists."
+            )
+        for spec in selected:
+            if owners.get(spec["database"]) != [target]:
+                raise ServicePostgresError(
+                    "A selected database is shared with another configured service or "
+                    "instance; use a whole-installation backup instead."
+                )
+        return selected
+
+
 def service_databases(config, key, instance_name=None):
     """Return selected logical databases, rejecting shared/ambiguous ownership.
 

@@ -1,6 +1,7 @@
 """Private filesystem fixtures for explicit, resumable v1 retirement."""
 
 import copy
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -132,6 +133,89 @@ class V1CleanupTests(unittest.TestCase):
             active.start()
             self.addCleanup(active.stop)
 
+    def _alias(self, name="/infinidysk", target=None):
+        if not hasattr(self, "alias_paths"):
+            self.alias_paths = {}
+
+            def mapped_path(value, *parts):
+                text = os.fspath(value)
+                for public, actual in self.alias_paths.items():
+                    if text == public or text.startswith(public + "/"):
+                        return actual.joinpath(text[len(public) :].lstrip("/"), *parts)
+                return Path(value, *parts)
+
+            active = patch.object(cleanup_module, "Path", new=mapped_path)
+            active.start()
+            self.addCleanup(active.stop)
+
+            @contextmanager
+            def mapped_alias_parent(public):
+                with cleanup_module._directory(
+                    self.alias_paths[public].parent
+                ) as descriptor:
+                    yield descriptor
+
+            parent = patch.object(
+                cleanup_module, "_alias_parent", new=mapped_alias_parent
+            )
+            parent.start()
+            self.addCleanup(parent.stop)
+        target = target or self.data
+        path = self.root / (name.lstrip("/") + "-alias")
+        self.alias_paths[name] = path
+        path.symlink_to(target)
+        self.job["plan"]["source"]["aliases"].append(
+            {
+                "path": name,
+                "link": str(target),
+                "link_identity": _identity(path),
+                "target": str(target),
+                "target_identity": _identity(target),
+            }
+        )
+        self.manager._write(self.manager._job_path(self.job_id), self.job)
+        return path
+
+    def _replace_alias(self, path, target=None):
+        path.rename(self.root / (path.name + "-previous"))
+        path.symlink_to(target or self.data)
+
+    def _source_unlink(self, kwargs):
+        descriptor = kwargs.get("dir_fd")
+        if descriptor is None:
+            return False
+        parent = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+        return any(
+            parent == root or root in parent.parents
+            for root in (self.data, self.runtime)
+        )
+
+    def _retire_before_source_unlink(self):
+        unlink = cleanup_module.os.unlink
+
+        def interrupt(name, *args, **kwargs):
+            if self._source_unlink(kwargs):
+                raise OSError("isolated fixture interruption before source unlink")
+            return unlink(name, *args, **kwargs)
+
+        with patch.object(cleanup_module.os, "unlink", side_effect=interrupt):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(result["rollback_retired"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+        return result
+
+    def _legacy_manifest(self, job):
+        path = Path(job["cleanup"]["manifest_path"])
+        with sqlite3.connect(path) as connection:
+            connection.execute("DROP TABLE aliases")
+        job["cleanup"].pop("approved_aliases")
+        job["cleanup"].pop("approved_aliases_sha256")
+        job["cleanup"]["manifest_sha256"] = hashlib.sha256(
+            path.read_bytes()
+        ).hexdigest()
+        self.manager._write(self.manager._job_path(self.job_id), job)
+
     def _preview(self):
         return self.controller.preview({"job_id": self.job_id})
 
@@ -151,6 +235,415 @@ class V1CleanupTests(unittest.TestCase):
         self.assertFalse(self.controller._thread.is_alive())
         self.assertFalse(self.updater.updating.locked())
         return self.manager._read(self.manager._job_path(self.job_id))
+
+    def test_recreated_same_target_alias_is_freshly_reviewed_without_changing_history(
+        self,
+    ):
+        alias = self._alias()
+        history = copy.deepcopy(self.job["plan"]["source"]["aliases"])
+        self._replace_alias(alias)
+        preview = self._preview()
+        self.assertTrue(preview["ready"], preview)
+        result = self._run(self._request(preview))
+        self.assertEqual("completed", result["cleanup"]["state"])
+        self.assertFalse(alias.is_symlink())
+        self.assertEqual(history, result["plan"]["source"]["aliases"])
+        self.assertNotEqual(
+            history[0]["link_identity"],
+            result["cleanup"]["approved_aliases"][0]["link_identity"],
+        )
+        self.assertTrue((self.root / (alias.name + "-previous")).is_symlink())
+
+    def test_absent_alias_is_not_recreated_or_offered_as_deletion_target(self):
+        alias = self._alias()
+        alias.unlink()
+        preview = self._preview()
+        self.assertTrue(preview["ready"], preview)
+        self.assertFalse(any("v1_alias" in row["roles"] for row in preview["targets"]))
+        result = self._run(self._request(preview))
+        self.assertEqual("completed", result["cleanup"]["state"])
+        self.assertIsNone(result["cleanup"]["approved_aliases"][0]["link_identity"])
+        self.assertFalse(alias.is_symlink())
+
+    def test_alias_with_missing_target_proof_is_not_adopted(self):
+        self._alias()
+        self.job["plan"]["source"]["aliases"][0].pop("target_identity")
+        self.manager._write(self.manager._job_path(self.job_id), self.job)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_alias_appearing_after_absent_review_requires_new_review(self):
+        alias = self._alias()
+        alias.unlink()
+        preview = self._preview()
+        self.assertTrue(preview["ready"], preview)
+        alias.symlink_to(self.data)
+        with self.assertRaises(InfiniDyskV2MigrationError):
+            self.controller.start(self._request(preview))
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_alias_replaced_during_backup_verification_blocks_before_retirement(self):
+        alias = self._alias()
+        original = self.controller._backup
+
+        def replace_after_verify(job, *, verify=False):
+            result = original(job, verify=verify)
+            if verify:
+                self._replace_alias(alias)
+            return result
+
+        with patch.object(self.controller, "_backup", side_effect=replace_after_verify):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertFalse(result.get("rollback_retired", False))
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_retargeted_alias_and_nonlink_replacements_are_preserved(self):
+        alias = self._alias()
+        alias.unlink()
+        foreign = self.root / "foreign"
+        foreign.mkdir()
+        alias.symlink_to(foreign)
+        self.assertFalse(self._preview()["ready"])
+        alias.unlink()
+        alias.write_bytes(b"unrelated file")
+        self.assertFalse(self._preview()["ready"])
+        alias.unlink()
+        alias.mkdir()
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_dir())
+
+    def test_changed_or_unrelated_target_proof_blocks_recreated_alias(self):
+        alias = self._alias()
+        self._replace_alias(alias)
+        original = copy.deepcopy(self.job["plan"]["source"]["aliases"][0])
+        for field, value in (
+            ("target_identity", {**original["target_identity"], "inode": 1}),
+            ("target", str(self.root / "unrelated")),
+        ):
+            self.job["plan"]["source"]["aliases"][0] = {**original, field: value}
+            self.manager._write(self.manager._job_path(self.job_id), self.job)
+            self.assertFalse(self._preview()["ready"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_absent_alias_still_protects_references_to_legacy_path(self):
+        alias = self._alias()
+        alias.unlink()
+        self.config.config["unrelated"] = {"source": "/infinidysk/content"}
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_alias_replaced_after_preview_is_not_adopted(self):
+        alias = self._alias()
+        preview = self._preview()
+        self.assertTrue(preview["ready"], preview)
+        self._replace_alias(alias)
+        with self.assertRaises(InfiniDyskV2MigrationError):
+            self.controller.start(self._request(preview))
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_alias_replaced_after_manifest_blocks_before_retirement(self):
+        alias = self._alias()
+        manifest = self.controller._manifest
+
+        def replace_after_manifest(job, roots):
+            result = manifest(job, roots)
+            self._replace_alias(alias)
+            return result
+
+        with patch.object(
+            self.controller, "_manifest", side_effect=replace_after_manifest
+        ):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertFalse(result.get("rollback_retired", False))
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_frozen_alias_rechecked_before_first_source_unlink(self):
+        alias = self._alias()
+        delete = self.controller._delete
+
+        def replace_before_delete(job, roots):
+            self._replace_alias(alias)
+            return delete(job, roots)
+
+        with patch.object(
+            self.controller, "_delete", side_effect=replace_before_delete
+        ):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(result["rollback_retired"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_alias_replaced_during_source_deletion_is_preserved(self):
+        alias = self._alias()
+        unlink = cleanup_module.os.unlink
+        replaced = False
+
+        def replace_during_unlink(name, *args, **kwargs):
+            nonlocal replaced
+            if self._source_unlink(kwargs) and not replaced:
+                replaced = True
+                self._replace_alias(alias)
+            return unlink(name, *args, **kwargs)
+
+        with patch.object(
+            cleanup_module.os, "unlink", side_effect=replace_during_unlink
+        ):
+            result = self._run()
+        self.assertTrue(replaced)
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(result["rollback_retired"])
+        self.assertTrue(alias.is_symlink())
+
+    def test_alias_replacement_between_final_readlink_and_unlink_is_preserved(self):
+        alias = self._alias()
+        readlink = cleanup_module.os.readlink
+        replaced = False
+
+        def replace_after_readlink(name, *args, **kwargs):
+            nonlocal replaced
+            value = readlink(name, *args, **kwargs)
+            if (
+                str(name) == alias.name
+                and kwargs.get("dir_fd") is not None
+                and not replaced
+            ):
+                replaced = True
+                self._replace_alias(alias)
+            return value
+
+        with patch.object(
+            cleanup_module.os, "readlink", side_effect=replace_after_readlink
+        ):
+            result = self._run()
+        self.assertTrue(replaced)
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(alias.is_symlink())
+
+    def test_retired_resume_never_adopts_same_target_alias_replacement(self):
+        alias = self._alias()
+        result = self._retire_before_source_unlink()
+        frozen = copy.deepcopy(result["cleanup"]["approved_aliases"])
+        self._replace_alias(alias)
+        self.assertFalse(self._preview()["ready"])
+        retained = self.manager._read(self.manager._job_path(self.job_id))
+        self.assertEqual(frozen, retained["cleanup"]["approved_aliases"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_retired_absent_alias_cannot_reappear_as_deletion_candidate(self):
+        alias = self._alias()
+        alias.unlink()
+        result = self._retire_before_source_unlink()
+        self.assertIsNone(result["cleanup"]["approved_aliases"][0]["link_identity"])
+        alias.symlink_to(self.data)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_resume_after_roots_removed_uses_frozen_alias_without_resurrection(self):
+        alias = self._alias()
+        unlink = cleanup_module.os.unlink
+
+        def interrupt_alias(name, *args, **kwargs):
+            if str(name) == alias.name and kwargs.get("dir_fd") is not None:
+                raise OSError("isolated fixture interruption before alias unlink")
+            return unlink(name, *args, **kwargs)
+
+        with patch.object(cleanup_module.os, "unlink", side_effect=interrupt_alias):
+            first = self._run()
+        self.assertEqual("failed", first["cleanup"]["state"])
+        self.assertFalse(self.data.exists())
+        self.assertTrue(alias.is_symlink())
+        frozen = copy.deepcopy(first["cleanup"]["approved_aliases"])
+        result = self._run()
+        self.assertEqual("completed", result["cleanup"]["state"])
+        self.assertEqual(frozen, result["cleanup"]["approved_aliases"])
+        self.assertFalse(alias.is_symlink())
+
+    def test_alias_recreated_after_its_root_removed_is_not_adopted_on_resume(self):
+        alias = self._alias()
+        unlink = cleanup_module.os.unlink
+
+        def interrupt_alias(name, *args, **kwargs):
+            if str(name) == alias.name and kwargs.get("dir_fd") is not None:
+                raise OSError("isolated alias unlink interruption")
+            return unlink(name, *args, **kwargs)
+
+        with patch.object(cleanup_module.os, "unlink", side_effect=interrupt_alias):
+            result = self._run()
+        self.assertTrue(result["rollback_retired"])
+        self.assertFalse(self.data.exists())
+        self._replace_alias(alias)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue(alias.is_symlink())
+
+    def test_resume_after_one_alias_removed_preserves_frozen_whitelist(self):
+        first = self._alias()
+        second = self._alias("/nzbdav", self.runtime)
+        unlink = cleanup_module.os.unlink
+
+        def interrupt_second(name, *args, **kwargs):
+            if str(name) == second.name and kwargs.get("dir_fd") is not None:
+                raise OSError("isolated second alias unlink interruption")
+            return unlink(name, *args, **kwargs)
+
+        with patch.object(cleanup_module.os, "unlink", side_effect=interrupt_second):
+            result = self._run()
+        self.assertFalse(first.is_symlink())
+        self.assertTrue(second.is_symlink())
+        frozen = copy.deepcopy(result["cleanup"]["approved_aliases"])
+        resumed = self._run()
+        self.assertEqual("completed", resumed["cleanup"]["state"])
+        self.assertEqual(frozen, resumed["cleanup"]["approved_aliases"])
+        self.assertFalse(first.is_symlink())
+        self.assertFalse(second.is_symlink())
+
+    def test_manifest_alias_table_rejects_rewritten_metadata_and_digest(self):
+        alias = self._alias()
+        result = self._retire_before_source_unlink()
+        self._replace_alias(alias)
+        result["cleanup"]["approved_aliases"][0]["link_identity"] = _identity(alias)
+        result["cleanup"]["approved_aliases_sha256"] = _digest(
+            result["cleanup"]["approved_aliases"]
+        )
+        with self.assertRaisesRegex(
+            InfiniDyskV2MigrationError, "immutable cleanup alias"
+        ):
+            self.controller._open_manifest(result)
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_legacy_manifest_resumes_only_original_strict_alias(self):
+        alias = self._alias()
+        result = self._retire_before_source_unlink()
+        self._legacy_manifest(result)
+        resumed = self._run()
+        self.assertEqual("completed", resumed["cleanup"]["state"])
+        self.assertFalse(alias.is_symlink())
+        self.assertNotIn("approved_aliases", resumed["cleanup"])
+
+    def test_legacy_manifest_does_not_adopt_recreated_alias(self):
+        alias = self._alias()
+        result = self._retire_before_source_unlink()
+        self._legacy_manifest(result)
+        self._replace_alias(alias)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_alias_replaced_before_worker_verification_blocks_before_retirement(self):
+        alias = self._alias()
+        run = self.controller._run
+
+        def replace_before_worker(job, roots, update_lock):
+            self._replace_alias(alias)
+            return run(job, roots, update_lock)
+
+        with patch.object(self.controller, "_run", side_effect=replace_before_worker):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertFalse(result.get("rollback_retired", False))
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_missing_retired_alias_review_never_approves_a_later_replacement(self):
+        alias = self._alias()
+        first = self._retire_before_source_unlink()
+        approved = copy.deepcopy(first["cleanup"]["approved_aliases"])
+        alias.unlink()
+        preview = self._preview()
+        self.assertTrue(preview["ready"], preview)
+        alias.symlink_to(self.data)
+        with self.assertRaises(InfiniDyskV2MigrationError):
+            self.controller.start(self._request(preview))
+        retained = self.manager._read(self.manager._job_path(self.job_id))
+        self.assertEqual(approved, retained["cleanup"]["approved_aliases"])
+        self.assertTrue((self.data / "db.sqlite").exists())
+        self.assertTrue(alias.is_symlink())
+
+    def test_absent_approved_alias_reappearing_after_root_removal_is_preserved(self):
+        alias = self._alias()
+        alias.unlink()
+        delete = self.controller._delete
+
+        def interrupt_after_source_removal(job, roots):
+            delete(job, roots)
+            raise OSError("isolated interruption after all approved entries removed")
+
+        with patch.object(
+            self.controller, "_delete", side_effect=interrupt_after_source_removal
+        ):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(result["rollback_retired"])
+        self.assertFalse(self.data.exists())
+        self.assertIsNone(result["cleanup"]["approved_aliases"][0]["link_identity"])
+        alias.symlink_to(self.data)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue(alias.is_symlink())
+
+    def test_same_alias_text_cannot_hide_changed_intermediate_target(self):
+        alias = self._alias()
+        intermediate = self.root / "intermediate"
+        intermediate.symlink_to(self.data)
+        alias.unlink()
+        alias.symlink_to(intermediate)
+        record = self.job["plan"]["source"]["aliases"][0]
+        record["link"] = str(intermediate)
+        record["link_identity"] = _identity(alias)
+        self.manager._write(self.manager._job_path(self.job_id), self.job)
+        foreign = self.root / "foreign"
+        foreign.mkdir()
+        intermediate.unlink()
+        intermediate.symlink_to(foreign)
+        self.assertFalse(self._preview()["ready"])
+        self.assertTrue(alias.is_symlink())
+        self.assertTrue((self.data / "db.sqlite").exists())
+
+    def test_only_fixed_alias_leaves_can_open_root_parent_fd(self):
+        with self.assertRaises(InfiniDyskV2MigrationError):
+            with cleanup_module._directory("/"):
+                self.fail("Root cannot become a deletion root")
+        for name in ("/infinidysk", "/nzbdav"):
+            with cleanup_module._alias_parent(name) as descriptor:
+                actual, expected = os.fstat(descriptor), os.stat("/")
+                self.assertEqual(
+                    (expected.st_dev, expected.st_ino), (actual.st_dev, actual.st_ino)
+                )
+        for name in ("/", "/other", "/infinidysk/child"):
+            with self.assertRaises(InfiniDyskV2MigrationError):
+                with cleanup_module._alias_parent(name):
+                    self.fail("Only fixed compatibility alias leaves are allowed")
+
+    def test_resume_after_owned_nested_alias_target_deleted_keeps_outer_root_proof(
+        self,
+    ):
+        target = self.data / "content"
+        alias = self._alias(target=target)
+        rmdir = cleanup_module.os.rmdir
+
+        def interrupt_outer_root(name, *args, **kwargs):
+            if str(name) == self.data.name and kwargs.get("dir_fd") is not None:
+                raise OSError("isolated interruption after owned nested target removal")
+            return rmdir(name, *args, **kwargs)
+
+        with patch.object(cleanup_module.os, "rmdir", side_effect=interrupt_outer_root):
+            result = self._run()
+        self.assertEqual("failed", result["cleanup"]["state"])
+        self.assertTrue(result["rollback_retired"])
+        self.assertTrue(self.data.is_dir())
+        self.assertFalse(target.exists())
+        self.assertTrue(alias.is_symlink())
+        resumed = self._run()
+        self.assertEqual("completed", resumed["cleanup"]["state"])
+        self.assertFalse(alias.is_symlink())
 
     def test_preview_is_read_only_and_complete_cleanup_keeps_backups_and_v2(self):
         before = _source_fingerprint(
