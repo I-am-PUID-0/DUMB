@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.45">
+    <meta name="dumb-docs-package-version" content="1.25.46">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">
-    <meta name="dumb-docs-release-tag" content="1.25.45">
+    <meta name="dumb-docs-build-commit" content="767e51b8d48cd2235febc006fe6bd50ceebef1e8">
+    <meta name="dumb-docs-release-tag" content="1.25.46">
   
 
     
@@ -2580,6 +2580,8 @@
       
         
       
+        
+      
     
     
     
@@ -3043,6 +3045,35 @@
     
   
   Emby
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/core/silo/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Silo Server
 
     
   </span>
@@ -6618,6 +6649,12 @@ under <strong>DEBUG</strong>.</p>
 <h3 id="jellyfin-and-emby-libraries">Jellyfin and Emby libraries<a class="headerlink" href="#jellyfin-and-emby-libraries" title="Permanent link">&para;</a></h3>
 <p>Sign in within Embedded UI using an application account allowed to access the libraries. A login at the direct server address may not carry over to the frontend origin. If the same account sees libraries directly but not embedded, update the frontend and reopen the tab; older proxies could incorrectly route library requests under the web client's asset path.</p>
 <p>See <a href="../../features/embedded-ui/">Embedded service UIs</a> for routing and troubleshooting.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+<h3 id="silo-server">Silo Server<a class="headerlink" href="#silo-server" title="Permanent link">&para;</a></h3>
+<p>Silo's Embedded UI opens its native application, with a separate Silo account. Its browser token storage and OAuth cookies are kept separate from DUMB and other embedded services. Native media requests and ticket WebSockets retain the owning service after navigation and reload. Silo notification workers may target only their own application windows; actual push delivery still depends on the browser, permissions and configured push service.</p>
+<p>Use the distinct compatibility port when connecting a Jellyfin- or Audiobookshelf-compatible client. Those protocols do not replace Silo's native API or account and library setup. See <a href="../../services/core/silo/">Silo Server</a> for first setup and the native requirements for Library Protection.</p>
+</div>
 <h2 id="default-tab-selection">Default tab selection<a class="headerlink" href="#default-tab-selection" title="Permanent link">&para;</a></h2>
 <p>Use <strong>Tools → Preferences</strong> to choose the default tab, or make the current tab the default. On narrow screens, swipe the tab bar horizontally; edge chevrons indicate hidden tabs.</p>
 <h2 id="sidebar-operator-qol">Sidebar operator QoL<a class="headerlink" href="#sidebar-operator-qol" title="Permanent link">&para;</a></h2>
@@ -6704,11 +6741,11 @@ under <strong>DEBUG</strong>.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.45</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.45">Release notes</a>
+              <span>Documentation release 1.25.46</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.46">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c" title="Documentation source commit e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">Source e0a05c64</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;767e51b8d48cd2235febc006fe6bd50ceebef1e8" title="Documentation source commit 767e51b8d48cd2235febc006fe6bd50ceebef1e8">Source 767e51b8</a>
             
             
           </div>

@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.45">
+    <meta name="dumb-docs-package-version" content="1.25.46">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">
-    <meta name="dumb-docs-release-tag" content="1.25.45">
+    <meta name="dumb-docs-build-commit" content="767e51b8d48cd2235febc006fe6bd50ceebef1e8">
+    <meta name="dumb-docs-release-tag" content="1.25.46">
   
 
     
@@ -2363,6 +2363,8 @@
       
         
       
+        
+      
     
     
     
@@ -2829,6 +2831,35 @@
     
   
   Emby
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../core/silo/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Silo Server
 
     
   </span>
@@ -6279,6 +6310,10 @@
 <p>DUMB starts managed PostgreSQL when a selected service requires it. You normally do not need to enable it separately for Riven or Zilean.</p>
 <p>For an existing SQLite-backed application, use <strong>Database Migration</strong> on its service page. Keep the SQLite setting unchanged until you have an independent backup, a successful rehearsal, and a reviewed cutover. Turning on PostgreSQL alone can open an empty library.</p>
 <p>Use <a href="../../optional/pgadmin/">pgAdmin</a> for browser-based inspection and the <a href="../../../faq/pgadmin/#example-scheduled-backups-with-pgagent">backup example</a> to protect application databases.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+<p><a href="../../core/silo/">Silo Server</a> requires PostgreSQL 16 or newer with the pgvector extension. DUMB prepares the extension in its managed Silo database and verifies it for a custom database. Enabling Silo does not authorize moving an existing cluster or replacing its encryption key. Preserve Silo's database, original key and private application state together.</p>
+</div>
 <details class="geek-details">
 <summary>Technical details: configuration reference</summary>
 <h2 id="configuration-settings-in-dumb_configjson">Configuration Settings in <code>dumb_config.json</code><a class="headerlink" href="#configuration-settings-in-dumb_configjson" title="Permanent link">&para;</a></h2>
@@ -6609,11 +6644,11 @@ safe restore test.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.45</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.45">Release notes</a>
+              <span>Documentation release 1.25.46</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.46">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c" title="Documentation source commit e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">Source e0a05c64</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;767e51b8d48cd2235febc006fe6bd50ceebef1e8" title="Documentation source commit 767e51b8d48cd2235febc006fe6bd50ceebef1e8">Source 767e51b8</a>
             
             
           </div>

@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.45">
+    <meta name="dumb-docs-package-version" content="1.25.46">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">
-    <meta name="dumb-docs-release-tag" content="1.25.45">
+    <meta name="dumb-docs-build-commit" content="767e51b8d48cd2235febc006fe6bd50ceebef1e8">
+    <meta name="dumb-docs-release-tag" content="1.25.46">
   
 
     
@@ -2469,6 +2469,8 @@
       
         
       
+        
+      
     
     
     
@@ -2932,6 +2934,35 @@
     
   
   Emby
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/core/silo/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Silo Server
 
     
   </span>
@@ -6331,6 +6362,12 @@
 <p>If the application account and key are not configured, finish the media server's native first-run setup, create a dedicated API key, and paste it into <strong>Library Protection</strong>. Do not assume that a running process means this API authorization is ready.</p>
 <p>The key is needed to inspect current sessions, identify and stop a running library scan, temporarily remove scheduled scan triggers, and disable/restore real-time monitoring for each virtual library.</p>
 <p>The key is stored in <code>dumb.media_protection.services</code>, redacted from DUMB config/API responses and logs, and never sent to the browser after saving. Without a key, DUMB reports <strong>Setup required</strong>, treats activity as unknown, and defers safe unattended maintenance. An operator can still choose an explicit manual override.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+<h3 id="silo-server">Silo Server<a class="headerlink" href="#silo-server" title="Permanent link">&para;</a></h3>
+<p>Supported backends also advertise Silo in Library Protection. Use a dedicated <strong>native Silo application API key</strong>, separate from Jellyfin or Audiobookshelf compatibility credentials. In Silo, disable <code>scanner.empty_trash_after_scan</code>, restart so that the scanner actually uses it, and keep autoscan disabled. A saved setting with a pending restart or active autoscan does not satisfy the native guard.</p>
+<p>DUMB inspects native playback and scan activity, preserves active playback during an outage, and can stop an idle Silo. If safe online protection cannot be established, it retains an actionable guard error rather than claiming scans are protected. Review and resolve that error before unattended maintenance. See <a href="../../services/core/silo/#protect-libraries-during-storage-outages">Silo Server setup and protection</a>.</p>
+</div>
 <details class="geek-details">
 <summary>Technical alternative: media-protection configuration and mount mapping</summary>
 <h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h2>
@@ -6448,11 +6485,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.45</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.45">Release notes</a>
+              <span>Documentation release 1.25.46</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.46">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c" title="Documentation source commit e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">Source e0a05c64</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;767e51b8d48cd2235febc006fe6bd50ceebef1e8" title="Documentation source commit 767e51b8d48cd2235febc006fe6bd50ceebef1e8">Source 767e51b8</a>
             
             
           </div>

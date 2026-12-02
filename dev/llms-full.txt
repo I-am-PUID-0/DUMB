@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.45. Source commit: e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.45.
+Documentation artifact: release 1.25.46. Source commit: 767e51b8d48cd2235febc006fe6bd50ceebef1e8. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.46.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -12941,6 +12941,7 @@ This listener has its own exposure and authentication requirements. Enabling DUM
 | Whisparr | `/service/ui/whisparr` | 6969 |
 | Jellyfin | `/service/ui/jellyfin` | 8096 |
 | Emby | `/service/ui/emby` | 8096 |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> Silo Server | `/service/ui/silo_server` | 8070 |
 | Zilean | `/service/ui/zilean` | 8182 |
 | Clyde | `/service/ui/cli_debrid` | 5000 |
 | CLI Battery (legacy standalone layouts only) | `/service/ui/cli_battery` | 5001 |
@@ -12951,6 +12952,18 @@ This listener has its own exposure and authentication requirements. Enabling DUM
 | Traefik Proxy Admin | `/service/ui/traefik_proxy_admin` | 3004 |
 
 These are default ports and example route keys. Enabled instances, current ports, and API-discovered UI paths are authoritative; startup may move a conflicting port. Authelia is a top-level portal launcher rather than an embedded login form.
+
+
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
+Silo's embedded UI uses the native Silo port and API. Its separate Jellyfin and Audiobookshelf compatibility listeners serve compatible clients directly; they do not change the native UI's API or add Jellyfin's `/web` path. See [Silo Server](../services/core/silo.md) for first setup, separate ports and library protection prerequisites.
+
+</div>
+
+
 
 
 InfiniDysk 2 currently requires its own root URL. Use its direct local address or configured public origin; embedded subpath login/playback remain unavailable until the backend advertises a validated adapter. Preserve existing stream URL origins and signed paths. See [InfiniDysk 2 authentication](infinidysk-v2-migration.md#authentication-with-the-retained-backend-port).
@@ -15487,6 +15500,22 @@ If the application account and key are not configured, finish the media server's
 The key is needed to inspect current sessions, identify and stop a running library scan, temporarily remove scheduled scan triggers, and disable/restore real-time monitoring for each virtual library.
 
 The key is stored in `dumb.media_protection.services`, redacted from DUMB config/API responses and logs, and never sent to the browser after saving. Without a key, DUMB reports **Setup required**, treats activity as unknown, and defers safe unattended maintenance. An operator can still choose an explicit manual override.
+
+
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
+### Silo Server
+
+Supported backends also advertise Silo in Library Protection. Use a dedicated **native Silo application API key**, separate from Jellyfin or Audiobookshelf compatibility credentials. In Silo, disable `scanner.empty_trash_after_scan`, restart so that the scanner actually uses it, and keep autoscan disabled. A saved setting with a pending restart or active autoscan does not satisfy the native guard.
+
+DUMB inspects native playback and scan activity, preserves active playback during an outage, and can stop an idle Silo. If safe online protection cannot be established, it retains an actionable guard error rather than claiming scans are protected. Review and resolve that error before unattended maintenance. See [Silo Server setup and protection](../services/core/silo.md#protect-libraries-during-storage-outages).
+
+</div>
+
+
 
 <details class="geek-details" markdown="1">
 <summary>Technical alternative: media-protection configuration and mount mapping</summary>
@@ -20514,6 +20543,22 @@ Sign in within Embedded UI using an application account allowed to access the li
 
 See [Embedded service UIs](../features/embedded-ui.md) for routing and troubleshooting.
 
+
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
+### Silo Server
+
+Silo's Embedded UI opens its native application, with a separate Silo account. Its browser token storage and OAuth cookies are kept separate from DUMB and other embedded services. Native media requests and ticket WebSockets retain the owning service after navigation and reload. Silo notification workers may target only their own application windows; actual push delivery still depends on the browser, permissions and configured push service.
+
+Use the distinct compatibility port when connecting a Jellyfin- or Audiobookshelf-compatible client. Those protocols do not replace Silo's native API or account and library setup. See [Silo Server](../services/core/silo.md) for first setup and the native requirements for Library Protection.
+
+</div>
+
+
+
 ## Default tab selection
 
 Use **Tools → Preferences** to choose the default tab, or make the current tab the default. On narrow screens, swipe the tab bar horizontally; edge chevrons indicate hidden tabs.
@@ -21813,6 +21858,10 @@ Use `http://<host>:3005/api/process/processes` for REST requests. WebSocket requ
 | Plex Media Server | 32400 | `/web` |
 | Jellyfin | 8096 | Web UI/API |
 | Emby | 8096 | Web UI/API |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> Silo Server | 8070 | Native UI/API |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> Silo Jellyfin compatibility | 8071 | Supported Jellyfin-compatible clients |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> Silo Audiobookshelf compatibility | 8072 | Supported Audiobookshelf-compatible clients |
+
 
 
 Native InfiniDysk 2 uses its backend listener for the native application UI as well. Read the [InfiniDysk guide](../services/core/infinidysk.md) for the selected generation rather than assuming the generation 1 split applies.
@@ -23756,6 +23805,7 @@ Several core services can run together. Check shared paths, provider connection 
 | [Plex](plex-media-server.md)        | Hosts media collected by core services               |                                   |                              |
 | [Jellyfin](jellyfin.md)             | Media server for hosting and playing content         |                                   |                              |
 | [Emby](emby.md)                     | Media server for hosting and playing content         |                                   |                              |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> [Silo Server](silo.md) | Native media server with separate client compatibility interfaces | PostgreSQL with pgvector | Supported native and compatible clients |
 | [Seerr](seerr.md)                   | Media request and discovery platform                 |                                   | Plex, Radarr, Sonarr          |
 | [Riven Backend](riven-backend.md)   | Debrid media scraper and automation engine           | PostgreSQL; stable mode also uses rclone and Zurg | Zilean, Riven Frontend |
 | [Sonarr](sonarr.md)                 | TV automation and organization                        |                                   | Prowlarr, Decypharr, InfiniDysk, AltMount  |
@@ -27887,6 +27937,135 @@ This provides a unified interface without exposing Seerr's port directly.
 
 ---
 
+Source: https://dumbarr.com/dev/services/core/silo/
+
+# Silo Server
+
+[Silo Server](https://github.com/Silo-Server/silo-server) serves an existing media library through its native browser interface and supported client compatibility interfaces. DUMB installs and manages Silo as a core media server. It is disabled until you select it.
+
+## First setup
+
+1. Select **Silo Server** during onboarding, either as the guided media server or from **Media servers and playback**. Review its native and compatibility ports on the options page.
+2. Start Silo and wait for its installation and PostgreSQL checks to complete. The first installation builds the server and web interface from official source and can take longer than installing a prebuilt service.
+3. Open the Silo service page and select **Embedded UI**. Complete its initial administrator setup, or sign in to an existing account. DUMB login and Silo login are separate.
+4. Add the intended media libraries using folders visible **inside the DUMB container**. For an Arr workflow, use the curated root folder saved in that Arr instance. Check that the folder is readable and the provider mount is available before scanning.
+5. Scan a small library, review the identified items, then play and seek through one item. Test the actual client and transcoding settings you intend to use.
+6. Configure [Media Library Protection](#protect-libraries-during-storage-outages) before allowing unattended maintenance of a remote or virtual mount.
+
+A running service, successful login, or successful scan does not establish that the full playback path works. If an item is missing, compare Silo's library path with the workflow's saved root; if playback fails, inspect Silo's native logs and confirm the mount is available.
+
+## Setup checklist
+
+With the supported backend setup capability, DUMB can initialize an **explicitly fresh** Silo administrator using the username, email and password you provide. It retains a dedicated native application API key privately after verification. Existing initialized accounts are preserved.
+
+The library task supports movie and TV libraries. It reuses an exact matching name, media type and folder selection. Creating a library requires your explicit choice to create it **and** consent to the initial scan: Silo automatically queues that first scan, so DUMB cannot create a fresh library with scanning suppressed. Review the paths and mount before approving creation.
+
+Use the [setup checklist](../../features/setup-checklist.md) to review remaining actions. DUMB does not add a new acquisition or download workflow merely because Silo is selected. Upstream Silo does not currently support `.strm` libraries; point it at supported readable media files or mounted files instead.
+
+## Storage and PostgreSQL
+
+DUMB uses its managed **PostgreSQL 16 or newer** service and a separate Silo database with the **pgvector** extension. pgvector is a PostgreSQL extension required by Silo. A custom database must meet the same requirements; DUMB verifies it before starting Silo.
+
+Keep Silo's private application state on positively identified local persistent storage. DUMB rejects remote or unsupported state filesystems, including NFS, SMB, FUSE, 9p and Ceph. Media library folders may still use remote or FUSE mounts. By default, `/silo` follows DUMB's service data-root mapping. It contains the encryption key, managed database connection reference, artwork, plugin state, client compatibility state and SQLite user-state files. The managed program itself lives separately under `/opt/silo`.
+
+Native Silo plugins run with the configured service user's trust and file access. Install only plugins you trust with that account and the mounted files it can read or change.
+
+!!! warning "Restore the original key with the database"
+
+    Preserve Silo's original encryption key together with its database and application state. An existing database must not be started with a newly generated replacement key. DUMB stops preparation if the expected original key is missing. Restore it from the matching backup before retrying.
+
+Use a **whole-installation** [Installation Backup & Restore](../../features/installation-backups.md) archive for the managed PostgreSQL cluster together with Silo's application state and original key, or use Silo's native backup and documented restore procedure. DUMB's **selected-service backup/restore is unavailable for Silo**: its native PostgreSQL extensions require privileges that the restricted per-service restore deliberately does not grant. The preview explains this before starting a backup or restore.
+
+External databases and secret files outside the managed configuration directory need their own coordinated backup. A native restore target needs the required PostgreSQL extensions prepared and Silo's original encryption key. Silo libraries and media mounts must be backed up separately from the application runtime.
+
+DUMB enables Silo's native backup support by default with `SILO_BACKUP_ENABLED=true`, while preserving an explicit `false` setting. Check the native backup configuration and keep a verified recovery copy before upgrading.
+
+Before updating Silo, preserve a matching database/state backup. Retaining the previous program on a failed build does not reverse an upstream database migration. See [Install cache and safe updates](../../features/install-cache.md).
+
+## Browser and client access
+
+The embedded UI uses Silo's **native** interface. Silo's optional Jellyfin and Audiobookshelf compatibility listeners are separate interfaces for clients that support those protocols; they are not the native Silo API.
+
+| Interface | Default DUMB port | Use |
+|---|---:|---|
+| Native Silo | `8070` | Silo web UI, native API and native clients |
+| Jellyfin compatibility | `8071` | Supported Jellyfin-compatible clients |
+| Audiobookshelf compatibility | `8072` | Supported Audiobookshelf-compatible clients |
+
+DUMB reserves all three configured ports to prevent collisions. Startup may move conflicting ports; use the values saved in the running configuration. Direct client access requires the corresponding Docker host port to be published. Only publish the interfaces you intend to use.
+
+Review compatibility enablement in Silo's native server settings and restart when Silo marks a change as requiring restart. A compatible client may support only part of its protocol; test sign-in, library visibility, playback, seeking and the user's permissions in that client. Do not point a Jellyfin-compatible client at Silo's native port, or use Jellyfin credentials as a native Silo application key.
+
+The dashboard keeps each embedded Silo instance's browser storage and OAuth cookies separate from DUMB and other services. It preserves native bearer authentication, ranged media responses and WebSocket ticket subprotocols. Native application routes retain their own path after navigation and reload.
+
+OAuth sign-in still requires the provider and Silo's reachable public URL to be configured correctly. The embedded route is an operator access path, not a substitute for the public callback origin. Test the configured provider before relying on remote sign-in.
+
+## Protect libraries during storage outages
+
+Open **Silo Server → Tools → Library Protection** when the backend advertises Silo protection support. Supply a dedicated **native Silo application API key**, then review the protected mount roots and save the policy.
+
+Before enabling protection:
+
+1. In Silo's server settings, disable `scanner.empty_trash_after_scan`.
+2. Restart Silo during an idle window so the scanner actually uses that setting. A saved setting with a pending restart is insufficient.
+3. Disable autoscan and check that its native runtime status is disabled.
+4. Reopen Library Protection and resolve any reported guard error before relying on unattended maintenance.
+
+DUMB checks native playback and scan activity. It can stop an idle Silo during a storage outage and preserve a busy server while playback finishes. It refuses online scan protection if the native settings cannot be safely preserved, including enabled autoscan or an unacknowledged restart. A guard error remains visible for recovery; it does not mean protection succeeded.
+
+Changing native library roots can itself queue a scan. Do not change roots during an outage. See [Media Library Protection](../../features/media-library-protection.md) for manual-operation choices, recovery and policy scope.
+
+## Hardware acceleration
+
+Provide the intended GPU device to the DUMB container, then configure hardware acceleration in Silo. DUMB supplies the installed FFmpeg executable, preferring the packaged Jellyfin FFmpeg when present. Device access, codec support, the selected acceleration method and a successful real transcode are separate checks. A native health response does not verify GPU playback.
+
+## Version selection and troubleshooting
+
+Silo currently has no supported release assets. DUMB's default is an exact reviewed source commit. On **DUMB Config**, use the advertised source controls to choose a different full 40-character commit SHA or an official branch. A commit pin takes precedence over the branch and prevents automatic advancement. Branch updates remain subject to the selected update policy.
+
+DUMB's source build applies a narrow PostgreSQL compatibility adjustment to the initial schema dump: it sets `transaction_timeout` only when the selected PostgreSQL server supports that parameter. The schema and data statements retain their upstream behavior. Build provenance records the upstream revision, `source_modified=true`, and compatibility patch level `1` so the installed program remains identifiable.
+
+If installation reports a missing Go or Node.js toolchain, update or rebuild the DUMB image before retrying. Updating this dashboard alone cannot replace the container's build tools or add pgvector.
+
+### Starting after a database migration
+
+Silo may migrate its database before opening the native web port. Allow that work to complete and read the logs before retrying a start. DUMB's readiness deadline observes startup; it does not kill a child that is still migrating.
+
+A failed or interrupted startup leaves a private recovery receipt and holds further launches and automatic restarts. Review the receipt and logs, confirm the native backup, and restore the matching database, original encryption key and program revision when recovery requires it. Clear only the identified receipt after that review and recovery, then retry. Replacing the program alone cannot undo a database migration; DUMB does not automatically roll back the runtime after a possible schema change.
+
+A normal ready startup marks its receipt healthy automatically. Disabling an optional compatibility listener does not prevent the native Silo port from becoming ready.
+
+| Symptom | Check |
+|---|---|
+| Installation or startup fails | Silo logs, image toolchains, FFmpeg, PostgreSQL version and pgvector |
+| Existing database refuses to start | Original encryption key, exact database selection and matching private state |
+| Configuration directory is rejected | Use a dedicated local, owned directory; preserve existing state before moving it |
+| Startup is held after a failed update or restart | Review the identified recovery receipt and logs; restore matching database, key and runtime before clearing the hold |
+| Native UI works but a client fails | Correct compatibility listener, enabled native settings, published port and client protocol support |
+| Protection reports a guard error | Native application key, trash setting, completed restart and disabled autoscan |
+| Media is missing or cannot seek | Mounted library path, provider availability, ranged access and client/transcoding logs |
+
+<details class="geek-details" markdown="1">
+<summary>Technical details: managed configuration and persistence</summary>
+
+The service key is `silo`, with the default process name `Silo Server`. The generated embedded route uses the sanitized process name, normally `/ui/silo_server/` through the dashboard and `/service/ui/silo_server/` through Traefik. Native routes must not be given Jellyfin's `/web` prefix.
+
+Key DUMB settings are `port`, `jellyfin_port`, `audiobookshelf_port`, `config_dir`, `runtime_dir`, `commit_sha`, `branch_enabled` and `branch`. DUMB runs the integrated Silo mode and supplies separate native listener ports. Native settings and their restart requirements remain authoritative.
+
+The managed database URL and encryption key are stored in private files under the configuration directory; do not paste their contents into support logs or configuration examples. An externally provided `DATABASE_URL_FILE` or `SECRET_KEY_FILE` must remain readable to the configured service user and be backed up separately when it is outside this directory.
+
+Upstream still expects `/var/lib/silo` for some native state. DUMB binds that managed state path to the selected configuration directory and refuses to replace unrelated existing state there. Preserve and migrate an older installation before retrying a conflicting setup.
+
+`startup_timeout_seconds=0` derives a readiness observation budget from the native migration and backup limits. The current default is `6615` seconds, allowing for lock waits, migration/index work, bootstrap backups and final stabilization. A positive value overrides the observation budget; it still does not authorize killing a migrating process. Explicit per-service `auto_restart.grace_period_seconds` values remain honored.
+
+Recovery receipts live under `/config/silo-updates/`, named using a 24-character hash of the configuration directory. They retain the old/new program revision, configuration fingerprint and phase without the encryption key or database URL. Preserve the identified receipt as recovery evidence, and clear only that exact file after resolving its recorded state.
+
+Silo's native JSON or text logs appear in the DUMB log view with native timestamps, severity and component context. Reset/removal is a separate operation: review its exact managed-path preview and the files it proposes to preserve before applying it. Media folders are not runtime directories.
+
+</details>
+
+---
+
 Source: https://dumbarr.com/dev/services/core/sonarr/
 
 # Sonarr (Core Service)
@@ -28751,6 +28930,18 @@ DUMB starts managed PostgreSQL when a selected service requires it. You normally
 For an existing SQLite-backed application, use **Database Migration** on its service page. Keep the SQLite setting unchanged until you have an independent backup, a successful rehearsal, and a reviewed cutover. Turning on PostgreSQL alone can open an empty library.
 
 Use [pgAdmin](../optional/pgadmin.md) for browser-based inspection and the [backup example](../../faq/pgadmin.md#example-scheduled-backups-with-pgagent) to protect application databases.
+
+
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
+[Silo Server](../core/silo.md) requires PostgreSQL 16 or newer with the pgvector extension. DUMB prepares the extension in its managed Silo database and verifies it for a custom database. Enabling Silo does not authorize moving an existing cluster or replacing its encryption key. Preserve Silo's database, original key and private application state together.
+
+</div>
+
+
 
 <details class="geek-details" markdown="1">
 <summary>Technical details: configuration reference</summary>
@@ -30341,6 +30532,7 @@ Follow the [setup checklist](../features/setup-checklist.md) after starting your
 | [InfiniDysk](core/infinidysk.md) | Usenet WebDAV and Arr download-client workflow |
 | [AltMount](core/altmount.md) | Usenet WebDAV, mounts, and Arr import workflow |
 | [Plex](core/plex-media-server.md), [Jellyfin](core/jellyfin.md), [Emby](core/emby.md) | Video library servers |
+| <span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.24.0 documentation snapshot">Dev</span> [Silo Server](core/silo.md) | Native media server with separate Jellyfin and Audiobookshelf client compatibility listeners |
 | [Sonarr](core/sonarr.md), [Radarr](core/radarr.md), [Lidarr](core/lidarr.md), [Whisparr](core/whisparr.md) | TV, movies, music, and adult media automation |
 | [Prowlarr](core/prowlarr.md) | Indexer management and Arr synchronization |
 | [NeutArr](core/neutarr.md) | Scheduled backlog and upgrade searches |

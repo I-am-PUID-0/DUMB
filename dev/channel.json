@@ -2,12 +2,12 @@
   "channel": "dev",
   "version": "2.24.0",
   "documentation": {
-    "version": "1.25.45",
+    "version": "1.25.46",
     "kind": "release",
-    "commit": "e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c",
-    "tag": "1.25.45",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.45",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c",
+    "commit": "767e51b8d48cd2235febc006fe6bd50ceebef1e8",
+    "tag": "1.25.46",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.46",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/767e51b8d48cd2235febc006fe6bd50ceebef1e8",
     "dirty": false
   },
   "pages": [
@@ -125,6 +125,7 @@
     "services/core/radarr/",
     "services/core/riven-backend/",
     "services/core/seerr/",
+    "services/core/silo/",
     "services/core/sonarr/",
     "services/core/whisparr/",
     "services/dependent/cli-battery/",
@@ -267,6 +268,7 @@
     "services/core/radarr/",
     "services/core/riven-backend/",
     "services/core/seerr/",
+    "services/core/silo/",
     "services/core/sonarr/",
     "services/core/whisparr/",
     "services/dependent/cli-battery/",
