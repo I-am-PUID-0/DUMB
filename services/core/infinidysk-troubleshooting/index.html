@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.46">
+    <meta name="dumb-docs-package-version" content="1.25.47">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="767e51b8d48cd2235febc006fe6bd50ceebef1e8">
-    <meta name="dumb-docs-release-tag" content="1.25.46">
+    <meta name="dumb-docs-build-commit" content="27a0db65159c8f1d931461d891ee7fbe08a0cb19">
+    <meta name="dumb-docs-release-tag" content="1.25.47">
   
 
     
@@ -202,17 +202,17 @@
       
       <div class="docs-tools" data-docs-root="../../../" data-docs-channel="release">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Latest release 2.24.0">
+          <summary aria-label="Documentation version: Latest release 2.25.0">
             <span class="docs-version-label">Latest release</span>
             <span class="docs-version-short" aria-hidden="true">Release</span>
-            <span class="docs-version-number">2.24.0</span>
+            <span class="docs-version-number">2.25.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../../services/core/infinidysk-troubleshooting/" data-docs-version="release" aria-current="true">
-              Latest release <small>2.24.0</small>
+              Latest release <small>2.25.0</small>
             </a>
             <a href="../../../dev/services/core/infinidysk-troubleshooting/" data-docs-version="dev">
-              Development <small>2.24.0</small>
+              Development <small>2.26.0</small>
             </a>
           </nav>
         </details>
@@ -2766,6 +2766,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Native InfiniDysk 2 reports a dead mount
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#native-infinidysk-2-reports-fuse-tuning-warnings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native InfiniDysk 2 reports FUSE tuning warnings
       </span>
     </span>
   </a>
@@ -6035,6 +6046,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#native-infinidysk-2-reports-fuse-tuning-warnings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Native InfiniDysk 2 reports FUSE tuning warnings
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#compare-infinidysk-performance" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6249,9 +6271,11 @@
       <span class="docs-channel-badge" data-channel="release">
         Released docs
       </span>
-      <strong>DUMB 2.24.0</strong>
+      <strong>DUMB 2.25.0</strong>
       
-        <span>For the latest stable release.</span>
+        
+          <span>For the latest stable release.</span>
+        
       
     </aside>
   
@@ -6296,6 +6320,24 @@ refuses the path, inspect the reported owner and mount error instead of
 force-unmounting it or changing ownership. Migration previews and prerequisite
 checks remain read-only and do not perform this recovery. See
 <a href="../../../features/infinidysk-v2-migration/#mount-and-library-continuity">mount and library continuity</a>.</p>
+<h2 id="native-infinidysk-2-reports-fuse-tuning-warnings">Native InfiniDysk 2 reports FUSE tuning warnings<a class="headerlink" href="#native-infinidysk-2-reports-fuse-tuning-warnings" title="Permanent link">&para;</a></h2>
+<p>Builds with DUMB's automatic native FUSE tuning apply the effective performance
+settings selected in InfiniDysk to its mounted filesystem. DUMB checks the running
+service and its exact mount before adjusting readahead, background requests and
+the congestion limit. It follows accepted setting changes and new mounts while
+preserving the configured service UID/GID, including an Unraid installation
+configured with <code>99:100</code>.</p>
+<p>The standard rootful <a href="../../../deployment/docker/#3-download-and-edit-the-compose-file">Docker FUSE configuration</a>
+provides the required device, capability and security settings. No extra host
+bind, Docker socket or host service is needed. Do not change <code>PUID</code> to <code>0</code>, enable
+privileged mode or grant additional capabilities to the native InfiniDysk process.</p>
+<p>A native startup warning can appear before DUMB applies tuning. Check DUMB's
+later tuning result and kernel-value readback in the logs; the earlier warning
+alone does not mean the mount failed. If a rootless deployment, custom security
+profile or unavailable kernel interface prevents tuning, DUMB reports an
+explanatory warning and leaves the service running. Follow that warning and check
+the existing FUSE permissions; do not force changes to unrelated mounts or global
+kernel settings. Mount readiness and actual playback still need their own checks.</p>
 <h2 id="compare-infinidysk-performance">Compare InfiniDysk performance<a class="headerlink" href="#compare-infinidysk-performance" title="Permanent link">&para;</a></h2>
 <p>Open the InfiniDysk service page's <strong>AI Assist</strong> tab and choose <strong>Performance</strong> to compare a selected window with the previous matching period or with the period before the latest DUMB-saved setting change.</p>
 <p>In addition to generic logs and process metrics, DUMB can read the maintained fork's <code>metrics.sqlite</code> and <code>db.sqlite</code> in read-only mode. The evidence includes queue worker settings, segment success/missing/error/retry rates, provider latency, read-session activity, queue completion/failure timing, long-running queue processors, and busy-period throughput.</p>
@@ -6421,11 +6463,11 @@ If you manage permissions manually, review these settings after integration.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.46</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.46">Release notes</a>
+              <span>Documentation release 1.25.47</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.47">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;767e51b8d48cd2235febc006fe6bd50ceebef1e8" title="Documentation source commit 767e51b8d48cd2235febc006fe6bd50ceebef1e8">Source 767e51b8</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;27a0db65159c8f1d931461d891ee7fbe08a0cb19" title="Documentation source commit 27a0db65159c8f1d931461d891ee7fbe08a0cb19">Source 27a0db65</a>
             
             
           </div>
