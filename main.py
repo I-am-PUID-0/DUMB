@@ -9,6 +9,7 @@ from utils.auto_update import Update
 from utils.dependencies import initialize_dependencies
 from utils.core_services import get_core_services, has_core_service
 from utils.dependency_map import build_conditional_dependency_map
+from utils.aiostreams_database import wait_for_managed_aiostreams_database
 from utils.cli_debrid_runtime import cli_battery_is_embedded
 from utils.startup import (
     frontend_entrypoint_exists,
@@ -982,6 +983,28 @@ def _start_processes_with_dependencies(
 
     def _start_key(key: str) -> bool:
         cfg = config_manager.get(key, {})
+        if key == "aiostreams":
+            if "postgres" in deps.get(key, set()) and "postgres" in failures:
+                success, error = False, (
+                    "DUMB-managed PostgreSQL failed to start; AIOStreams was not launched."
+                )
+            else:
+                startup = (config_manager.get("dumb", {}) or {}).get(
+                    "startup", {}
+                ) or {}
+                success, error = wait_for_managed_aiostreams_database(
+                    cfg,
+                    config_manager.get("postgres", {}),
+                    lambda: process_handler.shutting_down,
+                    timeout_seconds=startup.get("readiness_timeout_seconds", 300),
+                )
+            if not success:
+                logger.error("AIOStreams database readiness failed: %s", error)
+                if not process_handler.shutting_down:
+                    process_handler.record_startup_failure(
+                        cfg.get("process_name") or "AIOStreams", error
+                    )
+                return False
         return start_configured_process(cfg, updater, key)
 
     in_progress = {}

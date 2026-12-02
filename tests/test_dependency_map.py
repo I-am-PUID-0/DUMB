@@ -102,6 +102,18 @@ class ConditionalDependencyMapTests(unittest.TestCase):
         self.assertIn("postgres", deps["whisparr"])
         self.assertNotIn("postgres", deps.get("radarr", set()))
 
+    def test_aiostreams_waits_for_its_managed_postgres_endpoint(self):
+        deps = self._build(
+            {
+                "postgres": {"enabled": True, "host": "127.0.0.1", "port": 5433},
+                "aiostreams": {
+                    "enabled": True,
+                    "database_uri": "postgresql://reserved:reserved@localhost:5433/streams",
+                },
+            }
+        )
+        self.assertEqual({"postgres"}, deps.get("aiostreams", set()))
+
     def test_mediastorm_has_managed_postgres_dependency(self):
         deps = self._build({"mediastorm": {"enabled": True}})
 

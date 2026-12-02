@@ -20,6 +20,7 @@ from utils.cli_debrid_runtime import cli_battery_is_embedded
 from utils.service_postgres import SERVICE_POSTGRES_KEYS, service_postgres_enabled
 from utils.infinidysk_v2_topology import is_v2, suppress_rclone
 from utils.silo_settings import silo_uses_managed_postgres
+from utils.aiostreams_database import managed_aiostreams_database_uri
 
 
 def _service_has_enabled_instance(config_obj: dict) -> bool:
@@ -72,6 +73,12 @@ def build_conditional_dependency_map(
         "authelia": {"postgres"},
         "cloudflared": {"traefik"},
     }
+
+    aiostreams = config_getter("aiostreams") or {}
+    if aiostreams.get("enabled") and managed_aiostreams_database_uri(
+        aiostreams.get("database_uri"), config_getter("postgres") or {}
+    ):
+        deps["aiostreams"] = {"postgres"}
 
     silo = config_getter("silo") or {}
     if silo.get("enabled") and silo_uses_managed_postgres(silo):

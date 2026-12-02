@@ -13,6 +13,7 @@ from utils.cli_debrid_runtime import (
     prepare_cli_debrid_runtime,
 )
 from utils.wait_for_url import wait_for_urls
+from utils.aiostreams_database import check_managed_aiostreams_database
 from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -176,6 +177,11 @@ class ProcessHandler:
     def wait_for_startup_complete(self, timeout=None):
         return self.startup_complete_event.wait(timeout)
 
+    def record_startup_failure(self, process_name, reason):
+        with self.startup_lock:
+            self.startup_failures[str(process_name)] = str(reason)
+        self._write_startup_state()
+
     def complete_startup(self, failures=None):
         failures = dict(failures or {})
         with self.startup_lock:
@@ -235,6 +241,10 @@ class ProcessHandler:
     def get_service_readiness(self, process_name):
         pid, process = self._find_process_entry(process_name)
         if not pid:
+            with self.startup_lock:
+                reason = self.startup_failures.get(process_name)
+            if reason:
+                return {"state": "failed", "reason": reason}
             return {"state": "pending", "reason": "Process has not started."}
         if process is not None and process.poll() is not None:
             return {"state": "failed", "reason": "Process exited during startup."}
@@ -291,22 +301,27 @@ class ProcessHandler:
         last_pending = {}
         while not self.shutting_down:
             status = self.get_startup_status()
+            launch_failures = {
+                name: reason
+                for name, reason in status["failures"].items()
+                if status["services"].get(name, {}).get("state") != "ready"
+            }
             last_pending = {
                 name: details.get("reason") or details.get("state")
                 for name, details in status["services"].items()
-                if details.get("state") != "ready"
+                if details.get("state") != "ready" and name not in launch_failures
             }
             if not last_pending:
                 stable_since = stable_since or time.monotonic()
                 if time.monotonic() - stable_since >= max(
                     0, float(stabilization_seconds)
                 ):
-                    return {}
+                    return launch_failures
             else:
                 stable_since = None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return last_pending
+                return {**launch_failures, **last_pending}
             time.sleep(min(max(0.1, float(poll_interval_seconds)), remaining))
         return {"DUMB": "Shutdown requested before startup readiness completed."}
 
@@ -983,6 +998,15 @@ class ProcessHandler:
                         group_id,
                     )
                 )
+
+            if key == "aiostreams":
+                success, error = check_managed_aiostreams_database(
+                    process_env.get("DATABASE_URI"),
+                    CONFIG_MANAGER.get("postgres", {}),
+                    lambda: self.shutting_down,
+                )
+                if not success:
+                    return False, error
 
             rclone_instances = CONFIG_MANAGER.get("rclone", {}).get("instances", {})
             enabled_rclone_processes = [
