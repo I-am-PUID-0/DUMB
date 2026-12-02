@@ -37,6 +37,7 @@ from utils.arr_postgres_migration import (
     _validate_primary_key_digests,
     _validate_postgres_sequences,
     _prepare_target_for_import,
+    _postgres_table_columns,
     _digest_rows,
     _clear_infinidysk_rollback_authorization,
     _infinidysk_database_contract_provenance,
@@ -222,6 +223,14 @@ def query_identifiers(query):
     if isinstance(query, sql.Composed):
         return [name for part in query.seq for name in query_identifiers(part)]
     return []
+
+
+def query_sql_literals(query):
+    if isinstance(query, sql.SQL):
+        return query.string
+    if isinstance(query, sql.Composed):
+        return "".join(query_sql_literals(part) for part in query.seq)
+    return ""
 
 
 class ArrPostgresMigrationTests(unittest.TestCase):
@@ -1025,6 +1034,141 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                     for q in relation_queries
                 )
             )
+
+    def test_postgres_columns_distinguish_identity_from_computed_columns(self):
+        target = Mock()
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.fetchall.return_value = [
+            ("Id", "integer", "NEVER", "YES", "ALWAYS"),
+            ("Display", "text", "ALWAYS", "NO", None),
+        ]
+        target.cursor.return_value = cursor
+        metadata = _postgres_table_columns(target, "AlternativeTitles")
+        self.assertEqual(metadata["Id"]["is_identity"], "YES")
+        self.assertEqual(metadata["Id"]["identity_generation"], "ALWAYS")
+        self.assertEqual(metadata["Id"]["is_generated"], "NEVER")
+        self.assertEqual(metadata["Display"]["is_identity"], "NO")
+        self.assertEqual(metadata["Display"]["is_generated"], "ALWAYS")
+        self.assertIn("table_schema = 'public'", cursor.execute.call_args.args[0])
+        self.assertEqual(cursor.execute.call_args.args[1], ["AlternativeTitles"])
+
+    def test_import_preserves_identity_ids_and_omits_computed_columns(self):
+        for identity, generation, expected_override in (
+            ("YES", "ALWAYS", True),
+            ("YES", "BY DEFAULT", False),
+            ("NO", None, False),
+            (None, None, False),
+        ):
+            with self.subTest(identity=identity, generation=generation):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    path = Path(temp_dir) / "source.db"
+                    with sqlite3.connect(path) as source:
+                        source.execute(
+                            'CREATE TABLE "AlternativeTitles" ("Id" INTEGER PRIMARY KEY, "Title" TEXT, "Display" TEXT)'
+                        )
+                        source.executemany(
+                            'INSERT INTO "AlternativeTitles" VALUES (?, ?, ?)',
+                            [(7, "First", "not copied"), (41, "Second", "not copied")],
+                        )
+                    before = path.read_bytes()
+                    metadata = {
+                        "Display": {"data_type": "text", "is_generated": "ALWAYS"},
+                        "Title": {"data_type": "text", "is_generated": "NEVER"},
+                        "Id": {"data_type": "integer", "is_generated": "NEVER"},
+                    }
+                    if identity is not None:
+                        metadata["Id"].update(
+                            is_identity=identity, identity_generation=generation
+                        )
+                    target = Mock()
+                    cursor = MagicMock()
+                    cursor.__enter__.return_value = cursor
+                    cursor.fetchone.side_effect = [(101, 101), (101, 101), (2,)]
+                    target.cursor.return_value = cursor
+                    with (
+                        patch(
+                            "utils.arr_postgres_migration._pg_connect",
+                            return_value=target,
+                        ),
+                        patch(
+                            "utils.arr_postgres_migration._postgres_table_columns",
+                            return_value=metadata,
+                        ),
+                        patch(
+                            "utils.arr_postgres_migration._reset_postgres_sequences",
+                            return_value=0,
+                        ),
+                        patch(
+                            "utils.arr_postgres_migration._validate_postgres_sequences",
+                            return_value=[],
+                        ),
+                        patch("utils.arr_postgres_migration.execute_values") as insert,
+                    ):
+                        result = import_sqlite_to_postgres(
+                            path, {}, "stage", service_key="radarr"
+                        )
+                    self.assertTrue(result["validated"])
+                    self.assertEqual(
+                        insert.call_args.args[2], [(7, "First"), (41, "Second")]
+                    )
+                    query = insert.call_args.args[1]
+                    self.assertEqual(
+                        query_identifiers(query),
+                        [("public", "AlternativeTitles"), ("Id",), ("Title",)],
+                    )
+                    self.assertEqual(
+                        "OVERRIDING SYSTEM VALUE" in query_sql_literals(query),
+                        expected_override,
+                    )
+                    self.assertEqual(path.read_bytes(), before)
+
+    def test_identity_override_is_not_added_for_unselected_target_identity(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "source.db"
+            with sqlite3.connect(path) as source:
+                source.execute('CREATE TABLE "AlternativeTitles" ("Title" TEXT)')
+                source.execute('INSERT INTO "AlternativeTitles" VALUES (?)', ["First"])
+            metadata = {
+                "Id": {
+                    "data_type": "integer",
+                    "is_generated": "NEVER",
+                    "is_identity": "YES",
+                    "identity_generation": "ALWAYS",
+                },
+                "Title": {"data_type": "text", "is_generated": "NEVER"},
+            }
+            target = Mock()
+            cursor = MagicMock()
+            cursor.__enter__.return_value = cursor
+            cursor.fetchone.side_effect = [(101, 101), (101, 101), (1,)]
+            target.cursor.return_value = cursor
+            with (
+                patch("utils.arr_postgres_migration._pg_connect", return_value=target),
+                patch(
+                    "utils.arr_postgres_migration._postgres_table_columns",
+                    return_value=metadata,
+                ),
+                patch(
+                    "utils.arr_postgres_migration._reset_postgres_sequences",
+                    return_value=0,
+                ),
+                patch(
+                    "utils.arr_postgres_migration._validate_postgres_sequences",
+                    return_value=[],
+                ),
+                patch("utils.arr_postgres_migration.execute_values") as insert,
+            ):
+                result = import_sqlite_to_postgres(
+                    path, {}, "stage", service_key="radarr"
+                )
+            self.assertTrue(result["validated"])
+            query = insert.call_args.args[1]
+            self.assertNotIn("OVERRIDING SYSTEM VALUE", query_sql_literals(query))
+            self.assertEqual(
+                query_identifiers(query), [("public", "AlternativeTitles"), ("Title",)]
+            )
+            self.assertEqual(insert.call_args.args[2], [("First",)])
 
     def test_batch_error_reports_column_types_without_row_contents(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -3180,9 +3180,16 @@ def import_sqlite_to_postgres(
             )
             source_cursor = source.execute(f'SELECT {select_columns} FROM "{escaped}"')
             imported_count = 0
-            insert_query = sql.SQL("INSERT INTO {} ({}) VALUES %s").format(
+            # Preserve source IDs without changing the application's identity DDL.
+            override_identity = any(
+                target_columns[column].get("is_identity") == "YES"
+                and target_columns[column].get("identity_generation") == "ALWAYS"
+                for column in columns
+            )
+            insert_query = sql.SQL("INSERT INTO {} ({}){} VALUES %s").format(
                 sql.Identifier("public", table),
                 sql.SQL(", ").join(sql.Identifier(column) for column in columns),
+                sql.SQL(" OVERRIDING SYSTEM VALUE" if override_identity else ""),
             )
             max_batch_bytes = (
                 INFINIDYSK_IMPORT_BATCH_BYTES if service_key == "infinidysk" else None
