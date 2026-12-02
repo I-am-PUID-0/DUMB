@@ -19,6 +19,7 @@ from utils.core_services import has_core_service
 from utils.cli_debrid_runtime import cli_battery_is_embedded
 from utils.service_postgres import SERVICE_POSTGRES_KEYS, service_postgres_enabled
 from utils.infinidysk_v2_topology import is_v2, suppress_rclone
+from utils.silo_settings import silo_uses_managed_postgres
 
 
 def _service_has_enabled_instance(config_obj: dict) -> bool:
@@ -72,6 +73,10 @@ def build_conditional_dependency_map(
         "cloudflared": {"traefik"},
     }
 
+    silo = config_getter("silo") or {}
+    if silo.get("enabled") and silo_uses_managed_postgres(silo):
+        deps["silo"] = {"postgres"}
+
     # Stable CLI Debrid releases through v0.7.28 use the standalone CLI
     # Battery process and both may initialize shared state at startup. When an
     # operator enables both services, serialize Battery before CLI Debrid to
@@ -107,6 +112,8 @@ def build_conditional_dependency_map(
 
     for service_key in SERVICE_POSTGRES_KEYS:
         service_config = config_getter(service_key)
+        if service_key == "silo":
+            continue
         if service_key == "infinidysk" and is_v2(service_config):
             from urllib.parse import urlsplit
             from utils.infinidysk_v2_runtime import native_database_dependency_urls
@@ -151,6 +158,8 @@ def build_conditional_dependency_map(
         deps.setdefault("seerr", set()).add("jellyfin")
     if _service_has_enabled_instance(config_getter("emby")):
         deps.setdefault("seerr", set()).add("emby")
+    if _service_has_enabled_instance(silo):
+        deps.setdefault("seerr", set()).add("silo")
 
     # -- Prowlarr -> enabled arr services --
     prowlarr_deps: set[str] = set()

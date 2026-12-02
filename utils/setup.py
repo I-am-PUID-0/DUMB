@@ -73,6 +73,19 @@ from utils.mediastorm_installer import (
     mediastorm_runtime_ready,
     mediastorm_runtime_matches_selection,
 )
+from utils.silo_installer import (
+    SiloInstallError,
+    silo_install_selector,
+    silo_runtime_matches_selection,
+    silo_runtime_ready,
+    install_silo_runtime,
+)
+from utils.silo_settings import (
+    SiloConfigurationError,
+    silo_launch_config,
+    prepare_silo_configuration,
+)
+from utils.silo_lifecycle import SiloRecoveryRequired, assert_silo_launch_allowed
 from utils.audiobookshelf_installer import (
     AudiobookshelfInstallError,
     audiobookshelf_install_selector,
@@ -184,6 +197,7 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "profilarr",
         "aiostreams",
         "audiobookshelf",
+        "silo",
         "sonarr",
         "radarr",
         "lidarr",
@@ -204,6 +218,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "pulsarr",
         "maintainerr",
         "audiobookshelf",
+        "silo",
         "neutarr",
         "profilarr",
         "seerr",
@@ -1638,6 +1653,14 @@ def setup_release_version(process_handler, config, process_name, key):
             result["oci_reference"],
             result["image_digest"],
         )
+        return True, None
+
+    if key == "silo":
+        try:
+            with _get_install_lock("silo"):
+                install_silo_runtime(config, force=True)
+        except SiloInstallError as error:
+            return False, str(error)
         return True, None
 
     if key == "audiobookshelf":
@@ -3194,6 +3217,14 @@ def _setup_project_inner(
                 return False, error
         if key == "mediastorm":
             success, error = setup_mediastorm(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+        if key == "silo":
+            success, error = setup_silo(
                 process_handler,
                 install_only=install_phase and not configure_phase,
                 configure_only=configure_phase and not install_phase,
@@ -8808,6 +8839,56 @@ def _audiobookshelf_launch_configuration(config):
         )
     validate_audiobookshelf_node_runtime()
     return launch
+
+
+def setup_silo(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("silo")
+    if not config:
+        return False, "Silo Server configuration not found."
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Silo Server setup phase."
+    try:
+        assert_silo_launch_allowed(config)
+        launch = silo_launch_config(config)
+        selector = silo_install_selector(config)
+        runtime = launch["runtime_dir"]
+        matches = silo_runtime_ready(runtime) and (
+            silo_runtime_matches_selection(runtime, selector)
+        )
+        if not matches:
+            if configure_only:
+                return False, (
+                    "Silo Server runtime is missing or does not match the selected "
+                    "source; run the install phase before configuration."
+                )
+            with _get_install_lock("silo"):
+                install_silo_runtime(config)
+        if install_only:
+            return True, None
+        launch = prepare_silo_configuration(config, CONFIG_MANAGER.config)
+        previous = copy.deepcopy(config)
+        config.update(launch)
+        if config != previous:
+            try:
+                CONFIG_MANAGER.save_config(config.get("process_name") or "Silo Server")
+            except Exception:
+                config.clear()
+                config.update(previous)
+                raise
+    except (
+        SiloConfigurationError,
+        SiloInstallError,
+        SiloRecoveryRequired,
+        OSError,
+    ) as error:
+        return False, str(error)
+    logger.info("Silo Server setup complete.")
+    return True, None
 
 
 def setup_audiobookshelf(

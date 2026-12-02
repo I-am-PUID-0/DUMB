@@ -258,6 +258,185 @@ class AutoUpdateSchedulerTests(unittest.TestCase):
         self.assertEqual(2, updater._report_running_scheduled_work.call_count)
         self.assertGreaterEqual(updater.logger.error.call_count, 3)
 
+    def test_contended_admission_keeps_all_due_lanes_for_next_tick(self):
+        from utils.infinidysk_migration_admission import (
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+        )
+
+        updater = self.updater()
+        updater._run_scheduled_update_if_due = Mock()
+        updater._run_api_update_check_if_due = Mock()
+        updater._run_scheduled_symlink_backup_if_due = Mock()
+        Update._next_check_at["Fixture update"] = 1
+        Update._api_next_check_at = 1
+        Update._symlink_backup_next_at["Fixture backup"] = 1
+        calls = (
+            lambda: updater._dispatch_scheduled_update_if_due(
+                "Fixture update", {}, "radarr", None
+            ),
+            lambda: updater._dispatch_api_update_check_if_due("Fixture API"),
+            lambda: updater._dispatch_scheduled_symlink_backup_if_due(
+                "Fixture backup", "riven", None
+            ),
+        )
+        completed = threading.Event()
+        results = []
+
+        def tick():
+            with Update._scheduler_lock:
+                results.extend(call() for call in calls)
+            completed.set()
+
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+            thread = threading.Thread(target=tick)
+            thread.start()
+            completed_while_admission_busy = completed.wait(timeout=0.5)
+        self.join(thread)
+        for worker in list(self.threads):
+            if worker is not thread and worker.ident is not None:
+                self.join(worker)
+        self.assertTrue(completed_while_admission_busy)
+        self.assertEqual([False, False, False], results)
+        self.assertEqual(1, Update._next_check_at["Fixture update"])
+        self.assertEqual(1, Update._api_next_check_at)
+        self.assertEqual(1, Update._symlink_backup_next_at["Fixture backup"])
+        updater._run_scheduled_update_if_due.assert_not_called()
+        updater._run_api_update_check_if_due.assert_not_called()
+        updater._run_scheduled_symlink_backup_if_due.assert_not_called()
+        self.assertFalse(Update._active_scheduled_work)
+        for call in calls:
+            self.assertTrue(call())
+        for worker in list(self.threads):
+            if worker.ident is not None:
+                self.join(worker)
+        updater._run_scheduled_update_if_due.assert_called_once()
+        updater._run_api_update_check_if_due.assert_called_once()
+        updater._run_scheduled_symlink_backup_if_due.assert_called_once()
+
+    def test_scheduler_contention_does_not_block_lifecycle_job_cancellation(self):
+        from utils.infinidysk_migration_admission import (
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+        )
+
+        updater = self.updater()
+        callback = Mock()
+        existing = updater.scheduler.every(1).minutes.do(callback)
+        entered = threading.Event()
+        tick_finished = threading.Event()
+        cancelled = threading.Event()
+
+        def tick():
+            with Update._scheduler_lock:
+                entered.set()
+                updater._dispatch_scheduled_work("update", "Fixture update", callback)
+            tick_finished.set()
+
+        def cancel():
+            updater._cancel_scheduler_job(existing)
+            cancelled.set()
+
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+            scheduler = threading.Thread(target=tick)
+            scheduler.start()
+            self.assertTrue(entered.wait(timeout=1))
+            lifecycle = threading.Thread(target=cancel)
+            lifecycle.start()
+            cancellation_completed_while_admission_busy = cancelled.wait(timeout=0.5)
+        self.join(scheduler)
+        self.join(lifecycle)
+        for worker in list(self.threads):
+            if worker.ident is not None:
+                self.join(worker)
+        self.assertTrue(cancellation_completed_while_admission_busy)
+        self.assertTrue(tick_finished.is_set())
+        self.assertNotIn(existing, updater.scheduler.jobs)
+        callback.assert_not_called()
+
+    def test_admission_deferral_preserves_cancel_and_reschedule_decisions(self):
+        from utils.infinidysk_migration_admission import (
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+        )
+
+        updater = self.updater()
+        updater._run_scheduled_update_if_due = Mock()
+        updater._run_api_update_check_if_due = Mock()
+        updater._run_scheduled_symlink_backup_if_due = Mock()
+        Update._next_check_at["Fixture update"] = 1
+        Update._api_next_check_at = 1
+        Update._symlink_backup_next_at["Fixture backup"] = 1
+        results = []
+
+        def tick():
+            results.append(
+                updater._dispatch_scheduled_update_if_due(
+                    "Fixture update", {}, "radarr", None
+                )
+            )
+            results.append(updater._dispatch_api_update_check_if_due("Fixture API"))
+            results.append(
+                updater._dispatch_scheduled_symlink_backup_if_due(
+                    "Fixture backup", "riven", None
+                )
+            )
+
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+            thread = threading.Thread(target=tick)
+            thread.start()
+            thread.join(timeout=0.5)
+            deferred_without_waiting = not thread.is_alive()
+            Update._next_check_at.pop("Fixture update")
+            Update._api_next_check_at = 2**62
+            Update._symlink_backup_next_at.pop("Fixture backup")
+        self.join(thread)
+        self.assertTrue(deferred_without_waiting)
+        self.assertEqual([False, False, False], results)
+        results.clear()
+        tick()
+        self.assertEqual([False, False, False], results)
+        self.assertFalse(Update._active_scheduled_work)
+        updater._run_scheduled_update_if_due.assert_not_called()
+        updater._run_api_update_check_if_due.assert_not_called()
+        updater._run_scheduled_symlink_backup_if_due.assert_not_called()
+
+    def test_dispatch_keeps_backup_exclusion_and_releases_admission_after_error(self):
+        from utils.infinidysk_migration_admission import (
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+        )
+
+        updater = self.updater()
+        callback = Mock()
+        with patch(
+            "utils.installation_backup.installation_backup_blocker",
+            return_value="active backup",
+        ):
+            self.assertFalse(
+                updater._dispatch_scheduled_work("update", "Fixture", callback)
+            )
+        callback.assert_not_called()
+        self.assertFalse(Update._active_scheduled_work)
+        with patch(
+            "utils.installation_backup.installation_backup_blocker", return_value=None
+        ):
+            with patch.object(
+                updater,
+                "_dispatch_scheduled_work_admitted",
+                side_effect=RuntimeError("fixture dispatch failure"),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "fixture dispatch failure"):
+                    updater._dispatch_scheduled_work("update", "Fixture", callback)
+        acquired = []
+
+        def verify_released():
+            entered = INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(blocking=False)
+            acquired.append(entered)
+            if entered:
+                INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
+
+        observer = threading.Thread(target=verify_released)
+        observer.start()
+        self.join(observer)
+        self.assertEqual([True], acquired)
+
     def test_busy_admission_is_deferred_without_entering_install(self):
         from utils.infinidysk_migration_admission import (
             INFINIDYSK_MIGRATION_ADMISSION_LOCK,

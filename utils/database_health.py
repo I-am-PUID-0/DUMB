@@ -64,7 +64,7 @@ SUPPORTED_SERVICE_KEYS = (
     | SQLITE_SERVICE_KEYS
     | set(POSTGRES_SERVICE_DATABASES)
     | set(CUSTOM_STORE_PROVIDERS)
-    | {"postgres"}
+    | {"postgres", "silo"}
 )
 NETWORK_FILESYSTEMS = {
     "9p",
@@ -1143,6 +1143,8 @@ class DatabaseHealthCollector:
 
 
 def _provider_for_service(key: str, service: dict[str, Any]) -> str:
+    if key == "silo":
+        return "postgresql"
     if key in ARR_DATABASE_FILES:
         return "postgresql" if service.get("postgres_enabled") is True else "sqlite"
     if key in POSTGRES_SERVICE_DATABASES or key == "postgres":
@@ -1225,6 +1227,11 @@ def _altmount_database_config(service: dict[str, Any]) -> dict[str, Any]:
 
 def _service_postgres_connection(key, service, config):
     env = service.get("env") or {}
+    if key == "silo":
+        from utils.silo_settings import silo_database_url
+
+        url = silo_database_url(service, config)
+        return {"dsn": url, "database": _dsn_database(url)}
     if key == "infinidysk":
         if is_v2(service):
             url = native_database_url(service, config.get("data_root") or "/data")

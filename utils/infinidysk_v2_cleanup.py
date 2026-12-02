@@ -55,6 +55,7 @@ ACKS = ("playback", "test_import", "rollback_retirement")
 RUNNING = {"queued", "verifying", "retiring", "deleting"}
 TABLE_SQL = "CREATE TABLE entries (root INTEGER, path BLOB, depth INTEGER, row BLOB, stamp BLOB, PRIMARY KEY(root,path)) WITHOUT ROWID"
 INDEX_SQL = "CREATE INDEX deletion_order ON entries (root, depth DESC, path)"
+ALIASES_SQL = "CREATE TABLE aliases (path TEXT PRIMARY KEY, row BLOB) WITHOUT ROWID"
 
 
 def _overlap(first, second):
@@ -178,6 +179,21 @@ def _directory(path):
             )
             os.close(descriptor)
             descriptor = child
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def _alias_parent(name):
+    # Only the two historical compatibility leaves can use the root parent;
+    # the directory/deletion-root helper deliberately continues to refuse '/'.
+    if name not in ("/infinidysk", "/nzbdav"):
+        raise InfiniDyskV2MigrationError("An original source alias is unmanaged.")
+    descriptor = os.open(
+        "/", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    )
+    try:
         yield descriptor
     finally:
         os.close(descriptor)
@@ -370,27 +386,170 @@ class InfiniDyskV2Cleanup:
                 roots.append(row)
         return roots
 
-    def _aliases(self, job):
-        aliases = job["plan"]["source"].get("aliases") or []
+    def _alias_history(self, job, roots):
+        aliases = job["plan"]["source"].get("aliases", [])
+        if not isinstance(aliases, list) or len(aliases) > 2:
+            raise InfiniDyskV2MigrationError("Original source alias proof is invalid.")
+        seen = set()
         for alias in aliases:
-            if alias.get("path") not in {"/infinidysk", "/nzbdav"}:
+            if (
+                not isinstance(alias, dict)
+                or alias.get("path") not in ("/infinidysk", "/nzbdav")
+                or alias["path"] in seen
+            ):
                 raise InfiniDyskV2MigrationError(
                     "An original source alias is unmanaged."
                 )
-            path = Path(alias["path"])
-            if (
-                not path.exists()
-                and not path.is_symlink()
-                and job.get("rollback_retired")
+            seen.add(alias["path"])
+            for field, kind in (
+                ("link_identity", stat.S_IFLNK),
+                ("target_identity", stat.S_IFDIR),
             ):
-                continue
+                identity = alias.get(field)
+                if (
+                    not isinstance(identity, dict)
+                    or set(identity) != {"device", "inode", "mode"}
+                    or any(type(value) is not int for value in identity.values())
+                    or identity["device"] < 0
+                    or identity["inode"] <= 0
+                    or identity["mode"] != kind
+                ):
+                    raise InfiniDyskV2MigrationError(
+                        "Original source alias target proof is incomplete."
+                    )
             if (
-                not path.is_symlink()
-                or _identity(path) != alias.get("link_identity")
-                or os.readlink(path) != alias.get("link")
+                not isinstance(alias.get("link"), str)
+                or not alias["link"]
+                or not isinstance(alias.get("target"), str)
+            ):
+                raise InfiniDyskV2MigrationError(
+                    "Original source alias target proof is incomplete."
+                )
+            target = _path(alias["target"])
+            if not any(
+                target == Path(root["path"])
+                or target in Path(root["path"]).parents
+                or Path(root["path"]) in target.parents
+                for root in roots
+            ):
+                raise InfiniDyskV2MigrationError(
+                    "An original source alias has no retained root proof."
+                )
+            # A directly recorded root must identify the same historical directory.
+            if any(
+                target == Path(root["path"])
+                and alias["target_identity"] != root["identity"]
+                for root in roots
+            ):
+                raise InfiniDyskV2MigrationError(
+                    "Original source alias target proof disagrees with its root."
+                )
+        return sorted(copy.deepcopy(aliases), key=lambda row: row["path"])
+
+    def _approved_aliases(self, job, *, required=False):
+        cleanup = job.get("cleanup") or {}
+        present = "approved_aliases" in cleanup or "approved_aliases_sha256" in cleanup
+        if not present and not required:
+            # Old manifests may resume only their original strict alias identities.
+            return self._alias_history(job, self._roots(job))
+        aliases = cleanup.get("approved_aliases")
+        if (
+            not isinstance(aliases, list)
+            or len(aliases) > 2
+            or _digest(aliases) != cleanup.get("approved_aliases_sha256")
+        ):
+            raise InfiniDyskV2MigrationError("The approved cleanup aliases changed.")
+        return copy.deepcopy(aliases)
+
+    def _aliases(self, job, roots=None, *, approved=None):
+        roots = self._roots(job) if roots is None else roots
+        history = self._alias_history(job, roots)
+        fresh = approved is None and not job.get("rollback_retired")
+        expected = (
+            history
+            if fresh
+            else (self._approved_aliases(job) if approved is None else approved)
+        )
+        if not isinstance(expected, list) or len(expected) != len(history):
+            raise InfiniDyskV2MigrationError("The approved cleanup aliases changed.")
+        observations = []
+        for original, alias in zip(history, expected):
+            if not isinstance(alias, dict) or {
+                key: value for key, value in alias.items() if key != "link_identity"
+            } != {
+                key: value for key, value in original.items() if key != "link_identity"
+            }:
+                raise InfiniDyskV2MigrationError(
+                    "The approved cleanup aliases changed."
+                )
+            identity = alias.get("link_identity")
+            if identity is not None and (
+                not isinstance(identity, dict)
+                or set(identity) != {"device", "inode", "mode"}
+                or any(type(value) is not int for value in identity.values())
+                or identity["device"] < 0
+                or identity["inode"] <= 0
+                or identity["mode"] != stat.S_IFLNK
+            ):
+                raise InfiniDyskV2MigrationError(
+                    "The approved cleanup aliases changed."
+                )
+            path = Path(original["path"])
+            actual = _identity(path)
+            if actual is None:
+                if (
+                    not fresh
+                    and identity is not None
+                    and not job.get("rollback_retired")
+                ):
+                    raise InfiniDyskV2MigrationError("A reviewed source alias changed.")
+            elif (
+                actual["mode"] != stat.S_IFLNK
+                or os.readlink(path) != original["link"]
+                or (not fresh and actual != identity)
+                or _identity(path) != actual
             ):
                 raise InfiniDyskV2MigrationError("An original source alias changed.")
-        return aliases
+            target = _path(original["target"])
+            if actual is not None:
+                try:
+                    resolved_target = path.resolve()
+                except (OSError, RuntimeError):
+                    raise InfiniDyskV2MigrationError(
+                        "An original source alias target changed."
+                    ) from None
+                if resolved_target != target:
+                    raise InfiniDyskV2MigrationError(
+                        "An original source alias target changed."
+                    )
+            target_identity = _identity(target)
+            # A frozen candidate may point into a manifest-owned directory
+            # already removed by an interrupted retired worker. This does not
+            # admit a new alias identity or a target outside those roots.
+            removed_target = bool(
+                target_identity is None
+                and job.get("rollback_retired")
+                and not fresh
+                and any(
+                    (
+                        target == Path(root["path"])
+                        or Path(root["path"]) in target.parents
+                    )
+                    for root in roots
+                )
+            )
+            if target_identity != original["target_identity"] and not removed_target:
+                raise InfiniDyskV2MigrationError(
+                    "An original source alias target changed."
+                )
+            observations.append({**copy.deepcopy(original), "link_identity": actual})
+        return observations
+
+    def _review_current(self, job, roots):
+        binding = self._current(job, roots, worker=True)
+        if binding != (job.get("cleanup") or {}).get("review_binding"):
+            raise InfiniDyskV2MigrationError("Cleanup ownership changed after review.")
+        return binding
 
     def _current(self, job, roots, *, worker=False):
         try:
@@ -475,7 +634,7 @@ class InfiniDyskV2Cleanup:
         # V2 deliberately retains these inactive v1 settings. Every other
         # managed configuration reference into a retired tree blocks removal.
         ignored = {("infinidysk", "config_dir"), ("infinidysk", "env", "CONFIG_PATH")}
-        aliases = [Path(item["path"]) for item in self._aliases(job)]
+        aliases = [Path(item["path"]) for item in self._alias_history(job, roots)]
         retired = [Path(item["path"]) for item in roots] + aliases
 
         def references(value, keys=()):
@@ -515,7 +674,7 @@ class InfiniDyskV2Cleanup:
             # Bind its effective selection without retaining any DSN or secret.
             "native_database": hashlib.sha256(effective_database.encode()).hexdigest(),
             "roots": roots,
-            "aliases": self._aliases(job),
+            "aliases": self._aliases(job, roots),
         }
 
     def _backup(self, job, *, verify=False):
@@ -657,7 +816,9 @@ class InfiniDyskV2Cleanup:
                         "reclaim_estimate_bytes": summary["bytes"],
                     }
                 )
-            for alias in self._aliases(job):
+            for alias in binding["aliases"]:
+                if alias["link_identity"] is None:
+                    continue
                 targets.append(
                     {
                         "path": alias["path"],
@@ -777,6 +938,17 @@ class InfiniDyskV2Cleanup:
             self.manager._write(self.manager._job_path(job["job_id"]), job)
 
     def _manifest(self, job, roots):
+        approved = copy.deepcopy(
+            (job.get("cleanup") or {}).get("review_binding", {}).get("aliases")
+        )
+        if approved is None:
+            if self._alias_history(job, roots):
+                raise InfiniDyskV2MigrationError(
+                    "Cleanup aliases require a fresh review."
+                )
+            approved = []
+        if self._aliases(job, roots, approved=approved) != approved:
+            raise InfiniDyskV2MigrationError("Cleanup aliases changed after review.")
         parent = self.manager._directory(
             self.manager.state_root / "cleanup" / job["job_id"]
         )
@@ -797,7 +969,18 @@ class InfiniDyskV2Cleanup:
             connection.execute("PRAGMA synchronous=FULL")
             connection.execute(TABLE_SQL)
             connection.execute(INDEX_SQL)
+            connection.execute(ALIASES_SQL)
             with connection:
+                for alias in approved:
+                    connection.execute(
+                        "INSERT INTO aliases VALUES (?,?)",
+                        (
+                            alias["path"],
+                            json.dumps(
+                                alias, sort_keys=True, separators=(",", ":")
+                            ).encode(),
+                        ),
+                    )
                 for index, root in enumerate(roots):
                     with _directory(root["path"]) as root_fd:
                         mount_id = _mount_id(root_fd)
@@ -875,6 +1058,8 @@ class InfiniDyskV2Cleanup:
             "manifest_entries_sha256": entries_fingerprint,
             "manifest_ready": True,
             "total_entries": total,
+            "approved_aliases": approved,
+            "approved_aliases_sha256": _digest(approved),
         }
 
     def _open_manifest(self, job):
@@ -917,14 +1102,40 @@ class InfiniDyskV2Cleanup:
                 )
             schema = sorted(
                 connection.execute(
-                    "SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 3"
+                    "SELECT name,type,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 4"
                 )
             )
-            if schema != sorted(
+            legacy_schema = sorted(
                 [
                     ("entries", "table", TABLE_SQL),
                     ("deletion_order", "index", INDEX_SQL),
                 ]
+            )
+            current_schema = sorted([*legacy_schema, ("aliases", "table", ALIASES_SQL)])
+            if schema == current_schema:
+                approved = self._approved_aliases(job, required=True)
+                rows = connection.execute(
+                    "SELECT path,row FROM aliases ORDER BY path LIMIT 3"
+                ).fetchall()
+                retained = []
+                for name, raw in rows:
+                    if not isinstance(raw, bytes) or len(raw) > 8192:
+                        raise InfiniDyskV2MigrationError(
+                            "The approved cleanup aliases changed."
+                        )
+                    row = json.loads(raw)
+                    if not isinstance(row, dict) or row.get("path") != name:
+                        raise InfiniDyskV2MigrationError(
+                            "The approved cleanup aliases changed."
+                        )
+                    retained.append(row)
+                if retained != approved:
+                    raise InfiniDyskV2MigrationError(
+                        "The immutable cleanup alias whitelist changed."
+                    )
+            elif schema != legacy_schema or any(
+                key in cleanup
+                for key in ("approved_aliases", "approved_aliases_sha256")
             ):
                 raise InfiniDyskV2MigrationError("The cleanup manifest schema changed.")
             if _entries_digest(connection, len(self._roots(job))) != cleanup.get(
@@ -944,6 +1155,10 @@ class InfiniDyskV2Cleanup:
     def _delete(self, job, roots):
         deleted = 0
         with closing(self._open_manifest(job)) as connection:
+            approved_aliases = self._approved_aliases(job)
+            # Freeze alias authority before the first source unlink; resumes do
+            # not adopt replacements through a newer review binding.
+            self._aliases(job, roots, approved=approved_aliases)
             for index, root in enumerate(roots):
                 path = Path(root["path"])
                 if not path.exists():
@@ -1061,21 +1276,38 @@ class InfiniDyskV2Cleanup:
                         )
                     os.rmdir(path.name, dir_fd=parent_fd)
                     os.fsync(parent_fd)
-        for alias in self._aliases(job):
+        self._aliases(job, roots, approved=approved_aliases)
+        for alias in approved_aliases:
             path = Path(alias["path"])
-            with _directory(path.parent) as parent_fd:
+            with _alias_parent(alias["path"]) as parent_fd:
                 try:
-                    if (
-                        _identity(path) != alias["link_identity"]
-                        or os.readlink(path.name, dir_fd=parent_fd) != alias["link"]
-                    ):
-                        raise InfiniDyskV2MigrationError(
-                            "A legacy alias changed before removal."
-                        )
-                    os.unlink(path.name, dir_fd=parent_fd)
-                    os.fsync(parent_fd)
+                    value = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
                 except FileNotFoundError:
                     continue
+                actual = {
+                    "device": value.st_dev,
+                    "inode": value.st_ino,
+                    "mode": stat.S_IFMT(value.st_mode),
+                }
+                if (
+                    actual != alias["link_identity"]
+                    or not stat.S_ISLNK(value.st_mode)
+                    or os.readlink(path.name, dir_fd=parent_fd) != alias["link"]
+                ):
+                    raise InfiniDyskV2MigrationError(
+                        "A legacy alias changed before removal."
+                    )
+                value = os.stat(path.name, dir_fd=parent_fd, follow_symlinks=False)
+                if {
+                    "device": value.st_dev,
+                    "inode": value.st_ino,
+                    "mode": stat.S_IFMT(value.st_mode),
+                } != actual:
+                    raise InfiniDyskV2MigrationError(
+                        "A legacy alias changed before removal."
+                    )
+                os.unlink(path.name, dir_fd=parent_fd)
+                os.fsync(parent_fd)
         return deleted
 
     def _run(self, job, roots, update_lock):
@@ -1088,7 +1320,7 @@ class InfiniDyskV2Cleanup:
                     "verifying",
                     "Fully verifying retained backups before retiring rollback.",
                 )
-                self._current(job, roots, worker=True)
+                self._review_current(job, roots)
                 self._backup(job, verify=True)
                 if not job.get("rollback_retired"):
                     manifest = self._manifest(job, roots)
@@ -1102,7 +1334,7 @@ class InfiniDyskV2Cleanup:
                     raise InfiniDyskV2MigrationError(
                         "Retired cleanup lacks its original deletion manifest; manual review is required."
                     )
-                self._current(job, roots, worker=True)
+                self._review_current(job, roots)
                 # This durable checkpoint MUST precede every destructive call.
                 # A failure or crash from this point never offers old rollback.
                 with self.manager._lock:

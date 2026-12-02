@@ -883,6 +883,7 @@ class InfiniDyskV2MigrationManager:
             "prowlarr",
             "plex",
             "jellyfin",
+            "silo",
             "emby",
             "seerr",
             "pulsarr",

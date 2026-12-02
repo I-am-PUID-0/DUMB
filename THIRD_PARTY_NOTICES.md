@@ -140,6 +140,21 @@ THE SOFTWARE.
 
 ---
 
+## Silo Server
+
+- Project: <https://github.com/Silo-Server/silo-server>
+- License: GNU Affero General Public License version 3
+- Upstream license:
+  <https://github.com/Silo-Server/silo-server/blob/cf67b46d5d5074e56d2cd0e98d6f4ef1f009a737/LICENSE>
+- Note: the optional source installer retains the selected upstream sources and
+  license under the configured Silo runtime directory, normally `/opt/silo`.
+  The PostgreSQL compatibility adjustment is recorded in its build provenance;
+  the adjusted migration source remains alongside the compiled executable.
+  Distribution package notices for libvips and pgvector remain under
+  `/usr/share/doc/`.
+
+---
+
 ## Apprise
 
 - Project: <https://github.com/caronc/apprise>

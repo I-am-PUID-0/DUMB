@@ -1,5 +1,5 @@
 from utils.config_loader import CONFIG_MANAGER
-import asyncio, os, re, sys, tempfile, threading, time, logging
+import asyncio, os, re, sys, tempfile, threading, time, logging, json
 from logging.handlers import BaseRotatingHandler
 from colorlog import ColoredFormatter
 
@@ -218,6 +218,16 @@ class SubprocessLogger:
             .strip()
             .lower()
         )
+        if identity in {"silo", "silo server"}:
+            try:
+                record = json.loads(line)
+            except (TypeError, ValueError):
+                record = None
+            if isinstance(record, dict):
+                level = str(record.get("level") or "").upper()
+                level = {"WARN": "WARNING", "FATAL": "CRITICAL"}.get(level, level)
+                if level in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+                    return level, line
         if identity in _INFINIDYSK_LOG_IDENTITIES:
             match = _INFINIDYSK_TRACING_HEADER.match(_ANSI_CSI_PATTERN.sub("", line))
             if match:

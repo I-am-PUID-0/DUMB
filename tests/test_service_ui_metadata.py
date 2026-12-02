@@ -191,6 +191,34 @@ class EmbeddedUiRoutingTests(unittest.TestCase):
         self.assertNotIn("must-not-leave", response.text)
 
     @isolated_asgi_test
+    def test_renamed_silo_has_public_identity_without_connection_or_auth_data(self):
+        self.build.return_value = [
+            {
+                **self.rows[0],
+                "name": "Home Cinema",
+                "config_key": "silo",
+                "runtime_generation": None,
+                "embedded_ui_protocol": None,
+            }
+        ]
+        response = self.get("/config/embedded-ui-routing/home_cinema")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "name": "Home Cinema",
+                "config_key": "silo",
+                "runtime_generation": None,
+                "embedded_ui_protocol": None,
+            },
+        )
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.auth_checks, 0)
+        self.assertNotIn("private.example.invalid", response.text)
+        self.assertNotIn("must-not-leave", response.text)
+        self.ensure.assert_not_called()
+
+    @isolated_asgi_test
     def test_private_inventory_auth_disabled_behavior_is_unchanged(self):
         self.auth_enabled = False
         response = self.get("/config/service-ui?metadata_only=true")

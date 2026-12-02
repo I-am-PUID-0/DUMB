@@ -55,8 +55,13 @@ def schema_fields(resource, config, payload=None):
     source = resource["id"]
     options = [{"value": "none", "label": "Keep the current media connections"}]
     options += [
-        {"value": key, "label": key.capitalize()}
-        for key in ("plex", "jellyfin", "emby")
+        {
+            "value": key,
+            "label": (
+                "Silo (Jellyfin compatibility)" if key == "silo" else key.capitalize()
+            ),
+        }
+        for key in ("plex", "jellyfin", "emby", "silo")
         if (config.get(key) or {}).get("enabled")
     ]
     options.append({"value": "external", "label": "Explicit external media server"})
@@ -71,7 +76,7 @@ def schema_fields(resource, config, payload=None):
             "media_server",
             "Selected Riven media server",
             "connection",
-            "Configure only the selected Plex, Jellyfin or Emby connection. Existing updater enablement, library paths and content choices remain unchanged.",
+            "Configure only the selected Plex, Jellyfin, Emby or Silo Jellyfin-compatible connection. Existing updater enablement, library paths and content choices remain unchanged.",
         ),
         (
             "external_media",
@@ -267,7 +272,12 @@ def _media(action, config, payload, operation, *, apply, factory, source):
     after = {"url": target["url"], auth: target["key"]}
     evidence = {
         "backend_version": version,
-        "media_server": service,
+        "media_server": target.get("native_service") or service,
+        **(
+            {"compatibility": "jellyfin"}
+            if target.get("native_service") == "silo"
+            else {}
+        ),
         "authenticated_identity": "passed",
         "updater_enabled": row["enabled"],
         "content_or_scan_started": False,

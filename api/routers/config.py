@@ -1408,7 +1408,7 @@ async def get_embedded_ui_routing(
     response: Response,
     logger=Depends(get_logger),
 ):
-    """Return only the runtime proof needed to select an InfiniDysk adapter.
+    """Return minimal identity needed to select a native embedded adapter.
 
     An iframe cannot send the dashboard bearer stored in browser storage. This
     deliberately public, read-only identity contains no connection details and
@@ -1428,7 +1428,7 @@ async def get_embedded_ui_routing(
         services = [
             service
             for service in build_ui_services()
-            if service.get("config_key") in {"infinidysk", "nzbdav"}
+            if service.get("config_key") in {"infinidysk", "nzbdav", "silo"}
             and str(service.get("name") or "")
             .replace(" ", "_")
             .replace("/", "_")

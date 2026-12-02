@@ -202,6 +202,9 @@ def _seed_used_ports(config_obj: dict, used_ports: dict[int, str]) -> None:
             if key == "infinidysk":
                 _add(cfg.get("frontend_port"), "infinidysk:frontend_port")
                 _add(cfg.get("backend_port"), "infinidysk:backend_port")
+            if key == "silo":
+                for field in ("jellyfin_port", "audiobookshelf_port"):
+                    _add(cfg.get(field), f"silo:{field}")
             _add(cfg.get("port"), f"{key}:port")
 
 
@@ -257,6 +260,11 @@ def _apply_global_port_reservations(config_manager) -> None:
                     "infinidysk:backend_port",
                     "InfiniDysk backend port",
                 )
+            if key == "silo":
+                for field in ("jellyfin_port", "audiobookshelf_port"):
+                    changed |= _reserve_config_port(
+                        cfg, field, used_ports, f"silo:{field}", f"Silo {field}"
+                    )
             changed |= _reserve_config_port(
                 cfg,
                 "port",
@@ -717,6 +725,7 @@ def _apply_mount_waits(config_manager, mount_paths: list[str]) -> None:
         "plex",
         "jellyfin",
         "emby",
+        "silo",
     }
     for key in mount_wait_keys:
         cfg = config_manager.get(key, {})
@@ -802,15 +811,16 @@ def _build_media_wait_entries(config_manager) -> list[dict]:
     wait_entries = []
     plex_entries = _build_plex_wait_entries(config_manager)
     wait_entries.extend(plex_entries)
-    for key in ("jellyfin", "emby"):
+    for key in ("jellyfin", "emby", "silo"):
         cfg = config_manager.get(key, {}) or {}
         if not _service_has_enabled_instance(cfg):
             continue
         port = cfg.get("port")
         if not port:
             continue
+        path = "/api/v1/ready" if key == "silo" else "/System/Info/Public"
         wait_entries.append(
-            {"url": f"http://127.0.0.1:{port}/System/Info/Public", "core_service": key}
+            {"url": f"http://127.0.0.1:{port}{path}", "core_service": key}
         )
     return wait_entries
 
@@ -1387,6 +1397,7 @@ def main():
             "plex",
             "jellyfin",
             "emby",
+            "silo",
             "tautulli",
             "seerr",
             "bazarr",

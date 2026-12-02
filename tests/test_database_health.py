@@ -822,6 +822,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "decypharr",
                 "emby",
                 "jellyfin",
+                "silo",
                 "lidarr",
                 "maintainerr",
                 "mediastorm",

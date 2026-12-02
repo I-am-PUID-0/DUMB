@@ -240,6 +240,28 @@ class ProcessHandler:
             return {"state": "failed", "reason": "Process exited during startup."}
         health = self.get_process_health(process_name, pid)
         health_status = health["status"]
+        key, config = self._get_silo_context(process_name)
+        if key == "silo":
+            from utils.silo_lifecycle import mark_silo_healthy, read_silo_receipt
+
+            try:
+                receipt = read_silo_receipt(config)
+                if receipt.get("status") == "recovery_required":
+                    return {
+                        "state": "failed",
+                        "reason": "Silo startup requires manual database/runtime recovery; review its retained receipt.",
+                    }
+                if health_status in {"healthy", "degraded"}:
+                    mark_silo_healthy(config)
+                    with self.auto_restart_lock:
+                        state = self._get_restart_state(process_name)
+                        state["ready_at"] = state.get("ready_at") or time.time()
+                        state["readiness_state"] = "ready"
+            except (OSError, ValueError):
+                return {
+                    "state": "failed",
+                    "reason": "Silo recovery state could not be verified.",
+                }
         return {
             "state": (
                 "ready" if health_status in {"healthy", "degraded"} else "starting"
@@ -807,6 +829,20 @@ class ProcessHandler:
                             f"Failed to patch Jellyfin system.xml port: {e}"
                         )
 
+            if key == "silo" and isinstance(config_for_wait, dict):
+                from utils.silo_settings import prepare_silo_configuration
+                from utils.silo_lifecycle import assert_silo_launch_allowed
+
+                try:
+                    assert_silo_launch_allowed(config_for_wait)
+                    launch = prepare_silo_configuration(
+                        config_for_wait, CONFIG_MANAGER.config
+                    )
+                    command, env = launch["command"], launch["env"]
+                    config_dir = launch["config_dir"]
+                except (OSError, ValueError) as error:
+                    return False, f"Silo launch preparation failed: {error}"
+
             if key == "cli_debrid" and isinstance(config_for_wait, dict):
                 from utils.clyde_runtime import prepare_clyde_launch
 
@@ -914,6 +950,23 @@ class ProcessHandler:
             process_env = os.environ.copy()
             if env is not None:
                 process_env.update(env)
+            if key == "silo":
+                # The native target is the prepared DUMB configuration. Inherited
+                # container settings must not select a different database/key.
+                for name in list(process_env):
+                    if name.startswith(("SILO_", "USERDB_")) or name in {
+                        "DATABASE_URL",
+                        "DATABASE_URL_FILE",
+                        "SECRET_KEY",
+                        "SECRET_KEY_FILE",
+                        "MODE",
+                        "PORT",
+                        "JF_PORT",
+                        "ABS_PORT",
+                        "POSTGRES_TUNE",
+                    }:
+                        process_env.pop(name, None)
+                process_env.update(env or {})
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
                 for name in list(process_env):
                     if name.startswith(("INFINIDYSK_", "NZBDAV_CONFIG__")) or name in {
@@ -1002,6 +1055,7 @@ class ProcessHandler:
                 "maintainerr",
                 "aiostreams",
                 "audiobookshelf",
+                "silo",
                 "mediastorm",
                 "altmount",
                 "traefik_proxy_admin",
@@ -1070,6 +1124,10 @@ class ProcessHandler:
                     **popen_options,
                 )
             else:
+                if key == "silo":
+                    from utils.silo_lifecycle import begin_silo_start
+
+                    begin_silo_start(config_for_wait)
                 process = subprocess.Popen(command, **popen_options)
 
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
@@ -1164,6 +1222,11 @@ class ProcessHandler:
             from utils.infinidysk_v2_arr_sync import schedule_arr_sync
 
             schedule_arr_sync(self, key, config_for_wait)
+            from utils.infinidysk_v2_fuse_tuning import schedule_fuse_tuning
+
+            schedule_fuse_tuning(
+                self, key, config_for_wait, process, internal_name, CONFIG_MANAGER
+            )
             return True, None
 
         except Exception as e:
@@ -1420,6 +1483,7 @@ class ProcessHandler:
                 "plex",
                 "jellyfin",
                 "emby",
+                "silo",
                 "sonarr",
                 "radarr",
                 "lidarr",
@@ -1438,6 +1502,16 @@ class ProcessHandler:
                     False,
                     "An InfiniDysk native migration owns the service lifecycle",
                 )
+        from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
+
+        if not cancel_fuse_tuning(self, process_name):
+            self.logger.error(
+                "Native stop refused because its FUSE tuning helper could not be reaped."
+            )
+            return (
+                False,
+                "FUSE tuning helper termination requires review; the native process was not signalled.",
+            )
         intentional_pid = None
         try:
             process_description = process_name
@@ -1648,7 +1722,7 @@ class ProcessHandler:
             "max_attempts": 3,
             "wait_timeout": 10,
         }
-        if key in ("plex", "jellyfin", "emby"):
+        if key in ("plex", "jellyfin", "emby", "silo"):
             policy.update(max_attempts=6, wait_timeout=15)
         elif key in ("postgres",):
             # SIGTERM requests PostgreSQL's smart shutdown, which waits for
@@ -1726,7 +1800,16 @@ class ProcessHandler:
             self.logger.warning("Failed to query PostgreSQL connections: %s", e)
 
     def shutdown(self, signum=None, frame=None, exit_code=0):
+        previous_shutdown = self.shutting_down
         self.shutting_down = True
+        from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
+
+        if not cancel_fuse_tuning(self):
+            self.shutting_down = previous_shutdown
+            self.logger.error(
+                "Shutdown refused because its FUSE tuning helper could not be reaped; managed processes and mounts were preserved."
+            )
+            return False
         with self.startup_lock:
             self.startup_phase = "shutting_down"
             self.startup_complete_event.set()
@@ -1737,7 +1820,7 @@ class ProcessHandler:
 
         by_key = self._collect_enabled_processes_by_key()
         tiers = [
-            ("media", ("plex", "jellyfin", "emby")),
+            ("media", ("plex", "jellyfin", "emby", "silo")),
             (
                 "apps",
                 (
@@ -2018,6 +2101,11 @@ class ProcessHandler:
                 continue
             merged = cfg.copy()
             merged.update(entry)
+            key, service = self._get_silo_context(process_name)
+            if key == "silo" and "grace_period_seconds" not in entry:
+                from utils.silo_lifecycle import silo_startup_budget
+
+                merged["grace_period_seconds"] = silo_startup_budget(service)
             return merged if merged.get("enabled", cfg.get("enabled", False)) else None
         return None
 
@@ -2039,6 +2127,17 @@ class ProcessHandler:
 
     def _record_healthcheck_result(self, process_name, healthy, reason, policy):
         if healthy:
+            key, config = self._get_silo_context(process_name)
+            if key == "silo":
+                from utils.silo_lifecycle import mark_silo_healthy
+
+                try:
+                    mark_silo_healthy(config)
+                except (OSError, ValueError):
+                    self.mark_silo_startup_failure(
+                        process_name, "Silo recovery state could not be verified."
+                    )
+                    return False
             recovered_restart = False
             with self.auto_restart_lock:
                 state = self._get_restart_state(process_name)
@@ -2114,7 +2213,15 @@ class ProcessHandler:
                 if not start_time:
                     return True
                 grace_started_at = max(start_time, monitor_started_at or start_time)
-                return (time.time() - grace_started_at) >= grace_period
+                elapsed = time.time() - grace_started_at
+                key, _ = self._get_silo_context(process_name)
+                if key == "silo" and elapsed < grace_period:
+                    # Observe readiness during migration grace without counting
+                    # a missing listener as a restart-triggering failure.
+                    return (
+                        self.get_service_readiness(process_name).get("state") == "ready"
+                    )
+                return elapsed >= grace_period
         return True
 
     @staticmethod
@@ -2154,6 +2261,33 @@ class ProcessHandler:
             state["pending"] = False
             state["next_restart_time"] = None
 
+    def mark_silo_startup_failure(self, process_name, reason):
+        key, config = self._get_silo_context(process_name)
+        if key != "silo":
+            return False
+        from utils.silo_lifecycle import record_silo_phase
+
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            state.update(
+                disabled=True,
+                pending=False,
+                next_restart_time=None,
+                readiness_state="failed",
+                last_failure_reason=str(reason),
+            )
+        try:
+            record_silo_phase(config, "recovery_required", reason=reason)
+        except (OSError, ValueError):
+            self.logger.error(
+                "Silo recovery state could not be persisted; preserve the selected runtime and database before manual recovery."
+            )
+        self.logger.error(
+            "Silo startup needs manual recovery: %s. The selected runtime/database and any still-running child were preserved; no runtime-only rollback was attempted.",
+            reason,
+        )
+        return True
+
     def _maybe_schedule_restart(self, process_name, reason):
         from utils.installation_backup import installation_backup_blocker
 
@@ -2171,6 +2305,20 @@ class ProcessHandler:
         policy = self._get_service_restart_policy(process_name)
         if not policy:
             return
+        key, config = self._get_silo_context(process_name)
+        if key == "silo":
+            from utils.silo_lifecycle import assert_silo_launch_allowed
+
+            try:
+                assert_silo_launch_allowed(config)
+            except (OSError, ValueError):
+                self.mark_silo_startup_failure(process_name, reason)
+                return
+            with self.auto_restart_lock:
+                ready = self._get_restart_state(process_name).get("ready_at")
+            if ready is None:
+                self.mark_silo_startup_failure(process_name, reason)
+                return
 
         now = time.time()
         with self.auto_restart_lock:
@@ -2301,6 +2449,17 @@ class ProcessHandler:
             return None, None
         return key, CONFIG_MANAGER.get_instance(instance_name, key)
 
+    def _get_silo_context(self, process_name):
+        try:
+            key, config = self._get_process_context(process_name)
+        except (AttributeError, TypeError, ValueError):
+            return None, None
+        return (
+            (key, config)
+            if key == "silo" and isinstance(config, dict)
+            else (None, None)
+        )
+
     def _check_process_health(self, process_name, pid):
         health = self.get_process_health(process_name, pid)
         return health["status"] != "unhealthy", health["reason"]
@@ -2341,7 +2500,11 @@ class ProcessHandler:
             }
 
         host = self._normalize_host(config.get("host"))
-        ports = self._collect_config_ports(config)
+        ports = (
+            [config.get("port", 8070)]
+            if config_key == "silo"
+            else self._collect_config_ports(config)
+        )
         for port in ports:
             if not self._is_port_open(host, port):
                 return {
@@ -2373,8 +2536,8 @@ class ProcessHandler:
                 type(error).__name__,
             )
             return {
-                "status": "degraded",
-                "healthy": True,
+                "status": "unhealthy" if config_key == "silo" else "degraded",
+                "healthy": config_key != "silo",
                 "reason": (
                     "Application health probe could not be evaluated; "
                     "using process and port checks"
@@ -2386,6 +2549,13 @@ class ProcessHandler:
             }
         if application_health is not None:
             return application_health
+        if config_key == "silo":
+            return {
+                "status": "unhealthy",
+                "healthy": False,
+                "reason": "Silo native readiness could not be evaluated.",
+                "details": {"probe": "application"},
+            }
 
         return {
             "status": "healthy",

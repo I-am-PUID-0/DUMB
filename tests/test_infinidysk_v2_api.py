@@ -12,10 +12,12 @@ class NativeMigrationAPITests(unittest.TestCase):
         # Existing router tests intentionally install module doubles. A fresh
         # interpreter exercises actual FastAPI dependencies regardless of order.
         code = textwrap.dedent("""
+            from pathlib import Path
             from types import SimpleNamespace
             from unittest.mock import Mock, patch
             import asyncio
             import json
+            import tomllib
             from api.api_service import create_app
             from api.routers import infinidysk_v2 as router
             from utils import infinidysk_migration_admission as admission
@@ -241,7 +243,9 @@ class NativeMigrationAPITests(unittest.TestCase):
                     paths = app.openapi()['paths']
                     for path in ('/status', '/preview', '/rehearse', '/prepare', '/activate', '/start', '/jobs/{job_id}', '/jobs/{job_id}/report', '/rollback', '/cancel', '/retry-consumers', '/finish-consumer-recovery', '/cleanup/preview', '/cleanup', '/postgres/status', '/postgres/prepare-target', '/postgres/preview', '/postgres/start', '/postgres/cutover', '/postgres/cancel', '/postgres/rollback'):
                         assert '/process/infinidysk-v2' + path in paths, path
-                    assert app.version == '2.24.0'
+                    with Path('pyproject.toml').open('rb') as metadata:
+                        source_version = tomllib.load(metadata)['project']['version']
+                    assert app.version == source_version
             """)
         result = subprocess.run(
             [sys.executable, "-c", code],

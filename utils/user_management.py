@@ -583,6 +583,7 @@ def migrate_symlinks():
                 ("/bazarr", os.path.join(data_root, "bazarr")),
                 ("/seerr", os.path.join(data_root, "seerr")),
                 ("/jellyfin", os.path.join(data_root, "jellyfin")),
+                ("/silo", os.path.join(data_root, "silo")),
                 ("/emby", os.path.join(data_root, "emby")),
                 ("/sonarr", os.path.join(data_root, "sonarr")),
                 ("/radarr", os.path.join(data_root, "radarr")),

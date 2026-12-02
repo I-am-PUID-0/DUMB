@@ -35,6 +35,22 @@ from utils.mediastorm_installer import (
     mediastorm_runtime_matches_selection,
     mediastorm_target_status,
 )
+from utils.silo_installer import (
+    SiloInstallError,
+    silo_install_selector,
+    silo_runtime_ready,
+    silo_runtime_matches_selection,
+    silo_target_status,
+    install_silo_runtime,
+)
+from utils.silo_settings import SiloConfigurationError, silo_launch_config
+from utils.silo_lifecycle import (
+    SiloRecoveryRequired,
+    assert_silo_launch_allowed,
+    record_silo_phase,
+    mark_silo_healthy,
+    silo_startup_budget,
+)
 from utils.audiobookshelf_installer import (
     AudiobookshelfInstallError,
     audiobookshelf_install_selector,
@@ -180,12 +196,20 @@ class Update:
         )
         from utils.installation_backup import installation_backup_blocker
 
-        with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+        # run_pending invokes this while owning the scheduler registry lock.
+        # Lifecycle callbacks can reschedule while holding migration admission;
+        # never wait here in the reverse order. Keep the due marker unchanged
+        # so the recurring job retries, honoring any cancellation/reschedule.
+        if not INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(blocking=False):
+            return False
+        try:
             if installation_backup_blocker():
                 return False
             return self._dispatch_scheduled_work_admitted(
                 kind, process_name, callback, *args
             )
+        finally:
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
 
     def _dispatch_scheduled_work_admitted(self, kind, process_name, callback, *args):
         if self.process_handler.shutting_down:
@@ -378,7 +402,7 @@ class Update:
         return f"{release}-{sha[:8]}", None
 
     def supports_manual_update(self, key, config):
-        if key in {"aiostreams", "audiobookshelf"}:
+        if key in {"aiostreams", "audiobookshelf", "silo"}:
             return True
         if key in {
             "plex",
@@ -407,6 +431,11 @@ class Update:
         return not any(character.isdigit() for character in release)
 
     def _get_update_block_reason(self, config, key=None):
+        if key == "silo":
+            try:
+                return silo_install_selector(config).split(":", 1)[0]
+            except SiloInstallError:
+                return "branch" if config.get("branch_enabled") else "commit"
         if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
             try:
                 selector = selected_release(config)
@@ -446,7 +475,13 @@ class Update:
         return current.removeprefix("v") == configured.removeprefix("v")
 
     @staticmethod
-    def _configured_target_label(config, block_reason):
+    def _configured_target_label(config, block_reason, key=None):
+        if key == "silo":
+            try:
+                kind, reference = silo_install_selector(config).split(":", 1)
+                return f"{kind} {reference[:12] if kind == 'commit' else reference}"
+            except SiloInstallError:
+                return "invalid source selection"
         if infinidysk_v2_runtime.is_v2(config):
             try:
                 return f"release {selected_release(config)}"
@@ -940,6 +975,17 @@ class Update:
                 start_time,
                 next_check_at,
             )
+        if key == "silo":
+            return self._manual_check_silo(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
         if key == "audiobookshelf":
             return self._manual_check_audiobookshelf(
                 process_name,
@@ -1113,6 +1159,123 @@ class Update:
                 }
             )
         return payload
+
+    def _manual_check_silo(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        del process_name
+        try:
+            target = silo_target_status(config)
+        except SiloInstallError as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        payload = {
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
+            "reason": block_reason,
+            "message": (
+                "Configured Silo source is installed"
+                if installed
+                else "Configured Silo source is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_commit_sha": target.get("current_commit_sha") or "",
+            "available_commit_sha": target["commit_sha"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+        if block_reason:
+            payload.update(
+                configured_target_kind=block_reason,
+                configured_target_installed=installed,
+            )
+        return payload
+
+    def _update_silo(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            silo_launch_config(config)
+            if not force:
+                return False, f"{process_name} source updates require a manual install."
+            assert_silo_launch_allowed(config)
+            target = silo_target_status(config)
+
+            def before_activate():
+                record_silo_phase(
+                    config,
+                    "prepared",
+                    previous_commit=target.get("current_commit_sha") or "",
+                    selected_commit=target.get("commit_sha") or "",
+                )
+                running = self.process_handler.process_names.get(process_name)
+                if running is not None:
+                    self.stop_process(process_name)
+                    if running.poll() is None:
+                        raise SiloInstallError(
+                            "Silo could not be stopped; its existing runtime was preserved."
+                        )
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock("silo"):
+                result = install_silo_runtime(
+                    config, before_activate=before_activate, force=True
+                )
+            record_silo_phase(
+                config,
+                "prepared",
+                selected_commit=result.get("commit_sha")
+                or target.get("commit_sha")
+                or "",
+            )
+        except (
+            SiloInstallError,
+            SiloConfigurationError,
+            SiloRecoveryRequired,
+            OSError,
+        ) as error:
+            return False, f"Failed Silo update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        version = (
+            result.get("display_version") or result.get("version") or "selected source"
+        )
+        return True, f"Updated {process_name} to {version}."
 
     def _manual_check_audiobookshelf(
         self,
@@ -2433,6 +2596,11 @@ class Update:
                 process_name, config, key, instance_name, force=True
             )
 
+        if key == "silo":
+            return self._update_silo(
+                process_name, config, key, instance_name, force=True
+            )
+
         if key == "audiobookshelf":
             return self._update_audiobookshelf(
                 process_name, config, key, instance_name, force=True
@@ -2460,7 +2628,7 @@ class Update:
             return configure_project(self.process_handler, process_name)
 
         if key in {"dumb_frontend", "traefik_proxy_admin"}:
-            source_identity = self._configured_target_label(config, block_reason)
+            source_identity = self._configured_target_label(config, block_reason, key)
 
             def install_candidate():
                 return install_selected_source()
@@ -2505,7 +2673,7 @@ class Update:
         if not process:
             return False, f"Failed to start {process_name}: {error}"
 
-        target_label = self._configured_target_label(config, block_reason)
+        target_label = self._configured_target_label(config, block_reason, key)
         return True, f"Installed configured {target_label} for {process_name}."
 
     def _transactional_frontend_update(
@@ -2969,7 +3137,7 @@ class Update:
             self._cancel_auto_update_job(process_name)
             blocked_by_source = bool(block_reason)
             target_label = (
-                self._configured_target_label(config, block_reason)
+                self._configured_target_label(config, block_reason, key)
                 if block_reason
                 else None
             )
@@ -3315,6 +3483,16 @@ class Update:
     ):
         if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
             return not bool(infinidysk_v2_runtime.installed_active_v2_version(config))
+        if key == "silo":
+            try:
+                selector = silo_install_selector(config)
+            except SiloInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/silo"
+            return not (
+                silo_runtime_ready(runtime)
+                and silo_runtime_matches_selection(runtime, selector)
+            )
         if key == "audiobookshelf":
             try:
                 selector = audiobookshelf_install_selector(config)
@@ -3469,7 +3647,9 @@ class Update:
         block_reason = self._get_update_block_reason(latest_config, key)
         if block_reason:
             self._cancel_auto_update_job(process_name)
-            target_label = self._configured_target_label(latest_config, block_reason)
+            target_label = self._configured_target_label(
+                latest_config, block_reason, key
+            )
             self._finish_scheduled_work_status(
                 "update",
                 process_name,
@@ -4686,6 +4866,8 @@ class Update:
                 payload.get("status") == "updated",
                 payload.get("message") or "Native runtime update failed.",
             )
+        if key == "silo":
+            return self._update_silo(process_name, config, key, instance_name)
         if key == "audiobookshelf":
             return self._update_audiobookshelf(process_name, config, key, instance_name)
         if key in {"whisparr", "whisparr-v3"}:
@@ -5493,6 +5675,9 @@ class Update:
         return normalized
 
     def _snapshot_target(self, key, config):
+        if key == "silo":
+            # Its PostgreSQL migrations cannot be undone by runtime-only copies.
+            return None
         if key == "audiobookshelf":
             try:
                 runtime = audiobookshelf_paths(config)["runtime_dir"]
@@ -5521,7 +5706,22 @@ class Update:
             return None
         return os.path.realpath(target_dir)
 
+    @staticmethod
+    def _silo_lifecycle_config(process_name):
+        lookup = getattr(CONFIG_MANAGER, "find_key_for_process", None)
+        context = lookup(process_name) if callable(lookup) else None
+        if (
+            isinstance(context, (tuple, list))
+            and len(context) == 2
+            and context[0] == "silo"
+        ):
+            config = CONFIG_MANAGER.get_instance(context[1], "silo")
+            return config if isinstance(config, dict) else None
+        return None
+
     def _capture_rollback_snapshot(self, process_name):
+        if self._silo_lifecycle_config(process_name) is not None:
+            return
         if process_name in self._rollback_snapshots:
             return
         key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
@@ -5563,6 +5763,13 @@ class Update:
             ) from error
 
     def _recover_pending_snapshot(self, process_name):
+        if self._silo_lifecycle_config(process_name) is not None:
+            if process_name in self._rollback_snapshots:
+                self.process_handler.mark_silo_startup_failure(
+                    process_name,
+                    "A runtime-only rollback was refused because Silo may have migrated its database. Retained snapshot material requires manual recovery.",
+                )
+            return False
         snapshot = self._rollback_snapshots.pop(process_name, None)
         if snapshot is None:
             return False
@@ -5655,6 +5862,9 @@ class Update:
         stabilization = max(
             0, int(settings.get("activation_stabilization_seconds", 15))
         )
+        silo_config = self._silo_lifecycle_config(process_name)
+        if silo_config is not None:
+            timeout = silo_startup_budget(silo_config, stabilization)
         deadline = time.monotonic() + timeout
         ready_since = None
         last_reason = "Service did not become ready."
@@ -5689,6 +5899,28 @@ class Update:
         return False, last_reason
 
     def _finalize_runtime_snapshot(self, process_name, process):
+        silo_config = self._silo_lifecycle_config(process_name)
+        if silo_config is not None:
+            healthy, error = (
+                self._wait_for_update_health(process_name)
+                if process
+                else (False, "The replacement process did not start.")
+            )
+            if healthy:
+                try:
+                    mark_silo_healthy(silo_config)
+                except (OSError, ValueError):
+                    healthy, error = (
+                        False,
+                        "Silo's recovery receipt could not be finalized.",
+                    )
+            if not healthy:
+                self.process_handler.mark_silo_startup_failure(process_name, error)
+                return (
+                    False,
+                    f"Silo startup did not reach stable native readiness ({error}). The selected runtime/database and any still-running child were preserved. Automatic runtime-only rollback is unsafe after possible schema migration; review the retained recovery receipt and restore the matching database/key/runtime before retrying.",
+                )
+            return process, None
         snapshot = self._rollback_snapshots.get(process_name)
         if snapshot is None:
             if not process:

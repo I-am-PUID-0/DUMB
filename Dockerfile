@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG RCLONE_TAG=latest
-ARG GO_VERSION=1.27.2
+ARG GO_VERSION=1.27.4
 ARG DUMB_DOCS_REF=master
 
 FROM golang:${GO_VERSION}-bookworm AS go-runtime
@@ -60,7 +60,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       python3.11 python3.11-venv python3.11-dev python3.12 python3.12-venv python3.12-dev libffi-dev libpython3.11 libpq-dev \
       fuse3 libfuse-dev ffmpeg mesa-va-drivers mesa-vulkan-drivers openssl unzip pkg-config \
       libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev libpixman-1-dev librsvg2-dev \
-      postgresql-client-16 postgresql-16 postgresql-contrib-16 pgagent \
+      postgresql-client-16 postgresql-16 postgresql-contrib-16 postgresql-16-pgvector pgagent libvips-dev \
       htop bash tini gpgv && \
     test -f /usr/include/fuse/fuse.h && \
     # Native mounts run as the configured user and are shared with media apps.

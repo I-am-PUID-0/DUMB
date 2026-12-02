@@ -162,6 +162,13 @@ def _connection_target(connection, managed):
 
 
 def _specifications(config, key, instance_name, service):
+    if key == "silo":
+        raise ServicePostgresError(
+            "Silo requires pgvector, whose privileged extension restore is outside "
+            "DUMB's selected-service backup contract. Use a whole-installation "
+            "backup for DUMB-managed PostgreSQL, or Silo's native backup; retain "
+            "the original encryption key."
+        )
     provider = _provider_for_service(key, service)
     if key in ARR_POSTGRES_KEYS and arr_postgres_config_file_enabled(service):
         provider = "postgresql"
@@ -280,7 +287,16 @@ def _unqualified_local_names(config, key, instance_name, service):
         and service.get("postgres_enabled") is not True
     ):
         return []
-    connection = _service_postgres_connection(key, service, config)
+    try:
+        connection = _service_postgres_connection(key, service, config)
+    except (OSError, ValueError):
+        if key != "silo":
+            raise
+        raise ServicePostgresError(
+            "Silo's configured database identity is unavailable; restore its "
+            "private connection file before selecting service backups. "
+            "Competing database ownership could not be excluded."
+        ) from None
     try:
         if connection.get("dsn"):
             parsed = urlsplit(str(connection["dsn"]))
@@ -299,6 +315,52 @@ def _unqualified_local_names(config, key, instance_name, service):
     except (ValueError, TypeError):
         pass
     return []
+
+
+class _ServiceDatabaseInventory:
+    """Request-local specs and conservative ownership, never an admission proof."""
+
+    def __init__(self, config):
+        self.config = config
+        self.entries = []
+        self._fallback = {}
+        for key, instance, service in _entries(config):
+            try:
+                specs = _specifications(config, key, instance, service)
+            except Exception as error:
+                specs = error
+            self.entries.append(((key, instance), service, specs))
+
+    def selected(self, key, instance_name=None):
+        selected = None
+        owners = {}
+        target = (key, instance_name)
+        for owner, service, specs in self.entries:
+            if isinstance(specs, Exception):
+                if not isinstance(specs, ServicePostgresError) or owner == target:
+                    raise specs
+                if owner not in self._fallback:
+                    self._fallback[owner] = _unqualified_local_names(
+                        self.config, *owner, service
+                    )
+                names = self._fallback[owner]
+            else:
+                if owner == target:
+                    selected = specs
+                names = [spec["database"] for spec in specs]
+            for name in names:
+                owners.setdefault(name, []).append(owner)
+        if selected is None:
+            raise ServicePostgresError(
+                "The selected service instance no longer exists."
+            )
+        for spec in selected:
+            if owners.get(spec["database"]) != [target]:
+                raise ServicePostgresError(
+                    "A selected database is shared with another configured service or "
+                    "instance; use a whole-installation backup instead."
+                )
+        return selected
 
 
 def service_databases(config, key, instance_name=None):

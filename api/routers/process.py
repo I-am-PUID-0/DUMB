@@ -381,6 +381,7 @@ STATIC_URLS_BY_KEY = {
     "cli_battery": "https://github.com/godver3/clyde/tree/v0.7.28/cli_battery",
     "plex": "https://www.plex.tv/",
     "jellyfin": "https://jellyfin.org",
+    "silo": "https://github.com/Silo-Server/silo-server",
     "emby": "https://emby.media",
     "sonarr": "https://sonarr.tv/",
     "radarr": "https://radarr.video",
@@ -466,6 +467,7 @@ DEFAULT_SERVICE_PORTS = {
     "whisparr": 6969,
     "bazarr": 6767,
     "jellyfin": 8096,
+    "silo": 8070,
     "plex": 32400,
     "emby": 8096,
     "tautulli": 8181,
@@ -495,6 +497,7 @@ CORE_SERVICE_DEPENDENCIES = {
     "infinidysk": ["rclone"],
     "plex": [],
     "jellyfin": [],
+    "silo": [],
     "emby": [],
     "sonarr": [],
     "radarr": [],
@@ -522,6 +525,11 @@ def _effective_core_dependencies(
     if core_key == "infinidysk" and str(cfg.get("runtime_generation") or "1") == "2":
         if cfg.get("mount_backend") == "fuse":
             deps = [dep for dep in deps if dep != "rclone"]
+
+    if core_key == "silo":
+        from utils.silo_settings import silo_uses_managed_postgres
+
+        deps = ["postgres"] if silo_uses_managed_postgres(cfg) else []
 
     if core_key == "decypharr":
         mount_type = _normalize_dep_token(cfg.get("mount_type") or "")
@@ -602,6 +610,7 @@ ONBOARDING_CORE_SERVICE_KEYS = {
     "plex",
     "jellyfin",
     "emby",
+    "silo",
     "cli_debrid",
     "decypharr",
     "infinidysk",
@@ -622,6 +631,7 @@ ONBOARDING_HIDDEN_CORE_SERVICES = set()
 CORE_SERVICE_NAMES = {
     "plex": "Plex Media Server",
     "jellyfin": "Jellyfin Media Server",
+    "silo": "Silo Server",
     "emby": "Emby Media Server",
     "cli_debrid": "Clyde (formerly CLI Debrid)",
     "decypharr": "Decypharr",
@@ -714,6 +724,14 @@ Plex Media Server
 Recommended to run onboarding for Plex Media Server separately due to claim token timeout of 5 minutes.
 
 Documentation: https://dumbarr.com/services/core/plex-media-server""",
+    "silo": """\
+Silo Server
+- Media server with a native web UI and separate Jellyfin and Audiobookshelf compatibility listeners.
+- Requires PostgreSQL 16 with pgvector; DUMB can provision its managed database.
+- Builds an official source branch or full commit; source updates require manual installation.
+- Configure the first administrator, libraries and providers in Silo's native setup.
+
+Documentation: https://dumbarr.com/dev/services/core/silo/""",
     "jellyfin": """\
 Jellyfin Media Server
 - Open‑source media server software for organizing and streaming your media library.
@@ -961,6 +979,8 @@ SERVICE_OPTION_DESCRIPTIONS = {
     "suppress_logging": "If true, silences all service log output.",
     "log_level": "Verbosity level for logs (e.g. DEBUG, INFO, WARN).",
     "port": "TCP port the service will listen on.",
+    "jellyfin_port": "TCP port for Silo's Jellyfin compatibility listener (default 8071).",
+    "audiobookshelf_port": "TCP port for Silo's Audiobookshelf compatibility listener (default 8072).",
     "frontend_port": "TCP port the InfiniDysk frontend will listen on.",
     "backend_port": "TCP port the InfiniDysk backend will listen on.",
     "auto_update": "Enable scheduled update checks.",
@@ -1008,6 +1028,15 @@ SERVICE_OPTION_DESCRIPTIONS = {
 }
 
 
+SILO_OPTION_DESCRIPTIONS = dict(
+    config_dir="Persistent local Silo directory for encryption keys, artwork, plugins, user state and native settings.",
+    postgres_enabled="Provision DUMB's PostgreSQL database. Disable only when an external DATABASE_URL or DATABASE_URL_FILE is supplied in advanced environment settings.",
+    branch_enabled="Build an official Silo source branch; updates require manual installation.",
+    branch="Official Silo source branch, normally main. Clear commit_sha to use it.",
+    commit_sha="Pin Silo to a full 40-character official source commit; overrides branch selection.",
+)
+
+
 BASIC_FIELDS = set(SERVICE_OPTION_DESCRIPTIONS.keys())
 
 
@@ -1028,6 +1057,7 @@ def _basic_service_fields(
                 service_key == "audiobookshelf"
                 and key in {"config_dir", "metadata_dir"}
             )
+            or (service_key == "silo" and key == "config_dir")
         )
         and key not in hidden_fields
     }
@@ -3932,6 +3962,11 @@ def ensure_arr_postgres_dependency_running(
     service_key: str, service_config: dict, updater, api_state, logger
 ) -> None:
     arr_keys = {"sonarr", "radarr", "lidarr", "prowlarr", "whisparr"}
+    if service_key == "silo":
+        from utils.silo_settings import silo_uses_managed_postgres
+
+        if not silo_uses_managed_postgres(service_config):
+            return
     if service_key not in arr_keys and service_key not in SERVICE_POSTGRES_KEYS:
         return
     if service_key in arr_keys and not arr_postgres_enabled(service_config):
@@ -4426,6 +4461,8 @@ def _dep_process_ports(process_entry: dict) -> list[int]:
         "port",
         "frontend_port",
         "backend_port",
+        "jellyfin_port",
+        "audiobookshelf_port",
         "web_port",
         "ui_port",
         "http_port",
@@ -4749,6 +4786,9 @@ def _seed_used_ports(config: dict, used_ports: dict[int, str], logger=None) -> N
             if key == "infinidysk":
                 _add(cfg.get("frontend_port"), "infinidysk:frontend_port")
                 _add(cfg.get("backend_port"), "infinidysk:backend_port")
+            if key == "silo":
+                for field in ("jellyfin_port", "audiobookshelf_port"):
+                    _add(cfg.get(field), f"silo:{field}")
             _add(cfg.get("port"), f"{key}:port")
 
 
@@ -5087,7 +5127,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
         else request.core_services
     ):
         ident = normalize_identifier(svc.name)
-        if ident in ("plex", "jellyfin", "emby"):
+        if ident in ("plex", "jellyfin", "emby", "silo"):
             priority_services.append(svc)
         else:
             remaining_services.append(svc)
@@ -5855,6 +5895,17 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                     logger,
                     allow_in_use_for_owner=is_running,
                 )
+                if config_key == "silo":
+                    for field in ("jellyfin_port", "audiobookshelf_port"):
+                        _reserve_config_port(
+                            config_key,
+                            core_cfg,
+                            field,
+                            used_ports,
+                            logger,
+                            label=field,
+                            allow_in_use_for_owner=is_running,
+                        )
                 if config_key == "infinidysk":
                     _reserve_config_port(
                         "infinidysk",
@@ -6114,8 +6165,12 @@ async def get_core_services(
         # Field descriptions
         svc_opt_desc: Dict[str, Dict[str, str]] = {}
         for svc_key, opts in svc_opts.items():
+            option_descriptions = {
+                **SERVICE_OPTION_DESCRIPTIONS,
+                **(SILO_OPTION_DESCRIPTIONS if svc_key == "silo" else {}),
+            }
             svc_opt_desc[svc_key] = {
-                field: SERVICE_OPTION_DESCRIPTIONS[field] for field in opts.keys()
+                field: option_descriptions[field] for field in opts.keys()
             }
             if svc_key == "cli_debrid" and "mount_backend" in opts:
                 svc_opt_desc[svc_key][
@@ -6442,7 +6497,7 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "install_cache_limit_settings": True,
         "media_library_protection": True,
         "service_reset": True,
-        "media_library_protection_service_keys": ["plex", "jellyfin", "emby"],
+        "media_library_protection_service_keys": ["plex", "jellyfin", "emby", "silo"],
         "plex_library_settings": True,
         "configured_source_install": True,
         "commit_sha_pinning": True,

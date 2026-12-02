@@ -81,6 +81,9 @@ class HttpProbe:
 
 HTTP_PROBES = {
     "infinidysk": HttpProbe("InfiniDysk backend health", "/health", "backend_port"),
+    "silo": HttpProbe(
+        "Silo native readiness", "/api/v1/ready", required_json_key="status"
+    ),
     "jellyfin": HttpProbe("Jellyfin health", "/health"),
     "emby": HttpProbe(
         "Emby application ping", "/emby/System/Ping", healthy_text="Emby Server"
@@ -484,6 +487,19 @@ class ServiceHealthMonitor:
             details["components"] = components
 
         response_status = int(details["http_status"])
+        if (
+            probe["name"] == "Silo native readiness"
+            and 200 <= response_status < 300
+            and (
+                not isinstance(payload, dict)
+                or payload.get("status") not in {"ok", "degraded"}
+            )
+        ):
+            return _result(
+                "unhealthy",
+                f"{process_name} did not return recognized native readiness",
+                details,
+            )
         if 200 <= response_status < 300:
             validation_failure = self._validate_success_payload(probe, payload, text)
             if validation_failure:

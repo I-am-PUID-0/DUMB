@@ -87,6 +87,7 @@ def refresh_requirements(record, payload):
                     "jellyfin",
                     "emby",
                     "audiobookshelf",
+                    "silo",
                 }
                 for name in ("runtime", "account", "libraries", "webdav")
             }
@@ -122,7 +123,7 @@ def refresh_requirements(record, payload):
         ):
             dynamic = {
                 resource + "::" + name
-                for resource in {"plex", "jellyfin", "emby"}
+                for resource in {"plex", "jellyfin", "emby", "silo"}
                 for name in ("runtime", "account")
             }
             prerequisites = [
@@ -130,7 +131,7 @@ def refresh_requirements(record, payload):
             ]
             target = values.get(action["source"] + "::media_server")
             dependencies = [action["source"] + "::backend_connection"]
-            if target in {"plex", "jellyfin", "emby"}:
+            if target in {"plex", "jellyfin", "emby", "silo"}:
                 dependencies.extend(
                     target + "::" + name for name in ("runtime", "account")
                 )

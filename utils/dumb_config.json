@@ -646,7 +646,7 @@
       "run_before_start": false,
       "interval_minutes": 10080,
       "idle_check_minutes": 5,
-      "backoff_multiplier": 2.0,
+      "backoff_multiplier": 2,
       "max_backoff_minutes": 60,
       "max_wait_minutes": 0,
       "install_dir": "/data/dbrepair",
@@ -1555,5 +1555,36 @@
     "compression": "none",
     "scope": "installation",
     "service_ids": []
+  },
+  "silo": {
+    "enabled": false,
+    "process_name": "Silo Server",
+    "repo_owner": "Silo-Server",
+    "repo_name": "silo-server",
+    "commit_sha": "cf67b46d5d5074e56d2cd0e98d6f4ef1f009a737",
+    "branch_enabled": false,
+    "branch": "main",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "port": 8070,
+    "jellyfin_port": 8071,
+    "audiobookshelf_port": 8072,
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "postgres_enabled": true,
+    "startup_timeout_seconds": 0,
+    "runtime_dir": "/opt/silo",
+    "config_dir": "/silo",
+    "log_file": "/log/silo.log",
+    "command": [
+      "/opt/silo/silo",
+      "-env",
+      "/dev/null"
+    ],
+    "env": {
+      "SILO_BACKUP_ENABLED": "true"
+    }
   }
 }
