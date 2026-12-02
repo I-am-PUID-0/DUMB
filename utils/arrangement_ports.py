@@ -6,7 +6,15 @@ import socket
 
 from utils.arrangement_plan import project_configuration, resource_config
 
-PORT_FIELDS = ("port", "backend_port", "frontend_port", "webdav_port", "rclone_rc_port")
+PORT_FIELDS = (
+    "port",
+    "backend_port",
+    "frontend_port",
+    "webdav_port",
+    "rclone_rc_port",
+    "jellyfin_port",
+    "audiobookshelf_port",
+)
 
 
 def _available(port):

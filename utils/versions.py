@@ -330,12 +330,12 @@ class Versions:
                     "version.txt",
                 )
                 is_file = True
-            elif key == "audiobookshelf":
+            elif key in {"audiobookshelf", "silo"}:
                 config = CONFIG_MANAGER.get_instance(instance_name, key)
                 if not config:
                     raise ValueError(f"Configuration for {process_name} not found.")
                 version_path = os.path.join(
-                    config.get("runtime_dir") or "/opt/audiobookshelf", "version.txt"
+                    config.get("runtime_dir") or f"/opt/{key}", "version.txt"
                 )
                 is_file = True
             elif key == "aiostreams":
@@ -614,6 +614,7 @@ class Versions:
                             or key == "mediastorm"
                             or key == "aiostreams"
                             or key == "audiobookshelf"
+                            or key == "silo"
                             or key == "altmount"
                             or key == "traefik_proxy_admin"
                             or key == "authelia"

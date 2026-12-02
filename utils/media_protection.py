@@ -28,7 +28,7 @@ from utils.infinidysk_migration_admission import (
 from utils.notifications import notify_event
 from utils.private_files import atomic_write_private_text
 
-MEDIA_KEYS = ("plex", "jellyfin", "emby")
+MEDIA_KEYS = ("plex", "jellyfin", "emby", "silo")
 STORAGE_KEYS = {
     "rclone",
     "infinidysk",
@@ -651,6 +651,10 @@ def build_adapter(key: str, process_name: str, logger) -> MediaServerAdapter:
     policy = protection_policy(process_name)
     if key == "plex":
         return PlexAdapter(key, process_name, config, policy, logger)
+    if key == "silo":
+        from utils.silo_media import SiloAdapter
+
+        return SiloAdapter(key, process_name, config, policy, logger)
     return MediaBrowserAdapter(key, process_name, config, policy, logger)
 
 
@@ -919,7 +923,15 @@ class MediaProtectionManager:
                 try:
                     state["guard_snapshot"] = adapter.enter_scan_guard()
                 except Exception as error:
+                    state["guard_snapshot"] = getattr(error, "snapshot", None)
                     state["guard_error"] = str(error)
+                    retry_after = getattr(error, "retry_after_seconds", None)
+                    if (
+                        isinstance(retry_after, (int, float))
+                        and not isinstance(retry_after, bool)
+                        and retry_after > 0
+                    ):
+                        state["guard_retry_after_at"] = time.time() + retry_after
                     self.logger.warning(
                         "Could not fully guard %s scans: %s",
                         entry["process_name"],
@@ -992,7 +1004,15 @@ class MediaProtectionManager:
                 try:
                     state["guard_snapshot"] = adapter.enter_scan_guard()
                 except Exception as error:
+                    state["guard_snapshot"] = getattr(error, "snapshot", None)
                     state["guard_error"] = str(error)
+                    retry_after = getattr(error, "retry_after_seconds", None)
+                    if (
+                        isinstance(retry_after, (int, float))
+                        and not isinstance(retry_after, bool)
+                        and retry_after > 0
+                    ):
+                        state["guard_retry_after_at"] = time.time() + retry_after
                 activity = entry.get("activity") or {}
                 if (
                     entry["policy"].get("stop_when_idle_on_outage", True)
@@ -1042,6 +1062,11 @@ class MediaProtectionManager:
     def _ready_for_recovery(self, incident: dict) -> bool:
         if incident.get("awaiting_operation_completion"):
             return False
+        if any(
+            time.time() < float(state.get("guard_retry_after_at") or 0)
+            for state in incident.get("media_servers", [])
+        ):
+            return False
         return self._dependency_ready(incident)
 
     def _dependency_ready(self, incident: dict) -> bool:
@@ -1089,6 +1114,7 @@ class MediaProtectionManager:
             incident["status"] = "recovering"
             self._save()
         errors = []
+        retry_delay = 60
         for state in incident.get("media_servers", []):
             process_name = state.get("process_name")
             if (
@@ -1108,13 +1134,20 @@ class MediaProtectionManager:
                     ).restore_scan_guard(snapshot)
                 except Exception as error:
                     errors.append(f"{process_name} scan settings: {error}")
+                    retry_after = getattr(error, "retry_after_seconds", None)
+                    if (
+                        isinstance(retry_after, (int, float))
+                        and not isinstance(retry_after, bool)
+                        and retry_after > retry_delay
+                    ):
+                        retry_delay = retry_after
         with self.lock:
             incident["status"] = "recovery_failed" if errors else "recovered"
             incident["recovered_at"] = time.time()
             incident["errors"] = errors
             if errors:
                 incident["recovery_failure_notified"] = True
-                incident["next_recovery_attempt_at"] = time.time() + 60
+                incident["next_recovery_attempt_at"] = time.time() + retry_delay
             else:
                 incident.pop("next_recovery_attempt_at", None)
             self._save()

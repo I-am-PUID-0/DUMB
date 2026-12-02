@@ -1119,7 +1119,7 @@ def build_plan(
         for task, label, instructions, required in MANUAL_TASKS.get(key, ()):
             automation = (
                 "after_input"
-                if task == "account" and key in {"jellyfin", "audiobookshelf"}
+                if task == "account" and key in {"jellyfin", "audiobookshelf", "silo"}
                 else "manual"
             )
             required_fields = (
@@ -1127,6 +1127,8 @@ def build_plan(
                 if automation == "after_input"
                 else []
             )
+            if key == "silo" and task == "account":
+                required_fields.append(f"{rid}::admin_email")
             actions.append(
                 action(
                     resource,
@@ -1305,9 +1307,13 @@ def build_plan(
                 ("book", "podcast")
                 if key == "audiobookshelf"
                 else (
-                    ("movie", "show", "music")
-                    if key == "plex"
-                    else ("movie", "show", "music", "book", "mixed")
+                    ("movie", "show")
+                    if key == "silo"
+                    else (
+                        ("movie", "show", "music")
+                        if key == "plex"
+                        else ("movie", "show", "music", "book", "mixed")
+                    )
                 )
             )
             fields.append(
@@ -1333,7 +1339,7 @@ def build_plan(
                     ],
                     default_media_type=library_types[0],
                     supports_language=key != "audiobookshelf",
-                    supports_scan_on_create=key in {"jellyfin", "emby"},
+                    supports_scan_on_create=key in {"jellyfin", "emby", "silo"},
                 )
             )
             actions.append(
@@ -1384,7 +1390,7 @@ def build_plan(
                         "Obtain a short-lived token at https://plex.tv/claim/ after Plex is ready. Retry only account authorization; a claimed server is never initialized again.",
                     )
                 )
-            if key in {"jellyfin", "emby"}:
+            if key in {"jellyfin", "emby", "silo"}:
                 fields.append(
                     _field(
                         resource,

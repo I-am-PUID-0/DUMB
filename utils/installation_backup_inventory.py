@@ -59,6 +59,9 @@ FORBIDDEN_ROOTS = {
 CONTROL_KEYS = {"dumb", "dumb_frontend"}
 EXCLUSIONS = [
     {"reason": "External services and databases are not copied."},
+    {
+        "reason": "Silo secret files supplied outside config_dir are excluded; retain their original encryption key and database credentials separately for recovery."
+    },
     {"reason": "Media/download payloads and mounted delivery contents are excluded."},
     {
         "reason": "Container image, logs and disposable cache are not a substitute for image recovery."

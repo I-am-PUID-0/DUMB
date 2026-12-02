@@ -73,7 +73,25 @@ ARR_EDITOR_API = {
     "lidarr": ("artist/editor", "artistIds"),
     "whisparr": ("series/editor", "seriesIds"),
 }
-MEDIA_SERVICE_KEYS = ("plex", "jellyfin", "emby")
+MEDIA_SERVICE_KEYS = ("plex", "jellyfin", "emby", "silo")
+
+
+def _capture_media_scan_guard(adapter, target, scan_guards):
+    guard = {
+        "service_key": target["service_key"],
+        "process_name": target["process_name"],
+    }
+    try:
+        guard["snapshot"] = adapter.enter_scan_guard()
+    except Exception as error:
+        snapshot = getattr(error, "snapshot", None)
+        if isinstance(snapshot, dict):
+            scan_guards.append({**guard, "snapshot": snapshot})
+        raise
+    scan_guards.append(guard)
+    return guard
+
+
 INFINIDYSK_CORE_CONSUMER_KEYS = (
     "rclone",
     "radarr",
@@ -4569,12 +4587,7 @@ class InfiniDyskMigrationManager:
                 if state != "idle":
                     if stop_active_playback and not external_api_only:
                         libraries = adapter.library_paths()
-                        guard = {
-                            "service_key": target["service_key"],
-                            "process_name": process_name,
-                            "snapshot": adapter.enter_scan_guard(),
-                        }
-                        scan_guards.append(guard)
+                        _capture_media_scan_guard(adapter, target, scan_guards)
                         running.extend(
                             self._stop_processes(process_handler, [process_name])
                         )
@@ -4601,12 +4614,7 @@ class InfiniDyskMigrationManager:
                         busy_media_servers.append(process_name)
                     continue
                 libraries = adapter.library_paths()
-                guard = {
-                    "service_key": target["service_key"],
-                    "process_name": process_name,
-                    "snapshot": adapter.enter_scan_guard(),
-                }
-                scan_guards.append(guard)
+                _capture_media_scan_guard(adapter, target, scan_guards)
                 if not external_api_only:
                     running.extend(
                         self._stop_processes(process_handler, [process_name])

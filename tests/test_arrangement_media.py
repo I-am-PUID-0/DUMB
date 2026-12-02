@@ -56,6 +56,17 @@ class FakeMediaServer:
             )
         if self.fail_auth:
             return ApiResponse(401, b'{"error":"private-token-fixture"}')
+        if self.service == "silo" and path == "/api/v2/libraries":
+            if method == "POST":
+                if not self.drop_created_library:
+                    self.libraries.append(
+                        {
+                            "id": str(len(self.libraries) + 1),
+                            **copy.deepcopy(kwargs["json"]),
+                        }
+                    )
+                return ApiResponse(204)
+            return self.response({"items": self.libraries, "page": {"has_more": False}})
         if path == "/Startup/User" and method == "GET":
             return self.response({"Name": "placeholder"})
         if path == "/Startup/User":
@@ -166,7 +177,11 @@ class MediaSetupTests(unittest.TestCase):
                 "port": (
                     8096
                     if service in {"jellyfin", "emby"}
-                    else 32400 if service == "plex" else 13378
+                    else (
+                        8070
+                        if service == "silo"
+                        else 32400 if service == "plex" else 13378
+                    )
                 ),
                 "config_dir": str(directory),
                 "config_file": str(directory / "Preferences.xml"),
@@ -201,6 +216,8 @@ class MediaSetupTests(unittest.TestCase):
                     "paths": ["/library/fixture"],
                     "create_if_missing": True,
                 }
+                if service == "silo":
+                    spec["scan_on_create"] = True
                 fixture[2]["arrangement"]["values"][service + "::libraries"] = [spec]
                 self.assertEqual(
                     self.invoke(fixture, inspect=True)["execution"], "planned"

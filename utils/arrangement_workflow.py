@@ -62,9 +62,23 @@ def schema_fields(resource, config, payload=None):
                     "type": "select",
                     "label": "Playback server",
                     "options": [
-                        {"value": key, "label": key}
-                        for key in ("plex", "jellyfin", "emby", "audiobookshelf")
+                        {
+                            "value": key,
+                            "label": (
+                                "Silo (Jellyfin compatibility)"
+                                if key == "silo"
+                                else key
+                            ),
+                        }
+                        for key in (
+                            "plex",
+                            "jellyfin",
+                            "emby",
+                            "audiobookshelf",
+                            "silo",
+                        )
                         if (config.get(key) or {}).get("enabled")
+                        and (key != "silo" or resource["service_key"] != "lidarr")
                     ],
                 },
                 {
@@ -273,6 +287,7 @@ class NativeWorkflow:
             factory,
         )
         self.arr = self.provider = self.media = None
+        self.silo_media = None
         self.remote_mappings = []
         self.family = action["service_key"]
         self.prefix = "/api/v1" if self.family == "lidarr" else "/api/v3"
@@ -411,7 +426,26 @@ class NativeWorkflow:
             raise ProbeError(
                 "Start and authorize the selected playback server before testing."
             )
-        self.media = media_client(media, media, self.config, self.payload, self.factory)
+        if media == "silo":
+            from utils.arrangement_workflow_silo import SiloWorkflowMedia
+
+            if self.family == "lidarr":
+                raise ProbeError(
+                    "Silo's verified workflow probe supports movie and TV imports; music requires another playback server."
+                )
+            self.silo_media = SiloWorkflowMedia(
+                self.action["source"],
+                self.config,
+                self.payload,
+                self.options,
+                self.factory,
+            )
+            self.media = self.silo_media.client
+        else:
+            self.silo_media = None
+            self.media = media_client(
+                media, media, self.config, self.payload, self.factory
+            )
 
     def item(self):
         kind = (
@@ -468,6 +502,15 @@ class NativeWorkflow:
             "provider_credential": _digest(self.provider_key),
             "arr_auth": _digest(getattr(self.arr, "headers", {})),
             "media_auth": _digest(getattr(self.media, "headers", {})),
+            **(
+                {
+                    "silo_native_url": self.silo_media.native.base_url,
+                    "silo_server_id": self.silo_media.server_id,
+                    "silo_compatibility_id": self.silo_media.compatibility_id,
+                }
+                if self.silo_media is not None
+                else {}
+            ),
             "remote_mappings": _digest(self.remote_mappings),
         }
 
@@ -559,7 +602,9 @@ class NativeWorkflow:
         )
         if not isinstance(identity, dict):
             raise ProbeError("Authorize the playback server before testing.")
-        scan_scope = None
+        scan_scope = self.silo_media.scope(parent["path"]) if media == "silo" else None
+        if media == "silo":
+            self.silo_media.inventory(scan_scope, self.family)
         if (
             self.options["media_server"] in {"jellyfin", "emby"}
             and self.options.get("authorize_library_scan") is True
@@ -836,6 +881,9 @@ class NativeWorkflow:
 
     def refresh_media(self, record, *, removed=False):
         service, path = self.options["media_server"], record["imported"]["path"]
+        if service == "silo":
+            self.silo_media.refresh(record, removed=removed)
+            return
         if service in {"jellyfin", "emby"}:
             _request(
                 self.media,
@@ -962,6 +1010,8 @@ class NativeWorkflow:
 
     def _playback_endpoint(self, record):
         service, imported = self.options["media_server"], record["imported"]
+        if service == "silo":
+            return self.silo_media.playback_endpoint(record, self.family)
         if service in {"jellyfin", "emby"}:
             result = _get(
                 self.media,
@@ -1198,8 +1248,13 @@ def _options(action, payload):
         "jellyfin",
         "emby",
         "audiobookshelf",
+        "silo",
     }:
         raise ProbeError("Choose a managed playback server for the test.")
+    if options["media_server"] == "silo" and action["service_key"] == "lidarr":
+        raise ProbeError(
+            "Silo's verified workflow probe supports movie and TV imports; music requires another playback server."
+        )
     options.setdefault("cleanup_after", True)
     options.setdefault("download_client_id", 0)
     if (
@@ -1413,13 +1468,21 @@ class WorkflowProbe:
         }
         self.save()
         refresh = (
-            "Scans the containing Audiobookshelf library; this requires separate explicit consent."
-            if self.options["media_server"] == "audiobookshelf"
-            else (
-                "Scans the containing media library because you explicitly selected that additional scope."
+            (
+                "Refreshes the exact Silo file and its containing library because you explicitly authorized that additional scope. Cleanup may refresh the file's parent directory."
                 if self.options.get("authorize_library_scan") is True
-                and self.options["media_server"] in {"jellyfin", "emby"}
-                else "Refreshes the imported media path."
+                else "Refreshes the exact Silo file. Cleanup may refresh its parent directory; no server-wide library refresh is sent."
+            )
+            if self.options["media_server"] == "silo"
+            else (
+                "Scans the containing Audiobookshelf library; this requires separate explicit consent."
+                if self.options["media_server"] == "audiobookshelf"
+                else (
+                    "Scans the containing media library because you explicitly selected that additional scope."
+                    if self.options.get("authorize_library_scan") is True
+                    and self.options["media_server"] in {"jellyfin", "emby"}
+                    else "Refreshes the imported media path."
+                )
             )
         )
         return _result(
@@ -1446,6 +1509,7 @@ class WorkflowProbe:
                     (
                         f"The selected scanner covers {(baseline.get('scan_scope') or {}).get('library_count', 0)} configured libraries; multiple-library scanning needs separate consent."
                         if baseline.get("scan_scope")
+                        and self.options["media_server"] != "silo"
                         else "No additional server-wide library scan was selected."
                     ),
                     "Removes only test-owned artifacts when cleanup is selected.",

@@ -24,7 +24,7 @@ from utils.infinidysk_postgres_contracts import (
 )
 from utils.private_files import atomic_write_private_text
 
-SERVICE_POSTGRES_KEYS = ("altmount", "bazarr", "infinidysk", "pulsarr", "seerr")
+SERVICE_POSTGRES_KEYS = ("altmount", "bazarr", "infinidysk", "pulsarr", "seerr", "silo")
 _INFINIDYSK_MIGRATION_CONTEXT = threading.local()
 _INFINIDYSK_MIGRATION_ROOT = Path("/config/arr-postgres-migration")
 _INFINIDYSK_AUTHORIZATION_FILENAME = "infinidysk.json"
@@ -1620,6 +1620,10 @@ def apply_service_postgres_config(
     if key == "infinidysk" and str(service.get("runtime_generation", "1")) == "2":
         return False
 
+    if key == "silo":
+        # Native launch reads a private URL file prepared after the database exists.
+        return False
+
     values = postgres_connection_values(postgres_config, database)
     changed = False
 
@@ -1723,6 +1727,11 @@ def apply_service_postgres_config(
 def iter_postgres_services(config_manager):
     for key in SERVICE_POSTGRES_KEYS:
         section = config_manager.get(key, {}) or {}
+        if key == "silo":
+            from utils.silo_settings import silo_uses_managed_postgres
+
+            if not silo_uses_managed_postgres(section):
+                continue
         if isinstance(section.get("instances"), dict):
             for instance_name, service in section["instances"].items():
                 if (

@@ -181,7 +181,7 @@ def _target(action, config, payload, factory):
             "managed": False,
         }
     service = str(selected).split(".", 1)[0]
-    if service not in {"plex", "jellyfin", "emby"}:
+    if service not in {"plex", "jellyfin", "emby", "silo"}:
         raise AppMediaInputError(
             "This application supports automatic Plex/Jellyfin/Emby linking only."
         )
@@ -201,6 +201,8 @@ def _target(action, config, payload, factory):
         ):
             if not token and item.get("process_name") == cfg.get("process_name"):
                 token = item.get("api_key") or ""
+        if service == "silo":
+            return _silo_compatibility_target(cfg, token, factory)
         base = str(cfg.get("url_base") or cfg.get("base_url") or "").rstrip("/")
         url, managed = f"http://127.0.0.1:{int(cfg.get('port') or 8096)}{base}", True
     if not token:
@@ -216,7 +218,77 @@ def _target(action, config, payload, factory):
     }
 
 
+def _silo_compatibility_target(cfg, token, factory):
+    """Use the explicit compatibility listener after native settings proof.
+
+    Silo's System/Info is public. A separate protected virtual-folder read below
+    verifies this dedicated administrator key before changing any companion app.
+    """
+    if (
+        not isinstance(token, str)
+        or not token
+        or any(
+            ord(char) < 32 or ord(char) == 127 or char in {chr(34), chr(92)}
+            for char in token
+        )
+    ):
+        raise AppMediaInputError(
+            "Provide Silo's dedicated administrator application key."
+        )
+    if str((cfg.get("env") or {}).get("SILO_JELLYFIN_ENABLED", "")).lower() in {
+        "false",
+        "0",
+        "no",
+        "off",
+    }:
+        raise AppMediaInputError(
+            "Enable Silo's Jellyfin compatibility listener before linking this application."
+        )
+    native = factory(
+        f"http://127.0.0.1:{int(cfg.get('port') or 8070)}",
+        headers={"Authorization": f"Bearer {token}"},
+        managed=True,
+        timeout=10,
+    )
+    settings = _request(native, "GET", "/api/v2/admin/settings/effective")
+    if not isinstance(settings, dict) or "jellyfin_compat.enabled" not in settings:
+        raise UnsupportedMediaVersion(
+            "Silo's effective compatibility settings are unavailable."
+        )
+    if str(settings["jellyfin_compat.enabled"]).lower() != "true":
+        raise AppMediaInputError(
+            "Enable Silo's Jellyfin compatibility listener and restart Silo before linking this application."
+        )
+    port = int(cfg.get("jellyfin_port") or 8071)
+    if not 1 <= port <= 65535:
+        raise AppMediaInputError("Configure a valid Silo Jellyfin compatibility port.")
+    url = f"http://127.0.0.1:{port}"
+    return {
+        "service": "jellyfin",
+        "native_service": "silo",
+        "native_client": native,
+        "url": url,
+        "key": token,
+        "managed": True,
+        "client": factory(
+            url,
+            headers={
+                "Authorization": AUTHORIZATION + f', Token="{token}"',
+                "X-Emby-Token": token,
+            },
+            managed=True,
+            timeout=10,
+        ),
+    }
+
+
 def _identity(target):
+    if target.get("native_service") == "silo":
+        folders = _request(target["client"], "GET", "/Library/VirtualFolders")
+        if not isinstance(folders, list):
+            raise UnsupportedMediaVersion(
+                "Silo's protected Jellyfin compatibility API is unavailable."
+            )
     value = _request(
         target["client"], "GET", "/" if target["service"] == "plex" else "/System/Info"
     )

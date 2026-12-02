@@ -37,6 +37,27 @@ redact_sensitive_log_data = _logger.redact_sensitive_log_data
 
 
 class LoggerRedactionTests(unittest.TestCase):
+    def test_silo_json_uses_native_level_and_preserves_record_and_event_time(self):
+        for native, expected in (
+            ("DEBUG", "DEBUG"),
+            ("INFO", "INFO"),
+            ("WARN", "WARNING"),
+            ("ERROR", "ERROR"),
+        ):
+            with self.subTest(level=native):
+                line = (
+                    '{"time":"2026-01-02T03:04:05Z","level":"'
+                    + native
+                    + '","msg":"INFO ERROR are payload","api_key":"fixture-secret"}'
+                )
+                level, message = SubprocessLogger.parse_log_level_and_message(
+                    line, "Custom server", service_key="silo"
+                )
+                self.assertEqual(level, expected)
+                self.assertEqual(message, line)
+                self.assertIn('"time":"2026-01-02T03:04:05Z"', message)
+                self.assertNotIn("fixture-secret", redact_sensitive_log_data(message))
+
     def test_redacts_cloudflared_tunnel_tokens(self):
         line = "CLOUDFLARED_TUNNEL_TOKEN=super-secret-token"
 

@@ -39,7 +39,15 @@ ROLES = {
     ),
     "media-playback": (
         "Media servers and playback",
-        ("plex", "jellyfin", "emby", "audiobookshelf", "mediastorm", "aiostreams"),
+        (
+            "plex",
+            "jellyfin",
+            "emby",
+            "silo",
+            "audiobookshelf",
+            "mediastorm",
+            "aiostreams",
+        ),
     ),
     "requests-discovery": (
         "Requests and discovery",
@@ -56,6 +64,7 @@ CORE_KEYS = frozenset(
         "plex",
         "jellyfin",
         "emby",
+        "silo",
         "cli_debrid",
         "decypharr",
         "infinidysk",
@@ -90,7 +99,7 @@ OPTIONAL_KEYS = frozenset(
     )
 )
 ARR_KEYS = frozenset(("radarr", "sonarr", "lidarr", "whisparr"))
-MEDIA_KEYS = frozenset(("plex", "jellyfin", "emby", "audiobookshelf"))
+MEDIA_KEYS = frozenset(("plex", "jellyfin", "emby", "audiobookshelf", "silo"))
 PROVIDER_KEYS = frozenset(("decypharr", "infinidysk", "altmount"))
 SERVICE_NAMES = {
     "aiostreams": "AIOStreams",
@@ -105,6 +114,7 @@ SERVICE_NAMES = {
     "emby": "Emby",
     "infinidysk": "InfiniDysk",
     "jellyfin": "Jellyfin",
+    "silo": "Silo Server",
     "lidarr": "Lidarr",
     "maintainerr": "Maintainerr",
     "mediastorm": "mediastorm",
@@ -178,6 +188,20 @@ MANUAL_TASKS = {
             "protection",
             "Connect Emby library protection",
             "Create a dedicated Emby API key and save it in the DUMB Library Protection panel. Recheck the authenticated connection.",
+            True,
+        ),
+    ),
+    "silo": (
+        (
+            "account",
+            "Create the first Silo administrator",
+            "Complete Silo's first administrator setup or authorize its native fresh-server setup below. Existing accounts are never reset.",
+            True,
+        ),
+        (
+            "protection",
+            "Connect Silo library protection",
+            "Use a dedicated native Silo administrator application key in Library Protection. Disable empty trash after scan and restart Silo, then disable native autoscan before rechecking. Choose the protected mounts explicitly.",
             True,
         ),
     ),

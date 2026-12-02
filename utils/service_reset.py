@@ -47,6 +47,9 @@ IDENTITY_FIELDS = {
     "port",
     "frontend_port",
     "backend_port",
+    "jellyfin_port",
+    "audiobookshelf_port",
+    "runtime_dir",
     "config_dir",
     "install_dir",
     "config_file",
@@ -76,6 +79,7 @@ PERSISTENT_DATA_NAMES = {
     "bazarr": "bazarr",
     "seerr": "seerr",
     "jellyfin": "jellyfin",
+    "silo": "silo",
     "emby": "emby",
     "sonarr": "sonarr",
     "radarr": "radarr",
@@ -99,6 +103,8 @@ PERSISTENT_DATA_NAMES = {
 def _directory_fields(service_key: str) -> tuple[str, ...]:
     if service_key == "audiobookshelf":
         return (*DIRECTORY_FIELDS, "runtime_dir", "metadata_dir")
+    if service_key == "silo":
+        return (*DIRECTORY_FIELDS, "runtime_dir")
     return DIRECTORY_FIELDS
 
 
@@ -356,6 +362,20 @@ def _audiobookshelf_cleanup_warning(path: str, source: str) -> str | None:
     return None
 
 
+def _silo_cleanup_warning(path: str, source: str) -> str | None:
+    if source != "runtime_dir":
+        return None
+    if os.path.islink(path):
+        return f"Retained symbolic-link runtime {path}."
+    if not _path_exists(path):
+        return None
+    from utils.silo_installer import silo_runtime_owned
+
+    if not os.path.isdir(path) or not silo_runtime_owned(path):
+        return f"Retained {path}: it is not a recognized controller-owned Silo runtime."
+    return None
+
+
 def _candidate_targets(
     config_manager, defaults: dict[str, Any], resolved: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -403,10 +423,15 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key == "silo":
+            warning = _silo_cleanup_warning(path, source)
+            if warning:
+                warnings.append(warning)
+                continue
         shared_with = _is_shared_directory(
             path,
             other_roots,
-            protect_ancestor_roots=service_key == "audiobookshelf",
+            protect_ancestor_roots=service_key in {"audiobookshelf", "silo"},
         )
         if shared_with:
             warnings.append(

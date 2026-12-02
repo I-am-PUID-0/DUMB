@@ -21,6 +21,7 @@ from utils.infinidysk_migration import (
     POSTGRES_NAMESPACE_ORDERING_BLOCKER,
     QUIESCE_TIMEOUT_SECONDS,
     _config_fingerprint,
+    _capture_media_scan_guard,
     _migration_arr_req,
     _safe_error_detail,
     _replace_namespace_text,
@@ -72,6 +73,22 @@ def legacy_config():
 
 
 class InfiniDyskMigrationTests(unittest.TestCase):
+    def test_partial_native_guard_snapshot_is_retained_for_migration_rollback(self):
+        class PartialGuardError(RuntimeError):
+            snapshot = {
+                "writes": [{"original": {"scanner.realtime_monitoring": "true"}}]
+            }
+
+        adapter = MagicMock()
+        adapter.enter_scan_guard.side_effect = PartialGuardError(
+            "acknowledgement failed"
+        )
+        target = {"service_key": "silo", "process_name": "Silo Server"}
+        guards = []
+        with self.assertRaises(PartialGuardError):
+            _capture_media_scan_guard(adapter, target, guards)
+        self.assertEqual(guards, [{**target, "snapshot": PartialGuardError.snapshot}])
+
     def test_whisparr_inventory_uses_current_series_endpoint(self):
         self.assertEqual(("v3", "series"), ARR_SERVICE_API["whisparr"])
 

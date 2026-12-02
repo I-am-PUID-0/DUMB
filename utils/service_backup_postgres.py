@@ -162,6 +162,13 @@ def _connection_target(connection, managed):
 
 
 def _specifications(config, key, instance_name, service):
+    if key == "silo":
+        raise ServicePostgresError(
+            "Silo requires pgvector, whose privileged extension restore is outside "
+            "DUMB's selected-service backup contract. Use a whole-installation "
+            "backup for DUMB-managed PostgreSQL, or Silo's native backup; retain "
+            "the original encryption key."
+        )
     provider = _provider_for_service(key, service)
     if key in ARR_POSTGRES_KEYS and arr_postgres_config_file_enabled(service):
         provider = "postgresql"
@@ -280,7 +287,16 @@ def _unqualified_local_names(config, key, instance_name, service):
         and service.get("postgres_enabled") is not True
     ):
         return []
-    connection = _service_postgres_connection(key, service, config)
+    try:
+        connection = _service_postgres_connection(key, service, config)
+    except (OSError, ValueError):
+        if key != "silo":
+            raise
+        raise ServicePostgresError(
+            "Silo's configured database identity is unavailable; restore its "
+            "private connection file before selecting service backups. "
+            "Competing database ownership could not be excluded."
+        ) from None
     try:
         if connection.get("dsn"):
             parsed = urlsplit(str(connection["dsn"]))

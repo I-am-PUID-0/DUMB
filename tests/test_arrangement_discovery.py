@@ -315,6 +315,35 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual("unavailable", result["verification"])
         self.assertEqual("unknown", result["evidence"]["application_identity"])
 
+    def test_public_route_offers_enabled_silo_and_probes_its_native_listener(self):
+        self.route()
+        self.config["silo"] = {"enabled": True, "port": 9070}
+        for service in ("cloudflared", "traefik", "traefik_proxy_admin"):
+            fields = adapter.schema_fields(
+                {"id": service, "service_key": service}, self.config
+            )
+            targets = next(
+                field["options"]
+                for field in fields
+                if field["key"] == service + "::public_target"
+            )
+            self.assertIn("silo", [target["value"] for target in targets])
+        self.values["cloudflared::public_target"] = "silo"
+        result = self.call()
+        self.assertEqual("already_present", result["execution"])
+        self.assertEqual("unavailable", result["verification"])
+        self.assertEqual("unknown", result["evidence"]["application_identity"])
+        self.assertEqual(
+            {"https://media.example.com", "http://127.0.0.1:9070"},
+            {row[0] for row in self.api.calls},
+        )
+        self.assertTrue(all(row[3] == "/api/v2/system/info" for row in self.api.calls))
+        self.assertTrue(all("headers" not in row[1] for row in self.api.calls))
+        self.config["silo"]["enabled"] = False
+        calls = list(self.api.calls)
+        self.assertEqual("waiting_input", self.call()["execution"])
+        self.assertEqual(calls, self.api.calls)
+
     def test_public_dns_tls_transport_stages_and_redirect_are_distinguished(self):
         self.route()
         for stage in ("dns", "tls", "connect", "timeout"):

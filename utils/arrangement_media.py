@@ -29,7 +29,7 @@ from utils.arrangement_http import ApiClient, ApiError
 from utils.private_files import atomic_write_private_text
 from utils.integration_ownership import fingerprint, read_ownership, write_ownership
 
-MEDIA = frozenset({"plex", "jellyfin", "emby", "audiobookshelf"})
+MEDIA = frozenset({"plex", "jellyfin", "emby", "audiobookshelf", "silo"})
 AUTHORIZATION = 'MediaBrowser Client="DUMB Setup", Device="DUMB", DeviceId="dumb-setup", Version="1"'
 JELLYFIN_TYPES = {
     "movie": "movies",
@@ -98,6 +98,10 @@ def _resource(config, rid):
 
 
 def schema_fields(resource, config, payload=None):
+    if resource["service_key"] == "silo":
+        from utils.arrangement_silo import schema_fields as silo_fields
+
+        return silo_fields(resource, config, payload)
     del config, payload
     service, rid = resource["service_key"], resource["id"]
     if service == "tautulli":
@@ -473,7 +477,7 @@ def _library_specs(payload, source, service):
         if (
             isinstance(item, dict)
             and item.get("scan_on_create") is True
-            and service not in {"jellyfin", "emby"}
+            and service not in {"jellyfin", "emby", "silo"}
         ):
             raise MediaInputError(
                 "This server does not support initial scanning through its library creation contract."
@@ -1113,6 +1117,12 @@ def _dispatch(action, config, payload, operation, *, apply, client_factory):
     ):
         return None
     try:
+        if service == "silo":
+            from utils.arrangement_silo import dispatch
+
+            return dispatch(
+                action, config, payload, apply=apply, client_factory=client_factory
+            )
         if kind == "account":
             return _account(
                 action, config, payload, apply=apply, factory=client_factory
