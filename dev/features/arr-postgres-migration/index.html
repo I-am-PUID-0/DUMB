@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.44">
+    <meta name="dumb-docs-package-version" content="1.25.45">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="63b7d47b36ee9acb84a884d5dc2b75de272e1e4a">
-    <meta name="dumb-docs-release-tag" content="1.25.44">
+    <meta name="dumb-docs-build-commit" content="e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">
+    <meta name="dumb-docs-release-tag" content="1.25.45">
   
 
     
@@ -1874,6 +1874,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Arr log databases are optional
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#if-an-import-reports-an-identity-column-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If an import reports an identity-column error
       </span>
     </span>
   </a>
@@ -6038,6 +6049,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#if-an-import-reports-an-identity-column-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If an import reports an identity-column error
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rollback-behavior" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6483,6 +6505,17 @@ been proven with a test restore.</p>
 <h2 id="arr-log-databases-are-optional">Arr log databases are optional<a class="headerlink" href="#arr-log-databases-are-optional" title="Permanent link">&para;</a></h2>
 <p>The five Arr services have a separate <code>logs.db</code>. Leave <strong>Migrate the service log database too</strong> disabled unless old application log entries matter. The main database already contains application configuration, library state, and history; starting fresh for diagnostic logs shortens cutover.</p>
 <p>The option is hidden for Bazarr, Pulsarr, Seerr, AltMount, and InfiniDysk because they have one migrated main SQLite database.</p>
+<h2 id="if-an-import-reports-an-identity-column-error">If an import reports an identity-column error<a class="headerlink" href="#if-an-import-reports-an-identity-column-error" title="Permanent link">&para;</a></h2>
+<p>Radarr can report <code>SQLSTATE 428C9</code> or <code>cannot insert a non-DEFAULT value into
+column "Id"</code>, for example in <code>public.AlternativeTitles</code>, when its PostgreSQL
+schema requires explicit handling of generated record IDs. Use an updated DUMB
+build with the identity-column import fix. Migration must preserve the existing
+IDs without weakening the application's schema.</p>
+<p>Keep SQLite and all backups. A failed PostgreSQL target may contain partial
+rows. Reopen <strong>Database Migration</strong>, review the failed job and any offered
+recovery action, then repeat preflight and rehearsal before guarded cutover.
+Do not regenerate IDs, manually truncate target tables or change native column
+definitions to bypass the failure.</p>
 <h2 id="rollback-behavior">Rollback behavior<a class="headerlink" href="#rollback-behavior" title="Permanent link">&para;</a></h2>
 <p>For a completed cutover, the panel can restore the preserved application configuration, set <code>postgres_enabled: false</code>, and restart against the untouched SQLite database.</p>
 <p>For InfiniDysk, rollback restores only the preserved main <code>db.sqlite</code> state;
@@ -6616,11 +6649,11 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.44</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.44">Release notes</a>
+              <span>Documentation release 1.25.45</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.45">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;63b7d47b36ee9acb84a884d5dc2b75de272e1e4a" title="Documentation source commit 63b7d47b36ee9acb84a884d5dc2b75de272e1e4a">Source 63b7d47b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c" title="Documentation source commit e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">Source e0a05c64</a>
             
             
           </div>

@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.44">
+    <meta name="dumb-docs-package-version" content="1.25.45">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="63b7d47b36ee9acb84a884d5dc2b75de272e1e4a">
-    <meta name="dumb-docs-release-tag" content="1.25.44">
+    <meta name="dumb-docs-build-commit" content="e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">
+    <meta name="dumb-docs-release-tag" content="1.25.45">
   
 
     
@@ -6424,6 +6424,8 @@ credential drafts.</p>
   <p class="ui-example-provenance">Frontend 1.92.1 · DUMB 2.24.0 · Example data.</p>
 </section>
 
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
 <p><strong>The apps you chose</strong> lists your selected apps and what each one does. Open <strong>Supporting services DUMB will manage</strong> to distinguish required dependencies from optional companions. <strong>Apps you already run elsewhere</strong> are connection targets; DUMB does not install them.</p>
 <p><strong>What happens when you start</strong> explains installation, saved choices and the optional walkthrough. <strong>Finish after the apps start</strong> separates required connection tasks from optional work. Those tasks remain on the checklist when you start the apps first.</p>
 <p>Review any confirmed critical failure before continuing. An unknown or deferred check does not block starting by itself, and it does not count as a passed connection check. Required form values and a current setup preview still need to be valid. Detailed checks, saved connection choices and the masked configuration payload are available in collapsed sections. You can return to the earlier choices without losing
@@ -6431,11 +6433,11 @@ entries. Choose <strong>Start services</strong> to apply the reviewed plan. Star
 does not mark deferred tasks or untested connections complete.</p>
 <h3 id="setup-progress-and-retained-tasks">Setup progress and retained tasks<a class="headerlink" href="#setup-progress-and-retained-tasks" title="Permanent link">&para;</a></h3>
 <section class="ui-example-panel" id="ui-onboarding-progress">
-  <div class="ui-example-heading">
+<div class="ui-example-heading">
     <h3>Setup progress</h3>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
-  <p>Follow the progress messages while your selected services start.</p>
+<p>Follow the progress messages while your selected services start.</p>
   <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/0e2803ffa8ef-4fadb87190a6-4b91c537dfe6/light/onboarding-progress.webp" aria-label="Open full-size image: Setup progress">
     <picture data-ui-picture>
       <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/0e2803ffa8ef-4fadb87190a6-4b91c537dfe6/dark/onboarding-progress.webp">
@@ -6445,20 +6447,21 @@ does not mark deferred tasks or untested connections complete.</p>
   </a>
   <p class="ui-example-provenance">Frontend 1.92.1 · DUMB 2.24.0 · Example setup status.</p>
 </section>
-
 <p>Follow installation progress. Expand <strong>Installation logs</strong> when you need the
 detailed output, or choose <strong>Show full checklist</strong> to inspect the saved tasks.
 Correct the relevant input, then apply, retry, or recheck that action.
-<strong>Continue to dashboard</strong> leaves the wizard without discarding unfinished work;
-the same checklist appears on the dashboard and matching service pages.</p>
+<strong>Continue to dashboard</strong> leaves the wizard without discarding unfinished work.
+Its compact checklist also appears on the dashboard and matching service pages
+unless you hid this saved setup in this browser. You can always reopen it through
+<strong>Settings → Onboarding → Open setup checklist</strong>.</p>
 <p>Manual completion records your confirmation separately from an independently passed check. Closing the browser does not complete remaining tasks. External provider/account setup and unsupported connections remain visible as manual work.</p>
 <h3 id="connect-your-apps-after-startup">Connect your apps after startup<a class="headerlink" href="#connect-your-apps-after-startup" title="Permanent link">&para;</a></h3>
 <section class="ui-example-panel" id="ui-setup-connections">
-  <div class="ui-example-heading">
+<div class="ui-example-heading">
     <h3>Finish setup connections</h3>
     <a href="../../features/setup-checklist/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
-  <p>Complete the remaining connections between your apps.</p>
+<p>Complete the remaining connections between your apps.</p>
   <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/0e2803ffa8ef-4fadb87190a6-4b91c537dfe6/light/setup-connections.webp" aria-label="Open full-size image: Finish setup connections">
     <picture data-ui-picture>
       <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/0e2803ffa8ef-4fadb87190a6-4b91c537dfe6/dark/setup-connections.webp">
@@ -6468,7 +6471,6 @@ the same checklist appears on the dashboard and matching service pages.</p>
   </a>
   <p class="ui-example-provenance">Frontend 1.92.1 · DUMB 2.24.0 · Example data.</p>
 </section>
-
 <p>Once the apps are ready, choose <strong>Walk me through setup</strong>. From onboarding, this
 opens the separate <strong>Connect your apps</strong> page while retaining the saved setup and
 unfinished tasks. The dashboard and service pages also offer the guide.
@@ -6494,6 +6496,7 @@ opening the guide does not authorize downloads, imports or scans.</p>
 <p>Use <strong>Show full checklist</strong> to inspect all tasks directly. Pausing the walkthrough
 does not cancel work already accepted by DUMB. Skipping the optional guide also
 leaves required connection tasks on the checklist.</p>
+</div>
 <h2 id="skipping-onboarding">Skipping onboarding<a class="headerlink" href="#skipping-onboarding" title="Permanent link">&para;</a></h2>
 <p>Use onboarding for the guided setup. If you leave before finishing, open <strong>Settings → Onboarding → Launch Onboarding</strong> to return. Keep track of unfinished provider, account, library, and connection steps; a running service may still need them.</p>
 <details class="geek-details">
@@ -6659,11 +6662,11 @@ installed program files.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.44</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.44">Release notes</a>
+              <span>Documentation release 1.25.45</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.45">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;63b7d47b36ee9acb84a884d5dc2b75de272e1e4a" title="Documentation source commit 63b7d47b36ee9acb84a884d5dc2b75de272e1e4a">Source 63b7d47b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c" title="Documentation source commit e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c">Source e0a05c64</a>
             
             
           </div>

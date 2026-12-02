@@ -2,7 +2,7 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Documentation artifact: release 1.25.44. Source commit: 63b7d47b36ee9acb84a884d5dc2b75de272e1e4a. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.44.
+Documentation artifact: release 1.25.45. Source commit: e0a05c6425ab63b386dcabbbe70eb6b780f9ca9c. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.25.45.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -11165,6 +11165,20 @@ The five Arr services have a separate `logs.db`. Leave **Migrate the service log
 
 The option is hidden for Bazarr, Pulsarr, Seerr, AltMount, and InfiniDysk because they have one migrated main SQLite database.
 
+## If an import reports an identity-column error
+
+Radarr can report `SQLSTATE 428C9` or `cannot insert a non-DEFAULT value into
+column "Id"`, for example in `public.AlternativeTitles`, when its PostgreSQL
+schema requires explicit handling of generated record IDs. Use an updated DUMB
+build with the identity-column import fix. Migration must preserve the existing
+IDs without weakening the application's schema.
+
+Keep SQLite and all backups. A failed PostgreSQL target may contain partial
+rows. Reopen **Database Migration**, review the failed job and any offered
+recovery action, then repeat preflight and rehearsal before guarded cutover.
+Do not regenerate IDs, manually truncate target tables or change native column
+definitions to bypass the failure.
+
 ## Rollback behavior
 
 For a completed cutover, the panel can restore the preserved application configuration, set `postgres_enabled: false`, and restart against the untouched SQLite database.
@@ -17029,6 +17043,20 @@ separate manual confirmations. Select **Setup checklist** or **Show** to expand
 the panel. Errors and
 backup/recovery holds remain visible while it is collapsed.
 
+Choose **Don't show again on this browser** to hide the automatic dashboard and
+service-page panels for the current saved setup. The choice has no expiry in
+this browser. A new setup may appear; another browser or site address has its own
+choice, and clearing this site's browser data resets it. Active operations,
+recovery holds and loading errors remain visible, and status refreshes continue.
+Hiding the checklist does not complete or defer tasks, abandon the saved setup,
+or cancel accepted work.
+
+Use **Settings → Onboarding → Open setup checklist** to return to the saved tasks
+without restarting the wizard. **Show checklist on dashboard again** restores
+the automatic panels for this saved setup in this browser. Deliberately opened
+onboarding, walkthrough and full-checklist pages remain accessible while the
+automatic panels are hidden.
+
 The expanded checklist starts with **Task status → Needs attention**, focusing
 on unfinished work. Saved but unchecked choices, deferred tasks and failed
 checks remain in that view. Choose **All tasks** to include completed work, or
@@ -17059,6 +17087,9 @@ collapsed.
 | **Pause walkthrough** | Saves the walkthrough position and closes it without cancelling accepted work. |
 | **Do this later** | Retains the walkthrough task as unfinished. |
 | **Show full checklist** | Opens the retained checklist directly, grouped by app and focused on unfinished work. |
+| **Don't show again on this browser** | Hides automatic panels for this saved setup in this browser; unfinished tasks remain recorded. |
+| **Open setup checklist** | Opens the saved checklist from Settings without restarting onboarding. |
+| **Show checklist on dashboard again** | Restores automatic panels for the current saved setup in this browser. |
 | **Task status** | Switches between **Needs attention**, **All tasks**, and **Checked or confirmed**. |
 | **App** | Focuses one app and opens its task group; **All apps** offers all groups. |
 | **Configure this step** | Opens the advertised guided inputs. |
@@ -20057,6 +20088,11 @@ Review selected services, dependencies, credentials, instance paths, and custom 
 </section>
 
 
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
 **The apps you chose** lists your selected apps and what each one does. Open **Supporting services DUMB will manage** to distinguish required dependencies from optional companions. **Apps you already run elsewhere** are connection targets; DUMB does not install them.
 
 **What happens when you start** explains installation, saved choices and the optional walkthrough. **Finish after the apps start** separates required connection tasks from optional work. Those tasks remain on the checklist when you start the apps first.
@@ -20086,8 +20122,10 @@ does not mark deferred tasks or untested connections complete.
 Follow installation progress. Expand **Installation logs** when you need the
 detailed output, or choose **Show full checklist** to inspect the saved tasks.
 Correct the relevant input, then apply, retry, or recheck that action.
-**Continue to dashboard** leaves the wizard without discarding unfinished work;
-the same checklist appears on the dashboard and matching service pages.
+**Continue to dashboard** leaves the wizard without discarding unfinished work.
+Its compact checklist also appears on the dashboard and matching service pages
+unless you hid this saved setup in this browser. You can always reopen it through
+**Settings → Onboarding → Open setup checklist**.
 
 Manual completion records your confirmation separately from an independently passed check. Closing the browser does not complete remaining tasks. External provider/account setup and unsupported connections remain visible as manual work.
 
@@ -20136,6 +20174,9 @@ opening the guide does not authorize downloads, imports or scans.
 Use **Show full checklist** to inspect all tasks directly. Pausing the walkthrough
 does not cancel work already accepted by DUMB. Skipping the optional guide also
 leaves required connection tasks on the checklist.
+
+</div>
+
 
 
 
@@ -20518,7 +20559,7 @@ Sections start collapsed until you choose otherwise. Each browser remembers expl
 | --- | --- |
 | Appearance | System, light, or dark theme |
 | About | Review installed API/frontend versions and retained update notices |
-| Onboarding | Launch the setup wizard again |
+| Onboarding | Reopen saved setup tasks or launch the setup wizard again |
 | Embedded UIs | Enable proxied service interfaces |
 | Notifications | Destinations, event routing, tests, and delivery history |
 | Tokens | Plex and GitHub credentials |
@@ -20570,6 +20611,22 @@ Ordinary stable notices are suppressed when the installed version is equal to or
 Choose **Launch Onboarding** and confirm to review services again. If onboarding has already completed, you can go directly to optional services.
 
 Existing application data is retained, but the wizard can apply new settings over the current configuration. Already enabled non-instance services are not offered as new selections; use their service pages for ordinary configuration changes.
+
+
+
+<div class="docs-dev-section" markdown="1">
+
+<p class="docs-dev-section-label">Development update · not in the released 2.24.0 docs</p>
+
+Choose **Open setup checklist** to return to saved tasks without restarting
+onboarding. If you dismissed the current setup's automatic panels, **Show
+checklist on dashboard again** restores them on the dashboard and matching
+service pages for this browser. Hiding or reopening the checklist does not
+complete unfinished tasks. See [Setup checklist and automation](../features/setup-checklist.md#follow-progress-and-finish-later).
+
+</div>
+
+
 
 <section class="ui-example-panel" id="ui-settings-onboarding">
   <div class="ui-example-heading">
