@@ -1340,6 +1340,7 @@ def build_plan(
                     default_media_type=library_types[0],
                     supports_language=key != "audiobookshelf",
                     supports_scan_on_create=key in {"jellyfin", "emby", "silo"},
+                    requires_scan_on_create=key == "silo",
                 )
             )
             actions.append(

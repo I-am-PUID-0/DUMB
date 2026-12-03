@@ -604,6 +604,7 @@ class SetupCoordinator:
 
     def get_plan(self, identifier):
         record = self.store.read("plan", identifier)
+        bind_action_fields(record)
         record["values"] = public_values(
             record.get("values") or {},
             record.get("arrangement_schema", {}).get("fields", []),
@@ -613,6 +614,7 @@ class SetupCoordinator:
     def get_run(self, identifier):
         with self.lock:
             record = self.store.read("run", identifier)
+            bind_action_fields(record)
             record["values"] = public_values(
                 record.get("values") or {},
                 record.get("arrangement_schema", {}).get("fields", []),
@@ -629,6 +631,7 @@ class SetupCoordinator:
                 else None
             )
             if record:
+                bind_action_fields(record)
                 record["coverage"] = coverage(record.get("actions", []))
                 record["values"] = public_values(
                     record.get("values") or {},

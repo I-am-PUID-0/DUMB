@@ -158,6 +158,67 @@ class SiloArrangementTests(unittest.TestCase):
         self.assertEqual(result["execution"], "waiting_input")
         self.assertFalse(any(method != "GET" for method, _, _ in self.client.calls))
 
+    def test_scan_count_does_not_claim_a_library_created_by_another_actor(self):
+        self.library()
+        request = self.client.request
+        reads = 0
+
+        def raced(method, path, **kwargs):
+            nonlocal reads
+            if method == "GET" and path == "/api/v2/libraries":
+                reads += 1
+                if reads == 2:
+                    self.client.libraries = [
+                        {
+                            "id": "9",
+                            "name": "Movies",
+                            "type": "movies",
+                            "paths": ["/media/movies"],
+                        }
+                    ]
+            return request(method, path, **kwargs)
+
+        self.client.request = raced
+        result = self.run_action("libraries")
+        self.assertEqual(result["execution"], "already_present")
+        self.assertEqual(result["evidence"]["initial_scans_requested"], 0)
+        self.assertEqual(result["evidence"]["libraries_created"], 0)
+        self.assertFalse(any(method == "POST" for method, _, _ in self.client.calls))
+
+    def test_final_readback_does_not_mark_two_libraries_verified_if_one_disappeared(
+        self,
+    ):
+        self.library()
+        self.values["silo::libraries"].append(
+            {
+                "name": "Shows",
+                "media_type": "show",
+                "paths": ["/media/shows"],
+                "create_if_missing": True,
+                "scan_on_create": True,
+            }
+        )
+        request = self.client.request
+
+        def changed(method, path, **kwargs):
+            response = request(method, path, **kwargs)
+            if (
+                method == "POST"
+                and path == "/api/v2/libraries"
+                and kwargs["json"]["name"] == "Shows"
+            ):
+                self.client.libraries = [
+                    row for row in self.client.libraries if row["name"] == "Shows"
+                ]
+            return response
+
+        self.client.request = changed
+        result = self.run_action("libraries")
+        self.assertEqual(result["execution"], "waiting_input")
+        self.assertNotEqual(result["verification"], "passed")
+        self.assertIn("Not all selected Silo libraries", result["reason"])
+        self.assertEqual(sum(method == "POST" for method, _, _ in self.client.calls), 2)
+
     def test_unsupported_content_types_and_system_paths_are_refused(self):
         for updates in (
             {"media_type": "book"},

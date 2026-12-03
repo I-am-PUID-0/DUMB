@@ -8,7 +8,7 @@ import threading
 from contextlib import contextmanager
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -48,6 +48,26 @@ class PrivateSetupRoute(APIRoute):
 setup_router = APIRouter(route_class=PrivateSetupRoute)
 _coordinator = None
 _coordinator_lock = threading.RLock()
+
+
+@setup_router.get("/library-paths")
+def browse_library_paths(
+    resource_id: str = Query(...),
+    path: str | None = Query(None),
+    limit: int = Query(100),
+    _user=Depends(get_optional_current_user),
+):
+    from utils.config_loader import CONFIG_MANAGER
+    from utils.library_paths import LIBRARY_PATH_BROWSER, LibraryPathError
+
+    try:
+        return LIBRARY_PATH_BROWSER.browse(
+            CONFIG_MANAGER.config, resource_id, path, limit
+        )
+    except LibraryPathError as error:
+        raise HTTPException(
+            error.status_code, detail={"code": error.code, "message": str(error)}
+        ) from None
 
 
 @contextmanager

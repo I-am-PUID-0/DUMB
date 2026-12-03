@@ -1,5 +1,7 @@
 """Present the fields needed by one action without duplicating every form."""
 
+from utils.arrangement_catalog import MEDIA_KEYS
+
 AUTH = {
     "api_key",
     "username",
@@ -11,6 +13,11 @@ AUTH = {
 }
 ADOPTION = {"adopt_existing", "adoption_preview_id"}
 PROBES = {"workflow_probe", "workflow_preview_id", "workflow_cleanup", "consumer_paths"}
+SILO_ACTION_FIELDS = {
+    "account": {"admin_username", "admin_email", "admin_password", "api_key"},
+    "libraries": {"libraries", "api_key"},
+    "protection": {"api_key", "save_protection_key"},
+}
 
 
 def action_fields(action, fields):
@@ -19,7 +26,9 @@ def action_fields(action, fields):
     selected = []
     for field in scoped:
         suffix = field["key"].removeprefix(source + "::")
-        if name == "workflow_test":
+        if action.get("service_key") == "silo" and name in SILO_ACTION_FIELDS:
+            keep = suffix in SILO_ACTION_FIELDS[name]
+        elif name == "workflow_test":
             keep = suffix in {
                 "workflow_probe",
                 "workflow_preview_id",
@@ -116,5 +125,15 @@ def action_fields(action, fields):
 
 def bind_action_fields(record):
     fields = record.get("arrangement_schema", {}).get("fields", [])
+    resources = {row["id"]: row for row in record.get("services", [])}
+    for field in fields:
+        resource = resources.get(field.get("resource_id"), {})
+        if (
+            field.get("type") == "libraries"
+            and resource.get("service_key") in MEDIA_KEYS
+        ):
+            field["path_browser"] = not bool(resource.get("external"))
+            if resource.get("service_key") == "silo":
+                field["requires_scan_on_create"] = True
     for action in record.get("actions", []):
         action["input_fields"] = action_fields(action, fields)

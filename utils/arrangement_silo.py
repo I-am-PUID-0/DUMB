@@ -106,8 +106,9 @@ def _account(action, config, payload, apply, factory):
         _libraries_read(client)
         return _state(
             "already_present",
-            "Silo's existing administrator and authenticated native library access were verified. Existing accounts were preserved.",
+            "Silo administrator access was verified and existing accounts were preserved. Apply the separate library task to create or reuse your selected libraries.",
             verification="passed",
+            evidence={"account": "passed", "libraries_created": 0},
         )
     if fresh is not True:
         raise UnsupportedMediaVersion(
@@ -174,6 +175,7 @@ def _account(action, config, payload, apply, factory):
         "applied",
         "The first Silo administrator and dedicated application key were verified. Library setup and mount protection are separate tasks.",
         verification="passed",
+        evidence={"account": "passed", "libraries_created": 0},
         _private_values={f"{source}::api_key": key},
         _clear_inputs=[f"{source}::admin_password"],
     )
@@ -186,6 +188,7 @@ def _libraries(action, config, payload, apply, factory):
         return _state(
             "waiting_input",
             "Select Silo movie or TV libraries and their existing mounted media paths.",
+            missing_inputs=[f"{source}::libraries"],
         )
     if any(spec["media_type"] not in {"movie", "show"} for spec in specs):
         raise MediaInputError(
@@ -193,13 +196,14 @@ def _libraries(action, config, payload, apply, factory):
         )
     client = _client(source, config, payload, factory)
     existing = _libraries_read(client)
-    missing = []
+    missing, selected = [], []
     for spec in specs:
         # Reuse the conservative name/path matcher, with Silo's native types.
         native = {
             **spec,
             "media_type": "movies" if spec["media_type"] == "movie" else "series",
         }
+        selected.append(native)
         if _match(native, existing, "audiobookshelf") is None:
             missing.append((spec, native))
     if not missing:
@@ -214,16 +218,38 @@ def _libraries(action, config, payload, apply, factory):
                 "initial_scans_requested": 0,
             },
         )
-    if any(not spec["create"] or not spec["scan_on_create"] for spec, _ in missing):
+    creation_missing = sum(not spec["create"] for spec, _ in missing)
+    scan_missing = sum(not spec["scan_on_create"] for spec, _ in missing)
+    if creation_missing or scan_missing:
+        approvals = []
+        for count, label in (
+            (creation_missing, "Library-creation approval"),
+            (scan_missing, "Initial-scan approval"),
+        ):
+            if count:
+                approvals.append(
+                    f"{label} is missing for {count} selected "
+                    + ("library." if count == 1 else "libraries.")
+                )
         return _state(
             "waiting_input",
-            "Silo always queues an initial scan when creating a library. Authorize both library creation and its initial scan for each missing library.",
+            " ".join(approvals)
+            + " Silo always starts an initial scan when creating a library. No libraries were created.",
+            missing_inputs=[f"{source}::libraries"],
+            evidence={
+                "libraries_missing": len(missing),
+                "creation_approvals_missing": creation_missing,
+                "scan_approvals_missing": scan_missing,
+                "libraries_created": 0,
+                "initial_scans_requested": 0,
+            },
         )
     if not apply:
         return _state(
             "planned",
             "Apply the reviewed native Silo library creation and initial scans.",
         )
+    created = 0
     for spec, native in missing:
         # Repeat discovery per mutation; never overwrite an existing library's
         # roots, remove another library or trust a stale preview for a retry.
@@ -238,19 +264,26 @@ def _libraries(action, config, payload, apply, factory):
         if spec.get("language"):
             body["metadata_language"] = spec["language"]
         _request(client, "POST", "/libraries", json=body)
+        created += 1
         if _match(native, _libraries_read(client), "audiobookshelf") is None:
             raise MediaInputError(
                 "Silo library creation was not confirmed. Recheck its current native libraries before retrying."
             )
+    verified = _libraries_read(client)
+    if any(_match(native, verified, "audiobookshelf") is None for native in selected):
+        raise MediaInputError(
+            "Not all selected Silo libraries could be verified. Recheck the current native libraries before retrying; existing libraries were preserved."
+        )
     return _state(
-        "applied",
+        "applied" if created else "already_present",
         "Native Silo libraries and source paths were verified. Initial scans were explicitly authorized; successful playback remains a separate check.",
         verification="passed",
         evidence={
             "libraries": len(specs),
             "configuration": "passed",
             "playback_tested": False,
-            "initial_scans_requested": len(missing),
+            "libraries_created": created,
+            "initial_scans_requested": created,
         },
     )
 
