@@ -164,6 +164,44 @@ class StoragePathSafetyTests(unittest.TestCase):
         self.assertFalse(result["accessible"])
         self.assertIn("read-only", result["reason"])
 
+    def test_planned_application_read_checks_only_existing_ancestor_search(self):
+        missing = self.root / "new-application"
+        args = (str(missing), 12345, 12345, False, [("/", "overlay")])
+        self.assertFalse(_probe(*args)["accessible"])
+        self.assertTrue(_probe(*args, read_after_create=True)["accessible"])
+        self.assertFalse(missing.exists())
+        self.root.chmod(0o700)
+        self.assertFalse(_probe(*args, read_after_create=True)["accessible"])
+
+    def test_planned_application_read_still_requires_existing_directory_read(self):
+        application = self.root / "application"
+        application.mkdir(mode=0o111)
+        result = _probe(
+            str(application),
+            12345,
+            12345,
+            False,
+            [("/", "overlay")],
+            read_after_create=True,
+        )
+        self.assertFalse(result["accessible"])
+
+    def test_planned_application_read_does_not_weaken_explicit_writes(self):
+        capacity = types.SimpleNamespace(
+            f_bavail=100000, f_frsize=4096, f_flag=os.ST_RDONLY
+        )
+        with patch("utils.arrangement_preflight.os.statvfs", return_value=capacity):
+            result = _probe(
+                str(self.root / "new-application"),
+                0,
+                0,
+                True,
+                [("/", "overlay")],
+                read_after_create=True,
+            )
+        self.assertFalse(result["accessible"])
+        self.assertIn("read-only", result["reason"])
+
     def test_symlink_cycle_has_a_bounded_metadata_budget(self):
         (self.root / "loop").symlink_to("loop", target_is_directory=True)
         with self.assertRaisesRegex(ValueError, "symbolic link"):
@@ -256,3 +294,280 @@ class BazarrStoragePreflightTests(unittest.TestCase):
         self.assertIn("/bazarr/data", calls)
         self.assertEqual(len(checks), 2)
         self.assertTrue(all(item["ok"] is None for item in checks))
+
+
+class ApplicationStoragePreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.root.chmod(0o711)
+        self.install = self.root / "application"
+        self.install.mkdir(mode=0o755)
+        self.state = self.root / "state"
+        self.state.mkdir(mode=0o755)
+        self.logs = self.root / "logs"
+        self.logs.mkdir(mode=0o777)
+        self.logs.chmod(0o777)
+        self.service_owner = (os.geteuid() + 10000, os.getegid() + 10000)
+
+    def config(self, key):
+        block = {
+            "enabled": False,
+            "config_dir": str(self.install),
+            "config_file": str(self.state / "settings.json"),
+            "log_file": str(self.logs / "service.log"),
+        }
+        if key == "cli_debrid":
+            block["env"] = {
+                "USER_CONFIG": str(self.state / "config"),
+                "USER_LOGS": str(self.logs),
+                "USER_DB_CONTENT": str(self.state / "database"),
+            }
+        return {
+            "puid": self.service_owner[0],
+            "pgid": self.service_owner[1],
+            "data_root": str(self.root / "persistent"),
+            key: block,
+        }
+
+    def checks(self, key, config, *, root_controller=True):
+        payload = (
+            {"core_services": [{"name": key}]}
+            if key == "cli_debrid"
+            else {"optional_services": [key]}
+        )
+        if root_controller:
+            with (
+                patch("utils.arrangement_preflight.os.geteuid", return_value=0),
+                patch("utils.arrangement_preflight.os.getegid", return_value=0),
+            ):
+                records = storage_checks(
+                    {"services": [{"id": key, "service_key": key}]},
+                    payload,
+                    config,
+                    config,
+                    mounts=[("/", "overlay")],
+                )
+        else:
+            records = storage_checks(
+                {"services": [{"id": key, "service_key": key}]},
+                payload,
+                config,
+                config,
+                mounts=[("/", "overlay")],
+            )
+        return {record["path"]: record for record in records}
+
+    def writable_state(self, key):
+        self.state.chmod(0o777)
+        if key == "cli_debrid":
+            for name in ("config", "database"):
+                directory = self.state / name
+                directory.mkdir(exist_ok=True)
+                directory.chmod(0o777)
+
+    def test_root_owned_programs_do_not_require_service_write_access(self):
+        original_lstat = Path.lstat
+
+        def root_owned(path, *args, **kwargs):
+            info = original_lstat(path, *args, **kwargs)
+            if path == self.install:
+                return types.SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_gid=0)
+            return info
+
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                self.writable_state(key)
+                before = copy.deepcopy(config)
+                with patch("utils.arrangement_preflight.Path.lstat", root_owned):
+                    checks = self.checks(key, config)
+                self.assertTrue(checks[str(self.install)]["ok"])
+                self.assertTrue(
+                    checks[str(self.install)]["label"].startswith(
+                        "Application installation:"
+                    )
+                )
+                self.assertTrue(all(record["ok"] is True for record in checks.values()))
+                self.assertEqual(before, config)
+
+    def test_custom_state_and_log_paths_are_checked_separately(self):
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                self.writable_state(key)
+                checks = self.checks(key, config)
+                expected = {str(self.install), str(self.state)}
+                if key == "cli_debrid":
+                    expected |= {
+                        str(self.state / "config"),
+                        str(self.state / "database"),
+                        str(self.logs),
+                    }
+                self.assertEqual(expected, set(checks))
+
+    def test_clyde_default_trailing_slashes_do_not_duplicate_state_checks(self):
+        config = self.config("cli_debrid")
+        self.writable_state("cli_debrid")
+        config["cli_debrid"]["config_file"] = str(self.state / "config/settings.json")
+        for key, value in config["cli_debrid"]["env"].items():
+            config["cli_debrid"]["env"][key] = value + "/"
+        checks = self.checks("cli_debrid", config)
+        self.assertEqual(
+            {
+                str(self.install),
+                str(self.state / "config"),
+                str(self.state / "database"),
+                str(self.logs),
+            },
+            set(checks),
+        )
+
+    def test_controller_stdout_log_is_not_service_configuration_storage(self):
+        self.writable_state("zilean")
+        original = os.statvfs
+        capacity = types.SimpleNamespace(f_bavail=64 * 1024, f_frsize=1024, f_flag=0)
+
+        def small_log(path):
+            return capacity if Path(path) == self.logs else original(path)
+
+        with patch("utils.arrangement_preflight.os.statvfs", side_effect=small_log):
+            checks = self.checks("zilean", self.config("zilean"))
+        self.assertNotIn(str(self.logs), checks)
+        self.assertTrue(all(record["ok"] is True for record in checks.values()))
+
+    def test_small_configuration_filesystems_remain_blocked(self):
+        original = os.statvfs
+        capacity = types.SimpleNamespace(f_bavail=64 * 1024, f_frsize=1024, f_flag=0)
+
+        def small_state(path):
+            return capacity if Path(path) == self.state else original(path)
+
+        for key in ("cli_debrid", "zilean"):
+            with (
+                self.subTest(service=key),
+                patch(
+                    "utils.arrangement_preflight.os.statvfs", side_effect=small_state
+                ),
+            ):
+                self.writable_state(key)
+                checks = self.checks(key, self.config(key))
+                self.assertFalse(checks[str(self.state)]["ok"])
+                self.assertIn("128 MiB", checks[str(self.state)]["detail"])
+
+    def test_existing_unwritable_state_still_blocks(self):
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                checks = self.checks(key, config)
+                self.assertTrue(checks[str(self.install)]["ok"])
+                self.assertFalse(checks[str(self.state)]["ok"])
+                self.assertTrue(checks[str(self.state)]["critical"])
+
+    def test_missing_state_leaves_in_precreated_native_application_are_planned(self):
+        data = self.install / "data"
+        data.mkdir(mode=0o755)
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                cfg = config[key]
+                cfg["config_file"] = str(data / "config/settings.json")
+                cfg["log_file"] = str(data / "logs/service.log")
+                if key == "cli_debrid":
+                    cfg["env"] = {
+                        "USER_CONFIG": str(data / "config"),
+                        "USER_LOGS": str(data / "logs"),
+                        "USER_DB_CONTENT": str(data / "database"),
+                    }
+                checks = self.checks(key, config)
+                self.assertTrue(all(record["ok"] is True for record in checks.values()))
+                self.assertNotIn(str(data), checks)
+                self.assertFalse((data / "config").exists())
+                self.assertFalse((data / "logs").exists())
+
+    def test_existing_application_must_remain_readable_by_service(self):
+        self.install.chmod(0o700)
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                checks = self.checks(key, self.config(key))
+                self.assertFalse(checks[str(self.install)]["ok"])
+                self.assertIn("read/search", checks[str(self.install)]["detail"])
+
+    def test_missing_application_cannot_hide_an_unsearchable_service_ancestor(self):
+        parent = self.root / "private-programs"
+        parent.mkdir(mode=0o700)
+        missing = parent / "application"
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                config[key]["config_dir"] = str(missing)
+                self.writable_state(key)
+                checks = self.checks(key, config)
+                self.assertFalse(checks[str(missing)]["ok"])
+                self.assertIn("read/search", checks[str(missing)]["detail"])
+                self.assertFalse(missing.exists())
+
+    def test_missing_application_needs_service_search_not_parent_listing_or_write(self):
+        parent = self.root / "searchable-programs"
+        parent.mkdir(mode=0o711)
+        missing = parent / "application"
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                config[key]["config_dir"] = str(missing)
+                self.writable_state(key)
+                checks = self.checks(key, config)
+                self.assertTrue(checks[str(missing)]["ok"])
+                self.assertFalse(checks[str(missing)]["present"])
+                self.assertFalse(missing.exists())
+
+    def test_readonly_storage_still_blocks_even_for_controller(self):
+        capacity = types.SimpleNamespace(
+            f_bavail=100000, f_frsize=4096, f_flag=os.ST_RDONLY
+        )
+        for key in ("cli_debrid", "zilean"):
+            with (
+                self.subTest(service=key),
+                patch("utils.arrangement_preflight.os.statvfs", return_value=capacity),
+            ):
+                self.writable_state(key)
+                checks = self.checks(key, self.config(key))
+                self.assertTrue(
+                    all(record["ok"] is False for record in checks.values())
+                )
+
+    def test_nonroot_controller_cannot_assign_missing_state_to_different_user(self):
+        if os.geteuid() == 0:
+            self.skipTest("requires an unprivileged controller")
+        for key in ("cli_debrid", "zilean"):
+            with self.subTest(service=key):
+                config = self.config(key)
+                config[key]["config_file"] = str(self.state / "missing/settings.json")
+                checks = self.checks(key, config, root_controller=False)
+                self.assertTrue(checks[str(self.install)]["ok"])
+                self.assertFalse(checks[str(self.state / "missing")]["ok"])
+                self.assertIn(
+                    "cannot assign", checks[str(self.state / "missing")]["detail"]
+                )
+
+    def test_clyde_relative_state_needs_service_access_without_installer_exemption(
+        self,
+    ):
+        config = self.config("cli_debrid")
+        config["cli_debrid"]["env"]["USER_CONFIG"] = "relative/config"
+        checks = self.checks("cli_debrid", config)
+        relative = checks[str(self.install / "relative/config")]
+        self.assertFalse(relative["ok"])
+        self.assertFalse((self.install / "relative").exists())
+
+    def test_preview_never_changes_ownership_or_modes(self):
+        for key in ("cli_debrid", "zilean"):
+            with (
+                self.subTest(service=key),
+                patch("os.chown") as chown,
+                patch("os.chmod") as chmod,
+            ):
+                self.checks(key, self.config(key))
+                chown.assert_not_called()
+                chmod.assert_not_called()

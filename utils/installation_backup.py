@@ -249,6 +249,14 @@ def _forbidden(path):
     )
 
 
+def _private_directory_mount_id(descriptor):
+    with open(f"/proc/self/fdinfo/{descriptor}", encoding="ascii") as handle:
+        for line in handle.read(16384).splitlines():
+            if line.startswith("mnt_id:"):
+                return int(line.split(":", 1)[1])
+    raise InstallationBackupError("Private directory mount identity is unavailable.")
+
+
 @contextmanager
 def _owned_child(parent, name):
     """Create or validate one anchored private directory, including raced creation."""
@@ -257,27 +265,54 @@ def _owned_child(parent, name):
         os.mkdir(name, 0o700, dir_fd=parent)
         created = True
     except FileExistsError:
-        # Another first-use caller may have won; an existing link/file/foreign
-        # directory is not accepted without the exact descriptor checks below.
+        # Existing state must pass strict privacy checks, including creation races.
         pass
     descriptor = os.open(
         name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
     )
     try:
         value = os.fstat(descriptor)
-        if value.st_uid != os.geteuid() or stat.S_IMODE(value.st_mode) & 0o5077:
+        mode = stat.S_IMODE(value.st_mode)
+        forbidden = 0o5022 if created else 0o5077
+        if value.st_uid != os.geteuid() or mode & forbidden:
             raise InstallationBackupError(
                 "Installation control/workspace directories must be private and controller-owned."
             )
         if created:
-            # mkdir(0700) still inherits SGID and its group from a setgid
-            # config parent. New control roots must satisfy the same private
-            # ownership/mode contract used on the next controller boot.
+            mount_id = _private_directory_mount_id(parent)
+            if _private_directory_mount_id(descriptor) != mount_id:
+                raise InstallationBackupError(
+                    "The new private directory crosses a mount."
+                )
+            # A new directory can inherit SGID or host-reported read/search bits.
+            # Its held descriptor must enforce the requested private contract.
             if value.st_gid != os.getegid():
                 os.fchown(descriptor, os.geteuid(), os.getegid())
             os.fchmod(descriptor, 0o700)
             os.fsync(descriptor)
             os.fsync(parent)
+            bound = os.open(
+                name,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=parent,
+            )
+            try:
+                current = os.fstat(descriptor)
+                named = os.fstat(bound)
+                if (
+                    (current.st_dev, current.st_ino) != (value.st_dev, value.st_ino)
+                    or (named.st_dev, named.st_ino) != (value.st_dev, value.st_ino)
+                    or (current.st_uid, current.st_gid) != (os.geteuid(), os.getegid())
+                    or stat.S_IMODE(current.st_mode) != 0o700
+                    or _private_directory_mount_id(descriptor) != mount_id
+                    or _private_directory_mount_id(bound) != mount_id
+                    or _private_directory_mount_id(parent) != mount_id
+                ):
+                    raise InstallationBackupError(
+                        "New installation control directories must enforce private controller ownership and permissions."
+                    )
+            finally:
+                os.close(bound)
         yield descriptor
     finally:
         os.close(descriptor)

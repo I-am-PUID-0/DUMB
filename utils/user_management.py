@@ -67,12 +67,13 @@ def _repair_private_controller_tree(
 
     Old startup ownership traversal could assign these trees to the configured
     service UID. That known owner is eligible for migration; links, mounts,
-    foreign owners, shared permissions and malformed file types are not.
-    A private directory may inherit SGID from the config mount: remove only
-    that harmless inheritance after the entire tree passes validation.
+    foreign owners, writable shared directories and shared payloads are not.
+    Eligible directories may retain inherited read/search or SGID bits. Remove
+    those bits only after the entire tree passes validation, then verify privacy.
     Record bytes and the SetupStore validation contract remain unchanged.
     """
     root_fd = -1
+    parent_fd = -1
     rows = []
     allowed_uids = {owner_uid, managed_uid}
     allowed_gids = {owner_gid, managed_gid}
@@ -89,7 +90,7 @@ def _repair_private_controller_tree(
                 f"{kind} owner GID {info.st_gid} is not an eligible controller or configured service group."
             )
         mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o077:
+        if mode & 0o077 and (not stat.S_ISDIR(info.st_mode) or mode & 0o022):
             raise ValueError(
                 f"{kind} mode {mode:04o} grants group or other access; private controller state must remain private."
             )
@@ -157,11 +158,9 @@ def _repair_private_controller_tree(
             str(Path(directory).parent),
             os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC,
         )
-        try:
-            mount_id = _controller_state_mount_id(parent_fd)
-            walk(root_fd, (), 0, mount_id)
-        finally:
-            os.close(parent_fd)
+        mount_id = _controller_state_mount_id(parent_fd)
+        root_identity = os.fstat(root_fd)
+        walk(root_fd, (), 0, mount_id)
         # No ownership changes occur until every entry has passed preflight.
         for relative, expected in rows:
             descriptor = open_relative(relative, mount_id)
@@ -171,10 +170,43 @@ def _repair_private_controller_tree(
                     raise ValueError("Private state changed before ownership repair.")
                 if (info.st_uid, info.st_gid) != (owner_uid, owner_gid):
                     os.fchown(descriptor, owner_uid, owner_gid)
-                if stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISGID:
-                    os.fchmod(descriptor, stat.S_IMODE(info.st_mode) & ~stat.S_ISGID)
+                mode = stat.S_IMODE(info.st_mode)
+                target_mode = mode & 0o700 if stat.S_ISDIR(info.st_mode) else mode
+                if mode != target_mode:
+                    os.fchmod(descriptor, target_mode)
+                current = inspect(descriptor, mount_id)
+                if (
+                    (current.st_dev, current.st_ino, stat.S_IFMT(current.st_mode))
+                    != (info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode))
+                    or (current.st_uid, current.st_gid) != (owner_uid, owner_gid)
+                    or stat.S_IMODE(current.st_mode) != target_mode
+                ):
+                    raise ValueError(
+                        "Private controller state hardening could not be verified."
+                    )
             finally:
                 os.close(descriptor)
+        bound = os.open(
+            Path(directory).name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+            dir_fd=parent_fd,
+        )
+        try:
+            current = inspect(bound, mount_id)
+            if (
+                (current.st_dev, current.st_ino)
+                != (root_identity.st_dev, root_identity.st_ino)
+                or (current.st_uid, current.st_gid) != (owner_uid, owner_gid)
+                or stat.S_IMODE(current.st_mode)
+                != stat.S_IMODE(root_identity.st_mode) & 0o700
+                or _controller_state_mount_id(bound) != mount_id
+                or _controller_state_mount_id(parent_fd) != mount_id
+            ):
+                raise ValueError(
+                    "Private controller state directory was replaced during repair."
+                )
+        finally:
+            os.close(bound)
         return True, None
     except (OSError, ValueError) as error:
         reason = str(error) if isinstance(error, ValueError) else type(error).__name__
@@ -188,6 +220,8 @@ def _repair_private_controller_tree(
         logger.error("%s", message)
         return False, message
     finally:
+        if parent_fd >= 0:
+            os.close(parent_fd)
         if root_fd >= 0:
             os.close(root_fd)
 

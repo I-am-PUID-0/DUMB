@@ -308,6 +308,58 @@ class RecoveryBootTests(unittest.TestCase):
             handler.start_auto_restart_monitor.assert_not_called()
             ns["_start_recovery_control_plane"].assert_called_once()
 
+    def test_safe_directory_hardening_does_not_create_a_recovery_hold(self):
+        from utils import user_management
+
+        ns, controller, handler, manager, users, _, _ = self.namespace()
+        users._repair_private_controller_tree = (
+            user_management._repair_private_controller_tree
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            manager.file_path = str(Path(temporary) / "config.json")
+            root = Path(temporary) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            users.create_system_user.side_effect = StopBoot
+            with self.assertRaises(StopBoot):
+                ns["main"]()
+            controller.initialize_controller.assert_called_once()
+            self.assertIsNone(controller.boot_error)
+            self.assertFalse(
+                ns["initialize_dependencies"].call_args.kwargs["recovery_only"]
+            )
+            handler.start_auto_restart_monitor.assert_called_once()
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o700)
+
+    def test_directory_hardening_preserves_a_retained_installation_recovery_hold(self):
+        from utils import user_management
+
+        ns, controller, handler, manager, users, _, hold = self.namespace()
+        users._repair_private_controller_tree = (
+            user_management._repair_private_controller_tree
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            manager.file_path = str(Path(temporary) / "config.json")
+            root = Path(temporary) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            record = root / "active.json"
+            payload = b'{"job_id":"retained-example"}'
+            record.write_bytes(payload)
+            record.chmod(0o600)
+            hold[0] = "A retained installation operation still needs recovery."
+            ns["_start_recovery_control_plane"] = Mock()
+            ns["main"]()
+            controller.initialize_controller.assert_called_once()
+            self.assertTrue(
+                ns["initialize_dependencies"].call_args.kwargs["recovery_only"]
+            )
+            users.create_system_user.assert_not_called()
+            handler.start_auto_restart_monitor.assert_not_called()
+            ns["_start_recovery_control_plane"].assert_called_once()
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o700)
+            self.assertEqual(record.read_bytes(), payload)
+
     def test_unsafe_private_state_latches_hold_without_initializer(self):
         ns, controller, _, _, _, _, _ = self.namespace()
         ns["_repair_boot_controller_state"] = (

@@ -61,7 +61,9 @@ def _permission(info, uid, gid, write=False, *, search_only=False):
     return uid == 0 or ((mode >> shift) & required) == required
 
 
-def _probe(path, uid, gid, write, mounts, *, create_owner=None):
+def _probe(
+    path, uid, gid, write, mounts, *, create_owner=None, read_after_create=False
+):
     if not isinstance(path, str) or not path.startswith("/") or "\x00" in path:
         raise ValueError("A storage directory must be an absolute path.")
     parts = deque(path.split("/"))
@@ -138,7 +140,11 @@ def _probe(path, uid, gid, write, mounts, *, create_owner=None):
         known[current] = info
     else:
         raise ValueError("Storage path resolution exceeds its component limit.")
-    needs_write = write or not present
+    # The installer separately checks creation of a new application directory.
+    # Its eventual reader only needs search permission through existing parents;
+    # it need not enumerate or create entries in those parents itself.
+    planned_read = read_after_create and not write and not present
+    needs_write = write or (not present and not planned_read)
     # A managed installer can create its missing runtime directory and assign
     # the new directory to the service. Existing ancestors must still be
     # searchable by that service; an existing unwritable directory never gains
@@ -146,7 +152,9 @@ def _probe(path, uid, gid, write, mounts, *, create_owner=None):
     creation_planned = not present and write and create_owner is not None
     owner = create_owner if creation_planned else (uid, gid)
     can_assign_owner = not creation_planned or owner[0] == 0 or owner == (uid, gid)
-    access = can_assign_owner and _permission(info, *owner, write=needs_write)
+    access = can_assign_owner and _permission(
+        info, *owner, write=needs_write, search_only=planned_read
+    )
     capacity = os.statvfs(current)
     readonly = bool(getattr(capacity, "f_flag", 0) & os.ST_RDONLY)
     reason = "Directory metadata and configured primary UID/GID permissions checked; supplementary ACLs and media contents were not checked."
@@ -198,6 +206,53 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
     for resource in plan["services"]:
         cfg = resource_config(proposed, resource["id"])
         fields = ("config_dir", "data_dir", "cache_dir", "mount_dir", "mount_path")
+        if resource["service_key"] in {"cli_debrid", "zilean"}:
+            key = resource["service_key"]
+            application = cfg.get("config_dir") or f"/{key}"
+            candidate(
+                application,
+                True,
+                resource["id"],
+                owner=controller_owner,
+                label="Application installation",
+                read_owner=(uid, gid),
+            )
+            if key == "cli_debrid":
+                # Match prepare_cli_debrid_runtime: native state locations are
+                # authoritative, including overrides outside the data alias.
+                env = cfg.get("env") or {}
+                state_paths = [
+                    env.get(name)
+                    for name in ("USER_CONFIG", "USER_LOGS", "USER_DB_CONTENT")
+                ]
+                state_paths.extend(
+                    str(Path(cfg[name]).parent)
+                    for name in ("config_file", "log_file")
+                    if isinstance(cfg.get(name), str) and cfg[name]
+                )
+                for path in state_paths:
+                    if not isinstance(path, str) or not path:
+                        continue
+                    absolute = Path(path).is_absolute()
+                    candidate(
+                        str(Path(path) if absolute else Path(application) / path),
+                        True,
+                        resource["id"],
+                        # The runtime helper prepares only absolute paths;
+                        # relative native paths require service access today.
+                        create_owner=controller_owner if absolute else None,
+                    )
+            else:
+                config_file = cfg.get("config_file") or str(
+                    Path(application) / "app/data/settings.json"
+                )
+                candidate(
+                    str(Path(config_file).parent),
+                    True,
+                    resource["id"],
+                    create_owner=controller_owner,
+                )
+            fields = ("data_dir", "cache_dir", "mount_dir", "mount_path")
         if resource["service_key"] == "bazarr":
             # config_dir is Bazarr's root-owned Python application, not its
             # writable state. setup_bazarr prepares the separate --config root.
@@ -254,20 +309,21 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
                     )
                     if (
                         read_owner is not None
-                        and evidence.get("present") is True
                         and evidence.get("accessible") is not False
                     ):
                         # A root-owned application need not be service-writable,
-                        # but the service must still read/search an existing
-                        # tree. An absent tree is prepared by the installer.
-                        access = _probe(path, *read_owner, False, mounts)
+                        # but the service must read/search an existing tree and
+                        # search existing parents of a planned new application.
+                        access = _probe(
+                            path, *read_owner, False, mounts, read_after_create=True
+                        )
                         if access.get("accessible") is not True:
                             evidence.update(
                                 accessible=access.get("accessible"),
                                 reason=(
-                                    "The configured service UID/GID cannot read/search the existing application directory."
+                                    "The configured service UID/GID cannot read/search the application directory or its existing parents."
                                     if access.get("accessible") is False
-                                    else "Service access to the existing application directory remains unverified."
+                                    else "Service access to the application directory remains unverified."
                                 ),
                             )
                 except (OSError, ValueError, UnboundLocalError):

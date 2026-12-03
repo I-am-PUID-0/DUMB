@@ -483,6 +483,211 @@ class UserManagementSecurityTests(unittest.TestCase):
                 self.assertEqual(record.read_bytes(), payload)
                 self.assertEqual(parent.stat().st_mode & 0o7777, 0o2700)
 
+    def test_private_controller_read_search_directories_are_hardened_after_preflight(
+        self,
+    ):
+        for mode in (0o755, 0o2755):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temp:
+                parent = Path(temp)
+                parent_mode = parent.stat().st_mode
+                root = parent / "installation-backups"
+                root.mkdir(mode=0o700)
+                root.chmod(mode)
+                nested = root / "jobs"
+                nested.mkdir(mode=0o700)
+                nested.chmod(mode)
+                record = nested / "retained.json"
+                payload = b'{"retained":"private-value"}'
+                record.write_bytes(payload)
+                record.chmod(0o600)
+                identities = {
+                    path: (path.stat().st_dev, path.stat().st_ino, path.stat().st_uid)
+                    for path in (root, nested, record)
+                }
+                success, error = user_management._repair_private_controller_tree(
+                    str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+                )
+                self.assertTrue(success, error)
+                for path in (root, nested):
+                    self.assertEqual(path.stat().st_mode & 0o7777, 0o700)
+                self.assertEqual(record.stat().st_mode & 0o7777, 0o600)
+                self.assertEqual(record.read_bytes(), payload)
+                self.assertEqual(parent.stat().st_mode, parent_mode)
+                self.assertEqual(
+                    identities,
+                    {
+                        path: (
+                            path.stat().st_dev,
+                            path.stat().st_ino,
+                            path.stat().st_uid,
+                        )
+                        for path in (root, nested, record)
+                    },
+                )
+
+    def test_empty_read_search_controller_directory_can_be_made_private(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            success, error = user_management._repair_private_controller_tree(
+                str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+            )
+            self.assertTrue(success, error)
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o700)
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_writable_directory_refuses_all_changes_after_read_search_parent(self):
+        for mode in (0o775, 0o707, 0o2777, 0o1755, 0o4755):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "installation-backups"
+                root.mkdir(mode=0o755)
+                root.chmod(0o755)
+                nested = root / "jobs"
+                nested.mkdir(mode=0o700)
+                nested.chmod(mode)
+                with (
+                    patch.object(user_management.os, "fchown") as ownership,
+                    patch.object(user_management.os, "fchmod") as permissions,
+                ):
+                    success, _ = user_management._repair_private_controller_tree(
+                        str(root),
+                        os.geteuid(),
+                        os.getegid(),
+                        os.geteuid(),
+                        os.getegid(),
+                    )
+                self.assertFalse(success)
+                ownership.assert_not_called()
+                permissions.assert_not_called()
+                self.assertEqual(root.stat().st_mode & 0o7777, 0o755)
+                self.assertEqual(nested.stat().st_mode & 0o7777, mode)
+
+    def test_private_directory_hardening_must_take_effect_before_success(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            with patch.object(user_management.os, "fchmod") as permissions:
+                success, error = user_management._repair_private_controller_tree(
+                    str(root),
+                    os.geteuid(),
+                    os.getegid(),
+                    os.geteuid(),
+                    os.getegid(),
+                )
+            self.assertFalse(success)
+            self.assertIn("private", error.lower())
+            permissions.assert_called_once()
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o755)
+
+    def test_directory_hardening_preserves_restricted_owner_permissions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o700)
+            root.chmod(0o555)
+            success, error = user_management._repair_private_controller_tree(
+                str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+            )
+            self.assertTrue(success, error)
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o500)
+
+    def test_directory_hardening_never_makes_a_shared_payload_acceptable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            record = root / "active.json"
+            payload = b'{"retained":"private-value"}'
+            record.write_bytes(payload)
+            record.chmod(0o640)
+            with (
+                patch.object(user_management.os, "fchmod") as permissions,
+                patch.object(user_management.os, "fchown") as ownership,
+            ):
+                success, error = user_management._repair_private_controller_tree(
+                    str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+                )
+            self.assertFalse(success)
+            permissions.assert_not_called()
+            ownership.assert_not_called()
+            self.assertNotIn("private-value", error)
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o755)
+            self.assertEqual(record.read_bytes(), payload)
+
+    def test_private_controller_ownership_change_must_be_effective(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o700)
+            with patch.object(user_management.os, "fchown") as ownership:
+                success, error = user_management._repair_private_controller_tree(
+                    str(root),
+                    os.geteuid() + 1,
+                    os.getegid(),
+                    os.geteuid(),
+                    os.getegid(),
+                )
+            self.assertFalse(success)
+            self.assertIn("verified", error)
+            ownership.assert_called_once()
+            self.assertEqual(root.stat().st_uid, os.geteuid())
+
+    def test_private_directory_mount_is_rechecked_after_hardening(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            original_mode = os.fchmod
+            original_mount = user_management._controller_state_mount_id
+            changed = False
+
+            def change_mount(descriptor, mode):
+                nonlocal changed
+                original_mode(descriptor, mode)
+                changed = True
+
+            with (
+                patch.object(user_management.os, "fchmod", side_effect=change_mount),
+                patch.object(
+                    user_management,
+                    "_controller_state_mount_id",
+                    side_effect=lambda descriptor: original_mount(descriptor)
+                    + int(changed),
+                ),
+            ):
+                success, error = user_management._repair_private_controller_tree(
+                    str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+                )
+            self.assertFalse(success)
+            self.assertIn("mount", error.lower())
+
+    def test_controller_root_name_must_still_reference_the_repaired_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "installation-backups"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            original = os.fchmod
+            replacement_inode = []
+
+            def replace_after_chmod(descriptor, mode):
+                original(descriptor, mode)
+                root.rename(Path(temp) / "retained-private-directory")
+                root.mkdir(mode=0o755)
+                root.chmod(0o755)
+                replacement_inode.append(root.stat().st_ino)
+
+            with patch.object(
+                user_management.os, "fchmod", side_effect=replace_after_chmod
+            ) as change:
+                success, error = user_management._repair_private_controller_tree(
+                    str(root), os.geteuid(), os.getegid(), os.geteuid(), os.getegid()
+                )
+            self.assertFalse(success)
+            self.assertIn("replaced", error)
+            change.assert_called_once()
+            self.assertEqual(root.stat().st_ino, replacement_inode[0])
+            self.assertEqual(root.stat().st_mode & 0o7777, 0o755)
+
     def test_sgid_directory_never_authorizes_shared_or_special_payload_repair(self):
         for mode in (0o640, 0o604, 0o2600, 0o4600):
             with (
