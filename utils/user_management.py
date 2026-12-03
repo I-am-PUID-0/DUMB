@@ -12,6 +12,8 @@ import subprocess
 import shutil
 import secrets
 import stat
+import json
+import re
 
 user_id = config.get("puid")
 group_id = config.get("pgid")
@@ -60,6 +62,87 @@ def _controller_state_stamp(info):
     )
 
 
+def _validate_silo_receipt_record(descriptor, relative):
+    """Recognize bounded native receipt bytes before repairing a legacy owner."""
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate Silo receipt field.")
+            result[key] = value
+        return result
+
+    info = os.fstat(descriptor)
+    if (
+        len(relative) != 1
+        or not re.fullmatch(r"[a-f0-9]{24}\.json", relative[0])
+        or not stat.S_ISREG(info.st_mode)
+        or not 0 < info.st_size <= 16384
+    ):
+        raise ValueError(
+            "Silo recovery state must contain bounded flat native receipts."
+        )
+    try:
+        with os.fdopen(os.dup(descriptor), "rb") as handle:
+            raw = handle.read(16385)
+        if len(raw) != info.st_size or _controller_state_stamp(
+            os.fstat(descriptor)
+        ) != _controller_state_stamp(info):
+            raise ValueError("Silo recovery state changed during validation.")
+        value = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_object,
+            parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
+        )
+    except (ValueError, RecursionError):
+        raise ValueError("Silo recovery receipt JSON is invalid or changed.") from None
+    valid = (
+        isinstance(value, dict)
+        and type(value.get("format")) is int
+        and value["format"] == 1
+        and isinstance(value.get("status"), str)
+        and value["status"]
+        in {
+            "prepared",
+            "starting",
+            "healthy",
+            "activation_failed",
+            "configuration_failed",
+            "recovery_required",
+        }
+        and type(value.get("updated_at")) is int
+        and 0 < value["updated_at"] < 2**63
+        and isinstance(value.get("config_fingerprint"), str)
+        and re.fullmatch(r"[a-f0-9]{64}", value["config_fingerprint"]) is not None
+        and type(value.get("native_pre_migration_backup_enabled")) is bool
+        and value.get("automatic_database_rollback") is False
+        and isinstance(value.get("reason"), str)
+        and len(value["reason"]) <= 1000
+    )
+    if valid:
+        for key in ("config_dir", "runtime_dir"):
+            path = value.get(key)
+            if (
+                not isinstance(path, str)
+                or not os.path.isabs(path)
+                or len(path) > 4096
+                or "\x00" in path
+                or ".." in path.split("/")
+            ):
+                valid = False
+        for key in ("previous_commit_sha", "selected_commit_sha"):
+            commit = value.get(key)
+            if not isinstance(commit, str) or not re.fullmatch(
+                r"(?:|[a-fA-F0-9]{40})", commit
+            ):
+                valid = False
+    if not valid:
+        raise ValueError(
+            "Silo recovery receipt does not match its native writer format."
+        )
+
+
 def _repair_private_controller_tree(
     directory, owner_uid, owner_gid, managed_uid, managed_gid
 ):
@@ -71,26 +154,23 @@ def _repair_private_controller_tree(
     Eligible directories may retain inherited read/search or SGID bits. Remove
     those bits only after the entire tree passes validation, then verify privacy.
     Record bytes and the SetupStore validation contract remain unchanged.
-    Silo recovery receipts are authoritative lifecycle holds: their UID must
-    already identify the controller. A configured service UID is never proof
-    that those receipt bytes can be adopted, even if their JSON looks valid.
+    Silo receipts additionally require their bounded flat native record format.
+    Only the controller or the exact configured service identity is eligible
+    for legacy ownership repair; receipt bytes and recovery holds are retained.
     """
     root_fd = -1
     parent_fd = -1
     rows = []
-    controller_only = Path(directory).name == "silo-updates"
-    allowed_uids = {owner_uid} if controller_only else {owner_uid, managed_uid}
+    silo_receipts = Path(directory).name == "silo-updates"
+    allowed_uids = {owner_uid, managed_uid}
     allowed_gids = {owner_gid, managed_gid}
 
     def inspect(descriptor, mount_id):
         info = os.fstat(descriptor)
         kind = "Directory" if stat.S_ISDIR(info.st_mode) else "State file"
         if info.st_uid not in allowed_uids:
-            eligible = (
-                "controller" if controller_only else "controller or configured service"
-            )
             raise ValueError(
-                f"{kind} owner UID {info.st_uid} is not an eligible {eligible} owner."
+                f"{kind} owner UID {info.st_uid} is not an eligible controller or configured service owner."
             )
         if info.st_gid not in allowed_gids:
             raise ValueError(
@@ -121,6 +201,8 @@ def _repair_private_controller_tree(
         if depth > 64 or len(rows) >= 10000:
             raise ValueError("Private state exceeds the supported traversal bound.")
         info = inspect(descriptor, mount_id)
+        if silo_receipts and relative:
+            _validate_silo_receipt_record(descriptor, relative)
         rows.append((relative, _controller_state_stamp(info)))
         if not stat.S_ISDIR(info.st_mode):
             return

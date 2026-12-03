@@ -96,10 +96,10 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         self.assertEqual(self.receipts.stat().st_mode & 0o7777, 0o700)
         self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
 
-    def test_valid_service_owned_receipt_cannot_be_adopted_on_any_restart(self):
+    def test_unrelated_owner_cannot_be_adopted_on_any_restart(self):
         path = self.first_start()
         before = path.read_bytes()
-        controller_uid, service_uid = os.geteuid() + 1, os.geteuid()
+        controller_uid, service_uid = os.geteuid() + 1, os.geteuid() + 2
         with (
             patch.object(user_management.os, "fchown") as adopt,
             patch.object(user_management.os, "fchmod") as harden,
@@ -111,7 +111,7 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         adopt.assert_not_called()
         harden.assert_not_called()
         self.assertEqual(path.read_bytes(), before)
-        self.assertEqual(path.stat().st_uid, service_uid)
+        self.assertEqual(path.stat().st_uid, os.geteuid())
         with patch.object(lifecycle.os, "geteuid", return_value=controller_uid):
             with self.assertRaises(lifecycle.SiloRecoveryRequired):
                 lifecycle.read_silo_receipt(self.config)
@@ -149,21 +149,129 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(json.loads(before)["status"], "healthy")
 
-    @unittest.skipUnless(os.geteuid() == 0, "requires real foreign payload ownership")
-    def test_service_owned_payload_is_refused_before_any_directory_hardening(self):
+    @unittest.skipUnless(os.geteuid() == 0, "requires real legacy payload ownership")
+    def test_known_service_owned_payload_is_repaired_without_changing_bytes(self):
         path = self.first_start()
         before = path.read_bytes()
         self.receipts.chmod(0o755)
         os.chown(path, 1001, 1001)
-        with (
-            patch.object(user_management.os, "fchown") as adopt,
-            patch.object(user_management.os, "fchmod") as harden,
-        ):
-            for _ in range(2):
-                ok, _ = self.startup_chown(1001, 1001)
-                self.assertFalse(ok)
-        adopt.assert_not_called()
-        harden.assert_not_called()
-        self.assertEqual(self.receipts.stat().st_mode & 0o7777, 0o755)
+        for _ in range(2):
+            ok, error = self.startup_chown(1001, 1001)
+            self.assertTrue(ok, error)
+        self.assertEqual(self.receipts.stat().st_mode & 0o7777, 0o700)
         self.assertEqual(path.read_bytes(), before)
-        self.assertEqual((path.stat().st_uid, path.stat().st_gid), (1001, 1001))
+        self.assertEqual((path.stat().st_uid, path.stat().st_gid), (0, 0))
+        lifecycle.assert_silo_launch_allowed(self.config)
+
+    def test_native_receipt_validation_refuses_malformed_fields_before_mutation(self):
+        path = self.first_start()
+        value = json.loads(path.read_bytes())
+        malformed = [
+            {"format": True},
+            {"status": "unknown"},
+            {"updated_at": 0},
+            {"updated_at": True},
+            {"config_fingerprint": "bad"},
+            {"previous_commit_sha": "bad"},
+            {"selected_commit_sha": None},
+            {"automatic_database_rollback": True},
+            {"native_pre_migration_backup_enabled": 1},
+            {"reason": "x" * 1001},
+            {"config_dir": "relative"},
+            {"runtime_dir": "/runtime/../other"},
+        ]
+        raw_values = [json.dumps({**value, **edit}).encode() for edit in malformed]
+        raw_values += [
+            b"not-json",
+            b"\xff",
+            b"[]",
+            b" " * 16385,
+            json.dumps(value).encode("utf-16"),
+            json.dumps({**value, "extra": float("nan")}).encode(),
+            ('{"status":"starting",' + json.dumps(value)[1:]).encode(),
+        ]
+        self.receipts.chmod(0o755)
+        for raw in raw_values:
+            with self.subTest(raw=raw[:30]):
+                path.write_bytes(raw)
+                with (
+                    patch.object(user_management.os, "fchown") as owner,
+                    patch.object(user_management.os, "fchmod") as mode,
+                ):
+                    ok, _ = self.startup_chown(os.geteuid(), os.getegid())
+                self.assertFalse(ok)
+                owner.assert_not_called()
+                mode.assert_not_called()
+                self.assertEqual(self.receipts.stat().st_mode & 0o7777, 0o755)
+                self.assertEqual(path.read_bytes(), raw)
+
+    def test_native_receipt_paths_do_not_require_early_boot_alias_resolution(self):
+        path = self.first_start()
+        value = json.loads(path.read_bytes())
+        value.update(config_dir="/silo", runtime_dir="/opt/silo")
+        path.write_text(json.dumps(value))
+        before = path.read_bytes()
+        with patch.object(
+            user_management.os.path,
+            "realpath",
+            side_effect=AssertionError("early alias resolution"),
+        ):
+            ok, error = user_management._repair_private_controller_tree(
+                str(self.receipts),
+                os.geteuid(),
+                os.getegid(),
+                os.geteuid(),
+                os.getegid(),
+            )
+        self.assertTrue(ok, error)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_unknown_flat_files_and_nested_entries_block_the_whole_repair(self):
+        path = self.first_start()
+        before = path.read_bytes()
+        self.receipts.chmod(0o755)
+        for name, directory in (("notes.json", False), ("nested", True)):
+            extra = self.receipts / name
+            if directory:
+                extra.mkdir(mode=0o700)
+            else:
+                extra.write_bytes(before)
+                extra.chmod(0o600)
+            with (
+                patch.object(user_management.os, "fchown") as owner,
+                patch.object(user_management.os, "fchmod") as mode,
+            ):
+                ok, _ = self.startup_chown(os.geteuid(), os.getegid())
+            self.assertFalse(ok)
+            owner.assert_not_called()
+            mode.assert_not_called()
+            self.assertEqual(path.read_bytes(), before)
+            extra.rmdir() if directory else extra.unlink()
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires real legacy service ownership")
+    def test_old_generic_chown_then_new_boot_restores_known_service_receipts(self):
+        for status in ("healthy", "starting", "recovery_required"):
+            with self.subTest(status=status):
+                self.config["config_dir"] = str(self.root / status)
+                path = self.first_start(status)
+                before = path.read_bytes()
+                ok, error = user_management.chown_recursive(
+                    str(self.receipts), 1001, 1001
+                )
+                self.assertTrue(ok, error)
+                self.assertEqual(
+                    (self.receipts.stat().st_uid, path.stat().st_uid), (1001, 1001)
+                )
+                self.assertIsNone(self.boot_repair(1001, 1001))
+                for _ in range(2):
+                    ok, error = self.startup_chown(1001, 1001)
+                    self.assertTrue(ok, error)
+                    self.assertEqual((path.stat().st_uid, path.stat().st_gid), (0, 0))
+                    self.assertEqual(self.receipts.stat().st_mode & 0o7777, 0o700)
+                    self.assertEqual(path.stat().st_mode & 0o7777, 0o600)
+                    self.assertEqual(path.read_bytes(), before)
+                    if status == "healthy":
+                        lifecycle.assert_silo_launch_allowed(self.config)
+                    else:
+                        with self.assertRaises(lifecycle.SiloRecoveryRequired):
+                            lifecycle.assert_silo_launch_allowed(self.config)
