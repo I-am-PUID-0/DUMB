@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.50">
+    <meta name="dumb-docs-package-version" content="1.25.51">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="c2e41ab28a6514a72e99f491a327ddf174e5e33c">
-    <meta name="dumb-docs-release-tag" content="1.25.50">
+    <meta name="dumb-docs-build-commit" content="fa62d3195786e0a5b9a623e6f4ba164e56bab1d2">
+    <meta name="dumb-docs-release-tag" content="1.25.51">
   
 
     
@@ -6586,6 +6586,10 @@ collapsed.</p>
 <td>Retries incomplete supported automatic work.</td>
 </tr>
 <tr>
+<td><strong>Retry saved setup</strong></td>
+<td>Retries installation and incomplete automatic work for the same saved selection after its blocking condition is resolved.</td>
+</tr>
+<tr>
 <td><strong>I completed this manually</strong> / <strong>I completed this in the app</strong></td>
 <td>Records your confirmation; it does not mark a connection test passed.</td>
 </tr>
@@ -6607,6 +6611,21 @@ collapsed.</p>
 <p>Manual confirmation can let you continue through the walkthrough, but it stays
 separate from verified checks. A failed connection check remains unfinished even
 after you confirm that you performed the app's setup.</p>
+<h3 id="if-installation-stops-before-an-app-starts">If installation stops before an app starts<a class="headerlink" href="#if-installation-stops-before-an-app-starts" title="Permanent link">&para;</a></h3>
+<p>A blocked setup keeps the selected apps and explains why installation cannot
+begin. Review that reason before configuring accounts or connections: an app
+that has not been installed cannot advertise those choices. <strong>Continue to
+dashboard</strong> retains the unfinished setup; it does not finish installation.</p>
+<p>After resolving the blocker, choose <strong>Retry saved setup</strong>. This resumes the
+same selection without recreating the onboarding choices. An individual
+connection's <strong>Recheck</strong> only checks that connection; it does not install a
+missing app.</p>
+<p>Setup can pause for an active database migration, unresolved recovery, or
+migration history whose ownership or permissions cannot be verified. Preserve
+that history and resolve the reported condition. On startup, DUMB tightens the
+permissions of positively identified, controller-owned historical records whose
+migrations have already completed or rolled back. Unknown ownership, links,
+shared writable files and unfinished recovery remain blocked for review.</p>
 <h3 id="during-an-installation-backup-or-recovery">During an installation backup or recovery<a class="headerlink" href="#during-an-installation-backup-or-recovery" title="Permanent link">&para;</a></h3>
 <p>Setup checks and configuration pause while an installation backup, restore or
 recovery controls application data. This is an expected hold, not a failed
@@ -6892,11 +6911,11 @@ credential drafts.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.50</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.50">Release notes</a>
+              <span>Documentation release 1.25.51</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.51">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;c2e41ab28a6514a72e99f491a327ddf174e5e33c" title="Documentation source commit c2e41ab28a6514a72e99f491a327ddf174e5e33c">Source c2e41ab2</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fa62d3195786e0a5b9a623e6f4ba164e56bab1d2" title="Documentation source commit fa62d3195786e0a5b9a623e6f4ba164e56bab1d2">Source fa62d319</a>
             
             
           </div>
