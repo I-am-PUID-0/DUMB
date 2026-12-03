@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.56">
+    <meta name="dumb-docs-package-version" content="1.25.57">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">
-    <meta name="dumb-docs-release-tag" content="1.25.56">
+    <meta name="dumb-docs-build-commit" content="042891f7b99a1a4563f8e70756217f11aa0bb178">
+    <meta name="dumb-docs-release-tag" content="1.25.57">
   
 
     
@@ -6213,6 +6213,29 @@ can upload a Compose file or use the built-in YAML editor.</p>
 </code></pre></div>
 <p>Replace <code>volume1</code> if the share is on another volume. Apply permissions for the
 same UID/GID you will enter as <code>PUID</code> and <code>PGID</code>.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.25.0 docs</p>
+<h3 id="private-controller-state">Private controller state<a class="headerlink" href="#private-controller-state" title="Permanent link">&para;</a></h3>
+<p><code>PUID</code> and <code>PGID</code> control application access. DUMB also keeps private controller
+records under <code>/config/.dumb-setup</code>, <code>/config/installation-backups</code> and
+<code>/config/backup-storage</code>. These folders must retain controller ownership and
+private access; do not include them in a blanket ownership reset to the
+application account.</p>
+<p>DSM permissions can be inherited from a parent folder. If DUMB still reports
+unsafe private-state permissions, inspect the named folder and its parent in
+<strong>File Station → Properties → Permission</strong>. <strong>Permission Inspector</strong> shows the
+selected account's effective access. Have the NAS administrator review inherited
+and explicit entries for that private folder while preserving controller access.
+See <a href="https://kb.synology.com/en-us/DSM/tutorial/How_to_manage_ACL_settings_on_your_Synology_NAS">Synology's ACL management guide</a>
+for these controls.</p>
+<p>Limit any correction to the identified controller state after reviewing its
+ownership and retained records. Avoid recursive permission resets across the
+project or media share, and preserve recovery records and backups. DUMB's
+directory repair verifies the result it can observe, but cannot establish the
+NAS's full ACL policy. See
+<a href="../../features/installation-backups/#startup-and-private-recovery-state">Startup and private recovery state</a>
+before retrying a held installation.</p>
+</div>
 <h2 id="create-the-project">Create the project<a class="headerlink" href="#create-the-project" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Container Manager</strong> → <strong>Project</strong> → <strong>Create</strong>.</li>
@@ -6333,11 +6356,11 @@ the persistent shared folders unless you intend to remove DUMB data.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.56</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.56">Release notes</a>
+              <span>Documentation release 1.25.57</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.57">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6" title="Documentation source commit a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">Source a0362c6e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;042891f7b99a1a4563f8e70756217f11aa0bb178" title="Documentation source commit 042891f7b99a1a4563f8e70756217f11aa0bb178">Source 042891f7</a>
             
             
           </div>

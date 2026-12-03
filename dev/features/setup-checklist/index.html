@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.56">
+    <meta name="dumb-docs-package-version" content="1.25.57">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">
-    <meta name="dumb-docs-release-tag" content="1.25.56">
+    <meta name="dumb-docs-build-commit" content="042891f7b99a1a4563f8e70756217f11aa0bb178">
+    <meta name="dumb-docs-release-tag" content="1.25.57">
   
 
     
@@ -6409,6 +6409,13 @@ Confirmed blocking checks remain visible. Saved connection choices, technical
 checks, the detailed checklist and the masked configuration payload are collapsed
 until you choose to inspect them. The review keeps you in onboarding rather than
 sending you to an app that has not started yet.</p>
+<p>For apps such as Clyde and Zilean, the review distinguishes their program
+folders from their writable data folders. Program folders can remain
+controller-owned: DUMB needs write access for installation, while the app needs
+read/search access. DUMB can prepare missing data folders during installation;
+an inaccessible existing data folder or a read-only filesystem can still block
+setup. Expand the technical details to identify the affected path before
+changing host permissions.</p>
 <h2 id="connect-the-running-apps">Connect the running apps<a class="headerlink" href="#connect-the-running-apps" title="Permanent link">&para;</a></h2>
 <p>The guide retains incomplete work when a prerequisite or account still needs attention:</p>
 <pre class="mermaid"><code>flowchart TD
@@ -6924,11 +6931,11 @@ credential drafts.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.56</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.56">Release notes</a>
+              <span>Documentation release 1.25.57</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.57">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6" title="Documentation source commit a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">Source a0362c6e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;042891f7b99a1a4563f8e70756217f11aa0bb178" title="Documentation source commit 042891f7b99a1a4563f8e70756217f11aa0bb178">Source 042891f7</a>
             
             
           </div>

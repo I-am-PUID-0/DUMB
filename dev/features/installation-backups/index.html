@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.56">
+    <meta name="dumb-docs-package-version" content="1.25.57">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">
-    <meta name="dumb-docs-release-tag" content="1.25.56">
+    <meta name="dumb-docs-build-commit" content="042891f7b99a1a4563f8e70756217f11aa0bb178">
+    <meta name="dumb-docs-release-tag" content="1.25.57">
   
 
     
@@ -6841,6 +6841,9 @@ start. If those records require recovery or cannot be trusted, only the API and
 already-installed frontend start. Service actions can return <code>409</code> while this
 installation-wide hold is active; the recovery banner identifies the blocked
 controller rather than an individual application's startup failure.</p>
+<p>A permissions error can trigger this hold even when you have not requested a
+backup or restore. These are installation-wide controller records, independent
+of which applications you enable.</p>
 <p>Normal sign-in, session refresh and stateless session verification remain
 available during this hold. A held service/setup request does not itself mean
 that the browser's credentials expired. Use the retained recovery details
@@ -6852,14 +6855,21 @@ does not mark onboarding complete or perform rollback. With an older frontend,
 open and reload <code>/settings#backups</code> directly to reach that recovery entry;
 normal login is still required. Unrelated API or authentication errors retain
 their own diagnostics.</p>
-<p>Some configuration mounts give new directories a group-inheritance bit
-(<strong>SGID</strong>), even when DUMB creates them with private <code>0700</code> permissions. Current
-builds recognize that inheritance on otherwise private, eligible controller
-state and clear it after a complete safety check. New installation-control
-folders are created with controller ownership and mode <code>0700</code>. This repair does
-not make shared or writable recovery payloads trustworthy: unexpected owners,
-shared/special file permissions, links and changed mounts still require review.
-The diagnostic distinguishes ownership, permission and mount failures.</p>
+<p>Private folders may have an inherited group bit (<strong>SGID</strong>) or be left with
+broader read/search permissions such as mode <code>0755</code> after host-side changes.
+After checking the complete eligible tree, DUMB can tighten these directory
+permissions and verify the result. The records inside must already be private.
+New installation-control folders request controller ownership and mode <code>0700</code>;
+the controller checks the returned ownership and permissions.
+Group/other-writable folders, shared recovery files, unexpected owners, special
+file permissions, links and changed mounts still require review. This repair
+does not change record contents or release an active recovery hold.</p>
+<p>The diagnostic distinguishes ownership, permission and mount failures. If a
+host keeps restoring broader permissions, have its administrator review the
+affected folder's inheritance and effective access. Reported Unix mode bits
+alone do not establish NAS ACL confidentiality. See the
+<a href="../../deployment/synology/#private-controller-state">Synology permission guidance</a>
+when using DSM.</p>
 <p>Preserve <code>/config/installation-backups</code>, its job records and referenced backups
 when investigating a hold. Use the relevant retained recovery action, then
 restart when instructed. Do not delete the directory, purge databases or apply
@@ -6955,11 +6965,11 @@ has its own job, cancellation and rollback flow.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.56</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.56">Release notes</a>
+              <span>Documentation release 1.25.57</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.57">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6" title="Documentation source commit a0362c6ef8e3baaceb164d2732c1b9c1d1247ee6">Source a0362c6e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;042891f7b99a1a4563f8e70756217f11aa0bb178" title="Documentation source commit 042891f7b99a1a4563f8e70756217f11aa0bb178">Source 042891f7</a>
             
             
           </div>
