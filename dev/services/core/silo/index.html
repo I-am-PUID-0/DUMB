@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.59">
+    <meta name="dumb-docs-package-version" content="1.25.60">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="ffcfd0ca164d182226ff173ea1a81194138d9f9a">
-    <meta name="dumb-docs-release-tag" content="1.25.59">
+    <meta name="dumb-docs-build-commit" content="4c818f4a89739e0827bab697b21229270c20d7ba">
+    <meta name="dumb-docs-release-tag" content="1.25.60">
   
 
     
@@ -6374,6 +6374,12 @@ folder, check its mount and permissions before proceeding.</p>
 <p>Silo may migrate its database before opening the native web port. Allow that work to complete and read the logs before retrying a start. DUMB's readiness deadline observes startup; it does not kill a child that is still migrating.</p>
 <p>A failed or interrupted startup leaves a private recovery receipt and holds further launches and automatic restarts. Review the receipt and logs, confirm the native backup, and restore the matching database, original encryption key and program revision when recovery requires it. Clear only the identified receipt after that review and recovery, then retry. Replacing the program alone cannot undo a database migration; DUMB does not automatically roll back the runtime after a possible schema change.</p>
 <p>A normal ready startup marks its receipt healthy automatically. Disabling an optional compatibility listener does not prevent the native Silo port from becoming ready.</p>
+<h3 id="recovery-ownership-after-a-container-recreation">Recovery ownership after a container recreation<a class="headerlink" href="#recovery-ownership-after-a-container-recreation" title="Permanent link">&para;</a></h3>
+<p>Silo's recovery receipts under <code>/config/silo-updates/</code> belong to the <strong>DUMB controller account</strong>. They are separate from Silo's persistent application data, which uses the configured service UID/GID (<code>PUID</code>/<code>PGID</code>). A controller containing the ownership correction protects this receipt directory during startup instead of assigning it to the service account.</p>
+<p>A controller containing the legacy-ownership repair can automatically restore this directory and its receipts from the configured service UID/GID to the controller account. It first validates the whole tree, including its owners, private modes, mount identity and supported native receipt filenames, format and status. It repairs only recognized managed state and preserves the receipt contents and recorded phase.</p>
+<p>If that validation rejects an unrelated owner, a link, a separate mount or a malformed receipt, DUMB preserves the state for operator review. Do not recursively change permissions or delete receipts to bypass the refusal. Review the exact directory, ownership, mount and receipt provenance before any manual metadata repair.</p>
+<p>Correcting ownership does not clear a <code>starting</code> or <code>recovery_required</code> hold. Those states still require the database, original key and program-revision review described above.</p>
+<p>Container recreation can also remove the program under <code>/opt/silo</code> while persistent configuration, PostgreSQL and the original key remain. If that runtime is absent, DUMB may rebuild Silo from source on the next start before its listener appears. A receipt ownership repair does not reinstall that program; keep the persistent state intact while installation runs.</p>
 <table>
 <thead>
 <tr>
@@ -6393,6 +6399,10 @@ folder, check its mount and permissions before proceeding.</p>
 <tr>
 <td>Configuration directory is rejected</td>
 <td>Use a dedicated local, owned directory; preserve existing state before moving it</td>
+</tr>
+<tr>
+<td>Recovery directory must be controller-owned and private</td>
+<td>Use a controller containing the validated legacy-ownership repair; if it still refuses the tree, preserve <code>/config/silo-updates/</code> and review the reported owner, permissions, mount and receipt format</td>
 </tr>
 <tr>
 <td>Startup is held after a failed update or restart</td>
@@ -6503,11 +6513,11 @@ folder, check its mount and permissions before proceeding.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.59</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.59">Release notes</a>
+              <span>Documentation release 1.25.60</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.60">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;ffcfd0ca164d182226ff173ea1a81194138d9f9a" title="Documentation source commit ffcfd0ca164d182226ff173ea1a81194138d9f9a">Source ffcfd0ca</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4c818f4a89739e0827bab697b21229270c20d7ba" title="Documentation source commit 4c818f4a89739e0827bab697b21229270c20d7ba">Source 4c818f4a</a>
             
             
           </div>
