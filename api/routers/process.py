@@ -4996,6 +4996,15 @@ def _resolve_startup_service(name: str) -> tuple[str | None, str | None]:
 def _startup_requires_migration_admission(request: UnifiedStartRequest) -> bool:
     """Resolve requests capable of mutating InfiniDysk or PostgreSQL."""
 
+    from utils.silo_settings import silo_uses_managed_postgres
+
+    def managed_silo(options):
+        candidate = dict(CONFIG_MANAGER.config.get("silo") or {})
+        candidate.update(
+            {key: value for key, value in (options or {}).items() if value is not None}
+        )
+        return silo_uses_managed_postgres(candidate)
+
     raw_services = (
         [request.core_services]
         if isinstance(request.core_services, CoreServiceConfig)
@@ -5008,6 +5017,10 @@ def _startup_requires_migration_admission(request: UnifiedStartRequest) -> bool:
         service_key, _ = _resolve_startup_service(service.name)
         if service_key in ({"postgres"} | set(POSTGRES_MIGRATION_SERVICES)):
             return True
+        if service_key == "silo" and managed_silo(
+            (getattr(service, "service_options", None) or {}).get("silo")
+        ):
+            return True
     selected_optionals = {
         normalize_identifier(service).lower()
         for service in (request.optional_services or [])
@@ -5018,6 +5031,10 @@ def _startup_requires_migration_admission(request: UnifiedStartRequest) -> bool:
             {"postgres"}
             | set(POSTGRES_MIGRATION_SERVICES)
             | _POSTGRES_REQUIRED_OPTIONALS
+        )
+        or (
+            "silo" in selected_optionals
+            and managed_silo((request.optional_service_options or {}).get("silo"))
         )
     )
 
@@ -5213,6 +5230,9 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                 logger,
                 service_key=ident,
             )
+            ensure_arr_postgres_dependency_running(
+                ident, cfg, updater, api_state, logger
+            )
             proc_name = cfg["process_name"]
             is_running = api_state.get_status(proc_name) == "running"
             _reserve_config_port(
@@ -5223,6 +5243,17 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                 logger,
                 allow_in_use_for_owner=is_running,
             )
+            if ident == "silo":
+                for field in ("jellyfin_port", "audiobookshelf_port"):
+                    _reserve_config_port(
+                        ident,
+                        cfg,
+                        field,
+                        used_ports,
+                        logger,
+                        label=field,
+                        allow_in_use_for_owner=is_running,
+                    )
             logger.info(f"Starting core service setup: {proc_name}")
             auto_up = cfg.get("auto_update", False)
             if not wait_for_process_running(api_state, proc_name):

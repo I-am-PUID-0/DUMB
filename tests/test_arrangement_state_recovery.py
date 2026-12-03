@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from utils.arrangement_state import (
     SetupCoordinator,
@@ -361,16 +362,78 @@ class SetupRecoveryTests(unittest.TestCase):
     def test_guard_failure_never_leaves_run_running(self):
         @contextmanager
         def guard():
-            raise SetupConflict("fixture reservation")
+            raise SetupConflict("fixture reservation", reason_code="migration_active")
             yield
 
-        manager = self.manager(mutation_guard=guard)
+        logger = Mock()
+        manager = self.manager(mutation_guard=guard, logger=logger)
         run = self.run_new(manager)
-        self.assertEqual(run["status"], "interrupted")
+        self.assertEqual(run["status"], "waiting_input")
+        self.assertEqual(
+            run["errors"],
+            [
+                {
+                    "code": "setup_blocked",
+                    "reason_code": "migration_active",
+                    "message": "fixture reservation",
+                }
+            ],
+        )
         self.assertEqual(self.starts, [])
         self.assertFalse(
             any(item.get("execution") == "running" for item in run["actions"])
         )
+        logger.warning.assert_called_once_with(
+            "Setup operation blocked: operation=%s reason_code=%s",
+            "start",
+            "migration_active",
+        )
+
+    def test_unexpected_guard_failure_never_exposes_exception_text(self):
+        sentinel = "fixture-private-credential-value"
+
+        @contextmanager
+        def guard():
+            raise RuntimeError("database credential=" + sentinel)
+            yield
+
+        logger = Mock()
+        manager = self.manager(mutation_guard=guard, logger=logger)
+        run = self.run_new(manager)
+        self.assertEqual(run["status"], "interrupted")
+        self.assertEqual(run["errors"][0]["code"], "operation_interrupted")
+        self.assertEqual(self.starts, [])
+        self.assertNotIn(sentinel, json.dumps(run))
+        self.assertNotIn(sentinel, repr(logger.mock_calls))
+        logger.warning.assert_called_once_with(
+            "Setup operation interrupted: operation=%s phase=%s error_type=%s",
+            "start",
+            "admission",
+            "RuntimeError",
+        )
+
+    def test_admission_retry_preserves_run_and_clears_error_after_admission(self):
+        blocked = [True]
+
+        @contextmanager
+        def guard():
+            if blocked[0]:
+                raise SetupConflict(
+                    "Review retained records.",
+                    reason_code="migration_metadata_unreadable",
+                )
+            yield
+
+        manager = self.manager(mutation_guard=guard, logger=Mock())
+        run = self.run_new(manager)
+        self.assertEqual(run["errors"][0]["code"], "setup_blocked")
+        blocked[0] = False
+        manager.operate(run["run_id"], "retry")
+        manager.run_pending(run["run_id"])
+        retried = manager.get_run(run["run_id"])
+        self.assertEqual(retried["run_id"], run["run_id"])
+        self.assertEqual(retried["errors"], [])
+        self.assertEqual(len(self.starts), 1)
 
     def test_schema_refresh_advertises_new_fields_without_shrinking_resources(self):
         ready = [False]

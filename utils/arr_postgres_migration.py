@@ -4168,36 +4168,111 @@ class ArrPostgresMigrationManager:
                 return True
         return False
 
-    def has_setup_conflicting_job(self) -> bool:
-        """Conservatively block setup while any migration or recovery owns state.
+    def setup_admission_blocker(self) -> dict[str, str] | None:
+        """Inspect retained ownership without changing historical job records.
 
         Call under the shared admission lock when reserving a setup mutation.
-        Invalid retained migration evidence requires operator review rather than
-        silently admitting a new configuration writer.
+        Unlike get_job(), this snapshot never marks an old worker interrupted.
+        Unsafe evidence stays blocked until an operator reviews its private state.
         """
+        unreadable = {
+            "code": "migration_metadata_unreadable",
+            "message": (
+                "Setup is blocked because retained database migration records cannot "
+                "be safely read. Preserve /config/arr-postgres-migration/jobs and "
+                "review controller ownership, private directory permissions (0700) "
+                "and job permissions (0600). Repair only reviewed records, then "
+                "recheck setup; this does not mean a migration is running."
+            ),
+        }
+        active = {
+            "code": "migration_active",
+            "message": (
+                "A managed database migration owns application state. Wait for it "
+                "to finish, or review its migration job before retrying setup."
+            ),
+        }
+        recovery = {
+            "code": "migration_recovery_pending",
+            "message": (
+                "A managed database migration requires recovery. Review its "
+                "migration job and preserved rollback state before retrying setup."
+            ),
+        }
         with self._lock:
             if self._active_processes:
-                return True
-            if not self.jobs_dir.is_dir():
-                return False
-            for path in self.jobs_dir.glob("*.json"):
-                try:
-                    payload = self.get_job(path.stem)
-                except (ValueError, TypeError, AttributeError, OSError):
-                    return True
-                if not isinstance(payload, dict):
-                    return True
-                status = payload.get("status")
-                if (
-                    status in ACTIVE_JOB_STATUSES
-                    or status == "rollback_failed"
-                    or (
+                return active
+            try:
+                directory = os.open(
+                    self.jobs_dir,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                )
+            except FileNotFoundError:
+                return None
+            except OSError:
+                return unreadable
+            try:
+                info = os.fstat(directory)
+                if (info.st_uid, info.st_gid) != (
+                    os.geteuid(),
+                    os.getegid(),
+                ) or stat.S_IMODE(info.st_mode) != 0o700:
+                    return unreadable
+                for name in sorted(os.listdir(directory)):
+                    if not name.endswith(".json"):
+                        continue
+                    job_id = self._normalize_job_id(name[:-5])
+                    if name != f"{job_id}.json":
+                        return unreadable
+                    descriptor = os.open(
+                        name,
+                        os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+                        dir_fd=directory,
+                    )
+                    with os.fdopen(descriptor, "rb") as handle:
+                        info = os.fstat(handle.fileno())
+                        if (
+                            not stat.S_ISREG(info.st_mode)
+                            or info.st_nlink != 1
+                            or info.st_size > MAX_MIGRATION_JOB_BYTES
+                            or (info.st_uid, info.st_gid)
+                            != (os.geteuid(), os.getegid())
+                            or stat.S_IMODE(info.st_mode) != 0o600
+                        ):
+                            return unreadable
+                        raw = handle.read(MAX_MIGRATION_JOB_BYTES + 1)
+                    if len(raw) > MAX_MIGRATION_JOB_BYTES:
+                        return unreadable
+                    payload = json.loads(raw)
+                    if not isinstance(payload, dict) or payload.get("job_id") != job_id:
+                        return unreadable
+                    status = payload.get("status")
+                    if not isinstance(status, str) or status not in (
+                        ACTIVE_JOB_STATUSES | TERMINAL_JOB_STATUSES
+                    ):
+                        return unreadable
+                    if status in ACTIVE_JOB_STATUSES:
+                        return active
+                    if status == "rollback_failed" or (
                         status in {"failed", "interrupted"}
                         and payload.get("rollback_available") is True
-                    )
-                ):
-                    return True
-        return False
+                    ):
+                        return recovery
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                ArrPostgresMigrationError,
+                RecursionError,
+            ):
+                return unreadable
+            finally:
+                os.close(directory)
+        return None
+
+    def has_setup_conflicting_job(self) -> bool:
+        """Conservatively block setup while migration ownership is unresolved."""
+        return self.setup_admission_blocker() is not None
 
     def _matching_rehearsal(
         self,

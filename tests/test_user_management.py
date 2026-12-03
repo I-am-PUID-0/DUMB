@@ -400,6 +400,49 @@ class UserManagementSecurityTests(unittest.TestCase):
             self.assertFalse(success)
             self.assertIn("unsafe link or mount", error)
 
+    def test_controller_startup_hardens_terminal_legacy_migration_history(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            protected = Path(temp_dir) / "arr-postgres-migration"
+            protected.mkdir(mode=0o700)
+            jobs = protected / "jobs"
+            jobs.mkdir(mode=0o700)
+            record = jobs / ("a" * 32 + ".json")
+            raw = '{"job_id":"' + "a" * 32 + '", "status":"completed"}'
+            record.write_text(raw, encoding="utf-8")
+            record.chmod(0o644)
+            info = protected.stat()
+
+            success, error = user_management._repair_controller_owned_tree(
+                str(protected), info.st_uid, info.st_gid
+            )
+
+            self.assertTrue(success, error)
+            self.assertEqual(0o600, record.stat().st_mode & 0o777)
+            self.assertEqual(raw, record.read_text(encoding="utf-8"))
+
+    def test_startup_never_adopts_foreign_migration_history_on_later_boot(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            protected = Path(temp_dir) / "arr-postgres-migration"
+            protected.mkdir(mode=0o700)
+            jobs = protected / "jobs"
+            jobs.mkdir(mode=0o700)
+            record = jobs / ("a" * 32 + ".json")
+            record.write_text(
+                '{"job_id":"' + "a" * 32 + '", "status":"completed"}',
+                encoding="utf-8",
+            )
+            record.chmod(0o644)
+            original_uid = protected.stat().st_uid
+            with patch.object(user_management.os, "chown") as adopt:
+                for _ in range(2):
+                    success, _ = user_management._repair_controller_owned_tree(
+                        str(protected), original_uid + 1, os.getegid()
+                    )
+                    self.assertFalse(success)
+            adopt.assert_not_called()
+            self.assertEqual(original_uid, record.stat().st_uid)
+            self.assertEqual(0o644, record.stat().st_mode & 0o777)
+
     def test_private_controller_state_names_are_preserved(self):
         self.assertTrue(
             {".dumb-setup", "installation-backups", "backup-storage"}

@@ -64,25 +64,52 @@ def _mutation_guard():
     )
 
     with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+        blocker = POSTGRES_MIGRATION_MANAGER.setup_admission_blocker()
+        if blocker:
+            raise SetupConflict(blocker["message"], reason_code=blocker["code"])
         if (
-            POSTGRES_MIGRATION_MANAGER.has_setup_conflicting_job()
-            or infinidysk_namespace_recovery_pending()
+            infinidysk_namespace_recovery_pending()
             or infinidysk_postgres_recovery_pending()
             or infinidysk_v2_recovery_pending()
         ):
             raise SetupConflict(
-                "A managed database/namespace migration or recovery needs attention before setup can change applications."
+                "A managed namespace migration or recovery needs attention before setup can change applications.",
+                reason_code="namespace_recovery_pending",
             )
         try:
             token = reserve_infinidysk_external_mutation("Managed arrangement setup")
         except InfiniDyskMigrationAdmissionError:
             raise SetupConflict(
-                "A guarded native migration, provider change or v1 retirement owns managed applications."
+                "A guarded native migration, provider change or v1 retirement owns managed applications.",
+                reason_code="managed_operation_active",
             ) from None
     try:
         yield
     finally:
         release_infinidysk_external_mutation(token)
+
+
+def _setup_preflight(runtime, plan, payload):
+    """Expose retained database admission evidence without reserving or repairing it."""
+    from utils.arr_postgres_migration import POSTGRES_MIGRATION_MANAGER
+
+    checks = runtime.preflight(plan, payload)
+    blocker = POSTGRES_MIGRATION_MANAGER.setup_admission_blocker()
+    checks.append(
+        {
+            "key": "setup_admission",
+            "label": "Managed database migration admission",
+            "ok": blocker is None,
+            "critical": True,
+            "detail": (
+                blocker["message"]
+                if blocker
+                else "No retained database migration or recovery blocks setup."
+            ),
+            **({"reason_code": blocker["code"]} if blocker else {}),
+        }
+    )
+    return checks
 
 
 def _setup_storage_error(config_manager=None):
@@ -163,9 +190,12 @@ def get_setup_coordinator(_user=Depends(get_optional_current_user)):
                     start_services=runtime.start,
                     inspect_action=runtime.inspect,
                     apply_action=runtime.apply,
-                    preflight=runtime.preflight,
+                    preflight=lambda plan, payload: _setup_preflight(
+                        runtime, plan, payload
+                    ),
                     discover_fields=runtime.schema_fields,
                     mutation_guard=_mutation_guard,
+                    logger=logger,
                 )
             except OSError as error:
                 logger.warning(

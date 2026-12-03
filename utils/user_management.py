@@ -339,6 +339,16 @@ def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
                 False,
                 f"Controller-owned path '{directory}' is not a real directory.",
             )
+        if Path(directory).name == "arr-postgres-migration":
+            from utils.migration_history_permissions import (
+                harden_legacy_migration_history,
+            )
+
+            success, error = harden_legacy_migration_history(
+                directory, owner_uid, owner_gid
+            )
+            if not success:
+                return False, error
         root_device = root_stat.st_dev
         pending = [directory]
         checked = 0

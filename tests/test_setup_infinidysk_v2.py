@@ -430,6 +430,7 @@ def _native_admission_proof(case):
                 patch("utils.arr_postgres_migration.POSTGRES_MIGRATION_MANAGER")
             )
             manager.has_setup_conflicting_job.return_value = False
+            manager.setup_admission_blocker.return_value = None
             manager.has_namespace_conflicting_job.return_value = False
             return stack
 

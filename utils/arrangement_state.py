@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import fcntl
 import json
+import logging
 import os
 import re
 import stat
@@ -229,6 +230,10 @@ def now():
 class SetupConflict(ValueError):
     """A setup operation conflicts with another operation or a changed plan."""
 
+    def __init__(self, message, *, reason_code="setup_conflict"):
+        super().__init__(message)
+        self.reason_code = reason_code
+
 
 class SetupStore:
     """Controller-owned, descriptor-relative state; reject links and foreign files."""
@@ -426,6 +431,7 @@ class SetupCoordinator:
         discover_fields=None,
         autostart=True,
         mutation_guard=None,
+        logger=None,
         retry_limit=5,
         retry_base_seconds=15,
         retry_max_seconds=120,
@@ -439,6 +445,7 @@ class SetupCoordinator:
         self.apply_action = apply_action or inspect_action
         self.preflight, self.discover_fields = preflight, discover_fields
         self.mutation_guard = mutation_guard or nullcontext
+        self.logger = logger or logging.getLogger(__name__)
         self.autostart, self.clock = autostart, clock
         self.retry_limit = max(1, min(int(retry_limit), 20))
         self.retry_base = max(1.0, float(retry_base_seconds))
@@ -1193,28 +1200,49 @@ class SetupCoordinator:
         return self.stop.is_set() or self.get_run(identifier).get("cancel_requested")
 
     def _execute(self, identifier, descriptor, operation, action_id):
+        phase = "admission"
         try:
             if not self._cancelled(identifier):
                 with self.mutation_guard():
+                    phase = "execution"
                     self._execute_phases(identifier, operation, action_id)
+            phase = "recording"
             with self._transaction():
                 record = self.get_run(identifier)
                 self._finish(record)
                 self.store.write("run", identifier, record)
                 self._prune(protect={identifier})
-        except Exception:
+        except Exception as error:
+            blocked = phase == "admission" and isinstance(error, SetupConflict)
+            if blocked:
+                public_error = {
+                    "code": "setup_blocked",
+                    "reason_code": error.reason_code,
+                    "message": str(error),
+                }
+                self.logger.warning(
+                    "Setup operation blocked: operation=%s reason_code=%s",
+                    operation,
+                    error.reason_code,
+                )
+            else:
+                public_error = {
+                    "code": "operation_interrupted",
+                    "message": "Setup stopped at an operation boundary. Recheck existing state before retrying.",
+                }
+                self.logger.warning(
+                    "Setup operation interrupted: operation=%s phase=%s error_type=%s",
+                    operation,
+                    phase,
+                    type(error).__name__,
+                )
             try:
                 with self._transaction():
                     record = self.get_run(identifier)
                     record.update(
-                        status="interrupted",
+                        status="waiting_input" if blocked else "interrupted",
                         updated_at=self._now(),
-                        errors=[
-                            {
-                                "code": "operation_interrupted",
-                                "message": "Setup stopped at an operation boundary. Recheck existing state before retrying.",
-                            }
-                        ],
+                        errors=[public_error],
                     )
                     self.store.write("run", identifier, record)
             except (OSError, ValueError):
@@ -1233,7 +1261,7 @@ class SetupCoordinator:
     def _execute_phases(self, identifier, operation, action_id):
         with self._transaction():
             record = self.get_run(identifier)
-            record["status"] = "running"
+            record.update(status="running", errors=[])
             self.store.write("run", identifier, record)
             payload = self.store.read("inputs", record["plan_id"])["payload"]
         runtime = [item for item in record["actions"] if item["action"] == "runtime"]
