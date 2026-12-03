@@ -76,6 +76,7 @@ from utils.install_cache import INSTALL_CACHE
 from utils.transactional_install import RuntimeRollbackSnapshot
 from utils.transactional_install import DirectoryReleaseTransaction
 from datetime import datetime
+from contextlib import nullcontext
 from pathlib import Path
 import copy
 from glob import glob
@@ -4419,9 +4420,15 @@ class Update:
                     f"service startup/update: {process_name}"
                 )
         try:
-            return self._auto_update_admitted(
-                process_name, enable_update, force_update_check
+            handler = getattr(self, "process_handler", None)
+            attempt = getattr(type(handler), "admitted_startup_attempt", None)
+            scope = (
+                attempt(handler, process_name) if callable(attempt) else nullcontext()
             )
+            with scope:
+                return self._auto_update_admitted(
+                    process_name, enable_update, force_update_check
+                )
         finally:
             release_infinidysk_external_mutation(mutation_token)
 
@@ -6038,6 +6045,9 @@ class Update:
                 process_name,
                 logger,
                 lambda: self.process_handler.shutting_down,
+                dependency_failure=getattr(
+                    self.process_handler, "failed_url_dependency", None
+                ),
             )
             if not result:
                 return False, error

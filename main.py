@@ -345,6 +345,10 @@ def start_configured_process(config_obj, updater, key_name, exit_on_error=True):
                     success, error = updater.auto_update(process_name, auto)
                     if not success:
                         all_started = False
+                        updater.process_handler.record_startup_failure(
+                            process_name,
+                            "The configured service failed to start; review its startup logs before retrying.",
+                        )
                         if error:
                             logger.error(
                                 "Startup for %s failed (instance %s): %s",
@@ -363,6 +367,10 @@ def start_configured_process(config_obj, updater, key_name, exit_on_error=True):
             success, error = updater.auto_update(process_name, auto)
             if not success:
                 all_started = False
+                updater.process_handler.record_startup_failure(
+                    process_name,
+                    "The configured service failed to start; review its startup logs before retrying.",
+                )
                 if error:
                     logger.error("Startup for %s failed: %s", process_name, error)
             if key_name in {"profilarr", "sonarr", "radarr"}:

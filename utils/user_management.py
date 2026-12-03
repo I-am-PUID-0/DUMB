@@ -31,7 +31,7 @@ NETWORK_FILESYSTEM_TYPES = {
 }
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
 PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
-    {".dumb-setup", "installation-backups", "backup-storage"}
+    {".dumb-setup", "installation-backups", "backup-storage", "silo-updates"}
 )
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
     frozenset({"arr-postgres-migration"}) | PRIVATE_CONTROLLER_CONFIG_ENTRIES
@@ -71,19 +71,26 @@ def _repair_private_controller_tree(
     Eligible directories may retain inherited read/search or SGID bits. Remove
     those bits only after the entire tree passes validation, then verify privacy.
     Record bytes and the SetupStore validation contract remain unchanged.
+    Silo recovery receipts are authoritative lifecycle holds: their UID must
+    already identify the controller. A configured service UID is never proof
+    that those receipt bytes can be adopted, even if their JSON looks valid.
     """
     root_fd = -1
     parent_fd = -1
     rows = []
-    allowed_uids = {owner_uid, managed_uid}
+    controller_only = Path(directory).name == "silo-updates"
+    allowed_uids = {owner_uid} if controller_only else {owner_uid, managed_uid}
     allowed_gids = {owner_gid, managed_gid}
 
     def inspect(descriptor, mount_id):
         info = os.fstat(descriptor)
         kind = "Directory" if stat.S_ISDIR(info.st_mode) else "State file"
         if info.st_uid not in allowed_uids:
+            eligible = (
+                "controller" if controller_only else "controller or configured service"
+            )
             raise ValueError(
-                f"{kind} owner UID {info.st_uid} is not an eligible controller or configured service owner."
+                f"{kind} owner UID {info.st_uid} is not an eligible {eligible} owner."
             )
         if info.st_gid not in allowed_gids:
             raise ValueError(

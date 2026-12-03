@@ -18,6 +18,7 @@ from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 import shlex, os, time, signal, threading, subprocess, sys, uvicorn, socket, psutil, requests
 import pwd
 from json import dump
@@ -120,6 +121,7 @@ class ProcessHandler:
         self.startup_completed_at = None
         self.startup_expected_services = set()
         self.startup_failures = {}
+        self.active_startup_attempts = {}
         self.startup_maintenance_kind = None
         self.startup_lock = threading.RLock()
         self.startup_complete_event = threading.Event()
@@ -181,6 +183,81 @@ class ProcessHandler:
         with self.startup_lock:
             self.startup_failures[str(process_name)] = str(reason)
         self._write_startup_state()
+
+    @contextmanager
+    def admitted_startup_attempt(self, process_name):
+        """Keep retained failures from masking an actively admitted retry.
+
+        Source builds can run before a child exists. Count overlapping attempts
+        independently, and preserve failure history when each scope ends.
+        """
+        name = self._normalize_process_name(process_name)
+        with self.startup_lock:
+            if not hasattr(self, "active_startup_attempts"):
+                self.active_startup_attempts = {}
+            self.active_startup_attempts[name] = (
+                self.active_startup_attempts.get(name, 0) + 1
+            )
+        try:
+            yield
+        finally:
+            with self.startup_lock:
+                count = self.active_startup_attempts.get(name, 0)
+                if count > 1:
+                    self.active_startup_attempts[name] = count - 1
+                else:
+                    self.active_startup_attempts.pop(name, None)
+
+    def failed_url_dependency(self, entry):
+        """Explain a failed managed media wait without inspecting custom targets.
+
+        A running child can still be migrating after a readiness deadline, so
+        retained failure metadata alone must never declare that child dead.
+        """
+        if not isinstance(entry, dict):
+            return None
+        key = entry.get("core_service")
+        if not isinstance(key, str) or key not in {"plex", "jellyfin", "emby", "silo"}:
+            return None
+        service = CONFIG_MANAGER.get(key, {}) or {}
+        if not isinstance(service, dict) or not service.get("enabled"):
+            return None
+        try:
+            target = urlsplit(entry.get("url") or "")
+            port = target.port or (443 if target.scheme == "https" else 80)
+            if (
+                target.scheme not in {"http", "https"}
+                or target.hostname not in {"127.0.0.1", "localhost", "::1"}
+                or port != int(service.get("port") or 0)
+            ):
+                return None
+        except (ValueError, TypeError):
+            return None
+        name = service.get("process_name")
+        attempt_name = self._normalize_process_name(name)
+        with self.startup_lock:
+            failed = name in self.startup_failures
+            active = getattr(self, "active_startup_attempts", {}).get(attempt_name, 0)
+        if not failed or active:
+            return None
+        try:
+            pid, process = self._find_process_entry(name)
+            if pid and (
+                (process is not None and process.poll() is None)
+                or (process is None and psutil.pid_exists(pid))
+            ):
+                return None
+        except (OSError, psutil.Error):
+            return None
+        # A retry may have acquired admission while the process registry was
+        # being inspected. Linearize the failure decision with its scope.
+        with self.startup_lock:
+            if getattr(self, "active_startup_attempts", {}).get(attempt_name, 0):
+                return None
+        return (
+            f"{name} failed to start. Review that service's startup logs or "
+            "recovery state before retrying."
+        )
 
     def complete_startup(self, failures=None):
         failures = dict(failures or {})
@@ -781,6 +858,7 @@ class ProcessHandler:
                         process_name,
                         self.logger,
                         lambda: self.shutting_down,
+                        dependency_failure=self.failed_url_dependency,
                     )
                     if not result:
                         return False, error

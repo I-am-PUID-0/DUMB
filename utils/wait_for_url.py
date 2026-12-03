@@ -83,7 +83,9 @@ def _response_is_ready(response, method, wait_entry=None, logger=None, wait_url=
     return True
 
 
-def wait_for_urls(wait_entries, process_name, logger, shutdown_requested):
+def wait_for_urls(
+    wait_entries, process_name, logger, shutdown_requested, dependency_failure=None
+):
     start_time = time.time()
     if isinstance(wait_entries, str):
         wait_entries = [{"url": wait_entries}]
@@ -111,6 +113,17 @@ def wait_for_urls(wait_entries, process_name, logger, shutdown_requested):
             if shutdown_requested():
                 logger.info("Shutdown requested; skipping wait for %s.", wait_url)
                 return False, "Shutdown requested"
+            if dependency_failure is not None:
+                try:
+                    failure = dependency_failure(wait_entry)
+                except Exception as error:
+                    logger.debug(
+                        "Dependency startup state could not be checked (%s); continuing HTTP readiness wait.",
+                        type(error).__name__,
+                    )
+                else:
+                    if isinstance(failure, str) and failure:
+                        return False, f"Cannot start {process_name}: {failure}"
             try:
                 if auth:
                     response = requests.request(
