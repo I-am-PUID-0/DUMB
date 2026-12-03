@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -15,6 +16,7 @@ import tempfile
 
 from utils.download import Downloader
 from utils.install_cache import InstallCache, _repair_cache_tree, install_cache_root
+from utils.resource_limits import available_memory_bytes
 from utils.transactional_install import DirectoryReleaseTransaction
 
 SILO_REPO_OWNER = "Silo-Server"
@@ -357,6 +359,33 @@ def _prepare_silo_source(root: Path) -> bool:
     return True
 
 
+def _frontend_build_env(env: dict) -> dict:
+    """Budget the frontend heap without changing caller-selected Node options."""
+    build_env = env.copy()
+    options = env.get("NODE_OPTIONS", "")
+    try:
+        flags = shlex.split(options)
+    except ValueError:
+        # Let Node report malformed caller options without rewriting them.
+        return build_env
+    if any(
+        flag.split("=", 1)[0].replace("_", "-")
+        in {"--max-old-space-size", "--max-old-space-size-percentage"}
+        for flag in flags
+    ):
+        return build_env
+    memory = available_memory_bytes()
+    if memory is None:
+        return build_env
+    # Node's default heap can be too small for Silo even on an 8 GiB LXC.
+    # Leave half of currently available memory for non-heap allocations and
+    # other processes, and never request more than 4 GiB of old space.
+    heap_mib = min(4096, memory // (2 * 1024**2))
+    if heap_mib >= 512:
+        build_env["NODE_OPTIONS"] = f"{options} --max-old-space-size={heap_mib}".strip()
+    return build_env
+
+
 def _build_candidate(root: Path, env: dict, commit: str) -> dict:
     required = (
         "go.mod",
@@ -423,7 +452,7 @@ def _build_candidate(root: Path, env: dict, commit: str) -> dict:
         root / "web",
         env,
     )
-    _run([*pnpm, "run", "build"], root / "web", env)
+    _run([*pnpm, "run", "build"], root / "web", _frontend_build_env(env))
     if not (root / "web/dist/index.html").is_file():
         raise SiloInstallError(
             "Silo frontend build did not produce its embedded web client."

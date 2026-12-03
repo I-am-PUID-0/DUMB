@@ -245,7 +245,7 @@ class SiloInstallerTests(unittest.TestCase):
         commands = []
 
         def run(command, cwd, env, **kwargs):
-            commands.append((command, Path(cwd)))
+            commands.append((command, Path(cwd), env.copy()))
             if command == ["go", "version"]:
                 return "go version go1.27.4 linux/amd64"
             if command == ["node", "--version"]:
@@ -258,7 +258,10 @@ class SiloInstallerTests(unittest.TestCase):
                 self._binary(root)
             return ""
 
-        with patch.object(installer, "_run", side_effect=run):
+        with (
+            patch.object(installer, "_run", side_effect=run),
+            patch.object(installer, "available_memory_bytes", return_value=8 * 1024**3),
+        ):
             result = installer._build_candidate(
                 root, {"SILO_PNPM_STORE": str(self.root / "pnpm")}, "a" * 40
             )
@@ -275,12 +278,68 @@ class SiloInstallerTests(unittest.TestCase):
             ],
             commands[2][0],
         )
+        for command, _, env in commands:
+            if command[-2:] == ["run", "build"]:
+                self.assertEqual("--max-old-space-size=4096", env["NODE_OPTIONS"])
+            else:
+                self.assertNotIn("NODE_OPTIONS", env)
         build = commands[-1][0]
         self.assertIn("-buildvcs=false", build)
         self.assertIn(
             "revisionOverride=" + "a" * 40, build[build.index("-ldflags") + 1]
         )
         self.assertFalse((root / "web/node_modules").exists())
+
+    def test_frontend_heap_budget_uses_available_memory_with_a_ceiling(self):
+        for memory, expected in (
+            (8 * 1024**3, "--max-old-space-size=4096"),
+            (64 * 1024**3, "--max-old-space-size=4096"),
+            (3 * 1024**3, "--max-old-space-size=1536"),
+            (1024**3, "--max-old-space-size=512"),
+            (512 * 1024**2, None),
+            (0, None),
+            (None, None),
+        ):
+            with (
+                self.subTest(memory=memory),
+                patch.object(installer, "available_memory_bytes", return_value=memory),
+            ):
+                original = {"PATH": "/example/bin"}
+                result = installer._frontend_build_env(original)
+                self.assertEqual(expected, result.get("NODE_OPTIONS"))
+                self.assertEqual("/example/bin", result["PATH"])
+                self.assertEqual({"PATH": "/example/bin"}, original)
+
+    def test_frontend_heap_preserves_explicit_heap_options(self):
+        for options in (
+            "--max-old-space-size=3072 --trace-warnings",
+            "--trace-warnings --max_old_space_size 3072",
+            '"--max-old-space-size=3072"',
+            "--max-old-space-size-percentage=60",
+            "--max_old_space_size_percentage 60",
+            "--require 'unterminated",
+        ):
+            with (
+                self.subTest(options=options),
+                patch.object(installer, "available_memory_bytes") as memory,
+            ):
+                original = {"NODE_OPTIONS": options}
+                self.assertEqual(original, installer._frontend_build_env(original))
+                memory.assert_not_called()
+
+    def test_frontend_heap_appends_without_replacing_other_node_options(self):
+        original = {"NODE_OPTIONS": '--require "./loader with spaces.cjs"'}
+        with patch.object(
+            installer, "available_memory_bytes", return_value=8 * 1024**3
+        ):
+            result = installer._frontend_build_env(original)
+        self.assertEqual(
+            '--require "./loader with spaces.cjs" --max-old-space-size=4096',
+            result["NODE_OPTIONS"],
+        )
+        self.assertEqual(
+            '--require "./loader with spaces.cjs"', original["NODE_OPTIONS"]
+        )
 
     def test_older_go_fails_before_package_install(self):
         root = self.root / "source"

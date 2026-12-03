@@ -117,6 +117,74 @@ class SiloOnboardingTests(unittest.TestCase):
             database.assert_not_called()
             """)
 
+    def _run_combined_silo_and_pgadmin(self, silo_fails):
+        self.run_isolated(f"silo_fails = {silo_fails!r}\n" + textwrap.dedent("""
+                config, manager, request = fixture()
+                config['pgadmin'] = copy.deepcopy(defaults['pgadmin'])
+                request.optional_services = ['pgadmin']
+                started, launches, database_ports = set(), [], []
+                postgres_name = config['postgres']['process_name']
+                silo_name = config['silo']['process_name']
+                pgadmin_name = config['pgadmin']['process_name']
+                postgres_port = config['postgres']['port']
+                original_error = 'Silo fixture source build failed'
+
+                def start(name, **kwargs):
+                    launches.append(name)
+                    if name == silo_name and silo_fails:
+                        return None, original_error
+                    started.add(name)
+                    return object(), None
+
+                def available(port):
+                    return not (port == postgres_port and postgres_name in started)
+
+                def initialize(host, port, *args):
+                    database_ports.append(port)
+                    if port != postgres_port:
+                        return False, 'No PostgreSQL server on reassigned port'
+                    return True, None
+
+                updater, api_state = Mock(), Mock()
+                updater.auto_update.side_effect = start
+                api_state.get_status.side_effect = lambda name: 'running' if name in started else 'stopped'
+                with patch.object(router, 'CONFIG_MANAGER', manager), \
+                     patch.object(router, 'initialize_postgres_databases', side_effect=initialize), \
+                     patch.object(router, 'infinidysk_namespace_migration_active', return_value=False), \
+                     patch.object(router, 'infinidysk_postgres_migration_active', return_value=False), \
+                     patch.object(router, 'wait_for_process_running', side_effect=lambda state, name, **kwargs: name in started), \
+                     patch.object(router, '_is_port_available', side_effect=available), \
+                     patch('utils.neutarr_settings.any_arr_uses_neutarr', return_value=False), \
+                     patch('utils.profilarr_settings.any_arr_uses_profilarr', return_value=False):
+                    if silo_fails:
+                        try:
+                            router._run_startup_admitted(request, updater, api_state, Mock())
+                        except HTTPException as error:
+                            assert error.status_code == 500, error
+                            assert isinstance(error.detail, dict), error.detail
+                            assert len(error.detail['errors']) == 1, error.detail
+                            assert error.detail['errors'][0]['service'] == 'silo', error.detail
+                            assert original_error in error.detail['errors'][0]['error'], error.detail
+                        else:
+                            raise AssertionError('Failed Silo startup was reported as successful')
+                    else:
+                        result = router._run_startup_admitted(request, updater, api_state, Mock())
+                        assert result['errors'] == [], result
+                        assert result['results'] == [{'service': 'silo', 'status': 'started'}], result
+
+                assert config['postgres']['port'] == postgres_port, config['postgres']['port']
+                assert database_ports == [postgres_port, postgres_port], database_ports
+                assert launches.count(postgres_name) == 1, launches
+                assert launches == [postgres_name, silo_name, pgadmin_name], launches
+                assert pgadmin_name in started, started
+                """))
+
+    def test_combined_silo_and_pgadmin_keep_started_postgres_port(self):
+        self._run_combined_silo_and_pgadmin(silo_fails=False)
+
+    def test_combined_pgadmin_does_not_mask_silo_startup_failure(self):
+        self._run_combined_silo_and_pgadmin(silo_fails=True)
+
     def test_migration_admission_uses_requested_managed_or_external_database(self):
         self.run_isolated("""
             cases = [

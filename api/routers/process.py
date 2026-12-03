@@ -5270,6 +5270,9 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
     #
     selected_postgres_optionals = set(optional_services) & _POSTGRES_REQUIRED_OPTIONALS
     if selected_postgres_optionals:
+        # Priority services may have enabled and started PostgreSQL after the
+        # initial port snapshot. Preserve ownership of its existing listener.
+        _seed_used_ports(config, used_ports, logger)
         pg = config["postgres"]
         if not pg.get("enabled"):
             pg["enabled"] = True
