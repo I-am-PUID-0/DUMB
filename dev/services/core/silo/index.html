@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.53">
+    <meta name="dumb-docs-package-version" content="1.25.55">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="13bf8ed0b3b92e402db779d3f008a8cd8e8ebdbf">
-    <meta name="dumb-docs-release-tag" content="1.25.53">
+    <meta name="dumb-docs-build-commit" content="0fb94de662acd5b2fadefcf887340d9c5a2f3911">
+    <meta name="dumb-docs-release-tag" content="1.25.55">
   
 
     
@@ -6288,7 +6288,20 @@
 <p>A running service, successful login, or successful scan does not establish that the full playback path works. If an item is missing, compare Silo's library path with the workflow's saved root; if playback fails, inspect Silo's native logs and confirm the mount is available.</p>
 <h2 id="setup-checklist">Setup checklist<a class="headerlink" href="#setup-checklist" title="Permanent link">&para;</a></h2>
 <p>With the supported backend setup capability, DUMB can initialize an <strong>explicitly fresh</strong> Silo administrator using the username, email and password you provide. It retains a dedicated native application API key privately after verification. Existing initialized accounts are preserved.</p>
+<p>Administrator setup and library setup are separate steps. In <strong>Create the first
+Silo administrator</strong>, enter the administrator details and choose <strong>Apply
+configuration</strong>. Review the result before continuing to <strong>Create or reuse
+selected media libraries</strong>. Applying the administrator step does not create
+libraries; saved library choices remain available in their own step.</p>
 <p>The library task supports movie and TV libraries. It reuses an exact matching name, media type and folder selection. Creating a library requires your explicit choice to create it <strong>and</strong> consent to the initial scan: Silo automatically queues that first scan, so DUMB cannot create a fresh library with scanning suppressed. Review the paths and mount before approving creation.</p>
+<p>Choose <strong>Browse folders</strong> beside a library's paths to navigate folders visible
+inside DUMB, then choose <strong>Use this folder</strong>. You can add multiple paths or enter
+them manually. Choosing a folder only edits the draft; it does not create a
+library or run a scan. For each missing library, select <strong>Create this library
+only when missing</strong> and approve its initial scan, then choose <strong>Apply
+configuration</strong> in the library step. Review the result to see whether DUMB
+verified the libraries or still needs input. If browsing reports an unavailable
+folder, check its mount and permissions before proceeding.</p>
 <p>Use the <a href="../../../features/setup-checklist/">setup checklist</a> to review remaining actions. DUMB does not add a new acquisition or download workflow merely because Silo is selected. Upstream Silo does not currently support <code>.strm</code> libraries; point it at supported readable media files or mounted files instead.</p>
 <h2 id="storage-and-postgresql">Storage and PostgreSQL<a class="headerlink" href="#storage-and-postgresql" title="Permanent link">&para;</a></h2>
 <p>DUMB uses its managed <strong>PostgreSQL 16 or newer</strong> service and a separate Silo database with the <strong>pgvector</strong> extension. pgvector is a PostgreSQL extension required by Silo. A custom database must meet the same requirements; DUMB verifies it before starting Silo.</p>
@@ -6490,11 +6503,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.53</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.53">Release notes</a>
+              <span>Documentation release 1.25.55</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.55">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;13bf8ed0b3b92e402db779d3f008a8cd8e8ebdbf" title="Documentation source commit 13bf8ed0b3b92e402db779d3f008a8cd8e8ebdbf">Source 13bf8ed0</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;0fb94de662acd5b2fadefcf887340d9c5a2f3911" title="Documentation source commit 0fb94de662acd5b2fadefcf887340d9c5a2f3911">Source 0fb94de6</a>
             
             
           </div>
