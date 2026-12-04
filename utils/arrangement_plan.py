@@ -56,6 +56,8 @@ def public_values(values, fields):
     """Honor advertised secret fields even when upstream names lack secret words."""
 
     def redact(value, field, key):
+        if field.get("transient_consent") is True:
+            return False
         if field.get("type") == "password" or field.get("secret") is True:
             return "[configured]" if value else ""
         if field.get("type") == "object" and isinstance(value, dict):

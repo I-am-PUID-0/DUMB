@@ -14,6 +14,14 @@ class NativeSiloClient:
         self.trash = "false"
         self.restart_required = False
         self.autoscan = False
+        self.poll_interval, self.debounce = 300, 10
+        self.started_at = "2026-01-01T00:00:00Z"
+        self.server_id = "fixture-native-server"
+        self.running_polls = []
+        self.active_scans = 0
+        self.task_state = "idle"
+        self.settings_revision = 1
+        self.etag_header = "ETag"
 
     def factory(self, url, **kwargs):
         self.factory_calls.append((url, kwargs))
@@ -43,12 +51,45 @@ class NativeSiloClient:
         elif path == "/api/v2/admin/settings/effective":
             value = {"scanner.empty_trash_after_scan": self.trash}
         elif path == "/api/v2/admin/server/status":
-            value = {"restart_required": self.restart_required}
+            value = {
+                "restart_required": self.restart_required,
+                "started_at": self.started_at,
+            }
         elif path == "/api/v2/admin/autoscan/settings":
-            value = {"enabled": self.autoscan}
+            value = {
+                "enabled": self.autoscan,
+                "default_poll_interval_seconds": self.poll_interval,
+                "debounce_seconds": self.debounce,
+            }
+        elif path == "/api/v2/admin/autoscan/status":
+            value = {
+                "enabled": self.autoscan,
+                "running_polls": self.running_polls,
+                "active_scans": self.active_scans,
+                "accepted_scans": 0,
+                "running_scans": 0,
+            }
+        elif path == "/api/v2/admin/tasks":
+            value = {
+                "items": [
+                    {"key": key, "state": self.task_state}
+                    for key in (
+                        "scan_libraries",
+                        "autoscan_poll",
+                        "autoscan_webhook_retry",
+                    )
+                ]
+            }
+        elif path == "/api/v2/system/identity":
+            value = {"server_id": self.server_id}
         else:
             raise AssertionError((method, path))
-        return ApiResponse(200, json.dumps(value).encode())
+        headers = (
+            {self.etag_header: f'"settings-{self.settings_revision}"'}
+            if path == "/api/v2/admin/settings/effective"
+            else {}
+        )
+        return ApiResponse(200, json.dumps(value).encode(), headers)
 
 
 class SiloArrangementTests(unittest.TestCase):

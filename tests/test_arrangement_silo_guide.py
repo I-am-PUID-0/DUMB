@@ -91,7 +91,12 @@ class SiloGuideContractTests(unittest.TestCase):
         )
         self.assertEqual(
             set(actions["protection"]["input_fields"]),
-            {"silo::api_key", "silo::save_protection_key"},
+            {
+                "silo::api_key",
+                "silo::save_protection_key",
+                "silo::disable_empty_trash",
+                "silo::disable_autoscan",
+            },
         )
         field = next(
             row

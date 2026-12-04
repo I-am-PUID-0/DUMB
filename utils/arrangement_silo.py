@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.arrangement_http import ApiClient
+from utils.arrangement_catalog import silo_protection_fields
 from utils.arrangement_media import (
     MediaInputError,
     UnsupportedMediaVersion,
@@ -20,7 +21,7 @@ def schema_fields(resource, config, payload=None):
     del config, payload
     if resource["service_key"] != "silo":
         return []
-    return [
+    fields = [
         {
             "key": f"{resource['id']}::{key}",
             "resource_id": resource["id"],
@@ -36,6 +37,8 @@ def schema_fields(resource, config, payload=None):
             ("admin_password", "Initial Silo administrator password", "password"),
         )
     ]
+    fields.extend(silo_protection_fields(resource))
+    return fields
 
 
 def _client(source, config, payload, factory, token=None):
@@ -288,48 +291,10 @@ def _libraries(action, config, payload, apply, factory):
     )
 
 
-def _protection(action, config, payload, factory):
-    client = _client(action["source"], config, payload, factory)
-    _libraries_read(client)
-    sessions = _request(client, "GET", "/admin/sessions")
-    if not isinstance(sessions, dict) or not isinstance(sessions.get("items"), list):
-        raise UnsupportedMediaVersion(
-            "Silo native session access could not be verified."
-        )
-    settings = _request(client, "GET", "/admin/settings/effective")
-    restart = _request(client, "GET", "/admin/server/status")
-    autoscan = _request(client, "GET", "/admin/autoscan/settings")
-    if (
-        not isinstance(settings, dict)
-        or not isinstance(restart, dict)
-        or not isinstance(autoscan, dict)
-    ):
-        raise UnsupportedMediaVersion(
-            "Silo protection prerequisites could not be verified."
-        )
-    if (
-        settings.get("scanner.empty_trash_after_scan") != "false"
-        or restart.get("restart_required") is not False
-    ):
-        return _state(
-            "waiting_input",
-            "Disable Silo's empty-trash-after-scan setting and restart Silo after playback has finished; then recheck library protection.",
-        )
-    if autoscan.get("enabled") is not False:
-        return _state(
-            "waiting_input",
-            "Disable Silo autoscan before enabling DUMB's online scan guard; this native version cannot acknowledge a guarded autoscan change.",
-        )
-    return _state(
-        "already_present",
-        "Silo accepted native session/library access and its online protection prerequisites. Choose protected mounts and enable the policy explicitly.",
-        verification="passed",
-        evidence={
-            "session_access": "passed",
-            "library_access": "passed",
-            "outage_simulated": False,
-        },
-    )
+def _protection(action, config, payload, apply, factory):
+    from utils.arrangement_silo_protection import protection
+
+    return protection(action, config, payload, apply=apply, factory=factory)
 
 
 def dispatch(action, config, payload, *, apply, client_factory=ApiClient):
@@ -343,4 +308,4 @@ def dispatch(action, config, payload, *, apply, client_factory=ApiClient):
         return _account(action, config, payload, apply, client_factory)
     if action["action"] == "libraries":
         return _libraries(action, config, payload, apply, client_factory)
-    return _protection(action, config, payload, client_factory)
+    return _protection(action, config, payload, apply, client_factory)

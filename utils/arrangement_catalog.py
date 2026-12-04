@@ -2,6 +2,35 @@
 
 from __future__ import annotations
 
+
+def silo_protection_fields(resource):
+    return [
+        {
+            "key": f"{resource['id']}::{key}",
+            "resource_id": resource["id"],
+            "service_key": "silo",
+            "label": label,
+            "type": "boolean",
+            "required": False,
+            "default": False,
+            "transient_consent": True,
+            "description": description,
+        }
+        for key, label, description in (
+            (
+                "disable_empty_trash",
+                "Agree to disable empty trash after scan",
+                "Allow this Apply to disable automatic removal of missing library catalog entries. This API-only setting does not delete media files. Restart Silo through its service controls when playback is finished, then Recheck.",
+            ),
+            (
+                "disable_autoscan",
+                "Agree to disable Autoscan",
+                "Allow this Apply to disable Autoscan while preserving polling intervals, debounce, connections and sources. Avoid concurrent edits to Autoscan settings. This does not cancel scans, restart Silo or enable a DUMB protection policy.",
+            ),
+        )
+    ]
+
+
 ROLES = {
     "access-security": (
         "Access and security",
@@ -200,8 +229,8 @@ MANUAL_TASKS = {
         ),
         (
             "protection",
-            "Connect Silo library protection",
-            "Use a dedicated native Silo administrator application key in Library Protection. Disable empty trash after scan and restart Silo, then disable native autoscan before rechecking. Choose the protected mounts explicitly.",
+            "Prepare Silo library protection",
+            "Review the current empty-trash and Autoscan settings. Agree separately to needed changes, then Apply. When playback has finished, restart Silo through its service controls and Recheck. Protected mounts and DUMB policy enablement remain separate choices.",
             True,
         ),
     ),

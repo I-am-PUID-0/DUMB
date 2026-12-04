@@ -81,6 +81,22 @@ def _reject_markers(value):
             )
 
 
+def _transient_keys(fields):
+    return {
+        field["key"]
+        for field in fields
+        if field.get("type") == "boolean" and field.get("transient_consent") is True
+    }
+
+
+def _without_transient_inputs(payload, fields):
+    result = copy.deepcopy(payload)
+    values = (result.get("arrangement") or {}).get("values") or {}
+    for key in _transient_keys(fields):
+        values.pop(key, None)
+    return result
+
+
 def _merge_inputs(saved, edits, fields):
     def structured(old, value, field):
         if field.get("type") == "list" and isinstance(value, list):
@@ -454,6 +470,7 @@ class SetupCoordinator:
         self.retention_days = max(1, int(retention_days))
         self.lock, self._local = threading.RLock(), threading.local()
         self.stop, self.workers = threading.Event(), {}
+        self.transient_inputs = {}
         self.storage_issues = []
         self.retry_worker = None
         try:
@@ -590,6 +607,9 @@ class SetupCoordinator:
             discover_fields=self.discover_fields,
         )
         record.update(created_at=self._now(), revision=1)
+        payload = _without_transient_inputs(
+            payload, record["arrangement_schema"]["fields"]
+        )
         if self.preflight:
             record["checks"] += self.preflight(record, payload)
         with self._transaction():
@@ -605,6 +625,7 @@ class SetupCoordinator:
     def get_plan(self, identifier):
         record = self.store.read("plan", identifier)
         bind_action_fields(record)
+        record["coverage"] = coverage(record.get("actions", []))
         record["values"] = public_values(
             record.get("values") or {},
             record.get("arrangement_schema", {}).get("fields", []),
@@ -646,6 +667,7 @@ class SetupCoordinator:
                     raise SetupConflict(
                         "This request identifier belongs to a different plan."
                     )
+                bind_action_fields(record)
                 record["coverage"] = coverage(record.get("actions", []))
                 record["values"] = public_values(
                     record.get("values") or {},
@@ -779,6 +801,7 @@ class SetupCoordinator:
             self.store.write("run", identifier, current)
 
     def operate(self, identifier, operation, *, action_id=None, values=None):
+        operation_consents = {}
         if operation not in {
             "retry",
             "recheck",
@@ -899,9 +922,11 @@ class SetupCoordinator:
                         if action_id
                         else None
                     )
-                    if values:
+                    if values or _transient_keys(
+                        record["arrangement_schema"]["fields"]
+                    ):
                         schema = record["arrangement_schema"]["fields"]
-                        edits = validate_values(values, schema)
+                        edits = validate_values(values or {}, schema)
                         allowed = {
                             field["key"]
                             for field in schema
@@ -912,12 +937,31 @@ class SetupCoordinator:
                             raise ValueError(
                                 "These inputs belong to another setup action."
                             )
+                        transient = _transient_keys(schema)
+                        if (
+                            operation == "apply"
+                            and target
+                            and target.get("explicit_consent")
+                        ):
+                            operation_consents = {
+                                key: True for key in transient if edits.get(key) is True
+                            }
+                        edits = {
+                            key: value
+                            for key, value in edits.items()
+                            if key not in transient
+                        }
                         saved = (
                             private["payload"]
                             .setdefault("arrangement", {})
                             .setdefault("values", {})
                         )
-                        merged = _merge_inputs(saved, edits, schema)
+                        retained = {
+                            key: value
+                            for key, value in saved.items()
+                            if key not in transient
+                        }
+                        merged = _merge_inputs(retained, edits, schema)
                         if merged != saved:
                             changed_input_keys = {
                                 key
@@ -1089,11 +1133,13 @@ class SetupCoordinator:
                     }:
                         target["deferred_by_user"] = False
                     self.store.write("run", identifier, record)
+                self.transient_inputs[identifier] = operation_consents
                 self._launch(identifier, descriptor, operation, action_id)
                 descriptor = None
                 return self.get_run(identifier)
             finally:
                 if descriptor is not None:
+                    self.transient_inputs.pop(identifier, None)
                     os.close(descriptor)
 
     def _save_action(self, identifier, action_id, changes, *, attempted=False):
@@ -1122,6 +1168,7 @@ class SetupCoordinator:
                 "missing_inputs",
                 "evidence",
                 "options",
+                "pending_protection_restart",
             ):
                 if key in changes:
                     item[key] = public_value(changes[key], key)
@@ -1182,6 +1229,8 @@ class SetupCoordinator:
                 .setdefault("values", {})
             )
             values.update(copy.deepcopy(minted))
+            for key in _transient_keys(fields):
+                values.pop(key, None)
             credential_handoff = result.get("_clear_on_handoff") is True and any(
                 field.get("type") == "password"
                 and isinstance(minted.get(field["key"]), str)
@@ -1251,6 +1300,7 @@ class SetupCoordinator:
             except (OSError, ValueError):
                 pass
         finally:
+            self.transient_inputs.pop(identifier, None)
             os.close(descriptor)
             with self.lock:
                 self.workers.pop(identifier, None)
@@ -1267,6 +1317,12 @@ class SetupCoordinator:
             record.update(status="running", errors=[])
             self.store.write("run", identifier, record)
             payload = self.store.read("inputs", record["plan_id"])["payload"]
+            payload = _without_transient_inputs(
+                payload, record["arrangement_schema"]["fields"]
+            )
+            payload.setdefault("arrangement", {}).setdefault("values", {}).update(
+                self.transient_inputs.pop(identifier, {})
+            )
         runtime = [item for item in record["actions"] if item["action"] == "runtime"]
         needs_start = operation == "start" or (
             operation == "retry"
@@ -1379,7 +1435,14 @@ class SetupCoordinator:
                     attempted=True,
                 )
                 continue
-            inspect = operation in {"recheck", "preview"} or item["action"] == "runtime"
+            inspect = (
+                operation in {"recheck", "preview"}
+                or item["action"] == "runtime"
+                or (
+                    item.get("explicit_consent")
+                    and not (operation == "apply" and action_id == item["id"])
+                )
+            )
             callback = self.inspect_action if inspect else self.apply_action
             callback_operation = (
                 "retry" if operation == "automatic_retry" else operation
@@ -1401,6 +1464,12 @@ class SetupCoordinator:
                 callback_action = copy.deepcopy(item)
                 callback_action["_setup_run_id"] = identifier
                 callback_action["_setup_revision"] = current.get("revision", 1)
+                callback_action["_cancel_requested"] = lambda: self._cancelled(
+                    identifier
+                )
+                callback_action["_record_progress"] = lambda changes, target_id=item[
+                    "id"
+                ]: self._save_action(identifier, target_id, changes)
                 result = callback(
                     callback_action, copy.deepcopy(payload), callback_operation
                 )
@@ -1546,6 +1615,7 @@ class SetupCoordinator:
             else:
                 os.close(worker[0])
                 self.workers.pop(identifier, None)
+                self.transient_inputs.pop(identifier, None)
         # In-flight installers finish their own safe boundary. The store remains
         # open for that worker; its finally block closes it after persisting state.
         if not self.workers and (
