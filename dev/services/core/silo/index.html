@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.61">
+    <meta name="dumb-docs-package-version" content="1.25.62">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7c9c3a8536b0b7ebc5deeaf7e40b4890d2bebb69">
-    <meta name="dumb-docs-release-tag" content="1.25.61">
+    <meta name="dumb-docs-build-commit" content="17887daf75612dcd990e5d3e4483799e6a5f2923">
+    <meta name="dumb-docs-release-tag" content="1.25.62">
   
 
     
@@ -2941,6 +2941,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Storage and PostgreSQL
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#source-selection-and-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Source selection and updates
       </span>
     </span>
   </a>
@@ -6067,6 +6078,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#source-selection-and-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Source selection and updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#browser-and-client-access" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6315,6 +6337,29 @@ folder, check its mount and permissions before proceeding.</p>
 <p>External databases and secret files outside the managed configuration directory need their own coordinated backup. A native restore target needs the required PostgreSQL extensions prepared and Silo's original encryption key. Silo libraries and media mounts must be backed up separately from the application runtime.</p>
 <p>DUMB enables Silo's native backup support by default with <code>SILO_BACKUP_ENABLED=true</code>, while preserving an explicit <code>false</code> setting. Check the native backup configuration and keep a verified recovery copy before upgrading.</p>
 <p>Before updating Silo, preserve a matching database/state backup. Retaining the previous program on a failed build does not reverse an upstream database migration. See <a href="../../../features/install-cache/">Install cache and safe updates</a>.</p>
+<h2 id="source-selection-and-updates">Source selection and updates<a class="headerlink" href="#source-selection-and-updates" title="Permanent link">&para;</a></h2>
+<p>DUMB defaults to an exact Silo source commit because that snapshot was qualified
+with DUMB's native build, PostgreSQL compatibility, APIs and migration handling.
+The pin makes the chosen revision repeatable across installations; it does not
+mean Silo can never be updated.</p>
+<p>On December 4, 2026, upstream had no published GitHub releases or Git tags.
+Its rolling container labels, such as <code>latest</code> and <code>build-N</code>, are not numbered
+product releases or native binary downloads. Upstream now documents a
+<a href="https://github.com/Silo-Server/silo-server/blob/a55887d319d5c4b4dbe60ef228cc435ab18deeaa/docs/release-versioning.md">SemVer release policy</a>;
+check the <a href="https://github.com/Silo-Server/silo-server/releases">release page</a>
+for later changes. Future release tags can identify source revisions to qualify
+and build, even if no native binary assets are published.</p>
+<p>To choose a moving source branch instead of the default snapshot, clear the
+<code>commit_sha</code> value, enable <code>branch_enabled</code>, and set <code>branch</code> to <code>main</code> or another
+intended official branch. A non-empty commit SHA takes precedence over the
+branch choice. DUMB records the exact resolved commit in the installed program's
+source metadata.</p>
+<p>Branch mode supports manual update checks and installation of the selected
+source. An ordinary service restart reuses a matching installed program. If
+container recreation or removal leaves the program absent, installation can
+resolve the branch again and select a newer commit. Review the source selection
+and keep a matching backup before reinstalling or upgrading; a branch selection
+does not certify every later commit against the existing database or clients.</p>
 <h2 id="browser-and-client-access">Browser and client access<a class="headerlink" href="#browser-and-client-access" title="Permanent link">&para;</a></h2>
 <p>The embedded UI uses Silo's <strong>native</strong> interface. Silo's optional Jellyfin and Audiobookshelf compatibility listeners are separate interfaces for clients that support those protocols; they are not the native Silo API.</p>
 <table>
@@ -6349,13 +6394,38 @@ folder, check its mount and permissions before proceeding.</p>
 <p>OAuth sign-in still requires the provider and Silo's reachable public URL to be configured correctly. The embedded route is an operator access path, not a substitute for the public callback origin. Test the configured provider before relying on remote sign-in.</p>
 <h2 id="protect-libraries-during-storage-outages">Protect libraries during storage outages<a class="headerlink" href="#protect-libraries-during-storage-outages" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Silo Server → Tools → Library Protection</strong> when the backend advertises Silo protection support. Supply a dedicated <strong>native Silo application API key</strong>, then review the protected mount roots and save the policy.</p>
-<p>Before enabling protection:</p>
+<p>With the consented Silo setup capability, the saved setup guide can prepare
+these prerequisites for you:</p>
 <ol>
-<li>In Silo's server settings, disable <code>scanner.empty_trash_after_scan</code>.</li>
-<li>Restart Silo during an idle window so the scanner actually uses that setting. A saved setting with a pending restart is insufficient.</li>
-<li>Disable autoscan and check that its native runtime status is disabled.</li>
-<li>Reopen Library Protection and resolve any reported guard error before relying on unattended maintenance.</li>
+<li>Open the Silo library-protection step and review the current settings.</li>
+<li>Agree separately to disable <strong>Empty trash after scan</strong> and <strong>Autoscan</strong> for
+   the settings you want DUMB to change. The agreements start unchecked. Settings
+   already disabled are reused without another write.</li>
+<li>Choose <strong>Preview changes</strong>, review the proposal, then choose <strong>Apply
+   configuration</strong>. Avoid editing these settings in another tab while applying.
+   DUMB preserves Autoscan's current polling and debounce choices and reports
+   changes it can confirm; a partial or uncertain result stays incomplete.</li>
+<li>Finish active playback and wait for ongoing scans to become idle, then use
+   the Silo service's <strong>Restart</strong> control in DUMB. The guide does not restart
+   Silo for you or schedule a restart after
+   playback. A saved setting is not proof that the running process has applied it.</li>
+<li>Wait for Silo to be ready and choose <strong>Recheck this step</strong>. DUMB must observe
+   the required restart and quiet scan activity before marking these prerequisites
+   verified. Do not rely on online protection while a check remains incomplete.</li>
+<li>Review the protected mounts in <strong>Library Protection</strong> and explicitly enable
+   the policy. Preparing the settings does not enable a new protection policy.</li>
 </ol>
+<p>In the currently qualified Silo build, <code>scanner.empty_trash_after_scan</code> is an
+admin API setting without a native web UI control; the consented DUMB action
+handles that request. Native Autoscan's enable switch is under <strong>Admin →
+Autoscan → Sources</strong> (<code>/admin/autoscan</code>), rather than its Settings page.
+<strong>Restart after playback finishes</strong> is an instruction to the operator, not a
+Silo setting. Silo's own restart button appears in a pending-restart banner and
+does not wait for active streams to finish.</p>
+<p>Older DUMB controllers can only check these prerequisites. Configure the
+empty-trash setting through Silo's native admin settings API, disable Autoscan
+on its Sources page, and restart Silo when idle before rechecking. Keep unresolved
+guard errors visible rather than treating saved configuration as verified runtime.</p>
 <p>DUMB checks native playback and scan activity. It can stop an idle Silo during a storage outage and preserve a busy server while playback finishes. It refuses online scan protection if the native settings cannot be safely preserved, including enabled autoscan or an unacknowledged restart. A guard error remains visible for recovery; it does not mean protection succeeded.</p>
 <p>Changing native library roots can itself queue a scan. Do not change roots during an outage. See <a href="../../../features/media-library-protection/">Media Library Protection</a> for manual-operation choices, recovery and policy scope.</p>
 <h2 id="hardware-acceleration">Hardware acceleration<a class="headerlink" href="#hardware-acceleration" title="Permanent link">&para;</a></h2>
@@ -6513,11 +6583,11 @@ folder, check its mount and permissions before proceeding.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.61</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.61">Release notes</a>
+              <span>Documentation release 1.25.62</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.62">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7c9c3a8536b0b7ebc5deeaf7e40b4890d2bebb69" title="Documentation source commit 7c9c3a8536b0b7ebc5deeaf7e40b4890d2bebb69">Source 7c9c3a85</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;17887daf75612dcd990e5d3e4483799e6a5f2923" title="Documentation source commit 17887daf75612dcd990e5d3e4483799e6a5f2923">Source 17887daf</a>
             
             
           </div>
