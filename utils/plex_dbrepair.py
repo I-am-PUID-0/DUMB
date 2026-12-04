@@ -68,47 +68,20 @@ def _has_active_sessions(plex):
 
 
 def _has_scheduled_recordings(plex):
+    # A DVR's `key` is relative to /livetv/dvrs, so `f"{key}/schedule"` resolves
+    # as host:port. Ask the server-wide recording schedule instead.
     try:
-        root = plex.query("/livetv/dvrs")
+        root = plex.query("/media/subscriptions/scheduled")
     except NotFound:
         return False
     except (Unauthorized, BadRequest) as exc:
-        logger.warning("Failed to query Plex DVRs: %s", exc)
+        logger.warning("Failed to query Plex scheduled recordings: %s", exc)
         return None
     except Exception as exc:
-        logger.warning("Failed to query Plex DVRs: %s", exc)
+        logger.warning("Failed to query Plex scheduled recordings: %s", exc)
         return None
 
-    if not _container_has_items(root):
-        return False
-
-    dvrs = root.findall(".//Dvr")
-    if not dvrs:
-        return False
-
-    for dvr in dvrs:
-        key = dvr.attrib.get("key")
-        dvr_id = dvr.attrib.get("id")
-        schedule_path = None
-        if key:
-            schedule_path = f"{key}/schedule"
-        elif dvr_id:
-            schedule_path = f"/livetv/dvrs/{dvr_id}/schedule"
-        if not schedule_path:
-            continue
-        try:
-            schedule_root = plex.query(schedule_path)
-        except NotFound:
-            continue
-        except (Unauthorized, BadRequest) as exc:
-            logger.warning("Failed to query Plex DVR schedule: %s", exc)
-            return None
-        except Exception as exc:
-            logger.warning("Failed to query Plex DVR schedule: %s", exc)
-            return None
-        if _container_has_items(schedule_root):
-            return True
-    return False
+    return _container_has_items(root)
 
 
 def _wait_for_idle(plex, db_cfg):
