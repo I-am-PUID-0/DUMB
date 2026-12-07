@@ -2671,14 +2671,14 @@ files = [
 
 [[package]]
 name = "xmltodict"
-version = "1.0.4"
+version = "1.0.5"
 description = "Makes working with XML feel like you are working with JSON"
 optional = false
 python-versions = ">=3.9"
 groups = ["main"]
 files = [
-    {file = "xmltodict-1.0.4-py3-none-any.whl", hash = "sha256:a4a00d300b0e1c59fc2bfccb53d7b2e88c32f200df138a0dd2229f842497026a"},
-    {file = "xmltodict-1.0.4.tar.gz", hash = "sha256:6d94c9f834dd9e44514162799d344d815a3a4faec913717a9ecbfa5be1bb8e61"},
+    {file = "xmltodict-1.0.5-py3-none-any.whl", hash = "sha256:d6d5bf02920d0ccb2ad94d5649fd93a4d2e121cb75cc2a03b5debd4091a80223"},
+    {file = "xmltodict-1.0.5.tar.gz", hash = "sha256:e5f147e905b9566c4b13d7e2fac0c86bf5d53e052103861488c3f19c561ccd08"},
 ]
 
 [package.extras]
@@ -2687,4 +2687,4 @@ test = ["pytest", "pytest-cov"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<4.0"
-content-hash = "8fd8c4f0cf714eaa76a6d3422f0f82508496dbb7e37b3882c7997411c595861c"
+content-hash = "0342755adfba9c51d20107911b16f2a25a2fc9c3c34be0ebe04677cdc2caad40"
