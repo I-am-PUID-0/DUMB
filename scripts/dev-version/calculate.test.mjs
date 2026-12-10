@@ -152,7 +152,7 @@ test('actual SDK query is pinned to an immutable object and retains PR body over
   assert.equal(plan.coreVersion, '3.0.0');
   assert.equal(plan.displayCount, 1);
   assert.equal(plan.commitCount, 1);
-  assert.equal(plan.releasePleaseVersion, '17.6.0');
+  assert.equal(plan.releasePleaseVersion, '17.12.0');
   assert.equal(JSON.stringify(plan).includes(token), false);
   assert.equal(f.requests.filter(r => r.url.pathname === '/graphql').length, 1);
 });
