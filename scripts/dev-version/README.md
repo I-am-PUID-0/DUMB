@@ -4,7 +4,8 @@ This package calculates the next DUMB development source version. It does not
 write files, commits, refs, pull requests, tags or releases. Publishing belongs
 to the calling workflow.
 
-Install the locked dependencies without lifecycle scripts and run the tests:
+Use Node.js 22.12.0 or newer (CI uses Node.js 24). Install the locked
+dependencies without lifecycle scripts and run the tests:
 
     npm ci --ignore-scripts
     npm test
@@ -35,11 +36,22 @@ master release commit that has not yet been merged into dev. Squash or rewritten
 promotion histories can retain old feature commits outside the shared history;
 synchronize the branches before relying on their next-version calculation.
 
-Release Please 17.6.0 supplies the conventional-commit parser and default
+Release Please 17.12.0 supplies the conventional-commit parser and default
 versioning strategy. It handles breaking markers, features, nested/squash
 messages, Release-As footers and associated PR body overrides. Empty,
 unrecognized, documentation-only or chore-only changes produce the next patch.
 An override that is not a stable version newer than the baseline is rejected.
+
+The lockfile narrowly overrides the selector parser used by Release Please's
+HTML pull-request-body parser to `css-what` 8.1.0, which fixes selector escaping
+and deeply nested parse/serialization vulnerabilities. The override is scoped
+to `release-please → node-html-parser → css-select`; it does not replace the
+HTML parser or selector consumer. Node.js 22.12.0 is the minimum because that
+existing CommonJS consumer loads the patched synchronous ES module. Tests
+exercise normal selector tokens, HTML selection and actual Release Please
+changelog-body parsing as well as the security regressions. Reassess the override
+when upstream permits a patched selector parser, retaining `npm test` and
+`npm audit --audit-level=moderate` as the qualification gates.
 
 The GitHub transport permits only this repository's read endpoints and the
 pinned SDK history query. It reads the requested commit object, rather than a
