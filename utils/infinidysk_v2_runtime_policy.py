@@ -53,18 +53,126 @@ def _current(manager, job, service):
     )
 
 
+def _recovery_label(value):
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and len(value) <= 4000
+        and "\x00" not in value
+    )
+
+
+def _recovery_names(value):
+    return (
+        isinstance(value, list)
+        and all(_recovery_label(name) for name in value)
+        and len(value) == len(set(value))
+    )
+
+
+def _recovery_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def consumer_recovery_resolution(job):
+    """Interpret terminal controller evidence without changing migration history.
+
+    Explicit finish permits leaving consumers for manual repair. Its retained
+    failures describe that operation, not an eternal lease on runtime updates.
+    Current process observations never authorize this terminal resolution.
+    """
+    if not isinstance(job, dict):
+        return None
+    record, result = job.get("consumer_recovery"), job.get("result", {})
+    if (
+        job.get("status") != "completed"
+        or job.get("activation_exposed") is not True
+        or job.get("activation_committed") is not True
+        or not isinstance(job.get("accepted_import"), dict)
+        or not job["accepted_import"]
+        or not isinstance(record, dict)
+        or type(record.get("schema")) is not int
+        or record["schema"] != 1
+        or record.get("ready") is not True
+        or not isinstance(result, dict)
+    ):
+        return None
+    pending, resumed, failed = (
+        record.get("pending", []),
+        record.get("resumed", []),
+        record.get("failed", []),
+    )
+    if (
+        not _recovery_names(pending)
+        or not _recovery_names(resumed)
+        or set(pending) & set(resumed)
+        or not isinstance(failed, list)
+        or any(
+            not isinstance(item, dict)
+            or any(
+                not _recovery_label(item.get(name))
+                for name in ("process_name", "reason_code", "message")
+            )
+            for item in failed
+        )
+    ):
+        return None
+    acknowledged = record.get("pending_acknowledged", False)
+    result_acknowledged = result.get("pending_consumers_acknowledged", False)
+    if (
+        type(acknowledged) is not bool
+        or type(result_acknowledged) is not bool
+        or acknowledged != result_acknowledged
+    ):
+        return None
+    if not acknowledged:
+        return "resumed" if not pending and not failed else None
+    consumers, retained = record.get("consumers"), record.get("retained_names")
+    bindings = record.get("scope_bindings")
+    fingerprint = job.get("plan_fingerprint")
+    target = record.get("target_binding")
+    if (
+        not all(
+            result.get(name) is True
+            for name in ("validated", "execution_verified", "v2_writes_preserved")
+        )
+        or job["accepted_import"].get("validated") is not True
+        or not _recovery_digest(fingerprint)
+        or record.get("plan_fingerprint") != fingerprint
+        or job["accepted_import"].get("plan_fingerprint") != fingerprint
+        or not _recovery_digest(record.get("receipt_sha256"))
+        or not isinstance(target, dict)
+        or not _recovery_digest(job.get("activation_fingerprint"))
+        or target.get("configuration") != job["activation_fingerprint"]
+        or not _recovery_names(consumers)
+        or not _recovery_names(retained)
+        or set(consumers) != set(pending) | set(resumed)
+        or not set(consumers).issubset(retained)
+        or not isinstance(bindings, list)
+        or any(
+            not isinstance(item, dict)
+            or not isinstance(item.get("name"), str)
+            or not item["name"]
+            or not _recovery_digest(item.get("sha256"))
+            for item in bindings
+        )
+    ):
+        return None
+    names = [item["name"] for item in bindings]
+    if (
+        not _recovery_names(names)
+        or not set(consumers).issubset(names)
+        or not set(names).issubset(retained)
+        or any(item["process_name"] not in retained for item in failed)
+    ):
+        return None
+    return "manual_finish"
+
+
 def _settled(manager, job):
     if job.get("status") != "completed" or job.get("activation_committed") is not True:
         return "Complete the native migration and its recovery before updating its runtime."
-    consumers = job.get("consumer_recovery") or {}
-    if (
-        job.get("activation_exposed") is not True
-        or not job.get("accepted_import")
-        or consumers.get("schema") != 1
-        or consumers.get("pending")
-        or consumers.get("failed")
-        or consumers.get("ready") is not True
-    ):
+    if consumer_recovery_resolution(job) is None:
         return "Finish the retained native activation and affected app recovery before updating."
     if job.get("staging_cleanup_required"):
         return (

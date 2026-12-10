@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -343,6 +344,45 @@ class ConsumerRecoveryTests(unittest.TestCase):
         self.assertEqual(
             completed["consumer_recovery"]["pending"], ["Radarr", "Sonarr", "Prowlarr"]
         )
+        self.assert_v2_writes()
+
+    @isolated_contract
+    def test_finished_manual_recovery_allows_updates_after_operator_repairs_and_restart(
+        self,
+    ):
+        self.config.config["prowlarr"]["wait_for_url"] = [
+            {"url": "http://127.0.0.1:8686/ping"}
+        ]
+        job = self.held()
+        completed = self.action(job, finish=True, acknowledge_pending_consumers=True)
+        before = self.manager._read(self.manager._job_path(job["job_id"]))
+        audit = copy.deepcopy(before["consumer_recovery"])
+        self.assertTrue(audit["failed"])
+        # The supported finish action releases configuration admission. A later
+        # manual repair does not authorize rewriting the original migration.
+        self.config.config["prowlarr"]["wait_for_url"] = []
+        self.failure = None
+        for name in ("Radarr", "Sonarr", "Prowlarr"):
+            self.original_start(name)
+        self.handler.startup_phase = "ready"
+        restarted = self.fixture.new_manager()
+        self.fixture.managers.append(restarted)
+        with patch(
+            "utils.infinidysk_v2_runtime_policy._pg",
+            return_value=SimpleNamespace(runtime_update_blocker=lambda: None),
+        ):
+            self.assertIsNone(restarted.runtime_update_blocker())
+        public = restarted.get_job(completed["job_id"])["job"]
+        self.assertTrue(public["consumer_recovery"]["settled"])
+        self.assertEqual(public["consumer_recovery"]["resolution"], "manual_finish")
+        self.assertEqual(
+            set(public["consumer_recovery"]["current_running"]),
+            {"Radarr", "Sonarr", "Prowlarr"},
+        )
+        self.assertEqual(public["consumer_recovery"]["current_stopped"], [])
+        after = restarted._read(restarted._job_path(job["job_id"]))
+        self.assertEqual(after["consumer_recovery"], audit)
+        self.assertEqual(after["accepted_import"], before["accepted_import"])
         self.assert_v2_writes()
 
     @isolated_contract

@@ -13,6 +13,7 @@ from utils.cli_debrid_runtime import (
     prepare_cli_debrid_runtime,
 )
 from utils.wait_for_url import wait_for_urls
+from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.aiostreams_database import check_managed_aiostreams_database
 from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
@@ -840,6 +841,8 @@ class ProcessHandler:
                         sleep_s = min(30, int(sleep_s * 1.5) or 2)
 
                 wait_urls = config_for_wait.get("wait_for_url") or []
+                if key == "prowlarr":
+                    wait_urls = effective_prowlarr_waits(wait_urls, CONFIG_MANAGER.get)
                 if wait_urls:
                     url_list = [
                         entry.get("url")

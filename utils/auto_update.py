@@ -72,6 +72,7 @@ from utils.aiostreams_installer import (
     aiostreams_target_status,
 )
 from utils.wait_for_url import wait_for_urls
+from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.install_cache import INSTALL_CACHE
 from utils.transactional_install import RuntimeRollbackSnapshot
 from utils.transactional_install import DirectoryReleaseTransaction
@@ -6037,8 +6038,12 @@ class Update:
                 time.sleep(sleep_s)
                 sleep_s = min(60, int(sleep_s * 1.5))
 
-        if config.get("wait_for_url", False):
-            wait_url_entries = config["wait_for_url"]
+        wait_url_entries = config.get("wait_for_url") or []
+        if key == "prowlarr":
+            wait_url_entries = effective_prowlarr_waits(
+                wait_url_entries, CONFIG_MANAGER.get
+            )
+        if wait_url_entries:
             time.sleep(5)
             result, error = wait_for_urls(
                 wait_url_entries,

@@ -273,6 +273,151 @@ class RuntimePolicyTests(unittest.TestCase):
         self.assertFalse(self.major.unlock_runtime_updates())
         self.assertIsNotNone(self.major.runtime_update_blocker())
 
+    def manual_finish(self):
+        job = self.major.job
+        job["plan_fingerprint"] = _digest(job["plan"])
+        job["accepted_import"].update(
+            validated=True, plan_fingerprint=job["plan_fingerprint"]
+        )
+        record = job["consumer_recovery"]
+        record.update(
+            pending=["Example Arr"],
+            resumed=[],
+            failed=[
+                {
+                    "process_name": "Example Arr",
+                    "reason_code": "consumer_start_failed",
+                    "message": "The retained application could not be started.",
+                }
+            ],
+            consumers=["Example Arr"],
+            retained_names=["InfiniDysk", "Example Arr"],
+            pending_acknowledged=True,
+            plan_fingerprint=job["plan_fingerprint"],
+            receipt_sha256="d" * 64,
+        )
+        record["scope_bindings"].append({"name": "Example Arr", "sha256": "e" * 64})
+        job["result"].update(
+            pending_consumers_acknowledged=True,
+            validated=True,
+            execution_verified=True,
+            v2_writes_preserved=True,
+        )
+        return job
+
+    def test_verified_manual_finish_settles_without_rewriting_audit_history(self):
+        job = self.manual_finish()
+        before = copy.deepcopy(job)
+        self.assertIsNone(self.major.runtime_update_blocker())
+        self.assertEqual(self.major.job, before)
+
+    def test_manual_finish_requires_paired_typed_ack_and_original_bindings(self):
+        original = copy.deepcopy(self.manual_finish())
+        for changed in (
+            "record_ack",
+            "result_ack",
+            "invalid_ack",
+            "unvalidated",
+            "unexecuted",
+            "writes",
+            "pending_shape",
+            "resumed_shape",
+            "failed_shape",
+            "foreign_pending",
+            "duplicate_pending",
+            "plan_binding",
+            "target_binding",
+            "receipt_binding",
+            "consumer_scope",
+        ):
+            with self.subTest(changed=changed):
+                job = self.major.job = copy.deepcopy(original)
+                record, result = job["consumer_recovery"], job["result"]
+                if changed == "record_ack":
+                    record["pending_acknowledged"] = False
+                elif changed == "result_ack":
+                    result["pending_consumers_acknowledged"] = False
+                elif changed == "invalid_ack":
+                    record["pending_acknowledged"] = 1
+                elif changed == "unvalidated":
+                    result["validated"] = False
+                elif changed == "unexecuted":
+                    result["execution_verified"] = False
+                elif changed == "writes":
+                    result["v2_writes_preserved"] = False
+                elif changed == "pending_shape":
+                    record["pending"] = "Example Arr"
+                elif changed == "resumed_shape":
+                    record["resumed"] = None
+                elif changed == "failed_shape":
+                    record["failed"] = ["Example Arr"]
+                elif changed == "foreign_pending":
+                    record["pending"] = ["Another App"]
+                elif changed == "duplicate_pending":
+                    record["pending"] *= 2
+                elif changed == "plan_binding":
+                    record["plan_fingerprint"] = "f" * 64
+                elif changed == "target_binding":
+                    record["target_binding"]["configuration"] = "f" * 64
+                elif changed == "receipt_binding":
+                    record.pop("receipt_sha256")
+                else:
+                    record["scope_bindings"] = []
+                self.assertIsNotNone(self.major.runtime_update_blocker())
+
+    def test_manual_finish_keeps_other_update_guards(self):
+        original = copy.deepcopy(self.manual_finish())
+        for changed in (
+            "uncommitted",
+            "unready",
+            "unexposed",
+            "unaccepted",
+            "cleanup",
+            "restart",
+            "active",
+            "postgres",
+        ):
+            with self.subTest(changed=changed):
+                self.major.job = copy.deepcopy(original)
+                self.major.blocked = False
+                if changed == "uncommitted":
+                    self.major.job["activation_committed"] = False
+                elif changed == "unready":
+                    self.major.job["consumer_recovery"]["ready"] = False
+                elif changed == "unexposed":
+                    self.major.job["activation_exposed"] = False
+                elif changed == "unaccepted":
+                    self.major.job["accepted_import"] = None
+                elif changed == "cleanup":
+                    self.major.job["staging_cleanup_required"] = True
+                elif changed == "restart":
+                    self.major.job["result"]["restart_required"] = True
+                    self.major.job["worker_id"] = self.major._worker_id
+                elif changed == "active":
+                    self.major.blocked = True
+                else:
+                    self.pg_job(status="copying")
+                self.assertIsNotNone(self.major.runtime_update_blocker())
+
+    def test_manual_finish_rejects_malformed_failed_labels(self):
+        original = copy.deepcopy(self.manual_finish())
+        for field, value in (
+            ("process_name", " "),
+            ("reason_code", None),
+            ("reason_code", ""),
+            ("message", None),
+            ("message", "\x00"),
+            ("message", "x" * 4001),
+        ):
+            with self.subTest(field=field, kind=type(value).__name__):
+                self.major.job = copy.deepcopy(original)
+                failed = self.major.job["consumer_recovery"]["failed"][0]
+                if value is None:
+                    failed.pop(field)
+                else:
+                    failed[field] = value
+                self.assertIsNotNone(self.major.runtime_update_blocker())
+
     def test_active_installation_backup_keeps_selector_and_job_unchanged(self):
         self.legacy_job()
         configuration, job = copy.deepcopy(self.config.config), copy.deepcopy(

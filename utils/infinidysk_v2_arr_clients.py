@@ -24,6 +24,7 @@ _FAMILIES = {"radarr": "v3", "sonarr": "v3", "lidarr": "v1", "whisparr": "v3"}
 _ALIASES = {"infinidysk", "nzbdav"}
 _LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 _MAX_RESPONSE = 2 * 1024 * 1024
+_USENET_PROTOCOLS = {"usenet", "usenetdownloadprotocol"}
 _MESSAGES = {
     "scope_changed": "The retained managed Arr connection scope changed. Review its download client before retrying.",
     "source_unverified": "An existing managed Arr download client did not pass its v1 connection test. Correct that connection before starting the migration.",
@@ -227,7 +228,7 @@ def _client_matches(client, scope, service):
         type(client.get("id")) is int
         and client["id"] > 0
         and client.get("enable") is True
-        and str(client.get("protocol") or "").lower() == "usenet"
+        and str(client.get("protocol") or "").lower() in _USENET_PROTOCOLS
         and fields.get("host") in _LOOPBACK
         and type(port) is int
         and type(expected) is int

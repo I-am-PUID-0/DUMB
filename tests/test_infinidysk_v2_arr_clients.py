@@ -212,6 +212,63 @@ class ManagedClientTests(unittest.TestCase):
         self.assertEqual(self.puts, [])
         self.assertEqual(self.stored_key, "unrelated-user-fixture-key")
 
+    def test_lidarr_protocol_identifier_preserves_the_verified_saved_client(self):
+        self.entry.update(process_name="Lidarr InfiniDysk", port=8686)
+        self.config["lidarr"] = self.config.pop("sonarr")
+        self.names = [self.entry["process_name"]]
+        self.consumers = [
+            {
+                "service_key": "lidarr",
+                "instance": "InfiniDysk",
+                "process_name": self.entry["process_name"],
+                "config_fingerprint": _fingerprint(self.entry),
+            }
+        ]
+        self.client["protocol"] = "UsenetDownloadProtocol"
+        self.field("tvCategory").update(name="musicCategory", value="lidarr-infinidysk")
+        before = copy.deepcopy(self.client)
+
+        def lidarr_request(origin, token, api, path, method="GET", payload=None):
+            self.assertEqual(api, "v1")
+            return self.request(origin, token, "v3", path, method, payload)
+
+        proof = capture_arr_bindings(
+            self.config,
+            self.source,
+            self.consumers,
+            self.names,
+            plan_fingerprint=_PLAN,
+            request=lidarr_request,
+        )
+        self.assertEqual(proof["records"][0]["client_id"], 4)
+        self.native()
+        result = reconcile_arr_bindings(
+            self.config,
+            self.source,
+            self.consumers,
+            self.names,
+            proof,
+            plan_fingerprint=_PLAN,
+            request=lidarr_request,
+            native_key=lambda *_args: _NATIVE_KEY,
+        )
+        self.assertTrue(result[0]["connection_verified"])
+        self.assertEqual(result[0]["client_id"], before["id"])
+        self.assertEqual(len(self.puts), 1)
+        written = copy.deepcopy(self.puts[0])
+        next(field for field in written["fields"] if field["name"] == "apiKey")[
+            "value"
+        ] = "********"
+        self.assertEqual(written, before)
+
+    def test_protocol_alias_does_not_accept_other_download_protocols(self):
+        for protocol in ("TorrentDownloadProtocol", "not-usenet", "usenet-other"):
+            with self.subTest(protocol=protocol):
+                self.client["protocol"] = protocol
+                with self.assertRaises(ArrClientReconciliationError):
+                    self.capture()
+        self.assertEqual(self.puts, [])
+
     def test_unselected_or_unrelated_core_arr_never_requests_credentials(self):
         key = Mock(side_effect=AssertionError("must not reveal a native key"))
         for names, core in (([], "infinidysk"), (self.names, "decypharr")):

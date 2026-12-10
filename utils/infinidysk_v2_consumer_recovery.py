@@ -470,6 +470,8 @@ class InfiniDyskV2ConsumerRecovery:
             self._save(job)
 
     def public(self, job):
+        from utils.infinidysk_v2_runtime_policy import consumer_recovery_resolution
+
         record = job.get("consumer_recovery") or {}
         exposed = job.get("activation_exposed") is True
         valid = exposed and record.get("schema") == 1
@@ -490,6 +492,31 @@ class InfiniDyskV2ConsumerRecovery:
                 ) and delivery_mount_ready(service, instances)
             except Exception:
                 pass
+        resolution = consumer_recovery_resolution(job)
+        observations = {}
+        if (
+            valid
+            and isinstance(record.get("consumers"), list)
+            and all(isinstance(name, str) and name for name in record["consumers"])
+        ):
+            current_running, current_stopped = [], []
+            try:
+                for name in record["consumers"]:
+                    target = (
+                        current_running
+                        if self.manager.executor._running(name)
+                        else current_stopped
+                    )
+                    target.append(name)
+            except Exception:
+                # An unavailable observation cannot claim that an app is down.
+                pass
+            else:
+                observations = {
+                    "current_running": current_running,
+                    "current_stopped": current_stopped,
+                    "observation_scope": "process_state_only",
+                }
         return {
             "recovery_kind": record.get("kind") if exposed else None,
             "consumer_recovery": (
@@ -498,6 +525,9 @@ class InfiniDyskV2ConsumerRecovery:
                     "pending": list(record.get("pending") or []),
                     "resumed": list(record.get("resumed") or []),
                     "ready": bool(ready),
+                    "settled": resolution is not None,
+                    "resolution": resolution,
+                    **observations,
                 }
                 if valid
                 else None
