@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.67">
+    <meta name="dumb-docs-package-version" content="1.25.68">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="357132eb3457e8109e9c558bcb4e06c422bc8850">
-    <meta name="dumb-docs-release-tag" content="1.25.67">
+    <meta name="dumb-docs-build-commit" content="5a1dc2bc97246a352ecf2278698439d929b4a43f">
+    <meta name="dumb-docs-release-tag" content="1.25.68">
   
 
     
@@ -7095,6 +7095,9 @@ dependency order. It does not repeat native import or restore v1.</p>
 affected, running DUMB-managed Radarr, Sonarr, Lidarr and Whisparr instances.
 Before quiescence, DUMB binds each client to its exact Arr and resource IDs and
 settings fingerprints and requires a passing test of its saved configuration.
+The Usenet protocol check recognizes both <code>usenet</code> and Lidarr's
+<code>UsenetDownloadProtocol</code> identifier; all other identity and test requirements
+remain in force.
 After v2 exposure and consumer resumption, DUMB uses the effective native SAB
 key to verify the same client. Any repair changes only its API-key field on the
 same ID and must pass both the candidate and saved-client tests. It does not
@@ -7150,6 +7153,29 @@ After reviewing the remaining stopped consumers, post <code>job_id</code>, the e
 and keeps its recovery kind, activation flags and consumer results available
 after reload. Provider conversion, unrelated mutations and v1 cleanup remain
 blocked while recovery is held.</p>
+<p>Supporting backends add optional fields to <code>consumer_recovery</code> without changing
+the recovery protocol or adding a mutation endpoint:</p>
+<ul>
+<li><code>settled</code> is a boolean describing the completed consumer-recovery decision.</li>
+<li><code>resolution</code> is <code>"resumed"</code>, <code>"manual_finish"</code> or <code>null</code>. Manual completion
+  requires the paired retained acknowledgement and successful activation
+  evidence; historical <code>pending</code>, <code>failed</code> and <code>resumed</code> entries are preserved.</li>
+<li><code>current_running</code> and <code>current_stopped</code> are read-only process-name observations
+  for the retained consumers. They are distinct from native connection,
+  download/import and playback verification. <code>observation_scope</code> is
+  <code>"process_state_only"</code> when these observations are supplied.</li>
+</ul>
+<p>A completed, verified manual finish can be settled while retaining pending or
+failed history. Runtime-update policy honors that explicit decision while
+preserving staging, restart, competing-operation and database-migration guards.
+Already-completed acknowledged jobs can be recognized after a backend update;
+clients must not reopen them as unfinished recovery or rewrite their original
+consumer/configuration bindings. Clients retain conservative completion handling
+when <code>settled</code> is absent from an older response.</p>
+<p>Status observations do not modify the retained outcome. Prepared Prowlarr starts
+and ordinary update starts can omit exact generated waits for explicitly
+disabled managed Arrs from their effective wait list, while preserving custom,
+authenticated, external and ambiguous waits and the saved configuration bytes.</p>
 <p>If the controller booted with only the recovery control plane, a successful
 retry or finish can return <code>result.restart_required: true</code> with a job message
 instructing a DUMB restart. Retained applications can already be running, but
@@ -7430,11 +7456,11 @@ cannot be confirmed, and disable actions until a valid current response returns.
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.67</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.67">Release notes</a>
+              <span>Documentation release 1.25.68</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.68">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;357132eb3457e8109e9c558bcb4e06c422bc8850" title="Documentation source commit 357132eb3457e8109e9c558bcb4e06c422bc8850">Source 357132eb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5a1dc2bc97246a352ecf2278698439d929b4a43f" title="Documentation source commit 5a1dc2bc97246a352ecf2278698439d929b4a43f">Source 5a1dc2bc</a>
             
             
           </div>

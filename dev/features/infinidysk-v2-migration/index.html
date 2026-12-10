@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.25.67">
+    <meta name="dumb-docs-package-version" content="1.25.68">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="357132eb3457e8109e9c558bcb4e06c422bc8850">
-    <meta name="dumb-docs-release-tag" content="1.25.67">
+    <meta name="dumb-docs-build-commit" content="5a1dc2bc97246a352ecf2278698439d929b4a43f">
+    <meta name="dumb-docs-release-tag" content="1.25.68">
   
 
     
@@ -7063,9 +7063,28 @@ healthy; verify those separately.</p>
 <li><strong>Finish with pending services stopped</strong> only when the backend has verified
   the v2 runtime and delivery mount. Review every pending service, acknowledge
   leaving those services stopped and type the separate confirmation. Completion
-  retains their warnings and the dashboard reminder after reload. Review their
-  errors before starting them later.</li>
+  retains their warnings as recovery history. Review their errors before
+  starting them later.</li>
 </ul>
+<p>A verified, explicitly acknowledged finish resolves the consumer-recovery
+decision even when some services were left stopped. On supporting backends,
+those historical pending or failed entries do not by themselves prevent
+ordinary InfiniDysk 2 updates. Active migrations, unverified activation,
+required staging cleanup and an outstanding DUMB restart still retain their
+own guards. Existing v1 recovery files and backups remain saved.</p>
+<p>If you already finished recovery on an older backend, refresh status after
+updating DUMB to a build with this correction. DUMB recognizes the retained
+verified acknowledgement; it does not require another import or editing the
+migration records. Older or incomplete records without that evidence still need
+review. A supporting dashboard can dismiss the completed notice while keeping
+the recovery history available.</p>
+<p>Status can also show current running/stopped process observations separately
+from that history. Refreshing these observations does not start services or
+rewrite the migration result. A running process does not establish that its
+download-client connection, import workflow or playback has passed.</p>
+<p>When resuming Prowlarr, DUMB omits its generated waits for managed Arr instances
+that are now disabled. This does not remove custom or external waits from the
+recovery start or change the saved migration configuration.</p>
 <p>If DUMB started with only its recovery control plane, retry or finish can resume
 retained services and complete the job before normal background workers have
 been initialized. Follow an explicit <strong>restart DUMB</strong> instruction in the job:
@@ -7753,11 +7772,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.25.67</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.67">Release notes</a>
+              <span>Documentation release 1.25.68</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.25.68">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;357132eb3457e8109e9c558bcb4e06c422bc8850" title="Documentation source commit 357132eb3457e8109e9c558bcb4e06c422bc8850">Source 357132eb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5a1dc2bc97246a352ecf2278698439d929b4a43f" title="Documentation source commit 5a1dc2bc97246a352ecf2278698439d929b4a43f">Source 5a1dc2bc</a>
             
             
           </div>
