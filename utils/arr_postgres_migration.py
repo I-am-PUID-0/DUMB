@@ -232,6 +232,12 @@ _POSTGRES_TIMESTAMP_FRACTION_RE = re.compile(
     r"(?:\.(?P<fraction>\d+))?"
     r"(?P<suffix>[Zz]|[+-]\d{2}(?::?\d{2})?)?$"
 )
+SEERR_INVALID_MEDIA_ADDED_DATES = frozenset(
+    {
+        "NaN-NaN-NaN NaN:NaN:NaN.NaN",
+        "0NaN-aN-aN aN:aN:aN.NaN",
+    }
+)
 MAX_MIGRATION_JOB_BYTES = 2 * 1024 * 1024
 
 SUPPORTED_SERVICES = {
@@ -2195,7 +2201,7 @@ def _postgres_table_columns(connection, table: str) -> dict[str, dict[str, str]]
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT column_name, data_type, is_generated, is_identity, "
-            "identity_generation "
+            "identity_generation, is_nullable "
             "FROM information_schema.columns "
             "WHERE table_schema = 'public' AND table_name = %s "
             "ORDER BY ordinal_position",
@@ -2207,6 +2213,7 @@ def _postgres_table_columns(connection, table: str) -> dict[str, dict[str, str]]
                 "is_generated": row[2],
                 "is_identity": row[3],
                 "identity_generation": row[4],
+                "is_nullable": row[5],
             }
             for row in cursor.fetchall()
         }
@@ -3057,6 +3064,8 @@ def _converted_import_batches(
     batch_size: int,
     max_batch_bytes: int | None,
     table: str | None = None,
+    service_key: str | None = None,
+    normalized_dates: dict[tuple[str, str], int] | None = None,
 ):
     """Yield converted rows bounded by aggregate bytes between atomic rows.
 
@@ -3076,6 +3085,23 @@ def _converted_import_batches(
         for column, value in zip(columns, row):
             data_type = target_columns[column]["data_type"]
             try:
+                if (
+                    service_key == "seerr"
+                    and table == "media"
+                    and column == "mediaAddedAt"
+                    and data_type
+                    in {"timestamp with time zone", "timestamp without time zone"}
+                    and target_columns[column].get("is_nullable") == "YES"
+                    and isinstance(value, str)
+                    and value in SEERR_INVALID_MEDIA_ADDED_DATES
+                ):
+                    # TypeORM can persist an invalid JS Date here. This optional
+                    # library-added date has no recoverable timestamp; normalize
+                    # only the import value, never the SQLite source or backup.
+                    value = None
+                    if normalized_dates is not None:
+                        key = (table, column)
+                        normalized_dates[key] = normalized_dates.get(key, 0) + 1
                 converted.append(_convert_value(value, data_type))
             except (ArrPostgresMigrationError, ValueError, OverflowError, OSError):
                 name = f"{table}.{column}" if table else column
@@ -3118,6 +3144,20 @@ def _converted_import_batches(
         yield batch
 
 
+def _date_normalization_summary(
+    normalized_dates: dict[tuple[str, str], int],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "table": table,
+            "column": column,
+            "count": count,
+            "action": "invalid_date_to_null",
+        }
+        for (table, column), count in sorted(normalized_dates.items())
+    ]
+
+
 def import_sqlite_to_postgres(
     sqlite_path: str | Path,
     postgres_config: dict[str, Any],
@@ -3139,6 +3179,7 @@ def import_sqlite_to_postgres(
     source = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True, timeout=60)
     target = None
     imported: dict[str, int] = {}
+    normalized_dates: dict[tuple[str, str], int] = {}
     try:
         target = _pg_connect(postgres_config, database)
         target.autocommit = False
@@ -3201,6 +3242,8 @@ def import_sqlite_to_postgres(
                 batch_size=batch_size,
                 max_batch_bytes=max_batch_bytes,
                 table=table,
+                service_key=service_key,
+                normalized_dates=normalized_dates,
             ):
                 with target.cursor() as cursor:
                     try:
@@ -3234,6 +3277,9 @@ def import_sqlite_to_postgres(
                             "table_count": len(tables),
                             "processed_rows": processed_rows,
                             "total_rows": total_rows,
+                            "normalizations": _date_normalization_summary(
+                                normalized_dates
+                            ),
                         }
                     )
             imported[table] = imported_count
@@ -3301,6 +3347,7 @@ def import_sqlite_to_postgres(
                 schema_validation["fingerprint"] if schema_validation else None
             ),
             "row_counts": imported,
+            "normalizations": _date_normalization_summary(normalized_dates),
             "validated": True,
         }
     except Exception:
@@ -5047,6 +5094,23 @@ class ArrPostgresMigrationManager:
                     excluded_tables=excluded_tables,
                     service_key=key,
                 )
+                for normalization in results[label].get("normalizations", []):
+                    self._progress(
+                        payload,
+                        "normalization",
+                        f"Imported {normalization['count']} unavailable "
+                        f"{normalization['table']}.{normalization['column']} dates "
+                        "as NULL; SQLite source and backups were not changed.",
+                        lower + span,
+                        database=import_databases[label],
+                        **normalization,
+                    )
+
+            normalizations = [
+                normalization
+                for result in results.values()
+                for normalization in result.get("normalizations", [])
+            ]
 
             self._progress(payload, "validation", "Validating imported data.", 88)
             key_counts = {}
@@ -5111,6 +5175,7 @@ class ArrPostgresMigrationManager:
                         postgres_database_contract_file
                     ),
                     "imports": results,
+                    "normalizations": normalizations,
                     "key_row_counts": key_counts,
                     "cutover_performed": False,
                     "sqlite_runtime_restored": runtime_restored,
@@ -5178,6 +5243,7 @@ class ArrPostgresMigrationManager:
                     "rehearsal_job_id": payload.get("rehearsal_job_id"),
                     "application_health_verified": key == "infinidysk",
                     "imports": results,
+                    "normalizations": normalizations,
                     "key_row_counts": key_counts,
                     "cutover_performed": True,
                     "postgres_databases": database_names,

@@ -1035,13 +1035,196 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                 )
             )
 
+    def test_seerr_import_normalizes_missing_media_dates_without_editing_source(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "source.db"
+            values = [
+                "NaN-NaN-NaN NaN:NaN:NaN.NaN",
+                "0NaN-aN-aN aN:aN:aN.NaN",
+                "2026-01-02T03:04:05.123456Z",
+                None,
+                0,
+            ]
+            with sqlite3.connect(path) as source:
+                source.execute(
+                    'CREATE TABLE media (id INTEGER PRIMARY KEY, "createdAt" DATETIME NOT NULL, "mediaAddedAt" DATETIME)'
+                )
+                source.executemany(
+                    "INSERT INTO media VALUES (?, ?, ?)",
+                    [
+                        (index, "2026-01-02T03:04:05Z", value)
+                        for index, value in enumerate(values, start=1)
+                    ],
+                )
+            before = path.read_bytes()
+            metadata = {
+                "id": {"data_type": "integer", "is_generated": "NEVER"},
+                "createdAt": {
+                    "data_type": "timestamp with time zone",
+                    "is_generated": "NEVER",
+                    "is_nullable": "NO",
+                },
+                "mediaAddedAt": {
+                    "data_type": "timestamp with time zone",
+                    "is_generated": "NEVER",
+                    "is_nullable": "YES",
+                },
+            }
+            target = Mock()
+            cursor = MagicMock()
+            cursor.__enter__.return_value = cursor
+            cursor.fetchone.side_effect = [(101, 101), (101, 101), (len(values),)]
+            target.cursor.return_value = cursor
+            events = []
+            with (
+                patch("utils.arr_postgres_migration._pg_connect", return_value=target),
+                patch(
+                    "utils.arr_postgres_migration._postgres_table_columns",
+                    return_value=metadata,
+                ),
+                patch(
+                    "utils.arr_postgres_migration._reset_postgres_sequences",
+                    return_value=0,
+                ),
+                patch(
+                    "utils.arr_postgres_migration._validate_postgres_sequences",
+                    return_value=[],
+                ),
+                patch("utils.arr_postgres_migration.execute_values") as insert,
+            ):
+                result = import_sqlite_to_postgres(
+                    path,
+                    {},
+                    "stage",
+                    progress=events.append,
+                    batch_size=1,
+                    service_key="seerr",
+                )
+            imported = [row for item in insert.call_args_list for row in item.args[2]]
+            self.assertEqual([row[0] for row in imported], list(range(1, 6)))
+            self.assertTrue(all(row[1] == "2026-01-02T03:04:05Z" for row in imported))
+            self.assertIsNone(imported[0][2])
+            self.assertIsNone(imported[1][2])
+            self.assertEqual(imported[2][2], values[2])
+            self.assertIsNone(imported[3][2])
+            self.assertEqual(imported[4][2].timestamp(), 0)
+            expected = [
+                {
+                    "table": "media",
+                    "column": "mediaAddedAt",
+                    "count": 2,
+                    "action": "invalid_date_to_null",
+                }
+            ]
+            self.assertEqual(result["normalizations"], expected)
+            self.assertEqual(result["row_counts"], {"media": len(values)})
+            self.assertEqual(events[0]["normalizations"][0]["count"], 1)
+            self.assertEqual(events[-1]["normalizations"], expected)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_seerr_date_normalization_does_not_accept_other_fields_or_bad_dates(self):
+        marker = "NaN-NaN-NaN NaN:NaN:NaN.NaN"
+        cases = [
+            (None, "media", "mediaAddedAt", "timestamp with time zone", "YES", marker),
+            (
+                "radarr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "YES",
+                marker,
+            ),
+            (
+                "seerr",
+                "other",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "YES",
+                marker,
+            ),
+            ("seerr", "media", "createdAt", "timestamp with time zone", "YES", marker),
+            (
+                "seerr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "NO",
+                marker,
+            ),
+            (
+                "seerr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                None,
+                marker,
+            ),
+            ("seerr", "media", "mediaAddedAt", "text", "YES", marker),
+            (
+                "seerr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "YES",
+                " " + marker,
+            ),
+            (
+                "seerr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "YES",
+                "Invalid Date",
+            ),
+            ("seerr", "media", "mediaAddedAt", "timestamp with time zone", "YES", ""),
+            (
+                "seerr",
+                "media",
+                "mediaAddedAt",
+                "timestamp with time zone",
+                "YES",
+                "0000-00-00",
+            ),
+        ]
+        for service, table, column, kind, nullable, value in cases:
+            with self.subTest(
+                service=service,
+                table=table,
+                column=column,
+                nullable=nullable,
+                value=value,
+            ):
+                source = sqlite3.connect(":memory:")
+                try:
+                    metadata = {"data_type": kind}
+                    if nullable is not None:
+                        metadata["is_nullable"] = nullable
+                    counts = {}
+                    rows = list(
+                        _converted_import_batches(
+                            source.execute("SELECT ?", [value]),
+                            [column],
+                            {column: metadata},
+                            batch_size=1,
+                            max_batch_bytes=None,
+                            table=table,
+                            service_key=service,
+                            normalized_dates=counts,
+                        )
+                    )
+                    self.assertEqual(rows, [[(value,)]])
+                    self.assertEqual(counts, {})
+                    self.assertEqual(_convert_value(value, kind), value)
+                finally:
+                    source.close()
+
     def test_postgres_columns_distinguish_identity_from_computed_columns(self):
         target = Mock()
         cursor = MagicMock()
         cursor.__enter__.return_value = cursor
         cursor.fetchall.return_value = [
-            ("Id", "integer", "NEVER", "YES", "ALWAYS"),
-            ("Display", "text", "ALWAYS", "NO", None),
+            ("Id", "integer", "NEVER", "YES", "ALWAYS", "NO"),
+            ("Display", "text", "ALWAYS", "NO", None, "YES"),
         ]
         target.cursor.return_value = cursor
         metadata = _postgres_table_columns(target, "AlternativeTitles")
@@ -1050,6 +1233,8 @@ class ArrPostgresMigrationTests(unittest.TestCase):
         self.assertEqual(metadata["Id"]["is_generated"], "NEVER")
         self.assertEqual(metadata["Display"]["is_identity"], "NO")
         self.assertEqual(metadata["Display"]["is_generated"], "ALWAYS")
+        self.assertEqual(metadata["Id"]["is_nullable"], "NO")
+        self.assertEqual(metadata["Display"]["is_nullable"], "YES")
         self.assertIn("table_schema = 'public'", cursor.execute.call_args.args[0])
         self.assertEqual(cursor.execute.call_args.args[1], ["AlternativeTitles"])
 
@@ -2382,6 +2567,7 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             self.assertEqual(job["status"], "completed")
             self.assertTrue(job["result"]["sqlite_runtime_restored"])
             self.assertFalse(service["postgres_enabled"])
+            self.assertEqual(job["result"]["normalizations"], [])
             self.assertEqual(service["env"]["dbType"], "sqlite")
             self.assertEqual(config.config["postgres"]["databases"], [])
             initialize.assert_any_call(
@@ -2774,6 +2960,14 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                 "sequences_reset": 1,
                 "row_counts": {"Series": 2},
                 "validated": True,
+                "normalizations": [
+                    {
+                        "table": "media",
+                        "column": "mediaAddedAt",
+                        "count": 2,
+                        "action": "invalid_date_to_null",
+                    }
+                ],
             }
             with (
                 patch(
@@ -2793,6 +2987,15 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             job = manager.get_job(payload["job_id"])
             self.assertEqual(job["status"], "completed")
             self.assertTrue(job["result"]["sqlite_runtime_restored"])
+            self.assertEqual(
+                job["result"]["normalizations"], import_result["normalizations"]
+            )
+            self.assertTrue(
+                any(
+                    event["stage"] == "normalization" and event["details"]["count"] == 2
+                    for event in job["events"]
+                )
+            )
             self.assertFalse(
                 config.config["sonarr"]["instances"]["TV"]["postgres_enabled"]
             )
@@ -2833,6 +3036,14 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                         "sequences_reset": 1,
                         "row_counts": {"Series": 2},
                         "validated": True,
+                        "normalizations": [
+                            {
+                                "table": "media",
+                                "column": "mediaAddedAt",
+                                "count": 2,
+                                "action": "invalid_date_to_null",
+                            }
+                        ],
                     },
                 ),
                 patch("utils.arr_postgres_migration._drop_database"),
@@ -2844,6 +3055,10 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             instance = config.config["sonarr"]["instances"]["TV"]
             self.assertEqual(job["status"], "completed")
             self.assertTrue(job["rollback_available"])
+            self.assertEqual(
+                job["result"]["normalizations"],
+                job["result"]["imports"]["main"]["normalizations"],
+            )
             self.assertEqual(job["rollback_checkpoint"], "cold_backup_verified")
             self.assertTrue(instance["postgres_enabled"])
             self.assertEqual(instance["postgres_main_db"], "sonarr_tv_main")
