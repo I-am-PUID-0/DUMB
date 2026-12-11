@@ -63,6 +63,20 @@ from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_paths,
 )
+from utils.sabnzbd_installer import (
+    SABNZBD_INSTALL_LOCK,
+    SABnzbdInstallError,
+    sabnzbd_install_selector,
+    sabnzbd_runtime_ready,
+    sabnzbd_runtime_matches_selection,
+    sabnzbd_target_status,
+    install_sabnzbd_runtime,
+)
+from utils.sabnzbd_settings import (
+    SABnzbdConfigurationError,
+    sabnzbd_launch_config,
+    sabnzbd_paths,
+)
 from utils.aiostreams_installer import (
     AIOSTREAMS_OCI_REFERENCE,
     AIOStreamsInstallError,
@@ -404,7 +418,7 @@ class Update:
         return f"{release}-{sha[:8]}", None
 
     def supports_manual_update(self, key, config):
-        if key in {"aiostreams", "audiobookshelf", "silo"}:
+        if key in {"aiostreams", "audiobookshelf", "sabnzbd", "silo"}:
             return True
         if key in {
             "plex",
@@ -988,6 +1002,17 @@ class Update:
                 start_time,
                 next_check_at,
             )
+        if key == "sabnzbd":
+            return self._manual_check_sabnzbd(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
         if key == "audiobookshelf":
             return self._manual_check_audiobookshelf(
                 process_name,
@@ -1364,6 +1389,107 @@ class Update:
                 )
         except (AudiobookshelfInstallError, AudiobookshelfConfigurationError) as error:
             return False, f"Failed Audiobookshelf update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        version = result.get("display_version", result["version"])
+        return True, f"Updated {process_name} to {version}."
+
+    def _manual_check_sabnzbd(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        del process_name
+        try:
+            target = sabnzbd_target_status(config)
+        except SABnzbdInstallError as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        payload = {
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
+            "reason": block_reason,
+            "message": (
+                "Configured SABnzbd source is installed"
+                if installed
+                else "Configured SABnzbd source is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_commit_sha": target.get("current_commit_sha") or "",
+            "available_commit_sha": target["commit_sha"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+        if block_reason:
+            payload.update(
+                configured_target_kind=block_reason,
+                configured_target_installed=installed,
+            )
+        return payload
+
+    def _update_sabnzbd(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            sabnzbd_launch_config(config)
+            target = sabnzbd_target_status(config)
+            if not force and (
+                target["installed"] or sabnzbd_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                process = self.process_handler.process_names.get(process_name)
+                if process is not None:
+                    self.stop_process(process_name)
+                    if (
+                        process.poll() is None
+                        or self.process_handler._process_group_alive(process.pid)
+                    ):
+                        raise SABnzbdInstallError(
+                            "SABnzbd did not fully stop; the current runtime was preserved."
+                        )
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with SABNZBD_INSTALL_LOCK:
+                result = install_sabnzbd_runtime(
+                    config, before_activate=before_activate, force=True
+                )
+        except (SABnzbdInstallError, SABnzbdConfigurationError) as error:
+            return False, f"Failed SABnzbd update: {error}"
         success, error = configure_project(self.process_handler, process_name)
         if not success:
             return False, f"Failed to configure updated {process_name}: {error}"
@@ -2603,6 +2729,11 @@ class Update:
                 process_name, config, key, instance_name, force=True
             )
 
+        if key == "sabnzbd":
+            return self._update_sabnzbd(
+                process_name, config, key, instance_name, force=True
+            )
+
         if key == "audiobookshelf":
             return self._update_audiobookshelf(
                 process_name, config, key, instance_name, force=True
@@ -3494,6 +3625,16 @@ class Update:
             return not (
                 silo_runtime_ready(runtime)
                 and silo_runtime_matches_selection(runtime, selector)
+            )
+        if key == "sabnzbd":
+            try:
+                selector = sabnzbd_install_selector(config)
+            except SABnzbdInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/sabnzbd"
+            return not (
+                sabnzbd_runtime_ready(runtime)
+                and sabnzbd_runtime_matches_selection(runtime, selector)
             )
         if key == "audiobookshelf":
             try:
@@ -4876,6 +5017,8 @@ class Update:
             )
         if key == "silo":
             return self._update_silo(process_name, config, key, instance_name)
+        if key == "sabnzbd":
+            return self._update_sabnzbd(process_name, config, key, instance_name)
         if key == "audiobookshelf":
             return self._update_audiobookshelf(process_name, config, key, instance_name)
         if key in {"whisparr", "whisparr-v3"}:
@@ -5686,6 +5829,12 @@ class Update:
         if key == "silo":
             # Its PostgreSQL migrations cannot be undone by runtime-only copies.
             return None
+        if key == "sabnzbd":
+            try:
+                runtime = sabnzbd_paths(config)["runtime_dir"]
+            except SABnzbdConfigurationError:
+                return None
+            return os.path.realpath(runtime) if sabnzbd_runtime_ready(runtime) else None
         if key == "audiobookshelf":
             try:
                 runtime = audiobookshelf_paths(config)["runtime_dir"]

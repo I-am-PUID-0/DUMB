@@ -98,6 +98,20 @@ from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_launch_config,
 )
+from utils.sabnzbd_installer import (
+    SABNZBD_INSTALL_LOCK,
+    SABnzbdInstallError,
+    install_sabnzbd_runtime,
+    sabnzbd_install_selector,
+    sabnzbd_runtime_matches_selection,
+    sabnzbd_runtime_ready,
+    validate_sabnzbd_dependencies,
+)
+from utils.sabnzbd_settings import (
+    SABnzbdConfigurationError,
+    configure_sabnzbd,
+    sabnzbd_launch_config,
+)
 from utils.aiostreams_installer import (
     AIOSTREAMS_OCI_REPOSITORY,
     AIOStreamsInstallError,
@@ -197,6 +211,7 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "profilarr",
         "aiostreams",
         "audiobookshelf",
+        "sabnzbd",
         "silo",
         "sonarr",
         "radarr",
@@ -218,6 +233,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "pulsarr",
         "maintainerr",
         "audiobookshelf",
+        "sabnzbd",
         "silo",
         "neutarr",
         "profilarr",
@@ -1671,6 +1687,14 @@ def setup_release_version(process_handler, config, process_name, key):
             return False, str(error)
         return True, None
 
+    if key == "sabnzbd":
+        try:
+            with SABNZBD_INSTALL_LOCK:
+                install_sabnzbd_runtime(config, force=True)
+        except SABnzbdInstallError as error:
+            return False, str(error)
+        return True, None
+
     if key == "aiostreams":
         try:
             result = install_aiostreams_runtime(config)
@@ -1893,6 +1917,13 @@ def setup_release_version(process_handler, config, process_name, key):
 
 def setup_branch_version(process_handler, config, process_name, key):
     """Install an exact commit pin or a configured branch source archive."""
+    if key == "sabnzbd":
+        try:
+            with SABNZBD_INSTALL_LOCK:
+                install_sabnzbd_runtime(config, force=True)
+        except SABnzbdInstallError as error:
+            return False, str(error)
+        return True, None
 
     def _branch_state_path(target_dir: str, service_key: str) -> str:
         state_dir = "/config/.dumb_branch_state"
@@ -3233,6 +3264,14 @@ def _setup_project_inner(
                 return False, error
         if key == "audiobookshelf":
             success, error = setup_audiobookshelf(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+        if key == "sabnzbd":
+            success, error = setup_sabnzbd(
                 process_handler,
                 install_only=install_phase and not configure_phase,
                 configure_only=configure_phase and not install_phase,
@@ -8943,6 +8982,58 @@ def setup_audiobookshelf(
     ) as error:
         return False, str(error)
     logger.info("Audiobookshelf setup complete.")
+    return True, None
+
+
+def setup_sabnzbd(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    """Manage the application; provider, folder and Arr configuration stay manual."""
+    del process_handler
+    config = CONFIG_MANAGER.get("sabnzbd")
+    if not config:
+        return False, "SABnzbd configuration not found."
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid SABnzbd setup phase."
+    try:
+        with SABNZBD_INSTALL_LOCK:
+            launch = sabnzbd_launch_config(config)
+            validate_sabnzbd_dependencies()
+            selector = sabnzbd_install_selector(config)
+            runtime = launch["runtime_dir"]
+            matches = sabnzbd_runtime_ready(runtime) and (
+                sabnzbd_runtime_matches_selection(runtime, selector)
+            )
+            if not matches:
+                if configure_only:
+                    return False, (
+                        "SABnzbd runtime is missing or does not match the selected "
+                        "source; run the install phase before configuration."
+                    )
+                install_sabnzbd_runtime(config)
+            if install_only:
+                return True, None
+            os.makedirs(launch["config_dir"], exist_ok=True)
+            # Native download trees can be large and user-managed. Never
+            # recursively traverse them merely to prepare the launcher.
+            owner = (CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
+            os.chown(launch["config_dir"], *owner)
+            launch = configure_sabnzbd(config)
+            os.chown(launch["config_file"], *owner)
+            previous = copy.deepcopy(config)
+            config.update(launch)
+            if config != previous:
+                try:
+                    CONFIG_MANAGER.save_config(config.get("process_name") or "SABnzbd")
+                except Exception:
+                    config.clear()
+                    config.update(previous)
+                    raise
+    except (SABnzbdConfigurationError, SABnzbdInstallError, OSError) as error:
+        return False, str(error)
+    logger.info("SABnzbd service ready; native configuration remains manual.")
     return True, None
 
 

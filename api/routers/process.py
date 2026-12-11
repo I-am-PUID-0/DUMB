@@ -478,6 +478,7 @@ DEFAULT_SERVICE_PORTS = {
     "maintainerr": 6246,
     "aiostreams": 3006,
     "audiobookshelf": 13378,
+    "sabnzbd": 8085,
     "mediastorm": 7777,
     "altmount": 8088,
     "traefik_proxy_admin": 3004,
@@ -649,6 +650,7 @@ CORE_SERVICE_NAMES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
     "bazarr": "Bazarr",
     "tautulli": "Tautulli",
@@ -822,6 +824,7 @@ OPTIONAL_POST_CORE = [
     "maintainerr",
     "aiostreams",
     "audiobookshelf",
+    "sabnzbd",
     "mediastorm",
     "cloudflared",
 ]
@@ -837,6 +840,7 @@ OPTIONAL_SERVICES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
     "traefik_proxy_admin": "Traefik Proxy Admin",
     "authelia": "Authelia",
@@ -844,6 +848,13 @@ OPTIONAL_SERVICES = {
 }
 
 OPTIONAL_SERVICES_DESCRIPTIONS = {
+    "sabnzbd": """\
+SABnzbd
+- Optional local Usenet downloader with its own web interface.
+- Configure your Usenet servers, folders, categories and Arr connections manually.
+- DUMB manages installation, updates, service controls and UI access only; existing streaming connections are unchanged.
+
+Documentation: https://dumbarr.com/services/optional/sabnzbd""",
     "zilean": """\
 Zilean
 - Torznab‑compatible indexer and content discovery service.
@@ -1057,7 +1068,7 @@ def _basic_service_fields(
                 service_key == "audiobookshelf"
                 and key in {"config_dir", "metadata_dir"}
             )
-            or (service_key == "silo" and key == "config_dir")
+            or (service_key in {"silo", "sabnzbd"} and key == "config_dir")
         )
         and key not in hidden_fields
     }
@@ -6344,6 +6355,13 @@ async def get_optional_services(
                 svc_opts["tunnel_token"] = resolved_token
 
         option_descriptions = dict(SERVICE_OPTION_DESCRIPTIONS)
+        if key == "sabnzbd":
+            option_descriptions.update(
+                config_dir="Persistent local SABnzbd settings, queue and history directory. Default download folders also live here; configure storage manually in SABnzbd.",
+                branch_enabled="Install an official SABnzbd branch; updates require manual installation.",
+                branch="Official SABnzbd source branch, normally master.",
+                commit_sha="Pin an official SABnzbd full source commit; overrides branch and release selection.",
+            )
         if key == "audiobookshelf":
             option_descriptions.update(
                 config_dir="Persistent local directory for Audiobookshelf's SQLite database and settings; NFS/SMB is unsupported.",

@@ -49,6 +49,7 @@ ROLES = {
             "riven_backend",
             "cli_debrid",
             "cli_battery",
+            "sabnzbd",
             "rclone",
             "zurg",
         ),
@@ -121,6 +122,7 @@ OPTIONAL_KEYS = frozenset(
         "maintainerr",
         "aiostreams",
         "audiobookshelf",
+        "sabnzbd",
         "mediastorm",
         "traefik_proxy_admin",
         "authelia",
@@ -134,6 +136,7 @@ SERVICE_NAMES = {
     "aiostreams": "AIOStreams",
     "altmount": "AltMount",
     "audiobookshelf": "Audiobookshelf",
+    "sabnzbd": "SABnzbd",
     "authelia": "Authelia",
     "bazarr": "Bazarr",
     "cli_battery": "CLI Battery",
@@ -172,6 +175,26 @@ SERVICE_NAMES = {
 # These are actual user tasks. A process becoming ready never completes them.
 # (id, label, actionable instructions, required)
 MANUAL_TASKS = {
+    "sabnzbd": (
+        (
+            "server",
+            "Configure your Usenet server",
+            "Open SABnzbd and enter your provider server, credentials, TLS and connection settings. DUMB does not configure provider accounts.",
+            True,
+        ),
+        (
+            "storage",
+            "Choose download storage",
+            "Configure incomplete and completed folders in SABnzbd on persistent storage. Check free space and service-user permissions before downloading.",
+            True,
+        ),
+        (
+            "clients",
+            "Connect download clients manually",
+            "Configure categories and add SABnzbd only to the Arr instances you choose. DUMB does not create or change download clients, root folders or existing streaming connections.",
+            False,
+        ),
+    ),
     "plex": (
         (
             "account",

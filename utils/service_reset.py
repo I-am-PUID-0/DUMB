@@ -95,12 +95,17 @@ PERSISTENT_DATA_NAMES = {
     "maintainerr": "maintainerr",
     "aiostreams": "aiostreams",
     "audiobookshelf": "audiobookshelf",
+    "sabnzbd": "sabnzbd",
     "mediastorm": "mediastorm",
     "altmount": "altmount",
 }
 
 
 def _directory_fields(service_key: str) -> tuple[str, ...]:
+    if service_key == "sabnzbd":
+        # Native folders can contain downloads and their resumable queue state.
+        # Even explicit service-file removal owns only the installed runtime.
+        return ("runtime_dir",)
     if service_key == "audiobookshelf":
         return (*DIRECTORY_FIELDS, "runtime_dir", "metadata_dir")
     if service_key == "silo":
@@ -376,6 +381,28 @@ def _silo_cleanup_warning(path: str, source: str) -> str | None:
     return None
 
 
+def _sabnzbd_cleanup_warning(path: str, config: dict) -> str | None:
+    if os.path.islink(path):
+        return f"Retained symbolic-link runtime {path}."
+    if not _path_exists(path):
+        return None
+    from utils.sabnzbd_installer import sabnzbd_runtime_owned
+    from utils.sabnzbd_settings import sabnzbd_paths
+
+    try:
+        sabnzbd_paths(config)
+    except (OSError, ValueError):
+        return (
+            f"Retained {path}: native SABnzbd storage separation could not be verified."
+        )
+
+    if not os.path.isdir(path) or not sabnzbd_runtime_owned(path):
+        return (
+            f"Retained {path}: it is not a recognized controller-owned SABnzbd runtime."
+        )
+    return None
+
+
 def _candidate_targets(
     config_manager, defaults: dict[str, Any], resolved: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -384,6 +411,11 @@ def _candidate_targets(
     process_name = resolved["process_name"]
     instance_name = resolved["instance_name"]
     warnings: list[str] = []
+    if service_key == "sabnzbd":
+        warnings.append(
+            "SABnzbd settings, queue/history and all download folders are retained. "
+            "Only its recognized application runtime can be removed."
+        )
     candidates: list[tuple[str, str, str]] = []
     allowed_roots = _default_owned_roots(defaults, service_key)
 
@@ -404,7 +436,7 @@ def _candidate_targets(
         value = current.get(field)
         if isinstance(value, str) and value.startswith("/"):
             candidates.append((value, "directory", field))
-    if persistent and service_key != "audiobookshelf":
+    if persistent and service_key not in {"audiobookshelf", "sabnzbd"}:
         candidates.append((persistent, "directory", "persistent_data"))
 
     other_roots = _other_owned_roots(config_manager.config, process_name)
@@ -428,10 +460,15 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key == "sabnzbd":
+            warning = _sabnzbd_cleanup_warning(path, current)
+            if warning:
+                warnings.append(warning)
+                continue
         shared_with = _is_shared_directory(
             path,
             other_roots,
-            protect_ancestor_roots=service_key in {"audiobookshelf", "silo"},
+            protect_ancestor_roots=service_key in {"audiobookshelf", "silo", "sabnzbd"},
         )
         if shared_with:
             warnings.append(
@@ -457,6 +494,10 @@ def _candidate_targets(
     _, default_template = _default_template(defaults, resolved)
     rclone_shared_config = service_key == "rclone"
     for field in FILE_FIELDS:
+        if service_key == "sabnzbd":
+            # An INI or log may share a native state/download tree. Do not infer
+            # permission to delete it from the DUMB service-removal action.
+            continue
         value = current.get(field)
         default_value = default_template.get(field)
         if not isinstance(value, str) or not value.startswith("/"):

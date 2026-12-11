@@ -1586,5 +1586,39 @@
     "env": {
       "SILO_BACKUP_ENABLED": "true"
     }
+  },
+  "sabnzbd": {
+    "enabled": false,
+    "process_name": "SABnzbd",
+    "repo_owner": "sabnzbd",
+    "repo_name": "sabnzbd",
+    "release_version_enabled": false,
+    "release_version": "latest",
+    "commit_sha": "",
+    "branch_enabled": false,
+    "branch": "master",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "port": 8085,
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "runtime_dir": "/opt/sabnzbd",
+    "config_dir": "/sabnzbd",
+    "config_file": "/sabnzbd/sabnzbd.ini",
+    "log_file": "/sabnzbd/logs/sabnzbd.log",
+    "command": [
+      "/opt/sabnzbd/.venv/bin/python",
+      "-OO",
+      "/opt/sabnzbd/SABnzbd.py",
+      "--config-file",
+      "/sabnzbd/sabnzbd.ini",
+      "--browser",
+      "0"
+    ],
+    "env": {
+      "HOME": "/sabnzbd"
+    }
   }
 }

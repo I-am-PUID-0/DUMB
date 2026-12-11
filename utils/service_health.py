@@ -109,6 +109,11 @@ HTTP_PROBES = {
     ),
     "mediastorm": HttpProbe("mediastorm health", "/health"),
     "audiobookshelf": HttpProbe("Audiobookshelf health", "/healthcheck"),
+    "sabnzbd": HttpProbe(
+        "SABnzbd API readiness",
+        "/sabnzbd/api?mode=version&output=json",
+        required_json_key="version",
+    ),
 }
 
 

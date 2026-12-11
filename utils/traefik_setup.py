@@ -47,6 +47,7 @@ UI_SERVICE_DEFS = [
         "config_key": "audiobookshelf",
         "path": "/audiobookshelf/",
     },
+    {"name": "sabnzbd", "config_key": "sabnzbd", "path": "/sabnzbd/"},
     {"name": "mediastorm", "config_key": "mediastorm", "path": "/admin"},
     {"name": "authelia", "config_key": "authelia"},
     {"name": "altmount", "config_key": "altmount"},

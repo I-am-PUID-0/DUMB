@@ -238,7 +238,7 @@ class Versions:
                 str(config.get("commit_sha") or "").strip()
                 or config.get("branch_enabled")
             )
-            if configured_source_marker:
+            if configured_source_marker and key != "sabnzbd":
                 source_marker = self.read_version_marker(config.get("config_dir") or "")
                 if source_marker:
                     return source_marker, None
@@ -330,7 +330,7 @@ class Versions:
                     "version.txt",
                 )
                 is_file = True
-            elif key in {"audiobookshelf", "silo"}:
+            elif key in {"audiobookshelf", "silo", "sabnzbd"}:
                 config = CONFIG_MANAGER.get_instance(instance_name, key)
                 if not config:
                     raise ValueError(f"Configuration for {process_name} not found.")
@@ -614,6 +614,7 @@ class Versions:
                             or key == "mediastorm"
                             or key == "aiostreams"
                             or key == "audiobookshelf"
+                            or key == "sabnzbd"
                             or key == "silo"
                             or key == "altmount"
                             or key == "traefik_proxy_admin"

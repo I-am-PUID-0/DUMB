@@ -1956,6 +1956,7 @@ class ProcessHandler:
             (
                 "clients",
                 (
+                    "sabnzbd",
                     "decypharr",
                     "infinidysk",
                     "altmount",

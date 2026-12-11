@@ -155,6 +155,33 @@ THE SOFTWARE.
 
 ---
 
+## SABnzbd and download-processing tools
+
+- Project: <https://github.com/sabnzbd/sabnzbd>
+- License: GNU General Public License version 2 or, at your option, any later
+  version.
+- Upstream license:
+  <https://github.com/sabnzbd/sabnzbd/blob/5.1.3/LICENSE.txt>
+- Note: the optional installer retains the selected upstream source and its
+  `LICENSE.txt`, `GPL2.txt` and `GPL3.txt` in the configured runtime directory,
+  normally `/opt/sabnzbd`. Python dependency notices remain with their installed
+  distributions in the service's isolated virtual environment.
+
+The image and native installer use distribution packages for PAR2 repair,
+UnRAR and 7-Zip. Their authoritative notices remain at
+`/usr/share/doc/par2/copyright`, `/usr/share/doc/unrar/copyright` and
+`/usr/share/doc/7zip/copyright`. Distribution source-package records identify
+the source matching each installed package version.
+
+UnRAR is separately licensed non-free software, not covered by SABnzbd's GPL.
+Its license permits redistribution within other software packages, but prohibits
+using its code to recreate the proprietary RAR compression algorithm. Preserve
+the distribution's UnRAR copyright/license file; do not describe the complete
+image as containing exclusively GPL-licensed software. Native Debian installs
+enable the distribution's non-free component for the official `unrar` package.
+
+---
+
 ## Apprise
 
 - Project: <https://github.com/caronc/apprise>
