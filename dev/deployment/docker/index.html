@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.0">
+    <meta name="dumb-docs-package-version" content="1.26.1">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="127a947cbaad6239850aa6a4a4cebc6f1c8dbf26">
-    <meta name="dumb-docs-release-tag" content="1.26.0">
+    <meta name="dumb-docs-build-commit" content="63af84270f0d6298e960250a9ce4d7a8bb2e0574">
+    <meta name="dumb-docs-release-tag" content="1.26.1">
   
 
     
@@ -909,6 +909,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Direct service access
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-sabnzbd-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional SABnzbd storage
       </span>
     </span>
   </a>
@@ -3547,6 +3558,8 @@
       
         
       
+        
+      
     
     
     
@@ -3677,6 +3690,35 @@
     
   
   Tautulli
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/sabnzbd/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-download" viewBox="0 0 24 24"><path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  SABnzbd
 
     
   </span>
@@ -6111,6 +6153,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#optional-sabnzbd-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional SABnzbd storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#optional-audiobookshelf-storage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6391,8 +6444,13 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
 </code></pre></div>
 <p>Apply changes with <code>sudo docker compose up -d</code>. Compare bridge and host networking in <a href="../networking/">Networking and ports</a>.</p>
 <p>Do not publish <code>8000</code> for normal use. A mapping alone cannot expose its loopback listener; direct backend access also requires an intentional bind-address change and appropriate access controls.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.25.0 docs</p>
+<h2 id="optional-sabnzbd-storage">Optional SABnzbd storage<a class="headerlink" href="#optional-sabnzbd-storage" title="Permanent link">&para;</a></h2>
+<p>The normal <code>/data</code> mount preserves SABnzbd's configuration in <code>/data/sabnzbd</code>, exposed inside DUMB as <code>/sabnzbd</code>. Add explicit persistent download storage, then configure incomplete/completed folders and categories in SABnzbd itself. Keep local library roots separate from streaming mounts. DUMB does not configure Usenet credentials or Arr clients for this optional service. See <a href="../../services/optional/sabnzbd/">SABnzbd</a>.</p>
 <h2 id="optional-audiobookshelf-storage">Optional Audiobookshelf storage<a class="headerlink" href="#optional-audiobookshelf-storage" title="Permanent link">&para;</a></h2>
 <p>The normal <code>/data</code> mount preserves <code>/data/audiobookshelf/config</code> and <code>/data/audiobookshelf/metadata</code>. Add separate media mounts for books and podcasts. The SQLite configuration directory must be on local storage; if <code>/data</code> is network-backed, use a separate local bind and set <code>audiobookshelf.config_dir</code> to that container path. See <a href="../../services/optional/audiobookshelf/">Audiobookshelf</a>.</p>
+</div>
 <h2 id="update-or-stop">Update or stop<a class="headerlink" href="#update-or-stop" title="Permanent link">&para;</a></h2>
 <p>To adopt a new DUMB image while preserving bind-mounted data:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>pull
@@ -6485,11 +6543,11 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.0</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.0">Release notes</a>
+              <span>Documentation release 1.26.1</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.1">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;127a947cbaad6239850aa6a4a4cebc6f1c8dbf26" title="Documentation source commit 127a947cbaad6239850aa6a4a4cebc6f1c8dbf26">Source 127a947c</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;63af84270f0d6298e960250a9ce4d7a8bb2e0574" title="Documentation source commit 63af84270f0d6298e960250a9ce4d7a8bb2e0574">Source 63af8427</a>
             
             
           </div>

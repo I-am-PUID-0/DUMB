@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.26.0",
-  "source": "1e97111bc7a52916c6a9680368abf7737fc7cad7",
-  "frontend_source": "0d42f1229963fed543294c28aa8cdfabe4fb7f2f",
+  "source": "a07a911569630a5d67f59dd2b78403b4dd940e4f",
+  "frontend_source": "6324602453b4d31e253bf3310b685f221d95a6bd",
   "prose": {
     "version": "2.26.0",
-    "source": "1e97111bc7a52916c6a9680368abf7737fc7cad7",
-    "frontend_source": "0d42f1229963fed543294c28aa8cdfabe4fb7f2f",
-    "docs_ref": "469932cf0b95881880552e0127d21ffb172b16de"
+    "source": "a07a911569630a5d67f59dd2b78403b4dd940e4f",
+    "frontend_source": "6324602453b4d31e253bf3310b685f221d95a6bd",
+    "docs_ref": "127a947cbaad6239850aa6a4a4cebc6f1c8dbf26"
   },
   "documentation": {
-    "version": "1.26.0",
+    "version": "1.26.1",
     "kind": "release",
-    "commit": "127a947cbaad6239850aa6a4a4cebc6f1c8dbf26",
-    "tag": "1.26.0",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.0",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/127a947cbaad6239850aa6a4a4cebc6f1c8dbf26",
+    "commit": "63af84270f0d6298e960250a9ce4d7a8bb2e0574",
+    "tag": "1.26.1",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.1",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/63af84270f0d6298e960250a9ce4d7a8bb2e0574",
     "dirty": false
   },
   "pages": [
@@ -157,6 +157,7 @@
     "services/optional/pgadmin/",
     "services/optional/pulsarr/",
     "services/optional/riven-frontend/",
+    "services/optional/sabnzbd/",
     "services/optional/tautulli/",
     "services/optional/traefik-proxy-admin/",
     "services/optional/zilean/"
@@ -300,6 +301,7 @@
     "services/optional/pgadmin/",
     "services/optional/pulsarr/",
     "services/optional/riven-frontend/",
+    "services/optional/sabnzbd/",
     "services/optional/tautulli/",
     "services/optional/traefik-proxy-admin/",
     "services/optional/zilean/"
