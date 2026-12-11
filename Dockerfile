@@ -280,8 +280,10 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     VIRTUAL_ENV=/venv POETRY_INSTALLER_PARALLEL=false \
       /opt/poetry/bin/poetry install --only main --no-root --no-interaction && \
     /venv/bin/python -c 'from backports import zstd; assert zstd.decompress(zstd.compress(b"installation-codec-check")) == b"installation-codec-check"' && \
-    # Ensure working crypto stack in /venv so PyJWT never falls back to broken system bindings.
-    /venv/bin/python -m pip install --upgrade --force-reinstall "cffi>=1.16,<3.0" "cryptography>=50.0.0,<51.0.0" && \
+    # Repair crypto bindings without replacing the versions selected by the frozen lock.
+    CFFI_VERSION=$(/venv/bin/python -c 'from importlib.metadata import version; print(version("cffi"))') && \
+    CRYPTOGRAPHY_VERSION=$(/venv/bin/python -c 'from importlib.metadata import version; print(version("cryptography"))') && \
+    /venv/bin/python -m pip install --force-reinstall --no-deps "cffi==${CFFI_VERSION}" "cryptography==${CRYPTOGRAPHY_VERSION}" && \
     /venv/bin/python -m pip check && \
     find /venv/lib/python3.11/site-packages -type d \
       \( -name tests -o -name test \) -prune -exec rm -rf '{}' + && \
