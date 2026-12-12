@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.11">
+    <meta name="dumb-docs-package-version" content="1.26.12">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="3a942df2862f62bb98cbdcdd29dcf032dc2c2163">
-    <meta name="dumb-docs-release-tag" content="1.26.11">
+    <meta name="dumb-docs-build-commit" content="178e14ebf8cde923dcfd8f20037124be8f9a78f6">
+    <meta name="dumb-docs-release-tag" content="1.26.12">
   
 
     
@@ -3761,6 +3761,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#postgresql-and-guarded-sqlite-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PostgreSQL and guarded SQLite migration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#versions-and-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6184,6 +6195,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#postgresql-and-guarded-sqlite-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        PostgreSQL and guarded SQLite migration
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#versions-and-runtime" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6521,13 +6543,87 @@
 <li><strong>Native Proxmox:</strong> use the matching fresh-install/update helper revision to install the PHP dependencies and prepare the conversion bundle, including when the selected controller is already current. See <a href="../../../deployment/proxmox/#native-runtime-updates">native runtime updates</a>.</li>
 </ul>
 <p>Leave conversion targets unset until the application can find the required tools and the small-copy test passes. The bundled helpers do not configure acquisition, conversion profiles, or library mappings automatically.</p>
+<h2 id="postgresql-and-guarded-sqlite-migration">PostgreSQL and guarded SQLite migration<a class="headerlink" href="#postgresql-and-guarded-sqlite-migration" title="Permanent link">&para;</a></h2>
+<p>SQLite remains the default. PostgreSQL selection for a <strong>fresh installation</strong> and migration of <strong>existing SQLite data</strong> are separate operations. A PostgreSQL checkbox does not copy an existing book library database.</p>
+<h3 id="fresh-managed-postgresql-installations">Fresh managed PostgreSQL installations<a class="headerlink" href="#fresh-managed-postgresql-installations" title="Permanent link">&para;</a></h3>
+<p>Before the first start of an installation without existing SQLite data, select <code>chaptarr.postgres_enabled: true</code> to use DUMB-managed PostgreSQL. The optional database-name overrides are:</p>
+<table>
+<thead>
+<tr>
+<th>DUMB setting</th>
+<th>Default when empty</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>postgres_main_db</code></td>
+<td><code>chaptarr-main</code></td>
+</tr>
+<tr>
+<td><code>postgres_log_db</code></td>
+<td><code>chaptarr-log</code></td>
+</tr>
+<tr>
+<td><code>postgres_cache_db</code></td>
+<td><code>chaptarr-cache</code></td>
+</tr>
+</tbody>
+</table>
+<p>Use separate names for Chaptarr's three stores and do not point them at another application's databases. Review the managed <a href="../../dependent/postgres/">PostgreSQL configuration</a> and retain its connection credentials privately.</p>
+<p>Existing explicit native PostgreSQL environment/XML choices remain operator-owned. DUMB does not silently replace those connections, provision an external cluster, or treat external databases as its managed migration targets. A conflicting managed selection is refused; review the exact existing provider before changing it.</p>
+<p>PostgreSQL does <strong>not</strong> remove Chaptarr's local-storage requirement: <code>staging.db</code> remains SQLite in <code>config_dir</code>, alongside native configuration and other state. Keep that directory on persistent local storage even when the main provider is PostgreSQL.</p>
+<h3 id="migrate-an-existing-sqlite-installation">Migrate an existing SQLite installation<a class="headerlink" href="#migrate-an-existing-sqlite-installation" title="Permanent link">&para;</a></h3>
+<p>Use <strong>Tools → Database Migration</strong> only when the backend explicitly advertises Chaptarr migration and complete-scope review support. An older backend's generic PostgreSQL capability does not establish Chaptarr support. Missing required-cache metadata, target names, or retained staging path blocks the new panel rather than presenting a partial two-database plan. Older dashboard clients that cannot review that full scope cannot start the Chaptarr migration.</p>
+<table>
+<thead>
+<tr>
+<th>Store</th>
+<th>SQLite source</th>
+<th>After cutover</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Main</td>
+<td>The active <code>chaptarr.db</code>, or existing <code>readarr.db</code>/<code>audioarr.db</code> selected by Chaptarr</td>
+<td>Main PostgreSQL database</td>
+</tr>
+<tr>
+<td>Cache</td>
+<td><code>cache.db</code></td>
+<td>Cache PostgreSQL database; existing cache is required migration data, not an optional discard</td>
+</tr>
+<tr>
+<td>Logs</td>
+<td><code>logs.db</code></td>
+<td>Separate PostgreSQL log database; old diagnostic entries migrate only when selected</td>
+</tr>
+<tr>
+<td>Local staging</td>
+<td><code>staging.db</code></td>
+<td>Remains local SQLite; DUMB preserves its cold recovery copy</td>
+</tr>
+</tbody>
+</table>
+<p>Follow the <a href="../../../features/arr-postgres-migration/#chaptarr-main-cache-and-local-staging">guarded migration workflow</a>:</p>
+<ol>
+<li>Keep an independent backup of Chaptarr's <strong>complete native configuration directory</strong>, plus the media backup. Plan downtime and finish active imports or conversions first.</li>
+<li>While still using SQLite, choose <strong>unused</strong> main/log/cache PostgreSQL target names. All three final target databases must be absent; even an empty existing database is refused. Do not turn on PostgreSQL to attempt a migration.</li>
+<li>Open <strong>Database Migration</strong>, run preflight, and review the detected SQLite source and <strong>all three PostgreSQL targets</strong>. Chaptarr creates new owned targets; it does not reset, drop, or reuse existing databases. Cache size/state that is unknown or unreadable is not proof that it is empty. A file positively reported absent is a different condition; native PostgreSQL still needs its cache target.</li>
+<li>Choose whether to migrate old log entries. Cache migration is always included; there is no cache-discard checkbox. Complete the existing acknowledgements and displayed <code>MIGRATE</code> confirmation, then run a rehearsal.</li>
+<li>Wait for a validated rehearsal using the <strong>same runtime, SQLite schemas, and target names</strong>. If those choices change, refresh the review and rehearse again. Rehearsal does not switch the live provider.</li>
+<li>Review the plan again, type the confirmation again, and explicitly start guarded cutover. Wait for the backend's completed, validated result; opening or refreshing the panel never starts the move.</li>
+<li>Verify books/files, roots, profiles, import and conversion state, indexer/downloader connections, and Audiobookshelf handoff. Test logical PostgreSQL backups for the managed stores and continue backing up the local native directory.</li>
+</ol>
+<p>The first PostgreSQL start can move cache state out of local staging. Therefore, do not assume that every SQLite file still has its pre-cutover contents. A failure before final PostgreSQL application launch may restore SQLite automatically. After a launch attempt, DUMB holds the service stopped and retains PostgreSQL copies/cold recovery proof for review; it does not silently discard possible new writes by falling back to SQLite. Use the job's explicit typed rollback when offered, or follow its manual-review instructions. Do not manually toggle providers or copy only the main database over a partially changed staging store.</p>
+<p>Rollback is not reverse migration: PostgreSQL writes and local queue/staging writes made since the launch attempt are not merged back into the cold SQLite state. Media imports, renames, tag changes, and other file operations are not undone. Review those effects before confirming rollback. Keep the job and backups until application checks and backup/restore testing succeed. See <a href="../../../features/arr-postgres-migration/#rollback-behavior">rollback and recovery guidance</a>.</p>
 <h2 id="versions-and-runtime">Versions and runtime<a class="headerlink" href="#versions-and-runtime" title="Permanent link">&para;</a></h2>
 <p>Upstream currently supports its own Docker image and does not publish native release archives. DUMB's managed integration builds the official source rather than using incomplete historical native packages or running a nested Docker container. Linux amd64 and arm64 builds use a private .NET 10 SDK, Node.js 24, pinned private Yarn 1.22.22, and FFmpeg/ffprobe. The installed application includes its private .NET runtime; an ordinary restart does not need Node.js or the SDK. Update the DUMB image or maintained native installation if required system tools are missing.</p>
 <p>A first source build needs substantial temporary and dependency-cache space. Use disk-backed build/cache storage when <code>/tmp</code> is a small memory-backed mount; the tested first build exhausted an 8 GiB tmpfs during NuGet preparation. That is not a fixed minimum: the source revision, platform, existing cache, and concurrent builds affect the required space.</p>
 <p>DUMB supports official releases, an explicitly enabled branch, or a full 40-character commit SHA. A commit pin takes precedence over an enabled branch, then release selection applies. Selected source is resolved to an immutable revision before building. Startup can reuse a matching installed runtime; a manual configured-target installation can advance a selected branch. Keep exact-release, branch, and commit changes deliberate rather than expecting automatic updates to override your pin.</p>
 <p>The candidate server and web client are staged and validated before activation. Native data is separate from runtime files. Keep pre-update native-data backups: replacing an application binary cannot reverse database migrations made by a newer version.</p>
 <p>Use DUMB's update controls. Native Chaptarr self-updates are disabled so an application update cannot bypass the managed source selection and replacement process.</p>
-<p>SQLite is the default. Upstream also has PostgreSQL support, but DUMB does not provide a qualified Chaptarr SQLite-to-PostgreSQL migration or automatically create/connect its databases. Do not use another Arr application's migration tool for Chaptarr.</p>
+<p>SQLite is the default. For PostgreSQL, distinguish <a href="#postgresql-and-guarded-sqlite-migration">fresh managed selection from guarded SQLite migration</a>; never substitute another Arr application's migration procedure for Chaptarr's three-store plan and retained local staging state.</p>
 <h2 id="backups-and-troubleshooting">Backups and troubleshooting<a class="headerlink" href="#backups-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <p>Stop Chaptarr before copying its native SQLite directory, or use a SQLite-consistent backup method. Back up native configuration/state, DUMB configuration, and media separately. Native backups and settings contain credentials; keep them private. Restore matching native data when reverting an application version that cannot read a newer database schema.</p>
 <ul>
@@ -6634,11 +6730,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.11</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.11">Release notes</a>
+              <span>Documentation release 1.26.12</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.12">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;3a942df2862f62bb98cbdcdd29dcf032dc2c2163" title="Documentation source commit 3a942df2862f62bb98cbdcdd29dcf032dc2c2163">Source 3a942df2</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;178e14ebf8cde923dcfd8f20037124be8f9a78f6" title="Documentation source commit 178e14ebf8cde923dcfd8f20037124be8f9a78f6">Source 178e14eb</a>
             
             
           </div>

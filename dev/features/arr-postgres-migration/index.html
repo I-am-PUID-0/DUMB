@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.11">
+    <meta name="dumb-docs-package-version" content="1.26.12">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="3a942df2862f62bb98cbdcdd29dcf032dc2c2163">
-    <meta name="dumb-docs-release-tag" content="1.26.11">
+    <meta name="dumb-docs-build-commit" content="178e14ebf8cde923dcfd8f20037124be8f9a78f6">
+    <meta name="dumb-docs-release-tag" content="1.26.12">
   
 
     
@@ -1841,6 +1841,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Supported services
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#chaptarr-main-cache-and-local-staging" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Chaptarr main, cache, and local staging
       </span>
     </span>
   </a>
@@ -6109,6 +6120,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#chaptarr-main-cache-and-local-staging" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Chaptarr main, cache, and local staging
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#what-dumb-automates" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6414,6 +6436,12 @@ provider switch when an existing main SQLite database is present.</p>
 <td>Follow the same guarded rehearsal and validation rules</td>
 </tr>
 <tr>
+<td><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Chaptarr</td>
+<td>Active <code>chaptarr.db</code>/<code>readarr.db</code>/<code>audioarr.db</code>, required existing <code>cache.db</code>, optional <code>logs.db</code></td>
+<td>Separate main/log/cache databases</td>
+<td>Explicit backend support required; <code>staging.db</code> stays local SQLite and its cold state is retained for rollback</td>
+</tr>
+<tr>
 <td>Bazarr</td>
 <td><code>/bazarr/data/db/bazarr.db</code></td>
 <td><code>bazarr</code> by default</td>
@@ -6510,6 +6538,16 @@ blocks every namespace mode once PostgreSQL is selected: the full path
 rewrites the SQLite main store, while an identity rename would disconnect
 guarded rollback job lookup.</p>
 </div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="chaptarr-main-cache-and-local-staging">Chaptarr main, cache, and local staging<a class="headerlink" href="#chaptarr-main-cache-and-local-staging" title="Permanent link">&para;</a></h2>
+<p>Chaptarr's supported adapter is separate from the Servarr assistance disclaimer. It is offered only when the backend explicitly includes <code>chaptarr</code> in its migration service list and returns the required cache-migration/rehearsal contract. Older generic PostgreSQL capabilities do not opt it in.</p>
+<p>Review <strong>three</strong> native PostgreSQL targets: main, logs, and cache. Main and existing cache data migrate together; cache is not an optional discard. The existing <strong>Migrate the service log database too</strong> checkbox controls only old diagnostic log entries. Without it, the PostgreSQL log target starts fresh. A positively absent cache file is distinct from unknown/unreadable source state; the native PostgreSQL cache target is still initialized.</p>
+<p>The panel also identifies the local SQLite stores retained after cutover. Chaptarr always keeps <code>staging.db</code> local, and its first PostgreSQL startup can move cache state out of that store. The migration therefore preserves its cold state with the configuration backup for guarded rollback; it does not claim that every live SQLite file remains untouched. Keep a verified independent backup of the complete Chaptarr native directory.</p>
+<p>Rehearsal must validate the exact runtime, SQLite schema set, and all three PostgreSQL target names before cutover. Changing those inputs requires a fresh rehearsal, not reuse of an older green result. All three final targets must be absent: Chaptarr refuses existing databases, including empty ones, and creates new owned targets instead of resetting or dropping existing databases. The Chaptarr acknowledgement authorizes creation; the existing typed confirmation and backup acknowledgement remain required. There is no cache-opt-out request flag.</p>
+<p>After cutover, check books, files, profiles, queues/conversions, acquisition connections, and Audiobookshelf handoff. Continue backing up local staging/configuration as well as PostgreSQL. A failure before final PostgreSQL application launch may restore SQLite automatically. Once launch has been attempted, DUMB holds the service stopped with PostgreSQL copies and cold recovery proof for explicit typed rollback or manual review, rather than silently dropping possible new writes through automatic fallback. Guarded rollback restores cold local state but does not merge later PostgreSQL or local queue/staging writes; it does not undo media-file operations.</p>
+<p>See <a href="../../services/optional/chaptarr/#postgresql-and-guarded-sqlite-migration">Chaptarr's provider and migration guide</a> for fresh-install settings and the step-by-step review.</p>
+</div>
 <h2 id="what-dumb-automates">What DUMB automates<a class="headerlink" href="#what-dumb-automates" title="Permanent link">&para;</a></h2>
 <p>The workflow:</p>
 <ol>
@@ -6559,10 +6597,10 @@ its complete configuration directory before rehearsal or cutover.</p>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the checks, backup requirements and migration choices for PostgreSQL.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/7a1289289ab8-c9ad35acc375-9d1b5d8333cd/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/postgres-migration.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/7a1289289ab8-c9ad35acc375-9d1b5d8333cd/dark/postgres-migration.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/7a1289289ab8-c9ad35acc375-9d1b5d8333cd/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6607,6 +6645,10 @@ receive this substitution. Keep the normal rehearsal and validation steps.</p>
 <p>When validation succeeds, the panel displays <strong>Rehearsal passed — ready for PostgreSQL cutover</strong> and automatically selects <strong>Cut over to PostgreSQL</strong>. The service is still using SQLite at this point. Review the safeguards, enter the confirmation text again, and click <strong>Start guarded cutover</strong> to perform the actual switch.</p>
 <h3 id="3-run-guarded-cutover">3. Run guarded cutover<a class="headerlink" href="#3-run-guarded-cutover" title="Permanent link">&para;</a></h3>
 <p>Cutover stops the service, creates a fresh cold backup, resets the named PostgreSQL target databases, imports and validates the snapshot, switches the application configuration, and starts the service when it was running before the job. InfiniDysk cutover is stricter: the SQLite service must already be running with healthy <code>/health</code> and <code>/ready</code> responses, and DUMB requires the PostgreSQL service to remain healthy after restart before declaring success.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>Chaptarr is an exception to target reset: its three final PostgreSQL databases must not already exist. Cutover creates new owned targets from the verified schema templates; it never resets or drops an existing target, even one that is empty.</p>
+</div>
 <p>Downtime depends mainly on SQLite size and storage speed.</p>
 <h3 id="4-validate-the-application">4. Validate the application<a class="headerlink" href="#4-validate-the-application" title="Permanent link">&para;</a></h3>
 <p>Check the service's important objects and integrations, then perform a harmless write such as saving an unchanged setting. For an Arr, verify libraries, files, root folders, profiles, indexers, download clients, and history. For Bazarr, verify shows/movies, providers, history, and subtitle searches. For request services, verify users, requests, settings, and integrations.</p>
@@ -6620,6 +6662,10 @@ been proven with a test restore.</p>
 <h2 id="arr-log-databases-are-optional">Arr log databases are optional<a class="headerlink" href="#arr-log-databases-are-optional" title="Permanent link">&para;</a></h2>
 <p>The five Arr services have a separate <code>logs.db</code>. Leave <strong>Migrate the service log database too</strong> disabled unless old application log entries matter. The main database already contains application configuration, library state, and history; starting fresh for diagnostic logs shortens cutover.</p>
 <p>The option is hidden for Bazarr, Pulsarr, Seerr, AltMount, and InfiniDysk because they have one migrated main SQLite database.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>Chaptarr also offers optional migration of old diagnostic logs, but its cache store is separate and always included when present. Leaving log migration disabled does not authorize dropping Chaptarr cache data. Its local staging store remains SQLite.</p>
+</div>
 <h2 id="if-an-import-reports-an-identity-column-error">If an import reports an identity-column error<a class="headerlink" href="#if-an-import-reports-an-identity-column-error" title="Permanent link">&para;</a></h2>
 <p>Radarr can report <code>SQLSTATE 428C9</code> or <code>cannot insert a non-DEFAULT value into
 column "Id"</code>, for example in <code>public.AlternativeTitles</code>, when its PostgreSQL
@@ -6632,7 +6678,7 @@ recovery action, then repeat preflight and rehearsal before guarded cutover.
 Do not regenerate IDs, manually truncate target tables or change native column
 definitions to bypass the failure.</p>
 <h2 id="rollback-behavior">Rollback behavior<a class="headerlink" href="#rollback-behavior" title="Permanent link">&para;</a></h2>
-<p>For a completed cutover, the panel can restore the preserved application configuration, set <code>postgres_enabled: false</code>, and restart against the untouched SQLite database.</p>
+<p>For a completed cutover, the panel can restore the preserved application configuration, set <code>postgres_enabled: false</code>, and restart against the preserved SQLite state.</p>
 <p>For InfiniDysk, rollback restores only the preserved main <code>db.sqlite</code> state;
 the three auxiliary SQLite stores never move. DUMB blocks directly toggling
 <code>postgres_enabled</code> off after a guarded cutover; use the migration job's
@@ -6764,11 +6810,11 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.11</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.11">Release notes</a>
+              <span>Documentation release 1.26.12</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.12">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;3a942df2862f62bb98cbdcdd29dcf032dc2c2163" title="Documentation source commit 3a942df2862f62bb98cbdcdd29dcf032dc2c2163">Source 3a942df2</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;178e14ebf8cde923dcfd8f20037124be8f9a78f6" title="Documentation source commit 178e14ebf8cde923dcfd8f20037124be8f9a78f6">Source 178e14eb</a>
             
             
           </div>

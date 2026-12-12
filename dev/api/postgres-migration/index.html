@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.11">
+    <meta name="dumb-docs-package-version" content="1.26.12">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="3a942df2862f62bb98cbdcdd29dcf032dc2c2163">
-    <meta name="dumb-docs-release-tag" content="1.26.11">
+    <meta name="dumb-docs-build-commit" content="178e14ebf8cde923dcfd8f20037124be8f9a78f6">
+    <meta name="dumb-docs-release-tag" content="1.26.12">
   
 
     
@@ -6300,6 +6300,54 @@ or InfiniDysk starts.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">}</span>
 </code></pre></div>
 <p><code>mode</code> must be <code>rehearsal</code> or <code>cutover</code>. The backend requires every acknowledgement and exact confirmation text. Jobs and detailed stage events persist under <code>/config/arr-postgres-migration/jobs</code>.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="chaptarr-provider-scope">Chaptarr provider scope<a class="headerlink" href="#chaptarr-provider-scope" title="Permanent link">&para;</a></h3>
+<p>Clients must require <code>postgres_migration: true</code>, <code>chaptarr_postgres_migration_scope_review: true</code>, and an explicit <code>chaptarr</code> entry in <code>postgres_migration_service_keys</code>; do not add it to the older fallback list. Chaptarr preflight returns:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>supports_cache_migration</code></td>
+<td><code>true</code> for the supported adapter</td>
+</tr>
+<tr>
+<td><code>cache_migration_required</code></td>
+<td><code>true</code>; existing cache data is not an optional discard</td>
+</tr>
+<tr>
+<td><code>rehearsal_required</code></td>
+<td><code>true</code>; runtime, SQLite schema set, and target identities must match</td>
+</tr>
+<tr>
+<td><code>postgres.main_database</code>, <code>postgres.log_database</code>, <code>postgres.cache_database</code></td>
+<td>All three native target names</td>
+</tr>
+<tr>
+<td><code>sqlite.main</code>, <code>sqlite.log</code>, <code>sqlite.cache</code>, <code>sqlite.staging</code></td>
+<td>Source entries including <code>path</code>, <code>exists</code>, <code>bytes</code>, and <code>display_size</code></td>
+</tr>
+<tr>
+<td><code>preserved_sqlite_stores</code></td>
+<td>Array of local path strings, including the local <code>staging.db</code> path</td>
+</tr>
+<tr>
+<td><code>migration_notice</code></td>
+<td>Backend-provided scope/recovery explanation for display as text</td>
+</tr>
+</tbody>
+</table>
+<p>Treat missing required-cache flags or target names as an incompatible preflight, not authorization for a two-database migration. Unknown sizes must remain unknown; <code>exists: false</code> explicitly reports an absent file and is not interchangeable with unavailable observations.</p>
+<p>Chaptarr start requests additionally require <code>acknowledge_chaptarr_scope: true</code>. This protocol acknowledgement is sent only after the client has displayed a complete cache/three-target/local-staging review; it is not a cache opt-out or another checkbox. An older client that submits only the two-database review is rejected before queueing. Omit this field entirely for other services so their existing strict request models and payloads remain compatible.</p>
+<p>The legacy <code>acknowledge_target_reset: true</code> field authorizes Chaptarr's creation of new owned targets, not resetting existing databases: all three final targets must be absent, including empty databases. The Chaptarr adapter uses schema-template creation and never drops or resets an existing target. <code>include_logs</code> controls old diagnostic log entries; there is no cache-discard flag. Main and existing cache data are included, all three native PostgreSQL targets are initialized, and <code>staging.db</code> remains local SQLite. The manager preserves its cold recovery state because first PostgreSQL startup may move staging cache data.</p>
+<p>A failure before the final PostgreSQL launch may restore SQLite automatically. After launch is attempted, a failed job retains PostgreSQL copies/cold proof and keeps the service stopped; clients must show its failed/recovery state and existing guarded rollback action rather than claim automatic fallback. Explicit typed rollback restores saved configuration/cold local state, but does not merge later PostgreSQL or local staging/queue writes and does not undo media-file operations.</p>
+<p>See <a href="../../services/optional/chaptarr/#postgresql-and-guarded-sqlite-migration">Chaptarr operator guidance</a>. This contract does not make another application's adapter valid for Chaptarr or qualify arbitrary future native schemas.</p>
+</div>
 <h3 id="get-processpostgres-migrationstatus"><code>GET /process/postgres-migration/status</code><a class="headerlink" href="#get-processpostgres-migrationstatus" title="Permanent link">&para;</a></h3>
 <p>Query parameter: <code>job_id</code>.</p>
 <p>Returns stage, percentage, recent detailed events, result counts, errors, and rollback state for one job. Active statuses are <code>queued</code>, <code>running</code>, <code>finalizing</code>, and <code>rolling_back</code>. InfiniDysk uses <code>finalizing</code> at 99% while DUMB persists the controller-owned cutover authorization; clients must continue polling and must not offer rollback until a terminal status is returned.</p>
@@ -6406,11 +6454,11 @@ is reviewed.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.11</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.11">Release notes</a>
+              <span>Documentation release 1.26.12</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.12">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;3a942df2862f62bb98cbdcdd29dcf032dc2c2163" title="Documentation source commit 3a942df2862f62bb98cbdcdd29dcf032dc2c2163">Source 3a942df2</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;178e14ebf8cde923dcfd8f20037124be8f9a78f6" title="Documentation source commit 178e14ebf8cde923dcfd8f20037124be8f9a78f6">Source 178e14eb</a>
             
             
           </div>
