@@ -37,6 +37,11 @@ from utils.dependency_map import (
     build_conditional_dependency_map,
     filter_conditional_deps_for_instance,
 )
+from utils.chaptarr_postgres import (
+    ChaptarrPostgresError,
+    chaptarr_database_selection,
+    configure_chaptarr_postgres_runtime,
+)
 from utils.arr_postgres import (
     arr_postgres_enabled,
     configure_arr_postgres_runtime,
@@ -187,6 +192,7 @@ class PostgresMigrationStartRequest(BaseModel):
     acknowledge_unsupported: bool = False
     acknowledge_backup: bool = False
     acknowledge_target_reset: bool = False
+    acknowledge_chaptarr_scope: bool = False
     model_config = ConfigDict(extra="forbid")
 
 
@@ -1035,6 +1041,7 @@ SERVICE_OPTION_DESCRIPTIONS = {
     "postgres_database": "Optional PostgreSQL database name. Leave blank for DUMB's service or per-instance default.",
     "postgres_main_db": "Optional PostgreSQL main database name. Leave blank for DUMB's per-instance default.",
     "postgres_log_db": "Optional PostgreSQL log database name. Leave blank for DUMB's per-instance default.",
+    "postgres_cache_db": "Optional distinct Chaptarr PostgreSQL cache database. Empty uses its native/default name.",
     "core_service": "Specifies which core service(s) this service applies to; e.g., decypharr, infinidysk, altmount, combined values (decypharr,infinidysk), or none (blank). Legacy nzbdav values remain accepted.",
     "webdav_password": "Password for accessing the InfiniDysk WebDAV service. Leave blank to auto-generate.",
     "runtime_generation": "InfiniDysk runtime generation. Use the guided 2.x workflow for an existing installation.",
@@ -3347,6 +3354,17 @@ async def postgres_migration_start(
     if not process_handler or not api_state:
         raise HTTPException(status_code=500, detail="Runtime state is unavailable.")
     try:
+        finder = getattr(CONFIG_MANAGER, "find_key_for_process", None)
+        resolved = finder(request.process_name) if callable(finder) else None
+        if (
+            isinstance(resolved, tuple)
+            and resolved
+            and resolved[0] == "chaptarr"
+            and request.acknowledge_chaptarr_scope is not True
+        ):
+            raise PostgresMigrationError(
+                "Chaptarr migration requires review of main, cache, optional logs and retained local SQLite staging. Update the dashboard or explicitly acknowledge_chaptarr_scope through the documented API."
+            )
         return await run_in_threadpool(
             POSTGRES_MIGRATION_MANAGER.create_job,
             CONFIG_MANAGER,
@@ -3985,36 +4003,47 @@ def ensure_arr_postgres_dependency_running(
     service_key: str, service_config: dict, updater, api_state, logger
 ) -> None:
     arr_keys = {"sonarr", "radarr", "lidarr", "prowlarr", "whisparr"}
-    if service_key == "silo":
-        from utils.silo_settings import silo_uses_managed_postgres
-
-        if not silo_uses_managed_postgres(service_config):
-            return
-    if service_key not in arr_keys and service_key not in SERVICE_POSTGRES_KEYS:
-        return
-    if service_key in arr_keys and not arr_postgres_enabled(service_config):
-        if ensure_arr_postgres_enabled_flag(
-            service_config.get("process_name") or service_key, service_config
-        ):
-            CONFIG_MANAGER.save_config()
-            logger.info(
-                "Persisted postgres_enabled=true for %s PostgreSQL mode.",
-                service_config.get("process_name", service_key),
+    if service_key == "chaptarr":
+        try:
+            selected = chaptarr_database_selection(
+                service_config, CONFIG_MANAGER.get("postgres") or {}
             )
-        else:
-            return
-    elif service_key in SERVICE_POSTGRES_KEYS and not service_postgres_enabled(
-        service_config
-    ):
-        return
-
-    if service_key in arr_keys:
-        config_changed = configure_arr_postgres_runtime(CONFIG_MANAGER)
+            if not selected["managed"]:
+                return
+            config_changed = configure_chaptarr_postgres_runtime(CONFIG_MANAGER)
+        except ChaptarrPostgresError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
     else:
-        config_changed = configure_service_postgres_runtime(
-            CONFIG_MANAGER,
-            allow_offline_authorization=True,
-        )
+        if service_key == "silo":
+            from utils.silo_settings import silo_uses_managed_postgres
+
+            if not silo_uses_managed_postgres(service_config):
+                return
+        if service_key not in arr_keys and service_key not in SERVICE_POSTGRES_KEYS:
+            return
+        if service_key in arr_keys and not arr_postgres_enabled(service_config):
+            if ensure_arr_postgres_enabled_flag(
+                service_config.get("process_name") or service_key, service_config
+            ):
+                CONFIG_MANAGER.save_config()
+                logger.info(
+                    "Persisted postgres_enabled=true for %s PostgreSQL mode.",
+                    service_config.get("process_name", service_key),
+                )
+            else:
+                return
+        elif service_key in SERVICE_POSTGRES_KEYS and not service_postgres_enabled(
+            service_config
+        ):
+            return
+
+        if service_key in arr_keys:
+            config_changed = configure_arr_postgres_runtime(CONFIG_MANAGER)
+        else:
+            config_changed = configure_service_postgres_runtime(
+                CONFIG_MANAGER,
+                allow_offline_authorization=True,
+            )
     if config_changed:
         CONFIG_MANAGER.save_config()
 
@@ -6376,6 +6405,10 @@ async def get_optional_services(
             )
         if key == "chaptarr":
             option_descriptions.update(
+                postgres_enabled="Use DUMB-managed local PostgreSQL for Chaptarr main, log and cache stores. Existing SQLite libraries require guided migration. Native staging remains local SQLite; external PostgreSQL settings are preserved, not adopted.",
+                postgres_main_db="Distinct managed Chaptarr main database; empty uses native/default chaptarr-main.",
+                postgres_log_db="Distinct managed Chaptarr log database; empty uses native/default chaptarr-log.",
+                postgres_cache_db="Distinct managed Chaptarr cache database, including persistent file tags; empty uses native/default chaptarr-cache.",
                 config_dir="Persistent local Chaptarr SQLite database and settings directory; do not use NFS/SMB or store media libraries here.",
                 release_version_enabled="Select an official Chaptarr release source instead of the latest stable release.",
                 release_version="Official Chaptarr release tag, such as v0.9.1000, or latest.",
@@ -6631,6 +6664,7 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "postgres_migration_rehearsal": True,
         "postgres_migration_rollback": True,
         "postgres_migration_service_keys": sorted(POSTGRES_MIGRATION_SERVICES),
+        "chaptarr_postgres_migration_scope_review": True,
         "database_health_metrics": True,
         "metrics_history_storage": True,
         "metrics_history_hot_activation": True,

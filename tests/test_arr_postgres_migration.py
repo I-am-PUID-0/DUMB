@@ -363,6 +363,7 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             {
                 "altmount",
                 "bazarr",
+                "chaptarr",
                 "infinidysk",
                 "lidarr",
                 "prowlarr",

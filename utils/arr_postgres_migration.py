@@ -13,6 +13,7 @@ import copy
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import secrets
@@ -26,6 +27,7 @@ import time
 import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
@@ -241,6 +243,12 @@ SEERR_INVALID_MEDIA_ADDED_DATES = frozenset(
 MAX_MIGRATION_JOB_BYTES = 2 * 1024 * 1024
 
 SUPPORTED_SERVICES = {
+    "chaptarr": {
+        "main_file": "chaptarr.db",
+        "minimum_version": (0, 9, 1000),
+        "key_tables": ("Authors", "Books", "BookFiles"),
+        "rehearsal_required": True,
+    },
     "sonarr": {
         "main_file": "sonarr.db",
         "minimum_version": (4, 0, 0, 615),
@@ -356,6 +364,13 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _preflight_binding(preflight: dict[str, Any]) -> dict[str, Any]:
+    if preflight.get("service_key") == "chaptarr":
+        binding = preflight.get("binding")
+        if not isinstance(binding, dict) or not binding:
+            raise ArrPostgresMigrationError(
+                "Chaptarr preflight has no bound source/target contract."
+            )
+        return copy.deepcopy(binding)
     return {
         "process_name": preflight.get("process_name"),
         "service_key": preflight.get("service_key"),
@@ -674,7 +689,9 @@ def _sqlite_schema_fingerprint(
 ) -> str:
     """Hash the main SQLite schema without reading application secrets."""
 
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         # SQLite may create volatile engine-owned statistics objects such as
         # sqlite_stat1 after ANALYZE. Ignore only those statistics: generated
@@ -698,7 +715,9 @@ def _sqlite_schema_fingerprint(
 
 
 def _sqlite_foreign_key_violations(path: Path) -> list[tuple[Any, ...]]:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         return connection.execute("PRAGMA foreign_key_check").fetchmany(11)
     finally:
@@ -706,7 +725,9 @@ def _sqlite_foreign_key_violations(path: Path) -> list[tuple[Any, ...]]:
 
 
 def _infinidysk_sqlite_terminal_migration(path: Path) -> str | None:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         row = connection.execute(
             'SELECT "MigrationId" FROM "__EFMigrationsHistory" '
@@ -720,7 +741,9 @@ def _infinidysk_sqlite_terminal_migration(path: Path) -> str | None:
 
 
 def _infinidysk_sqlite_schema_details(path: Path) -> dict[str, Any] | None:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         table_rows = connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' "
@@ -1283,7 +1306,9 @@ def _infinidysk_database_contract_provenance(
 def _sqlite_quick_check(path: Path) -> tuple[bool, str]:
     if not path.is_file():
         return False, "Database file is missing."
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         result = connection.execute("PRAGMA quick_check(1)").fetchone()
         message = str(result[0] if result else "No result")
@@ -1316,7 +1341,9 @@ def _sqlite_column_types(connection: sqlite3.Connection, table: str) -> dict[str
 
 
 def _sqlite_recovery_tables(path: Path) -> list[str]:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         return [
             table
@@ -1340,7 +1367,9 @@ def _sqlite_recovery_message(tables: list[str]) -> str:
 def _sqlite_row_counts(
     path: Path, excluded_tables: set[str] | None = None
 ) -> dict[str, int]:
-    connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    connection = sqlite3.connect(
+        Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=30
+    )
     try:
         counts = {}
         for table in _sqlite_tables(connection, excluded_tables):
@@ -1363,7 +1392,12 @@ def _postgres_params(postgres_config: dict[str, Any]) -> dict[str, Any]:
 
 
 def _pg_connect(postgres_config: dict[str, Any], database: str):
-    return psycopg2.connect(dbname=database, **_postgres_params(postgres_config))
+    return psycopg2.connect(
+        dbname=database,
+        connect_timeout=5,
+        options="-c lock_timeout=5000",
+        **_postgres_params(postgres_config),
+    )
 
 
 def _database_exists(postgres_config: dict[str, Any], database: str) -> bool:
@@ -1433,6 +1467,16 @@ def _resolve_instance(config_manager, process_name: str):
 
 
 def _source_paths(key: str, instance: dict[str, Any]) -> dict[str, Any]:
+    if key == "chaptarr":
+        from utils.chaptarr_postgres import chaptarr_sqlite_paths
+
+        paths = chaptarr_sqlite_paths(instance)
+        config_dir = Path(instance.get("config_dir") or "/chaptarr/config")
+        return {
+            **paths,
+            "config_dir": config_dir,
+            "config_xml": config_dir / "config.xml",
+        }
     config_dir = Path(
         str(
             instance.get("config_dir") or ("/infinidysk" if key == "infinidysk" else "")
@@ -1532,6 +1576,10 @@ def _source_paths(key: str, instance: dict[str, Any]) -> dict[str, Any]:
 def _database_names(
     key: str, instance_name: str | None, instance: dict[str, Any]
 ) -> dict[str, str]:
+    if key == "chaptarr":
+        from utils.chaptarr_postgres import chaptarr_postgres_databases
+
+        return chaptarr_postgres_databases(instance)
     if key in ARR_SERVICE_KEYS:
         main_db, log_db = arr_postgres_database_names(
             key, instance_name or "Default", instance
@@ -1552,6 +1600,20 @@ def _apply_database_config(
     *,
     enabled: bool,
 ) -> None:
+    if key == "chaptarr":
+        from utils.chaptarr_postgres import chaptarr_postgres_environment
+
+        instance["postgres_enabled"] = bool(enabled)
+        for label, name in databases.items():
+            instance[f"postgres_{label}_db"] = name
+        instance["env"] = chaptarr_postgres_environment(
+            instance,
+            postgres_config,
+            databases=databases,
+            enabled=enabled,
+            override_native=True,
+        )
+        return
     instance["postgres_enabled"] = bool(enabled)
     if key in ARR_SERVICE_KEYS:
         instance["postgres_main_db"] = databases["main"]
@@ -1620,6 +1682,10 @@ def build_arr_postgres_preflight(
 ) -> dict[str, Any]:
     """Return a non-mutating migration readiness report."""
     key, instance_name, instance = _resolve_instance(config_manager, process_name)
+    if key == "chaptarr":
+        from utils.chaptarr_postgres_migration import build_chaptarr_preflight
+
+        return build_chaptarr_preflight(config_manager, process_name, api_state, root)
     paths = _source_paths(key, instance)
     postgres_config = config_manager.get("postgres", {}) or {}
     database_names = _database_names(key, instance_name, instance)
@@ -2141,7 +2207,7 @@ def _backup_sqlite(
         os.close(temporary_descriptor)
         temporary_descriptor = None
         source_connection = sqlite3.connect(
-            f"file:{source}?mode=ro", uri=True, timeout=60
+            Path(source).resolve().as_uri() + "?mode=ro", uri=True, timeout=60
         )
         if require_direct_source and _direct_file_identity(source) != source_identity:
             raise ArrPostgresMigrationError(
@@ -2287,7 +2353,9 @@ def _prepare_target_for_import(
     excluded_tables: set[str] | None = None,
     service_key: str | None = None,
 ) -> list[str]:
-    source = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True, timeout=60)
+    source = sqlite3.connect(
+        Path(sqlite_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=60
+    )
     target = None
     try:
         recovery_tables = _sqlite_recovery_tables(sqlite_path)
@@ -2623,6 +2691,42 @@ def _normalize_digest_value(value: Any, data_type: str) -> Any:
     if value is None:
         return None
     normalized_type = str(data_type or "").lower()
+    if normalized_type == "double precision":
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise ArrPostgresMigrationError(
+                "A floating value could not be normalized for validation."
+            ) from error
+        if not math.isfinite(number):
+            raise ArrPostgresMigrationError(
+                "Non-finite floating data cannot be validated for migration."
+            )
+        if isinstance(value, int) and int(number) != value:
+            raise ArrPostgresMigrationError(
+                "An integer cannot be represented exactly by the target floating type."
+            )
+        return {"float64": (0.0 if number == 0 else number).hex()}
+    if normalized_type in {"numeric", "decimal"}:
+        # Exact decimal equality ignores scale without context-rounded normalize().
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError) as error:
+            raise ArrPostgresMigrationError(
+                "A numeric value could not be normalized for validation."
+            ) from error
+        if not number.is_finite():
+            raise ArrPostgresMigrationError(
+                "Non-finite numeric data cannot be validated for migration."
+            )
+        sign, digits, exponent = number.as_tuple()
+        digits = list(digits)
+        while len(digits) > 1 and digits[-1] == 0:
+            digits.pop()
+            exponent += 1
+        if not any(digits):
+            sign, digits, exponent = 0, [0], 0
+        return {"numeric": [sign, digits, exponent]}
     if normalized_type == "boolean":
         return {"boolean": _convert_value(value, "boolean")}
     if normalized_type in {"smallint", "integer", "bigint"}:
@@ -3176,7 +3280,9 @@ def import_sqlite_to_postgres(
         excluded_tables,
         service_key=service_key,
     )
-    source = sqlite3.connect(f"file:{sqlite_path}?mode=ro", uri=True, timeout=60)
+    source = sqlite3.connect(
+        Path(sqlite_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=60
+    )
     target = None
     imported: dict[str, int] = {}
     normalized_dates: dict[tuple[str, str], int] = {}
@@ -3233,7 +3339,9 @@ def import_sqlite_to_postgres(
                 sql.SQL(" OVERRIDING SYSTEM VALUE" if override_identity else ""),
             )
             max_batch_bytes = (
-                INFINIDYSK_IMPORT_BATCH_BYTES if service_key == "infinidysk" else None
+                INFINIDYSK_IMPORT_BATCH_BYTES
+                if service_key in {"infinidysk", "chaptarr"}
+                else None
             )
             for converted in _converted_import_batches(
                 source_cursor,
@@ -4512,6 +4620,10 @@ class ArrPostgresMigrationManager:
                     f"running and application-healthy: {health_message}"
                 )
         binding = _preflight_binding(preflight)
+        if preflight["service_key"] == "chaptarr":
+            binding["include_logs"] = bool(
+                include_logs and preflight.get("supports_log_migration")
+            )
         rehearsal = None
         if mode == "cutover" and SUPPORTED_SERVICES[preflight["service_key"]].get(
             "rehearsal_required"
@@ -4519,7 +4631,12 @@ class ArrPostgresMigrationManager:
             rehearsal = self._matching_rehearsal(process_name, binding)
             if rehearsal is None:
                 raise ArrPostgresMigrationError(
-                    "InfiniDysk cutover requires a successful rehearsal for the "
+                    (
+                        "Chaptarr"
+                        if preflight["service_key"] == "chaptarr"
+                        else "InfiniDysk"
+                    )
+                    + " cutover requires a successful rehearsal for the "
                     "same installed version, SQLite schema, and target database."
                 )
         with self._lock:
@@ -4599,6 +4716,27 @@ class ArrPostgresMigrationManager:
         original_postgres_config: dict[str, Any] | None = None,
         rollback_state: dict[str, bool] | None = None,
     ) -> dict[str, Any]:
+        if key == "chaptarr":
+            from utils.chaptarr_postgres_migration import restore_chaptarr_sqlite
+
+            return restore_chaptarr_sqlite(
+                self,
+                payload,
+                config_manager,
+                process_handler,
+                key,
+                instance_name,
+                instance,
+                paths,
+                config_backup,
+                postgres_config,
+                was_running,
+                sqlite_backups=sqlite_backups,
+                binding=binding,
+                api_state=api_state,
+                original_postgres_config=original_postgres_config,
+                rollback_state=rollback_state,
+            )
         rollback_state = rollback_state if rollback_state is not None else {}
         rollback_state.setdefault("mutation_started", False)
         if key == "infinidysk":
@@ -4686,6 +4824,12 @@ class ArrPostgresMigrationManager:
     ) -> None:
         process_name = payload["process_name"]
         key, instance_name, instance = _resolve_instance(config_manager, process_name)
+        if key == "chaptarr":
+            from utils.chaptarr_postgres_migration import run_chaptarr_job
+
+            return run_chaptarr_job(
+                self, payload, config_manager, process_handler, api_state, logger
+            )
         paths = _source_paths(key, instance)
         spec = dict(SUPPORTED_SERVICES[key])
         if key == "whisparr" and resolve_whisparr_version(instance) == "v3":
@@ -5574,6 +5718,12 @@ class ArrPostgresMigrationManager:
             ):
                 raise ArrPostgresMigrationError(
                     "The current service identity does not match this migration job."
+                )
+            if key == "chaptarr":
+                from utils.chaptarr_postgres_migration import reserve_chaptarr_rollback
+
+                return reserve_chaptarr_rollback(
+                    self, payload, config_manager, api_state
                 )
             paths = _source_paths(key, instance)
             if key == "infinidysk":

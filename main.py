@@ -22,6 +22,10 @@ from utils.ffprobe_monitor import start_ffprobe_monitor
 from utils.setup import setup_project
 from utils.seerr_sync import start_seerr_sync_service
 from utils.arr_postgres import configure_arr_postgres_runtime
+from utils.chaptarr_postgres import (
+    ChaptarrPostgresError,
+    configure_chaptarr_postgres_runtime,
+)
 from utils.service_postgres import configure_service_postgres_runtime
 from utils.postgres import stop_existing_postgres_for_data_directory
 from utils.metrics_postgres import ensure_metrics_postgres_config
@@ -1335,6 +1339,11 @@ def main():
         config.save_config()
         logger.info("Enabled PostgreSQL and registered the metrics history database.")
 
+    try:
+        if configure_chaptarr_postgres_runtime(config):
+            config.save_config()
+    except ChaptarrPostgresError as error:
+        logger.error("Chaptarr managed PostgreSQL preparation refused: %s", error)
     postgres_config = config.get("postgres", {}) or {}
     if postgres_config.get("enabled"):
         success, error = stop_existing_postgres_for_data_directory(

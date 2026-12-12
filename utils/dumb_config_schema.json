@@ -5913,6 +5913,28 @@
         },
         "env": {
           "type": "object"
+        },
+        "postgres_enabled": {
+          "type": "boolean",
+          "description": "Opt in to DUMB-managed local PostgreSQL for all three Chaptarr stores. Existing SQLite libraries require the guarded migration workflow; staging remains local SQLite."
+        },
+        "postgres_main_db": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^(?:|[A-Za-z_][A-Za-z0-9_-]{0,62})$",
+          "description": "Optional distinct Chaptarr PostgreSQL main database name; empty uses its native/default name."
+        },
+        "postgres_log_db": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^(?:|[A-Za-z_][A-Za-z0-9_-]{0,62})$",
+          "description": "Optional distinct Chaptarr PostgreSQL log database name; empty uses its native/default name."
+        },
+        "postgres_cache_db": {
+          "type": "string",
+          "maxLength": 63,
+          "pattern": "^(?:|[A-Za-z_][A-Za-z0-9_-]{0,62})$",
+          "description": "Optional distinct Chaptarr PostgreSQL cache database name; empty uses its native/default name."
         }
       },
       "required": [
@@ -5933,7 +5955,11 @@
         "config_dir",
         "log_file",
         "command",
-        "env"
+        "env",
+        "postgres_enabled",
+        "postgres_main_db",
+        "postgres_log_db",
+        "postgres_cache_db"
       ]
     },
     "installation_backup": {

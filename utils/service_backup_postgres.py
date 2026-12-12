@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 import psycopg2
 from psycopg2 import sql
 
+from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_database_selection
 from utils.arr_postgres import (
     ARR_POSTGRES_KEYS,
     arr_postgres_config_file_enabled,
@@ -169,6 +170,30 @@ def _specifications(config, key, instance_name, service):
             "backup for DUMB-managed PostgreSQL, or Silo's native backup; retain "
             "the original encryption key."
         )
+    if key == "chaptarr":
+        try:
+            selected = chaptarr_database_selection(
+                service, config.get("postgres") or {}
+            )
+        except ChaptarrPostgresError as error:
+            raise ServicePostgresError(
+                "Chaptarr database selection is unsafe or contradictory; preserve native settings before backing up."
+            ) from error
+        if selected["provider"] == "sqlite":
+            return []
+        if not selected["managed"]:
+            raise ServicePostgresError(
+                "External native Chaptarr PostgreSQL is not copied. Use the database operator's backup and preserve local staging SQLite separately."
+            )
+        managed = _endpoint(config)
+        _connection_target(selected["connection"], managed)
+        return [
+            {
+                "database": _database_name(name),
+                "role": "logs" if role == "log" else role,
+            }
+            for role, name in selected["databases"].items()
+        ]
     provider = _provider_for_service(key, service)
     if key in ARR_POSTGRES_KEYS and arr_postgres_config_file_enabled(service):
         provider = "postgresql"
@@ -272,6 +297,21 @@ def _specifications(config, key, instance_name, service):
 
 def _unqualified_local_names(config, key, instance_name, service):
     """Retain competing ownership even when that service's credentials differ."""
+    if key == "chaptarr":
+        try:
+            selected = chaptarr_database_selection(
+                service, config.get("postgres") or {}
+            )
+        except ChaptarrPostgresError as error:
+            raise ServicePostgresError(
+                "Chaptarr's competing PostgreSQL ownership could not be resolved."
+            ) from error
+        return (
+            list(selected["databases"].values())
+            if selected["provider"] == "postgresql"
+            and str(selected["connection"]["host"]).lower() in _LOOPBACK
+            else []
+        )
     if key in ARR_POSTGRES_KEYS and (
         service.get("postgres_enabled") is True
         or arr_postgres_config_file_enabled(service)

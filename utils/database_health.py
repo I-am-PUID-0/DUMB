@@ -20,6 +20,11 @@ from urllib.parse import unquote, urlparse
 
 import yaml
 from utils.whisparr_settings import whisparr_database_file
+from utils.chaptarr_postgres import (
+    ChaptarrPostgresError,
+    chaptarr_database_selection,
+    chaptarr_sqlite_paths,
+)
 from utils.infinidysk_v2_runtime import is_v2, native_database_url, resolve_v2_data_dir
 
 ARR_DATABASE_FILES = {
@@ -348,10 +353,49 @@ class DatabaseHealthCollector:
             "log_signals": log_signals,
             "databases": [],
         }
+        if candidate["config_key"] == "chaptarr":
+            try:
+                selected = chaptarr_database_selection(
+                    service, config.get("postgres") or {}
+                )
+                candidate = {**candidate, "_chaptarr_pg_selection": selected}
+            except ChaptarrPostgresError:
+                notice = "Chaptarr database selection is contradictory or unavailable. PostgreSQL was not queried; preserve the native settings and review its managed database selection."
+                try:
+                    result["databases"] = [
+                        self._collect_sqlite_file(
+                            "staging",
+                            chaptarr_sqlite_paths(service)["staging"],
+                            enhanced=mode == "enhanced",
+                        )
+                    ]
+                except ChaptarrPostgresError:
+                    pass
+                result.update(
+                    provider="unknown",
+                    score=None,
+                    pressure="unknown",
+                    reasons=[notice],
+                    probe_notice=notice,
+                    recommendation=notice,
+                )
+                return result
         if candidate["provider"] == "postgresql":
             result["databases"] = self._collect_postgres_databases(
                 candidate, config, enhanced=mode == "enhanced"
             )
+            if candidate["config_key"] == "chaptarr":
+                result["databases"].append(
+                    self._collect_sqlite_file(
+                        "staging",
+                        chaptarr_sqlite_paths(service)["staging"],
+                        enhanced=mode == "enhanced",
+                    )
+                )
+                if not candidate["_chaptarr_pg_selection"]["managed"]:
+                    result["probe_notice"] = (
+                        "External native Chaptarr PostgreSQL is preserved but is outside DUMB's managed database monitoring; only local staging SQLite is measured."
+                    )
             if candidate["config_key"] == "infinidysk":
                 result["databases"].extend(
                     self._collect_sqlite_file(role, path, enhanced=mode == "enhanced")
@@ -391,6 +435,10 @@ class DatabaseHealthCollector:
         result["pressure"] = self._pressure_label(result, score)
         result["reasons"] = reasons
         result["recommendation"] = self._recommendation(result, reasons)
+        if candidate["config_key"] == "chaptarr" and result.get("probe_notice"):
+            result.update(
+                score=None, pressure="unknown", recommendation=result["probe_notice"]
+            )
         return result
 
     def _sqlite_paths(self, candidate) -> list[tuple[str, str]]:
@@ -408,10 +456,10 @@ class DatabaseHealthCollector:
                 ("logs", os.path.join(config_dir, "logs.db")),
             ]
         if key == "chaptarr":
-            base = config_dir or "/chaptarr/config"
+            paths = chaptarr_sqlite_paths(service)
             return [
-                ("main", os.path.join(base, "chaptarr.db")),
-                ("logs", os.path.join(base, "logs.db")),
+                ("logs" if role == "log" else role, path)
+                for role, path in paths.items()
             ]
         if key == "audiobookshelf":
             # CONFIG_PATH is controller-managed from config_dir at launch.
@@ -639,6 +687,22 @@ class DatabaseHealthCollector:
 
     def _collect_postgres_databases(self, candidate, config, enhanced):
         specs = self._postgres_specs(candidate, config)
+        if (
+            candidate["config_key"] == "chaptarr"
+            and not chaptarr_database_selection(
+                candidate["service_config"], config.get("postgres") or {}
+            )["managed"]
+        ):
+            return [
+                {
+                    "role": spec["role"],
+                    "name": spec["name"],
+                    "exists": None,
+                    "enhanced_probe": False,
+                    "notice": "External native PostgreSQL is not queried by DUMB managed database monitoring.",
+                }
+                for spec in specs
+            ]
         storage = (
             self._postgres_storage(config)
             if any(_uses_local_postgres(spec.get("connection")) for spec in specs)
@@ -680,6 +744,20 @@ class DatabaseHealthCollector:
     def _postgres_specs(candidate, config):
         key = candidate["config_key"]
         service = candidate["service_config"]
+        if key == "chaptarr":
+            selected = candidate.get(
+                "_chaptarr_pg_selection"
+            ) or chaptarr_database_selection(service, config.get("postgres") or {})
+            return [
+                {
+                    "role": "logs" if role == "log" else role,
+                    "name": name,
+                    "connection": (
+                        None if selected["managed"] else selected["connection"]
+                    ),
+                }
+                for role, name in selected["databases"].items()
+            ]
         if key in ARR_DATABASE_FILES:
             from utils.arr_postgres import arr_postgres_database_names
 
@@ -1150,6 +1228,13 @@ class DatabaseHealthCollector:
 
 
 def _provider_for_service(key: str, service: dict[str, Any]) -> str:
+    if key == "chaptarr":
+        if service.get("postgres_enabled") is True:
+            return "postgresql"
+        try:
+            return chaptarr_database_selection(service)["provider"]
+        except ChaptarrPostgresError:
+            return "unknown"
     if key == "silo":
         return "postgresql"
     if key in ARR_DATABASE_FILES:

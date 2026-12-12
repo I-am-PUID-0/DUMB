@@ -16,6 +16,7 @@ from utils.arr_postgres import (
     arr_postgres_enabled,
 )
 from utils.core_services import has_core_service
+from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_database_selection
 from utils.cli_debrid_runtime import cli_battery_is_embedded
 from utils.service_postgres import SERVICE_POSTGRES_KEYS, service_postgres_enabled
 from utils.infinidysk_v2_topology import is_v2, suppress_rclone
@@ -156,6 +157,18 @@ def build_conditional_dependency_map(
             for service in candidates
         ):
             deps.setdefault(service_key, set()).add("postgres")
+
+    chaptarr = config_getter("chaptarr") or {}
+    if chaptarr.get("enabled") and chaptarr.get("postgres_enabled") is True:
+        try:
+            if chaptarr_database_selection(chaptarr, config_getter("postgres") or {})[
+                "managed"
+            ]:
+                deps["chaptarr"] = {"postgres"}
+        except ChaptarrPostgresError:
+            # The selected-service setup reports the conflict; never invent a
+            # managed dependency for preserved external/invalid native settings.
+            pass
 
     # -- Media-server-conditional deps --
     if _service_has_enabled_instance(config_getter("plex")):

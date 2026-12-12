@@ -106,6 +106,7 @@ from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_launch_config,
 )
+from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_postgres_environment
 from utils.chaptarr_settings import (
     ChaptarrConfigurationError,
     chaptarr_launch_config,
@@ -8939,6 +8940,9 @@ def _chaptarr_launch_configuration(config):
             "Chaptarr config_dir must use a local filesystem for SQLite; "
             "select a local config directory instead of NFS or SMB."
         )
+    launch["env"] = chaptarr_postgres_environment(
+        {**config, "env": launch["env"]}, CONFIG_MANAGER.get("postgres") or {}
+    )
     return launch
 
 
@@ -9077,6 +9081,9 @@ def setup_chaptarr(
         if install_only:
             return True, None
         launch = prepare_chaptarr_configuration(config, CONFIG_MANAGER.config)
+        launch["env"] = chaptarr_postgres_environment(
+            {**config, "env": launch["env"]}, CONFIG_MANAGER.get("postgres") or {}
+        )
         previous = copy.deepcopy(config)
         config.update(launch)
         if config != previous:
@@ -9088,6 +9095,7 @@ def setup_chaptarr(
                 raise
     except (
         ChaptarrConfigurationError,
+        ChaptarrPostgresError,
         ChaptarrInstallError,
         OSError,
     ) as error:

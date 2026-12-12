@@ -629,7 +629,12 @@ class ChaptarrServiceTests(unittest.TestCase):
         self.assertEqual(directories, [])
         self.assertEqual(
             databases,
-            [str(self.root / "config/chaptarr.db"), str(self.root / "config/logs.db")],
+            [
+                str(self.root / "config/chaptarr.db"),
+                str(self.root / "config/logs.db"),
+                str(self.root / "config/cache.db"),
+                str(self.root / "config/staging.db"),
+            ],
         )
         self.assertFalse((self.root / "config").exists())
 

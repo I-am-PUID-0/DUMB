@@ -148,7 +148,7 @@ def chaptarr_launch_config(config):
             os.path.join(dotnet_root, "dotnet"),
             os.path.join(paths["runtime_dir"], "Chaptarr.dll"),
             "-nobrowser",
-            "-data=" + paths["config_dir"],
+            "-data=" + os.path.realpath(paths["config_dir"]),
         ],
         "env": env,
     }
