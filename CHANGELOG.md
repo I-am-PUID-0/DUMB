@@ -1,5 +1,44 @@
 # Changelog
 
+## [2.26.0](https://github.com/I-am-PUID-0/DUMB/compare/2.25.0...2.26.0) (2026-12-12)
+
+
+### ✨ Features
+
+* add Silo Server media service ([34bab2d](https://github.com/I-am-PUID-0/DUMB/commit/34bab2d88b18e7c7922e9ed69bf81716b6d56320)), closes [#264](https://github.com/I-am-PUID-0/DUMB/issues/264)
+* **sabnzbd:** add optional manually configured local downloader ([a07a911](https://github.com/I-am-PUID-0/DUMB/commit/a07a911569630a5d67f59dd2b78403b4dd940e4f))
+* **silo:** prepare scan settings with explicit user consent ([9f7bb29](https://github.com/I-am-PUID-0/DUMB/commit/9f7bb29ffee8aeb77c7fa064feff4b3d0c3e6d1c))
+
+
+### 🐛 Bug Fixes
+
+* **aiostreams:** wait for managed PostgreSQL readiness ([a0d10a1](https://github.com/I-am-PUID-0/DUMB/commit/a0d10a11ed6e7b520a718ca85f4ed2a903aa423d))
+* **devcontainer:** isolate Git verification hooks ([7fc0a62](https://github.com/I-am-PUID-0/DUMB/commit/7fc0a62ab447ca78f67b50019f4e8968cd61c8d3))
+* harden private state folders and correct onboarding permissions ([68dab37](https://github.com/I-am-PUID-0/DUMB/commit/68dab37c9e59eec8806990e23de5c65fcfa7d126))
+* **infinidysk:** settle acknowledged migration recovery ([e9e7c45](https://github.com/I-am-PUID-0/DUMB/commit/e9e7c45e23e9a2a22e643b27dfcdce1c0bf7189c)), closes [#424](https://github.com/I-am-PUID-0/DUMB/issues/424)
+* **migration:** normalize Seerr invalid media-added dates ([ce2f5d3](https://github.com/I-am-PUID-0/DUMB/commit/ce2f5d37ce9a7eabbfdc390c67221e40215d22e9))
+* preserve imported IDs in PostgreSQL identity columns ([a54aa5a](https://github.com/I-am-PUID-0/DUMB/commit/a54aa5a628d5100d7406e208aeca2abe57acb2b8))
+* **setup:** clarify Silo actions and browse library folders ([994b5ad](https://github.com/I-am-PUID-0/DUMB/commit/994b5ad639a7e7492fab98535e0a44bd11c029a9))
+* **silo:** automatically repair managed receipt ownership ([47ea57a](https://github.com/I-am-PUID-0/DUMB/commit/47ea57a98bf004dd6a73098b857a8ddfdfc440da))
+* **silo:** prepare private state under inherited storage ACLs ([9d481a2](https://github.com/I-am-PUID-0/DUMB/commit/9d481a27ce91658f5bed8f2e3410d18efb7a27f3))
+* **silo:** preserve PostgreSQL ports and budget frontend builds ([2235d97](https://github.com/I-am-PUID-0/DUMB/commit/2235d976ffd4cf7ae4b9238243a3daceb681045a))
+* **silo:** preserve recovery ownership across restarts ([94ece39](https://github.com/I-am-PUID-0/DUMB/commit/94ece39a29825224ed212ac45f2449d92b4a3cc4))
+* unblock guarded Silo onboarding and retain setup failures ([41ac398](https://github.com/I-am-PUID-0/DUMB/commit/41ac39865d04309860df05d3568b96d4de532a09)), closes [#264](https://github.com/I-am-PUID-0/DUMB/issues/264)
+
+
+### 🤡 Other Changes
+
+* **dev:** track next release 2.25.1 ([8bfba0d](https://github.com/I-am-PUID-0/DUMB/commit/8bfba0d1095a78cde956dbae926f0f7dd6bb69ce))
+* **dev:** track next release 2.26.0 ([879f558](https://github.com/I-am-PUID-0/DUMB/commit/879f558d9603da78157ee794965d3e530af1c5d3))
+
+
+### 🛠️ Build System
+
+* **deps:** bump apprise from 2.2.0 to 2.3.0 ([#404](https://github.com/I-am-PUID-0/DUMB/issues/404)) ([6cf2afd](https://github.com/I-am-PUID-0/DUMB/commit/6cf2afde6169661b89b12c842706ed6497cb2fcf))
+* **deps:** refresh backend dependencies and preserve locked crypto ([#429](https://github.com/I-am-PUID-0/DUMB/issues/429)) ([1e97111](https://github.com/I-am-PUID-0/DUMB/commit/1e97111bc7a52916c6a9680368abf7737fc7cad7))
+* **deps:** refresh dependencies and resolve audit blockers ([#417](https://github.com/I-am-PUID-0/DUMB/issues/417)) ([734f890](https://github.com/I-am-PUID-0/DUMB/commit/734f890abde3c63dad08bb071e1f8c4e8f81e7b6))
+* **deps:** update zstd, packaging and uvicorn ([#409](https://github.com/I-am-PUID-0/DUMB/issues/409)) ([ae56a90](https://github.com/I-am-PUID-0/DUMB/commit/ae56a90067a783b26b106321273a5c4c2db7b9f3))
+
 ## [2.25.0](https://github.com/I-am-PUID-0/DUMB/compare/2.24.0...2.25.0) (2026-12-01)
 
 
