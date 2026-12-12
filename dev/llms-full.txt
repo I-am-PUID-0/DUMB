@@ -4,7 +4,7 @@
 
 Guide snapshot: DUMB 2.26.0. Application source: ce2f5d37ce9a7eabbfdc390c67221e40215d22e9.
 
-Documentation artifact: release 1.26.3. Source commit: 4a25f0876930463575a57d3533e002c9ca59912a. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.3.
+Documentation artifact: release 1.26.4. Source commit: 18ee40df982fb01f746b9fcd3299438f29ceb5c9. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.4.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
