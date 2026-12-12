@@ -1,0 +1,557 @@
+{
+  "schema_version": 2,
+  "complete": true,
+  "kind": "product-showcase",
+  "channel": "dev",
+  "frontend": {
+    "commit": "a1dab1402320bf71513c3dd55ca0e29b5c48b404",
+    "ref": "dev",
+    "repository": "https://github.com/nicocapalbo/dmbdb",
+    "tag": null,
+    "version": "1.94.0"
+  },
+  "backend": {
+    "commit": "13e7ec569a16fea339da6328d27a7fbad0e0fdd0",
+    "ref": "dev",
+    "repository": "https://github.com/I-am-PUID-0/DUMB",
+    "tag": null,
+    "version": "2.27.0"
+  },
+  "captured_at": "2026-12-12T18:48:58.915Z",
+  "scope": "Actual source-pinned frontend screenshots and recorded log/dependency actions with example API data. Action clips play at their captured speed. Minimal image camera motion and transitions; no reconstructed UI, AI imagery, narration or implied live operation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1280
+  },
+  "duration_seconds": 30,
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "input_package_manifest_sha256": "04f72742311ac5e61f6667ee9f29dd3b0819435452853ec9ded39ceef57b5209",
+  "plan_sha256": "60d0a5def21d40dffcb47206138d4d5be5a54c07e2036f6d93fef0027b143f41",
+  "showcase_plan_sha256": "38beea636cc9a83065d8b49b00069ab6d32511dbe533d95781619e47707577ae",
+  "catalog_sha256": "4172c81beac82b5d42d38b9e89da9e215751a18d804928bcf65b20cc863d35b8",
+  "dataset_sha256": "7f52c30bd48e7c312401013a1c3d4a6388da3272df454f971c013aed7265010c",
+  "tooling_sha256": "54f5250a18f7e466188deba77c60d41ab00b101212349eb4f2307a434d89657c",
+  "renderer_sha256": "0c1926f06656db9cd84e3f214f3fa0e6b84af75629f690e606d01be11c052f61",
+  "scenes": [
+    {
+      "id": "dashboard",
+      "scenario": "dashboard",
+      "kind": "image",
+      "label": "Your media apps. One place.",
+      "description": "Review your selected services and their status.",
+      "duration_seconds": 3.5,
+      "camera": {
+        "from": [
+          0,
+          0,
+          1
+        ],
+        "to": [
+          -3,
+          -2,
+          1.012
+        ]
+      }
+    },
+    {
+      "id": "onboarding",
+      "scenario": "onboarding-services",
+      "kind": "image",
+      "label": "Choose what you run.",
+      "description": "Select the applications for your own workflow.",
+      "duration_seconds": 3.5,
+      "camera": {
+        "from": [
+          -3,
+          -2,
+          1.012
+        ],
+        "to": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "service",
+      "scenario": "service-controls",
+      "kind": "image",
+      "label": "Everything for one app.",
+      "description": "Open its controls, settings and application interface.",
+      "duration_seconds": 4,
+      "camera": {
+        "from": [
+          0,
+          0,
+          1
+        ],
+        "to": [
+          -3,
+          -2,
+          1.012
+        ]
+      }
+    },
+    {
+      "id": "dependencies",
+      "scenario": "dependencies",
+      "kind": "video",
+      "chapter": "Choose Dependencies",
+      "chapter_offset_seconds": 2.5,
+      "label": "See what connects.",
+      "description": "Inspect the dependencies behind a selected service.",
+      "duration_seconds": 6
+    },
+    {
+      "id": "logs",
+      "scenario": "service-logs",
+      "kind": "video",
+      "chapter": "Open Service Logs",
+      "chapter_offset_seconds": 3.4,
+      "label": "Find the useful line.",
+      "description": "Read and filter the selected service's logs.",
+      "duration_seconds": 6
+    },
+    {
+      "id": "notifications",
+      "scenario": "settings-notifications",
+      "kind": "image",
+      "label": "Keep the right alerts.",
+      "description": "Review notification destinations and event settings.",
+      "duration_seconds": 3.5,
+      "camera": {
+        "from": [
+          -3,
+          -2,
+          1.012
+        ],
+        "to": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "metrics",
+      "scenario": "metrics",
+      "kind": "image",
+      "label": "Know how it's running.",
+      "description": "Review resource use alongside your service checks.",
+      "duration_seconds": 3.5,
+      "camera": {
+        "from": [
+          0,
+          0,
+          1
+        ],
+        "to": [
+          -3,
+          -2,
+          1.012
+        ]
+      }
+    }
+  ],
+  "inputs": [
+    {
+      "path": "dark/dashboard.webp",
+      "scenario": "dashboard",
+      "kind": "image",
+      "theme": "dark",
+      "sha256": "d85b6ff6a53c334c54e0a6b8f2bba170d2f117a0d84ca1b9372c36dba5ece595",
+      "bytes": 51990,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "dark/onboarding-services.webp",
+      "scenario": "onboarding-services",
+      "kind": "image",
+      "theme": "dark",
+      "sha256": "92d5fc71806c1e52794e1feb297e78393a5e8c79cf80259374fcf57140fa641c",
+      "bytes": 40628,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "dark/service-controls.webp",
+      "scenario": "service-controls",
+      "kind": "image",
+      "theme": "dark",
+      "sha256": "36fc965ce8b9956351598571a5e1e4bf9223492775ab915d91cef5833bad0bb9",
+      "bytes": 57366,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "dark/dependencies.webm",
+      "scenario": "dependencies",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "647d289a79b049c92e8e4a22db4f624a351719dcac6f9655a1f5c4dd57de3699",
+      "bytes": 1935611,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Choose Dependencies",
+      "chapter_offset_seconds": 2.5,
+      "source_start_seconds": 8.6,
+      "source_end_seconds": 14.6,
+      "source_duration_seconds": 21.2,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/service-logs.webm",
+      "scenario": "service-logs",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "67500679502770c01edf85caeb2e1b988c45cb78febadea6795d03d1aee78174",
+      "bytes": 2384476,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Open Service Logs",
+      "chapter_offset_seconds": 3.4,
+      "source_start_seconds": 5.1,
+      "source_end_seconds": 11.1,
+      "source_duration_seconds": 24.52,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/settings-notifications.webp",
+      "scenario": "settings-notifications",
+      "kind": "image",
+      "theme": "dark",
+      "sha256": "e7c77abe194d20b91b9b3da3d0331ad97a00d4b80376eddc5a7d24d6db32b5f9",
+      "bytes": 116844,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "dark/metrics.webp",
+      "scenario": "metrics",
+      "kind": "image",
+      "theme": "dark",
+      "sha256": "67ede77015e36a556b987737842eebc27cdc308305ab9a8382d98300a93545f7",
+      "bytes": 72952,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "light/dashboard.webp",
+      "scenario": "dashboard",
+      "kind": "image",
+      "theme": "light",
+      "sha256": "bf8ba9e733f92421aadd2f52eb6232db5d563914ca6adf02e3c0d052af257833",
+      "bytes": 51558,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "light/onboarding-services.webp",
+      "scenario": "onboarding-services",
+      "kind": "image",
+      "theme": "light",
+      "sha256": "1a34d4dda547b2ff0d7e40adb23759408e9cd7a21104b855b4f2377debbd3069",
+      "bytes": 40274,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "light/service-controls.webp",
+      "scenario": "service-controls",
+      "kind": "image",
+      "theme": "light",
+      "sha256": "b17d59e3428ca1941c21aaf7202c00b10f22a7720399bd28f7452e979f792b17",
+      "bytes": 57750,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "light/dependencies.webm",
+      "scenario": "dependencies",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "69451c1c3ccdaf6c82f5bfcd7ce3f15529ca9e0d2cf2426940eab1e456cb9570",
+      "bytes": 2019034,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Choose Dependencies",
+      "chapter_offset_seconds": 2.5,
+      "source_start_seconds": 8.5,
+      "source_end_seconds": 14.5,
+      "source_duration_seconds": 21.12,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/service-logs.webm",
+      "scenario": "service-logs",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "b6b34234d413d25c02af10800eedfb70cf6bc46374190f5831e5c519008c8da0",
+      "bytes": 2573470,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Open Service Logs",
+      "chapter_offset_seconds": 3.4,
+      "source_start_seconds": 5.2,
+      "source_end_seconds": 11.2,
+      "source_duration_seconds": 24.56,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/settings-notifications.webp",
+      "scenario": "settings-notifications",
+      "kind": "image",
+      "theme": "light",
+      "sha256": "7ddde8c6f3b359219a39defb6e4e63c232b3c4a679a5068a65b38596647a0166",
+      "bytes": 111850,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    },
+    {
+      "path": "light/metrics.webp",
+      "scenario": "metrics",
+      "kind": "image",
+      "theme": "light",
+      "sha256": "83e69b53bbfc381fe96439c99f25d4dc1d53e5398dfa7c3f499edc3840193c48",
+      "bytes": 61226,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      }
+    }
+  ],
+  "recordings": [
+    {
+      "theme": "dark",
+      "duration_seconds": 30,
+      "raw_duration_seconds": 31.8,
+      "leading_trim_seconds": 1.8000000000000007,
+      "animation": {
+        "frames": 178,
+        "duration_seconds": 29.999
+      },
+      "scene_timing": [
+        {
+          "id": "dashboard",
+          "at_seconds": 0.19496153400000002
+        },
+        {
+          "id": "onboarding",
+          "at_seconds": 3.567558688
+        },
+        {
+          "id": "service",
+          "at_seconds": 7.056359875
+        },
+        {
+          "id": "dependencies",
+          "at_seconds": 11.061220003,
+          "source_start_seconds": 8.6,
+          "source_end_seconds": 14.5991,
+          "playback_rate": 1
+        },
+        {
+          "id": "logs",
+          "at_seconds": 17.031709648,
+          "source_start_seconds": 5.1,
+          "source_end_seconds": 11.1068,
+          "playback_rate": 1
+        },
+        {
+          "id": "notifications",
+          "at_seconds": 23.047335985999997
+        },
+        {
+          "id": "metrics",
+          "at_seconds": 26.556448745
+        }
+      ],
+      "errors": []
+    },
+    {
+      "theme": "light",
+      "duration_seconds": 30,
+      "raw_duration_seconds": 31.68,
+      "leading_trim_seconds": 1.6799999999999997,
+      "animation": {
+        "frames": 177,
+        "duration_seconds": 29.999
+      },
+      "scene_timing": [
+        {
+          "id": "dashboard",
+          "at_seconds": 0.16834151800000108
+        },
+        {
+          "id": "onboarding",
+          "at_seconds": 3.540722819000002
+        },
+        {
+          "id": "service",
+          "at_seconds": 7.046429195000004
+        },
+        {
+          "id": "dependencies",
+          "at_seconds": 11.058607691999997,
+          "source_start_seconds": 8.5,
+          "source_end_seconds": 14.5022,
+          "playback_rate": 1
+        },
+        {
+          "id": "logs",
+          "at_seconds": 17.045740937,
+          "source_start_seconds": 5.2,
+          "source_end_seconds": 11.1945,
+          "playback_rate": 1
+        },
+        {
+          "id": "notifications",
+          "at_seconds": 23.02260447900001
+        },
+        {
+          "id": "metrics",
+          "at_seconds": 26.545500514000008
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "files": [
+    {
+      "path": "dark/hero.mp4",
+      "theme": "dark",
+      "role": "video",
+      "kind": "video",
+      "media_type": "video/mp4",
+      "sha256": "69aabedb4ff1ed0e3066a8c6ed46c9afecdc2868aa300d55f7fc4fbba20068db",
+      "bytes": 6708581,
+      "duration_seconds": 30,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "dark/poster.webp",
+      "theme": "dark",
+      "role": "poster",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "1b11766819dbd2fd9ffa6df82d6f2e3de795af83bc0be31543da1bb19ee882c4",
+      "bytes": 94194,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "dark/animated.webp",
+      "theme": "dark",
+      "role": "animated",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "a607c95eaa65372dd69821b8ddf698214648bffeff78466faabbc4f94168553e",
+      "bytes": 4216234,
+      "viewport": {
+        "width": 1280,
+        "height": 854
+      }
+    },
+    {
+      "path": "light/hero.mp4",
+      "theme": "light",
+      "role": "video",
+      "kind": "video",
+      "media_type": "video/mp4",
+      "sha256": "d9cbf4f4463eb0f4ddcd79516e0e62efd6dc439e4cfdb20b2ea9b21c9c896c39",
+      "bytes": 6734659,
+      "duration_seconds": 30,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "light/poster.webp",
+      "theme": "light",
+      "role": "poster",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "866354922599f5b037fedad0d55882ce56a5aac534f5a1c3248cfa09e38b4eba",
+      "bytes": 90220,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "light/animated.webp",
+      "theme": "light",
+      "role": "animated",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "06a82915036a95ac8ef130bb0dc239d353d1931671b7c9e31ea0145f7ee82506",
+      "bytes": 3773138,
+      "viewport": {
+        "width": 1280,
+        "height": 854
+      }
+    },
+    {
+      "path": "captions.vtt",
+      "role": "captions",
+      "kind": "text",
+      "media_type": "text/vtt",
+      "sha256": "f7d5e786f3b4e91ab924f2228d24a0266895049d2c5d0e6b3785f8209082833c",
+      "bytes": 805
+    },
+    {
+      "path": "chapters.vtt",
+      "role": "chapters",
+      "kind": "text",
+      "media_type": "text/vtt",
+      "sha256": "8997532d96cd065e4d934f1fe09989ad281f842736807e3e5f4a382d8298de93",
+      "bytes": 454
+    },
+    {
+      "path": "transcript.txt",
+      "role": "transcript",
+      "kind": "text",
+      "media_type": "text/plain",
+      "sha256": "5ac00e0a26286d9aba6209a42c9100fa25be855039d13db7a7c87fe8daa51e4d",
+      "bytes": 722
+    }
+  ],
+  "errors": []
+}

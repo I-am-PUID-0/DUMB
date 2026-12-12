@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.9">
+    <meta name="dumb-docs-package-version" content="1.26.10">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="da8acc43acb2e0f245feff634391148e8f4aa3ca">
-    <meta name="dumb-docs-release-tag" content="1.26.9">
+    <meta name="dumb-docs-build-commit" content="d4f3706e603e70a452e99d0f7f1eeccf17c05a29">
+    <meta name="dumb-docs-release-tag" content="1.26.10">
   
 
     
@@ -186,17 +186,17 @@
       
       <div class="docs-tools" data-docs-root="../../../" data-docs-channel="dev">
         <details class="docs-version">
-          <summary aria-label="Documentation version: Development 2.26.0">
+          <summary aria-label="Documentation version: Development 2.27.0">
             <span class="docs-version-label">Development</span>
             <span class="docs-version-short" aria-hidden="true">Dev</span>
-            <span class="docs-version-number">2.26.0</span>
+            <span class="docs-version-number">2.27.0</span>
           </summary>
           <nav class="docs-version-menu" aria-label="Choose documentation version">
             <a href="../../../frontend/service-pages/" data-docs-version="release">
               Latest release <small>2.26.0</small>
             </a>
             <a href="../../../dev/frontend/service-pages/" data-docs-version="dev" aria-current="true">
-              Development <small>2.26.0</small>
+              Development <small>2.27.0</small>
             </a>
           </nav>
         </details>
@@ -3629,6 +3629,8 @@
       
         
       
+        
+      
     
     
     
@@ -3817,6 +3819,35 @@
     
   
   Audiobookshelf
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/chaptarr/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Chaptarr
 
     
   </span>
@@ -6412,7 +6443,7 @@
       <span class="docs-channel-badge" data-channel="dev">
         Development docs
       </span>
-      <strong>DUMB 2.26.0</strong>
+      <strong>DUMB 2.27.0</strong>
       
         <span>Dev labels mark additions beyond the released 2.26.0 docs.</span>
       
@@ -6484,14 +6515,14 @@
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check a service&#39;s status and find its start, stop and restart controls.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-controls.webp" aria-label="Open full-size image: Service controls">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-controls.webp" aria-label="Open full-size image: Service controls">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/service-controls.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/service-controls.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
-  <p class="ui-example-provenance">Frontend 1.93.1 · DUMB 2.26.0 · Example data.</p>
+  <p class="ui-example-provenance">Frontend 1.94.0 · DUMB 2.27.0 · Example data.</p>
 </section>
 
 <p>Use <strong>Start</strong>, <strong>Stop</strong>, or <strong>Restart</strong> for the current service. The DUMB API page has no start/stop/restart buttons. A storage operation affecting a protected media server prompts for playback and scan handling before it runs. Dashboard bulk updates use safe mode; use the individual service page to review an override.</p>
@@ -6564,7 +6595,7 @@
 </tbody>
 </table>
 <p>Instance links are scoped to the current workflow. An unrelated rclone or Zurg instance is not treated as a valid dependency when the intended mapping is missing. Conditional startup dependencies apply only when the relevant services are enabled. Signals distinguish runtime waits, configured <code>core_service</code> links, and optional integrations.</p>
-<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/dependencies.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/dependencies.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/dependencies.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/dependencies.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/dependencies.webp" aria-label="See which services an app needs before it can start."><source src="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/dependencies.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/dependencies.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">See which services an app needs before it can start. DUMB 2.26.0 · Frontend 1.93.1 · Example data.</figcaption></figure>
+<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/dependencies.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/dependencies.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/dependencies.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/dependencies.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/dependencies.webp" aria-label="See which services an app needs before it can start."><source src="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/dependencies.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/dependencies.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">See which services an app needs before it can start. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</figcaption></figure>
 
 <p>With <a href="../settings/#geek-mode">Geek Mode</a>, the panel also exposes API latency, <strong>Copy JSON</strong>, and raw Mermaid source. Use Details if the browser cannot render Flow.</p>
 <h2 id="process-metrics-panel">Process Metrics panel<a class="headerlink" href="#process-metrics-panel" title="Permanent link">&para;</a></h2>
@@ -6653,7 +6684,7 @@ message. Use <strong>INFO</strong>, <strong>WARNING</strong>, <strong>ERROR</str
 filters as usual: native <code>WARN</code> appears as <strong>WARNING</strong>, and <code>TRACE</code> appears
 under <strong>DEBUG</strong>.</p>
 <p>DUMB applies its sensitive-data redactor to logs viewed or downloaded here. Review a download before sharing it; arbitrary application output can contain values the redactor does not recognize.</p>
-<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-logs.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-logs.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/service-logs.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-logs.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/service-logs.webp" aria-label="Filter a service&#x27;s messages and pause refresh to read them at your own pace."><source src="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-logs.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/service-logs.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">Filter a service&#x27;s messages and pause refresh to read them at your own pace. DUMB 2.26.0 · Frontend 1.93.1 · Example data.</figcaption></figure>
+<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-logs.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-logs.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/service-logs.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-logs.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/service-logs.webp" aria-label="Filter a service&#x27;s messages and pause refresh to read them at your own pace."><source src="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-logs.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/service-logs.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">Filter a service&#x27;s messages and pause refresh to read them at your own pace. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</figcaption></figure>
 
 <h2 id="embedded-ui">Embedded UI<a class="headerlink" href="#embedded-ui" title="Permanent link">&para;</a></h2>
 <p>Enable service UIs in Settings, then open the service's <strong>Embedded UI</strong> tab. Choose its supported base path, use split/full-window view, or open the direct link. A matching enabled TPA HTTPS route can supply a public link; otherwise use the local/private link.</p>
@@ -6665,14 +6696,14 @@ under <strong>DEBUG</strong>.</p>
     <a href="../../features/embedded-ui/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Use Sonarr inside DUMB without changing browser tabs.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/dark/embedded-sonarr.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/3a1951794bda-b773f55413fb-283e8a6ecade/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/dark/embedded-sonarr.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/13e7ec569a16-a1dab1402320-33a347d134e6/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
-  <p class="ui-example-provenance">Frontend 1.93.1 · DUMB 2.26.0 · Example data.</p>
+  <p class="ui-example-provenance">Frontend 1.94.0 · DUMB 2.27.0 · Example data.</p>
 </section>
 
 <h3 id="service-workers-and-browser-notifications">Service workers and browser notifications<a class="headerlink" href="#service-workers-and-browser-notifications" title="Permanent link">&para;</a></h3>
@@ -6769,11 +6800,11 @@ under <strong>DEBUG</strong>.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.9</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.9">Release notes</a>
+              <span>Documentation release 1.26.10</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.10">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;da8acc43acb2e0f245feff634391148e8f4aa3ca" title="Documentation source commit da8acc43acb2e0f245feff634391148e8f4aa3ca">Source da8acc43</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;d4f3706e603e70a452e99d0f7f1eeccf17c05a29" title="Documentation source commit d4f3706e603e70a452e99d0f7f1eeccf17c05a29">Source d4f3706e</a>
             
             
           </div>

@@ -397,6 +397,9 @@
         <loc>https://dumbarr.com/dev/services/optional/bazarr/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/dev/services/optional/chaptarr/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/dev/services/optional/cloudflared/</loc>
       </url>
       <url>

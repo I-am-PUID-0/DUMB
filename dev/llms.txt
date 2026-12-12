@@ -1,10 +1,10 @@
-# DUMB Development documentation (2.26.0)
+# DUMB Development documentation (2.27.0)
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.26.0. Application source: 3a1951794bda0b743fcf5f4db5f35b7bccac621f.
+Guide snapshot: DUMB 2.27.0. Application source: 13e7ec569a16fea339da6328d27a7fbad0e0fdd0.
 
-Documentation artifact: release 1.26.9. Source commit: da8acc43acb2e0f245feff634391148e8f4aa3ca. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.9.
+Documentation artifact: release 1.26.10. Source commit: d4f3706e603e70a452e99d0f7f1eeccf17c05a29. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.10.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -141,6 +141,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Audiobookshelf](https://dumbarr.com/dev/services/optional/audiobookshelf/)
 - [Authelia](https://dumbarr.com/dev/services/optional/authelia/)
 - [Bazarr](https://dumbarr.com/dev/services/optional/bazarr/)
+- [Chaptarr](https://dumbarr.com/dev/services/optional/chaptarr/)
 - [Cloudflared](https://dumbarr.com/dev/services/optional/cloudflared/)
 - [Optional Services Overview](https://dumbarr.com/dev/services/optional/)
 - [Maintainerr](https://dumbarr.com/dev/services/optional/maintainerr/)
