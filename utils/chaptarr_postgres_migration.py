@@ -994,11 +994,30 @@ def _restore_snapshot(source, destination, contract, *, before_publish=None):
     parent = os.open(destination.parent.resolve(), flags)
     stage_name = ".dumb-chaptarr-sqlite-" + secrets.token_hex(16)
     stage = None
+    original_fd = None
     candidate = "snapshot.db"
     stage_identity = None
 
     def identity(info):
         return [info.st_dev, info.st_ino]
+
+    def destination_matches(info):
+        return (
+            stat.S_ISREG(info.st_mode)
+            and info.st_nlink == 1
+            and identity(info) == contract["physical_identity"]
+            and [info.st_uid, info.st_gid] == contract["owner"]
+        )
+
+    def sidecar_identity(info):
+        return [
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_nlink,
+            info.st_uid,
+            info.st_gid,
+        ]
 
     def sidecars():
         found = {}
@@ -1015,19 +1034,19 @@ def _restore_snapshot(source, destination, contract, *, before_publish=None):
                 or info.st_uid not in {contract["owner"][0], os.geteuid()}
             ):
                 raise error("A Chaptarr SQLite recovery sidecar is unsafe.")
-            found[name] = identity(info)
+            found[name] = sidecar_identity(info)
         return found
 
     try:
         if identity(os.fstat(parent)) != contract["parent_identity"]:
             raise error("The Chaptarr SQLite recovery directory changed.")
-        original = os.stat(destination.name, dir_fd=parent, follow_symlinks=False)
-        if (
-            not stat.S_ISREG(original.st_mode)
-            or original.st_nlink != 1
-            or identity(original) != contract["physical_identity"]
-            or [original.st_uid, original.st_gid] != contract["owner"]
-        ):
+        # Pin the authorized inode so unlink/recreation cannot reuse its number
+        # while the snapshot is copied into the private candidate directory.
+        original_fd = os.open(
+            destination.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent
+        )
+        original = os.fstat(original_fd)
+        if not destination_matches(original):
             raise error("A Chaptarr SQLite recovery destination changed or is unsafe.")
         previous_sidecars = sidecars()
         os.mkdir(stage_name, mode=0o700, dir_fd=parent)
@@ -1066,7 +1085,11 @@ def _restore_snapshot(source, destination, contract, *, before_publish=None):
         finally:
             os.close(source_fd)
         current = os.stat(destination.name, dir_fd=parent, follow_symlinks=False)
-        if identity(current) != identity(original) or sidecars() != previous_sidecars:
+        if (
+            not destination_matches(current)
+            or not destination_matches(os.fstat(original_fd))
+            or sidecars() != previous_sidecars
+        ):
             raise error("Chaptarr SQLite state changed during recovery.")
         candidate_identity = identity(
             os.stat(candidate, dir_fd=stage, follow_symlinks=False)
@@ -1079,11 +1102,13 @@ def _restore_snapshot(source, destination, contract, *, before_publish=None):
         for name, expected in previous_sidecars.items():
             if expected is not None:
                 current = os.stat(name, dir_fd=parent, follow_symlinks=False)
-                if identity(current) != expected:
+                if sidecar_identity(current) != expected:
                     raise error("A Chaptarr SQLite sidecar changed during recovery.")
                 os.unlink(name, dir_fd=parent)
         os.fsync(parent)
     finally:
+        if original_fd is not None:
+            os.close(original_fd)
         if stage is not None:
             try:
                 os.unlink(candidate, dir_fd=stage)
@@ -1183,7 +1208,14 @@ def _restore_native_xml(source, target, directory, proof, *, verify_only=False):
             output.flush()
             os.fsync(output.fileno())
         bound = os.stat(target.name, dir_fd=parent, follow_symlinks=False)
-        if (bound.st_dev, bound.st_ino) != (info.st_dev, info.st_ino):
+        held = os.fstat(original)
+        if any(
+            not stat.S_ISREG(current.st_mode)
+            or current.st_nlink != 1
+            or [current.st_uid, current.st_gid] != proof["native_owner"]
+            or (current.st_dev, current.st_ino) != (info.st_dev, info.st_ino)
+            for current in (bound, held)
+        ):
             raise _core().ArrPostgresMigrationError(
                 "Chaptarr native XML changed during recovery."
             )

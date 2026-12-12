@@ -939,6 +939,126 @@ class ChaptarrPostgresMigrationTests(unittest.TestCase):
         self.assertTrue(destination.is_symlink())
         self.assertFalse(list(self.state.glob(".dumb-chaptarr-sqlite-*")))
 
+    def test_destination_symlink_with_reused_physical_identity_is_refused(self):
+        destination = self.state / "staging.db"
+        snapshot = self.root / "cold.db"
+        self._backup(destination, snapshot, require_direct_source=True)
+        contract = self._restore_contract(snapshot, destination)
+        victim = self.root / "unrelated-file"
+        victim.write_bytes(b"must remain untouched")
+        original_open, original_stat = os.open, os.stat
+
+        def swap_on_candidate(path, flags, *args, **kwargs):
+            if path == "snapshot.db":
+                destination.unlink()
+                destination.symlink_to(victim)
+            return original_open(path, flags, *args, **kwargs)
+
+        def reused_identity(path, *args, **kwargs):
+            info = original_stat(path, *args, **kwargs)
+            if path == destination.name and kwargs.get("follow_symlinks") is False:
+                # Deterministically reproduce the hosted filesystem's recycled
+                # dev/inode pair, while retaining the substituted entry's type.
+                return SimpleNamespace(
+                    st_dev=contract["physical_identity"][0],
+                    st_ino=contract["physical_identity"][1],
+                    st_mode=info.st_mode,
+                    st_nlink=info.st_nlink,
+                    st_uid=info.st_uid,
+                    st_gid=info.st_gid,
+                )
+            return info
+
+        with (
+            patch.object(migration.os, "open", side_effect=swap_on_candidate),
+            patch.object(migration.os, "stat", side_effect=reused_identity),
+        ):
+            with self.assertRaisesRegex(MigrationError, "state changed during"):
+                migration._restore_snapshot(snapshot, destination, contract)
+        self.assertEqual(b"must remain untouched", victim.read_bytes())
+        self.assertTrue(destination.is_symlink())
+        self.assertFalse(list(self.state.glob(".dumb-chaptarr-sqlite-*")))
+
+    def test_destination_owner_or_link_changes_are_refused_at_publication(self):
+        destination = self.state / "staging.db"
+        snapshot = self.root / "cold.db"
+        self._backup(destination, snapshot, require_direct_source=True)
+        contract = self._restore_contract(snapshot, destination)
+        original_bytes = destination.read_bytes()
+        original_stat = os.stat
+        for changed in (
+            {"st_nlink": 2},
+            {"st_uid": contract["owner"][0] + 1},
+            {"st_gid": contract["owner"][1] + 1},
+        ):
+            with self.subTest(changed=changed):
+
+                def substituted_metadata(path, *args, **kwargs):
+                    info = original_stat(path, *args, **kwargs)
+                    if (
+                        path == destination.name
+                        and kwargs.get("follow_symlinks") is False
+                    ):
+                        return SimpleNamespace(
+                            **{
+                                "st_dev": info.st_dev,
+                                "st_ino": info.st_ino,
+                                "st_mode": info.st_mode,
+                                "st_nlink": info.st_nlink,
+                                "st_uid": info.st_uid,
+                                "st_gid": info.st_gid,
+                                **changed,
+                            }
+                        )
+                    return info
+
+                before_publish = Mock()
+                with patch.object(
+                    migration.os, "stat", side_effect=substituted_metadata
+                ):
+                    with self.assertRaisesRegex(MigrationError, "state changed during"):
+                        migration._restore_snapshot(
+                            snapshot,
+                            destination,
+                            contract,
+                            before_publish=before_publish,
+                        )
+                before_publish.assert_not_called()
+                self.assertEqual(original_bytes, destination.read_bytes())
+                self.assertEqual(
+                    contract["physical_identity"][1], destination.stat().st_ino
+                )
+                self.assertFalse(list(self.state.glob(".dumb-chaptarr-sqlite-*")))
+
+    def test_native_xml_hardlink_created_during_copy_blocks_publication(self):
+        backup = self.root / "cold-native.xml"
+        backup.write_text("<Config><ApiKey>cold-fixture</ApiKey></Config>")
+        original_bytes = self.native_xml.read_bytes()
+        original_open = os.open
+        duplicate = self.state / "native-link.xml"
+        parent = self.state.stat()
+        owner = self.native_xml.stat()
+
+        def link_on_candidate(path, flags, *args, **kwargs):
+            if path == "config.xml" and flags & os.O_CREAT:
+                os.link(self.native_xml, duplicate)
+            return original_open(path, flags, *args, **kwargs)
+
+        with patch.object(migration.os, "open", side_effect=link_on_candidate):
+            with self.assertRaisesRegex(MigrationError, "XML changed during"):
+                migration._restore_native_xml(
+                    backup,
+                    self.native_xml,
+                    self.root,
+                    {
+                        "native_owner": [owner.st_uid, owner.st_gid],
+                        "native_parent_identity": [parent.st_dev, parent.st_ino],
+                    },
+                )
+        self.assertEqual(original_bytes, self.native_xml.read_bytes())
+        self.assertEqual(original_bytes, duplicate.read_bytes())
+        self.assertFalse(list(self.state.glob(".dumb-chaptarr-restore-*")))
+
     @unittest.skipUnless(
         os.geteuid() == 0, "requires separate controller/service OS identities"
     )
