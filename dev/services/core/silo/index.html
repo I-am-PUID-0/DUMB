@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.4">
+    <meta name="dumb-docs-package-version" content="1.26.5">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="18ee40df982fb01f746b9fcd3299438f29ceb5c9">
-    <meta name="dumb-docs-release-tag" content="1.26.4">
+    <meta name="dumb-docs-build-commit" content="b64a61d37f6f29b516baf027394a7269c73f5087">
+    <meta name="dumb-docs-release-tag" content="1.26.5">
   
 
     
@@ -6359,6 +6359,10 @@ folder, check its mount and permissions before proceeding.</p>
 <h2 id="storage-and-postgresql">Storage and PostgreSQL<a class="headerlink" href="#storage-and-postgresql" title="Permanent link">&para;</a></h2>
 <p>DUMB uses its managed <strong>PostgreSQL 16 or newer</strong> service and a separate Silo database with the <strong>pgvector</strong> extension. pgvector is a PostgreSQL extension required by Silo. A custom database must meet the same requirements; DUMB verifies it before starting Silo.</p>
 <p>Keep Silo's private application state on positively identified local persistent storage. DUMB rejects remote or unsupported state filesystems, including NFS, SMB, FUSE, 9p and Ceph. Media library folders may still use remote or FUSE mounts. By default, <code>/silo</code> follows DUMB's service data-root mapping. It contains the encryption key, managed database connection reference, artwork, plugin state, client compatibility state and SQLite user-state files. The managed program itself lives separately under <code>/opt/silo</code>.</p>
+<h3 id="private-application-state-permissions">Private application-state permissions<a class="headerlink" href="#private-application-state-permissions" title="Permanent link">&para;</a></h3>
+<p>Silo's <code>config_dir</code>, normally reached through the managed <code>/silo</code> mapping, uses the configured service UID/GID (<code>PUID</code>/<code>PGID</code>). It is separate from the controller-owned <a href="#recovery-ownership-after-a-container-recreation">recovery receipts</a> under <code>/config/silo-updates/</code>.</p>
+<p>On a clean install, a directory under a TrueNAS/ZFS dataset can inherit shared permissions or a default ACL. A controller containing the storage correction creates new Silo state directories with owner-only permissions (<code>0700</code>). It can also prepare an empty managed <code>&lt;data_root&gt;/silo</code> directory after verifying its ownership, local filesystem and mount/ACL checks. A basic inherited POSIX default ACL is preserved; the correction does not change the parent dataset or neighboring services.</p>
+<p>Populated directories and unsafe custom or directly mounted targets are not automatically repaired. If an existing directory is rejected, preserve its catalog, original encryption key and other state for review. Unrelated owners, unexpected links, access ACLs and NFSv4 ACLs also require review. Do not use recursive <code>chmod</code>/<code>chown</code> or broad dataset ACL changes to bypass the guard.</p>
 <p>Native Silo plugins run with the configured service user's trust and file access. Install only plugins you trust with that account and the mounted files it can read or change.</p>
 <div class="admonition warning">
 <p class="admonition-title">Restore the original key with the database</p>
@@ -6499,7 +6503,7 @@ guard errors visible rather than treating saved configuration as verified runtim
 </tr>
 <tr>
 <td>Configuration directory is rejected</td>
-<td>Use a dedicated local, owned directory; preserve existing state before moving it</td>
+<td>Check <a href="#private-application-state-permissions">private application-state permissions</a>; only a recognized empty managed directory can be prepared automatically. Preserve rejected populated state for review</td>
 </tr>
 <tr>
 <td>Recovery directory must be controller-owned and private</td>
@@ -6614,11 +6618,11 @@ guard errors visible rather than treating saved configuration as verified runtim
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.4</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.4">Release notes</a>
+              <span>Documentation release 1.26.5</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.5">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;18ee40df982fb01f746b9fcd3299438f29ceb5c9" title="Documentation source commit 18ee40df982fb01f746b9fcd3299438f29ceb5c9">Source 18ee40df</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b64a61d37f6f29b516baf027394a7269c73f5087" title="Documentation source commit b64a61d37f6f29b516baf027394a7269c73f5087">Source b64a61d3</a>
             
             
           </div>
