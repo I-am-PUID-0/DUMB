@@ -1547,6 +1547,41 @@
       "FFPROBE_PATH": "/usr/bin/ffprobe"
     }
   },
+  "chaptarr": {
+    "enabled": false,
+    "process_name": "Chaptarr",
+    "repo_owner": "Chaptarr",
+    "repo_name": "chaptarr",
+    "release_version_enabled": false,
+    "release_version": "latest",
+    "commit_sha": "",
+    "branch_enabled": false,
+    "branch": "develop",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "port": 8789,
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "runtime_dir": "/opt/chaptarr",
+    "config_dir": "/chaptarr/config",
+    "log_file": "/chaptarr/config/logs/chaptarr.txt",
+    "command": [
+      "dotnet",
+      "/opt/chaptarr/Chaptarr.dll",
+      "-nobrowser",
+      "-data=/chaptarr/config"
+    ],
+    "env": {
+      "Chaptarr__Server__UrlBase": "/chaptarr",
+      "Chaptarr__Server__Port": "8789",
+      "Chaptarr__Server__BindAddress": "0.0.0.0",
+      "Chaptarr__Update__Automatically": "false",
+      "Chaptarr__Update__Mechanism": "Script",
+      "Chaptarr__Update__ScriptPath": "/usr/bin/false"
+    }
+  },
   "installation_backup": {
     "enabled": false,
     "destination_id": "",

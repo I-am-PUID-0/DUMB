@@ -398,6 +398,7 @@ STATIC_URLS_BY_KEY = {
     "maintainerr": "https://github.com/Maintainerr/Maintainerr",
     "aiostreams": "https://github.com/Viren070/AIOStreams",
     "audiobookshelf": "https://www.audiobookshelf.org",
+    "chaptarr": "https://github.com/Chaptarr/chaptarr",
     "mediastorm": "https://github.com/godver3/mediastorm",
     "altmount": "https://github.com/javi11/altmount",
     "traefik": "https://traefik.io/",
@@ -478,6 +479,7 @@ DEFAULT_SERVICE_PORTS = {
     "maintainerr": 6246,
     "aiostreams": 3006,
     "audiobookshelf": 13378,
+    "chaptarr": 8789,
     "sabnzbd": 8085,
     "mediastorm": 7777,
     "altmount": 8088,
@@ -650,6 +652,7 @@ CORE_SERVICE_NAMES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
     "bazarr": "Bazarr",
@@ -824,6 +827,7 @@ OPTIONAL_POST_CORE = [
     "maintainerr",
     "aiostreams",
     "audiobookshelf",
+    "chaptarr",
     "sabnzbd",
     "mediastorm",
     "cloudflared",
@@ -840,6 +844,7 @@ OPTIONAL_SERVICES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
     "traefik_proxy_admin": "Traefik Proxy Admin",
@@ -848,6 +853,13 @@ OPTIONAL_SERVICES = {
 }
 
 OPTIONAL_SERVICES_DESCRIPTIONS = {
+    "chaptarr": """\
+Chaptarr
+- Optional audiobook and ebook library automation, complementing Audiobookshelf playback.
+- Builds official release, branch or commit sources into a managed runtime.
+- Configure authentication, library roots, indexers, download clients and Audiobookshelf connections in Chaptarr. Existing streaming connections are unchanged.
+
+Documentation: https://dumbarr.com/dev/services/optional/chaptarr""",
     "sabnzbd": """\
 SABnzbd
 - Optional local Usenet downloader with its own web interface.
@@ -1068,7 +1080,7 @@ def _basic_service_fields(
                 service_key == "audiobookshelf"
                 and key in {"config_dir", "metadata_dir"}
             )
-            or (service_key in {"silo", "sabnzbd"} and key == "config_dir")
+            or (service_key in {"silo", "sabnzbd", "chaptarr"} and key == "config_dir")
         )
         and key not in hidden_fields
     }
@@ -6361,6 +6373,15 @@ async def get_optional_services(
                 branch_enabled="Install an official SABnzbd branch; updates require manual installation.",
                 branch="Official SABnzbd source branch, normally master.",
                 commit_sha="Pin an official SABnzbd full source commit; overrides branch and release selection.",
+            )
+        if key == "chaptarr":
+            option_descriptions.update(
+                config_dir="Persistent local Chaptarr SQLite database and settings directory; do not use NFS/SMB or store media libraries here.",
+                release_version_enabled="Select an official Chaptarr release source instead of the latest stable release.",
+                release_version="Official Chaptarr release tag, such as v0.9.1000, or latest.",
+                branch_enabled="Build an official Chaptarr branch; use manual checks and Install configured branch to advance it.",
+                branch="Official Chaptarr branch, normally develop or main.",
+                commit_sha="Pin a full 40-character official Chaptarr source commit; overrides branch and release selection.",
             )
         if key == "audiobookshelf":
             option_descriptions.update(

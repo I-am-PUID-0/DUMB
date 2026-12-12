@@ -665,6 +665,14 @@ def _prepare_silo_data_alias(original_path, data_path):
                 os.close(descriptor)
 
 
+def _prepare_chaptarr_data_alias(original_path, data_path):
+    """Use the anchored private-state mapper; never migrate or chown a populated tree."""
+    try:
+        _prepare_silo_data_alias(original_path, data_path)
+    except (OSError, ValueError) as error:
+        raise ValueError(str(error).replace("Silo", "Chaptarr")) from error
+
+
 def migrate_and_symlink(original_path, data_path, *, private_silo=False):
     try:
         if private_silo:
@@ -827,6 +835,7 @@ def migrate_symlinks():
                 ("/maintainerr", os.path.join(data_root, "maintainerr")),
                 ("/aiostreams", os.path.join(data_root, "aiostreams")),
                 ("/audiobookshelf", os.path.join(data_root, "audiobookshelf")),
+                ("/chaptarr", os.path.join(data_root, "chaptarr")),
                 ("/sabnzbd", os.path.join(data_root, "sabnzbd")),
                 ("/mediastorm", os.path.join(data_root, "mediastorm")),
                 ("/altmount", os.path.join(data_root, "altmount")),
@@ -861,6 +870,14 @@ def migrate_symlinks():
                 )
 
             for original_path, data_path in symlink_map:
+                if original_path == "/chaptarr":
+                    try:
+                        _prepare_chaptarr_data_alias(original_path, data_path)
+                    except (OSError, ValueError, RuntimeError) as error:
+                        logger.warning(
+                            "Chaptarr state mapping requires review: %s", error
+                        )
+                    continue
                 if original_path == "/silo":
                     try:
                         migrate_and_symlink(original_path, data_path, private_silo=True)

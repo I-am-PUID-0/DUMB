@@ -1935,6 +1935,7 @@ class ProcessHandler:
                     "maintainerr",
                     "aiostreams",
                     "audiobookshelf",
+                    "chaptarr",
                     "mediastorm",
                     "traefik_proxy_admin",
                     "authelia",

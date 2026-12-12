@@ -94,9 +94,22 @@ from utils.audiobookshelf_installer import (
     install_audiobookshelf_runtime,
     validate_audiobookshelf_node_runtime,
 )
+from utils.chaptarr_installer import (
+    ChaptarrInstallError,
+    chaptarr_install_selector,
+    chaptarr_runtime_matches_selection,
+    chaptarr_runtime_ready,
+    install_chaptarr_runtime,
+    validate_chaptarr_dotnet_runtime,
+)
 from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_launch_config,
+)
+from utils.chaptarr_settings import (
+    ChaptarrConfigurationError,
+    chaptarr_launch_config,
+    prepare_chaptarr_configuration,
 )
 from utils.sabnzbd_installer import (
     SABNZBD_INSTALL_LOCK,
@@ -211,6 +224,7 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "profilarr",
         "aiostreams",
         "audiobookshelf",
+        "chaptarr",
         "sabnzbd",
         "silo",
         "sonarr",
@@ -233,6 +247,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "pulsarr",
         "maintainerr",
         "audiobookshelf",
+        "chaptarr",
         "sabnzbd",
         "silo",
         "neutarr",
@@ -1684,6 +1699,14 @@ def setup_release_version(process_handler, config, process_name, key):
             with _get_install_lock("audiobookshelf"):
                 install_audiobookshelf_runtime(config, force=True)
         except AudiobookshelfInstallError as error:
+            return False, str(error)
+        return True, None
+
+    if key == "chaptarr":
+        try:
+            with _get_install_lock("chaptarr"):
+                install_chaptarr_runtime(config, force=True)
+        except ChaptarrInstallError as error:
             return False, str(error)
         return True, None
 
@@ -3264,6 +3287,14 @@ def _setup_project_inner(
                 return False, error
         if key == "audiobookshelf":
             success, error = setup_audiobookshelf(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+        if key == "chaptarr":
+            success, error = setup_chaptarr(
                 process_handler,
                 install_only=install_phase and not configure_phase,
                 configure_only=configure_phase and not install_phase,
@@ -8880,6 +8911,37 @@ def _audiobookshelf_launch_configuration(config):
     return launch
 
 
+def _chaptarr_launch_configuration(config):
+    from utils.user_management import _filesystem_type
+
+    launch = chaptarr_launch_config(config)
+    filesystem = str(_filesystem_type(launch["config_dir"]) or "").lower()
+    if (
+        not filesystem
+        or filesystem
+        in {
+            "9p",
+            "ceph",
+            "cifs",
+            "davfs",
+            "davfs2",
+            "glusterfs",
+            "lustre",
+            "nfs",
+            "nfs4",
+            "smb3",
+            "smbfs",
+            "sshfs",
+        }
+        or filesystem.startswith("fuse")
+    ):
+        raise ChaptarrConfigurationError(
+            "Chaptarr config_dir must use a local filesystem for SQLite; "
+            "select a local config directory instead of NFS or SMB."
+        )
+    return launch
+
+
 def setup_silo(
     process_handler, install_only: bool = False, configure_only: bool = False
 ):
@@ -8982,6 +9044,55 @@ def setup_audiobookshelf(
     ) as error:
         return False, str(error)
     logger.info("Audiobookshelf setup complete.")
+    return True, None
+
+
+def setup_chaptarr(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("chaptarr")
+    if not config:
+        return False, "Chaptarr configuration not found."
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Chaptarr setup phase."
+    try:
+        launch = _chaptarr_launch_configuration(config)
+        selector = chaptarr_install_selector(config)
+        runtime = launch["runtime_dir"]
+        matches = chaptarr_runtime_ready(runtime) and (
+            chaptarr_runtime_matches_selection(runtime, selector)
+        )
+        if not matches:
+            if configure_only:
+                return False, (
+                    "Chaptarr runtime is missing or does not match the selected "
+                    "source; run the install phase before configuration."
+                )
+            with _get_install_lock("chaptarr"):
+                install_chaptarr_runtime(config)
+        validate_chaptarr_dotnet_runtime(runtime)
+        if install_only:
+            return True, None
+        launch = prepare_chaptarr_configuration(config, CONFIG_MANAGER.config)
+        previous = copy.deepcopy(config)
+        config.update(launch)
+        if config != previous:
+            try:
+                CONFIG_MANAGER.save_config(config.get("process_name") or "Chaptarr")
+            except Exception:
+                config.clear()
+                config.update(previous)
+                raise
+    except (
+        ChaptarrConfigurationError,
+        ChaptarrInstallError,
+        OSError,
+    ) as error:
+        return False, str(error)
+    logger.info("Chaptarr setup complete.")
     return True, None
 
 

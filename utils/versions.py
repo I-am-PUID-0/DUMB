@@ -330,7 +330,7 @@ class Versions:
                     "version.txt",
                 )
                 is_file = True
-            elif key in {"audiobookshelf", "silo", "sabnzbd"}:
+            elif key in {"audiobookshelf", "chaptarr", "silo", "sabnzbd"}:
                 config = CONFIG_MANAGER.get_instance(instance_name, key)
                 if not config:
                     raise ValueError(f"Configuration for {process_name} not found.")
@@ -614,6 +614,7 @@ class Versions:
                             or key == "mediastorm"
                             or key == "aiostreams"
                             or key == "audiobookshelf"
+                            or key == "chaptarr"
                             or key == "sabnzbd"
                             or key == "silo"
                             or key == "altmount"

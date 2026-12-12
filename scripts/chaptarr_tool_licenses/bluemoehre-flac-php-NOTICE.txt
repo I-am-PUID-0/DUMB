@@ -1,0 +1,12 @@
+/**
+ * @license GNU General Public License http://www.gnu.org/licenses/licenses.html#GPL
+ * @author BlueMöhre <bluemoehre@gmx.de>
+ * @copyright 2012 BlueMöhre
+ * @link http://www.github.com/bluemoehre
+ *
+ * This code is based upon the really great FLAC-Project by Josh Coalson
+ * http://flac.sourceforge.net
+ *
+ * This code is formatted regarding the official code style (mostly ;)
+ * http://github.com/php-fig/fig-standards/tree/master/accepted
+ */

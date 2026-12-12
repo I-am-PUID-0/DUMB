@@ -95,6 +95,7 @@ PERSISTENT_DATA_NAMES = {
     "maintainerr": "maintainerr",
     "aiostreams": "aiostreams",
     "audiobookshelf": "audiobookshelf",
+    "chaptarr": "chaptarr",
     "sabnzbd": "sabnzbd",
     "mediastorm": "mediastorm",
     "altmount": "altmount",
@@ -108,6 +109,8 @@ def _directory_fields(service_key: str) -> tuple[str, ...]:
         return ("runtime_dir",)
     if service_key == "audiobookshelf":
         return (*DIRECTORY_FIELDS, "runtime_dir", "metadata_dir")
+    if service_key == "chaptarr":
+        return (*DIRECTORY_FIELDS, "runtime_dir")
     if service_key == "silo":
         return (*DIRECTORY_FIELDS, "runtime_dir")
     return DIRECTORY_FIELDS
@@ -367,6 +370,25 @@ def _audiobookshelf_cleanup_warning(path: str, source: str) -> str | None:
     return None
 
 
+def _chaptarr_cleanup_warning(path: str, source: str) -> str | None:
+    if source == "runtime_dir" and os.path.islink(path):
+        return f"Retained symbolic-link runtime {path}."
+    if not _path_exists(path):
+        return None
+    if not os.path.isdir(path):
+        return f"Retained {path}: the configured {source} is not a directory."
+    if source == "runtime_dir":
+        from utils.chaptarr_installer import chaptarr_runtime_owned
+
+        try:
+            nonempty = bool(os.listdir(path))
+        except OSError:
+            return f"Retained {path}: runtime ownership could not be checked."
+        if nonempty and not chaptarr_runtime_owned(path):
+            return f"Retained {path}: it is not a recognized controller-owned Chaptarr runtime."
+    return None
+
+
 def _silo_cleanup_warning(path: str, source: str) -> str | None:
     if source != "runtime_dir":
         return None
@@ -423,11 +445,14 @@ def _candidate_targets(
         config_manager.config, service_key, instance_name, current
     )
     if persistent:
-        if service_key == "audiobookshelf":
-            # Only these managed leaves belong to Audiobookshelf. Never clear
+        if service_key in {"audiobookshelf", "chaptarr"}:
+            # Only these dedicated service leaves are managed. Never clear
             # their containing namespace, which can hold unrelated siblings.
             allowed_roots.extend(
-                os.path.join(persistent, name) for name in ("config", "metadata")
+                os.path.join(persistent, name)
+                for name in (
+                    ("config",) if service_key == "chaptarr" else ("config", "metadata")
+                )
             )
         else:
             allowed_roots.append(_normalized_absolute(persistent))
@@ -436,7 +461,7 @@ def _candidate_targets(
         value = current.get(field)
         if isinstance(value, str) and value.startswith("/"):
             candidates.append((value, "directory", field))
-    if persistent and service_key not in {"audiobookshelf", "sabnzbd"}:
+    if persistent and service_key not in {"audiobookshelf", "chaptarr", "sabnzbd"}:
         candidates.append((persistent, "directory", "persistent_data"))
 
     other_roots = _other_owned_roots(config_manager.config, process_name)
@@ -455,6 +480,11 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key == "chaptarr":
+            warning = _chaptarr_cleanup_warning(path, source)
+            if warning:
+                warnings.append(warning)
+                continue
         if service_key == "silo":
             warning = _silo_cleanup_warning(path, source)
             if warning:
@@ -468,7 +498,8 @@ def _candidate_targets(
         shared_with = _is_shared_directory(
             path,
             other_roots,
-            protect_ancestor_roots=service_key in {"audiobookshelf", "silo", "sabnzbd"},
+            protect_ancestor_roots=service_key
+            in {"audiobookshelf", "chaptarr", "silo", "sabnzbd"},
         )
         if shared_with:
             warnings.append(

@@ -60,6 +60,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
       python3.11 python3.11-venv python3.11-dev python3.12 python3.12-venv python3.12-dev libffi-dev libpython3.11 libpq-dev \
       fuse3 libfuse-dev ffmpeg mesa-va-drivers mesa-vulkan-drivers openssl unzip par2 unrar 7zip pkg-config \
       libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev libpixman-1-dev librsvg2-dev \
+      php-cli php-mbstring php-xml php-curl php-zip \
       postgresql-client-16 postgresql-16 postgresql-contrib-16 postgresql-16-pgvector pgagent libvips-dev \
       htop bash tini gpgv && \
     test -f /usr/include/fuse/fuse.h && \
@@ -92,6 +93,20 @@ ENV LANG=C.UTF-8 \
 # make Postgres client binaries available in login shells
 RUN echo "export PATH=/usr/lib/postgresql/16/bin:\$PATH" > /etc/profile.d/postgresql.sh
 RUN echo "export PATH=/usr/lib/postgresql/16/bin:\$PATH" >> /root/.bashrc
+
+####################################################################################################################################################
+# Chaptarr conversion tools: retain native utilities, source and notices, not build dependencies.
+####################################################################################################################################################
+FROM base AS chaptarr-tools-builder
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    apt-get update && \
+    apt-get install -y --no-install-recommends cmake ninja-build && \
+    rm -rf /var/lib/apt/lists/*
+COPY scripts/install_chaptarr_tools.py scripts/chaptarr_tool_licenses.json /tmp/chaptarr-tools-build/
+COPY scripts/chaptarr_tool_licenses /tmp/chaptarr-tools-build/chaptarr_tool_licenses
+COPY scripts/chaptarr_php_time /tmp/chaptarr-tools-build/chaptarr_php_time
+RUN python3 /tmp/chaptarr-tools-build/install_chaptarr_tools.py --prefix /opt/chaptarr-tools && \
+    rm -rf /tmp/chaptarr-tools-build
 
 ####################################################################################################################################################
 # Stage 1: pgadmin-builder
@@ -349,6 +364,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 
 # Copy artifacts from builder stages ---------------------------------------------------------------------------------------------------------------
 COPY --from=requirements-builder /venv /venv
+COPY --from=chaptarr-tools-builder /opt/chaptarr-tools /opt/chaptarr-tools
 COPY --from=pgadmin-builder /pgadmin/venv /pgadmin/venv
 COPY --from=systemstats-builder /usr/share/postgresql/16/extension/system_stats* /usr/share/postgresql/16/extension/
 COPY --from=systemstats-builder /usr/lib/postgresql/16/lib/system_stats.so /usr/lib/postgresql/16/lib/

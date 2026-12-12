@@ -47,6 +47,7 @@ UI_SERVICE_DEFS = [
         "config_key": "audiobookshelf",
         "path": "/audiobookshelf/",
     },
+    {"name": "chaptarr", "config_key": "chaptarr", "path": "/chaptarr/"},
     {"name": "sabnzbd", "config_key": "sabnzbd", "path": "/sabnzbd/"},
     {"name": "mediastorm", "config_key": "mediastorm", "path": "/admin"},
     {"name": "authelia", "config_key": "authelia"},

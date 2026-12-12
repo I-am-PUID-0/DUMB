@@ -817,6 +817,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "audiobookshelf",
                 "authelia",
                 "bazarr",
+                "chaptarr",
                 "cli_battery",
                 "cli_debrid",
                 "decypharr",

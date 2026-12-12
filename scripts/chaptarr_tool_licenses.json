@@ -1,0 +1,598 @@
+{
+  "format": 1,
+  "artifact": {
+    "name": "sandreas/m4b-tool",
+    "version": "0.5.2",
+    "url": "https://github.com/sandreas/m4b-tool/releases/download/v0.5.2/m4b-tool.phar",
+    "sha256": "a3ea9b81a4e8ce10ecc85c1fc712c982ba2622f2ed0318fb558dadfad4a590fa",
+    "source_commit": "d0baca0b2e4f902920c07f380f0865acd8837fd5"
+  },
+  "inventory": {
+    "main_metadata": "vendor/composer/installed.php",
+    "box_metadata": ".box/vendor/composer/installed.php",
+    "physical_main_dependency_packages": 29,
+    "physical_box_dependency_packages": 1,
+    "main_dependency_refs_match_source_composer_lock": true,
+    "note": "The PHAR contains no installed.json. Count only dependency directories containing physical files: installed.php also lists omitted development packages. The installed bundle substitutes the original php-time component as recorded below."
+  },
+  "files": [
+    {
+      "license_file": "bluemoehre-flac-php-NOTICE.txt",
+      "sha256": "d523692e18111d53311e734bb22fee5b950a74e7f13ad18ab0925aa74af306e4",
+      "source_url": "https://github.com/bluemoehre/flac-php/blob/0194a5090124983d5dd8e72440d04955da0abc42/flac.class.php"
+    },
+    {
+      "license_file": "Box-requirement-checker-MIT.txt",
+      "sha256": "ba2dfc30b9659262549c839894838d9a1fe78ca533d0338cebc2f4f634b3bb12",
+      "source_url": "https://github.com/box-project/box/blob/1e10a1e974a831b64dab801d09dffa6acd43bd7f/LICENSE",
+      "source_blob_sha": "b8ccbe19e19faf60085a5bd66eb6817dc5f90af4"
+    },
+    {
+      "license_file": "BSD-3-Clause-twig-twig.txt",
+      "sha256": "316323176f9305a06009399e36725413f7e3ef69858c9ef5213a39dc8e914609",
+      "source_url": "https://github.com/twigphp/Twig/blob/0b6f9d8370bb3b7f1ce5313ed8feb0fafd6e399a/LICENSE",
+      "source_blob_sha": "fd8234e511bc58044425ec6eb63c6497de8b7a81"
+    },
+    {
+      "license_file": "Composer-autoloader-MIT.txt",
+      "sha256": "c8cce4b6b9729f264ffdf9296d505d63432497feeed1f586d1902b942197e024",
+      "source_url": "https://github.com/sandreas/m4b-tool/releases/download/v0.5.2/m4b-tool.phar#vendor/composer/LICENSE"
+    },
+    {
+      "license_file": "GNU-GPL-3.0.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "source_url": "https://www.gnu.org/licenses/gpl-3.0.txt"
+    },
+    {
+      "license_file": "LGPL-3.0-wapmorgan-mp3info.txt",
+      "sha256": "f97bc4bb9b7ae8a653941073678b5c7775e8de44a01c3bcc21e7cdc148b90e61",
+      "source_url": "https://github.com/wapmorgan/Mp3Info/blob/f4e3b0d606732f667729c116e1baa4f845a65f9d/LICENSE",
+      "source_blob_sha": "6600f1c98d995efe077a253b2314cf26e633f32e"
+    },
+    {
+      "license_file": "MIT-composer-semver.txt",
+      "sha256": "6bb16991cf366c84116c5f6a4d5078f7113ebc47d1f245ea9b57b8c10abd7479",
+      "source_url": "https://github.com/composer/semver/blob/35e8d0af4486141bc745f23a29cc2091eb624a32/LICENSE",
+      "source_blob_sha": "466975862624c73fa7ba3d55e0e05f7be6d6e0a6"
+    },
+    {
+      "license_file": "MIT-doctrine-collections.txt",
+      "sha256": "56da5bcd981090c3dde39d8c692422323f09227403924c63befa954a194996e6",
+      "source_url": "https://github.com/doctrine/collections/blob/d8af7f248c74f195f7347424600fd9e17b57af59/LICENSE",
+      "source_blob_sha": "5e781fce4bb504715ba0ec0188715b18a198ca6b"
+    },
+    {
+      "license_file": "MIT-doctrine-deprecations.txt",
+      "sha256": "fab123d96d6e51e89e46358eb3578d1f3c72b794b9bdf2f0a9ff94d799721b6d",
+      "source_url": "https://github.com/doctrine/deprecations/blob/dfbaa3c2d2e9a9df1118213f3b8b0c597bb99fab/LICENSE",
+      "source_blob_sha": "156905cdd0ac5a3f0f681242d47e9c97a0d0be2f"
+    },
+    {
+      "license_file": "MIT-lywzx-php-epub.txt",
+      "sha256": "6460465b2542f96bf652daa602f90ccb83ee034b9230285257d0fea31a677bc2",
+      "source_url": "https://github.com/lywzx/php-epub/blob/ad1a1173d97ff830ad6a7cd7be3164c6b20e60ed/LICENSE",
+      "source_blob_sha": "9f463ef0046d214cc9b270b0bd87761607affe05"
+    },
+    {
+      "license_file": "MIT-monolog-monolog.txt",
+      "sha256": "dd678c7de632ca2119083c763400237fabd45510dec4680b1eb5d6c0e7700379",
+      "source_url": "https://github.com/Seldaek/monolog/blob/904713c5929655dc9b97288b69cfeedad610c9a1/LICENSE",
+      "source_blob_sha": "16473219bfcb9d27a4f2622340b15d652d68730c"
+    },
+    {
+      "license_file": "MIT-psr-cache.txt",
+      "sha256": "a5291f8c6905c638db35dc564c0924ba99365248cdc8f9978b5b637f374af7d6",
+      "source_url": "https://github.com/php-fig/cache/blob/aa5030cfa5405eccfdcb1083ce040c2cb8d253bf/LICENSE.txt",
+      "source_blob_sha": "b1c2c97b9d42af7147b9a1a56848d7c746418f8c"
+    },
+    {
+      "license_file": "MIT-psr-container.txt",
+      "sha256": "0688ee39285c33067ad77d82349cdacb5569756bea4398b34bb223af9e57f1c0",
+      "source_url": "https://github.com/php-fig/container/blob/c71ecc56dfe541dbd90c5360474fbc405f8d5963/LICENSE",
+      "source_blob_sha": "2877a4894ee539cf6ead668a1ea696823d506687"
+    },
+    {
+      "license_file": "MIT-psr-http-message.txt",
+      "sha256": "8d36e938943b04ef01994bb148793c971685b746d0ced31da03a97594a47ee62",
+      "source_url": "https://github.com/php-fig/http-message/blob/402d35bcb92c70c026d1a6a9883f06b2ead23d71/LICENSE",
+      "source_blob_sha": "c2d8e452de1bc5fc64680e356e7508e12527a02a"
+    },
+    {
+      "license_file": "MIT-psr-log.txt",
+      "sha256": "6e944907067bae93c00a9f2ad51032243820b22df34b77c77690d46cb2e98e24",
+      "source_url": "https://github.com/php-fig/log/blob/d49695b909c3b7628b6289db5479a1c204601f11/LICENSE",
+      "source_blob_sha": "474c952b4b50c761c9b031f410ac0dfbc1daac4c"
+    },
+    {
+      "license_file": "MIT-sandreas-php-strings.txt",
+      "sha256": "eda2432bf552989db82e79c21be8483de7269eb630726590a640e54ffc72f754",
+      "source_url": "https://github.com/sandreas/php-strings/blob/971f8f94619655b186332eed4218577d7069cab1/LICENSE",
+      "source_blob_sha": "b59eab2b4ea327e7e605d8df74a8383df6b486d2"
+    },
+    {
+      "license_file": "MIT-symfony-cache-contracts.txt",
+      "sha256": "375396ec5755e9c27dd9c513c0eb4c2923881aba98b941f156e92ed6ec1cfa19",
+      "source_url": "https://github.com/symfony/cache-contracts/blob/df6a1a44c890faded49a5fca33c2d5c5fd3c2197/LICENSE",
+      "source_blob_sha": "7536caeae80d886b8bf52199ed380549bf0b4236"
+    },
+    {
+      "license_file": "MIT-symfony-cache.txt",
+      "sha256": "94b02414fb0c736c107f63e4f6fb7882ab1aa797b818acc7f52cf4902fb4bdf4",
+      "source_url": "https://github.com/symfony/cache/blob/23b61c9592ee72233c31625f0ae805dd1571e928/LICENSE",
+      "source_blob_sha": "0223acd4a01f47e52df4bb6ccd83a9a0a1b843c3"
+    },
+    {
+      "license_file": "MIT-symfony-console.txt",
+      "sha256": "18da7e490d2aa77197a0619b25bcc771a0110132a9d76071665718d3295e73cb",
+      "source_url": "https://github.com/symfony/console/blob/3284aafcac338b6e86fd955ee4d794cbe434151a/LICENSE",
+      "source_blob_sha": "0138f8f0713513e6452a5b7a428b9cf555bb1377"
+    },
+    {
+      "license_file": "MIT-symfony-deprecation-contracts.txt",
+      "sha256": "b92809182501f0fa422167ea44484b41877e1736e8283d0377fdc9664bb9a02d",
+      "source_url": "https://github.com/symfony/deprecation-contracts/blob/0e0d29ce1f20deffb4ab1b016a7257c4f1e789a1/LICENSE",
+      "source_blob_sha": "0ed3a246553be1f950d5bb734f24edef403dc03d"
+    },
+    {
+      "license_file": "MIT-symfony-polyfill-intl-grapheme.txt",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31",
+      "source_url": "https://github.com/symfony/polyfill-intl-grapheme/blob/b9123926e3b7bc2f98c02ad54f6a4b02b91a8abe/LICENSE",
+      "source_blob_sha": "6e3afce692a768f69de3f66228dc8edda3c58602"
+    },
+    {
+      "license_file": "MIT-symfony-polyfill-php81.txt",
+      "sha256": "a2ba3111206940764c7b262f3f3d2c0eefefff6171bc774f9f137d71e702be1c",
+      "source_url": "https://github.com/symfony/polyfill-php81/blob/4a4cfc2d253c21a5ad0e53071df248ed48c6ce5c/LICENSE",
+      "source_blob_sha": "99c6bdf356ee73e9b2e841a131c4617ac5219f06"
+    },
+    {
+      "license_file": "MIT-symfony-string.txt",
+      "sha256": "0bedd88a1c55457e9731dd9b99ceb976675bee5412d9565eb31ac84533df7bb5",
+      "source_url": "https://github.com/symfony/string/blob/61b72d66bf96c360a727ae6232df5ac83c71f626/LICENSE",
+      "source_blob_sha": "f37c76b591dbd6110b797827fd147839f9445e12"
+    },
+    {
+      "license_file": "MIT-wapmorgan-binary-stream.txt",
+      "sha256": "afb11426e09da40a1ae4f8fa17ddcc6b6a52d14df04c29bc5bcd06eb8730624d",
+      "source_url": "https://github.com/wapmorgan/BinaryStream/blob/ca4989c15801635d79f65426b1b0fc6fe803b620/LICENSE",
+      "source_blob_sha": "8864d4a39633c1bcb33a8983d146d0b6390ed3d0"
+    },
+    {
+      "license_file": "MIT-wapmorgan-file-type-detector.txt",
+      "sha256": "2a50d5b85df79a0ad844670b1c93fbbbfa2d243e23109ab04c3b273950efa329",
+      "source_url": "https://github.com/wapmorgan/FileTypeDetector/blob/1db30747b674fe9444294c5393794d18f712f114/LICENSE",
+      "source_blob_sha": "20efd1b3e9763444d06a2d5e47b6bf048d83e7f4"
+    }
+  ],
+  "packages": [
+    {
+      "name": "bluemoehre/flac-php",
+      "version": "v1.0.2",
+      "source_url": "https://github.com/bluemoehre/flac-php",
+      "source_commit": "0194a5090124983d5dd8e72440d04955da0abc42",
+      "license": "GPL-3.0-only",
+      "declared_license": "GPL (version not specified in source header)",
+      "license_basis": "The original source header names GNU GPL without a version. This distribution selects GPL version 3 under GPL section 14; preserve the original header and attribution.",
+      "license_file": "GNU-GPL-3.0.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "supplementary_files": [
+        "bluemoehre-flac-php-NOTICE.txt"
+      ],
+      "phar_scope": "vendor",
+      "phar_files": 1,
+      "corresponding_source": {
+        "filename": "flac-php-source.tar.gz",
+        "url": "https://codeload.github.com/bluemoehre/flac-php/tar.gz/0194a5090124983d5dd8e72440d04955da0abc42",
+        "sha256": "3e7c33bb56244371d3c8911bdb1a283d8c12f675cc56db6a74ee08854918abb1",
+        "size_bytes": 2852
+      }
+    },
+    {
+      "name": "composer/autoload-runtime",
+      "version": "not recorded in embedded autoload files",
+      "source_url": "https://github.com/composer/composer",
+      "source_commit": null,
+      "license": "MIT",
+      "declared_license": "MIT",
+      "license_file": "Composer-autoloader-MIT.txt",
+      "sha256": "c8cce4b6b9729f264ffdf9296d505d63432497feeed1f586d1902b942197e024",
+      "phar_scope": [
+        "vendor/composer",
+        ".box/vendor/composer"
+      ],
+      "provenance_note": "The exact full MIT notice is retained in both PHAR subtrees. No generator version or upstream commit is recorded; do not infer one."
+    },
+    {
+      "name": "composer/semver",
+      "version": "3.4.0",
+      "source_url": "https://github.com/composer/semver",
+      "source_commit": "35e8d0af4486141bc745f23a29cc2091eb624a32",
+      "license": "MIT",
+      "phar_scope": ".box/vendor",
+      "phar_files": 13,
+      "declared_license": "MIT",
+      "license_file": "MIT-composer-semver.txt",
+      "sha256": "6bb16991cf366c84116c5f6a4d5078f7113ebc47d1f245ea9b57b8c10abd7479"
+    },
+    {
+      "name": "doctrine/collections",
+      "version": "2.2.2",
+      "source_url": "https://github.com/doctrine/collections",
+      "source_commit": "d8af7f248c74f195f7347424600fd9e17b57af59",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 14,
+      "declared_license": "MIT",
+      "license_file": "MIT-doctrine-collections.txt",
+      "sha256": "56da5bcd981090c3dde39d8c692422323f09227403924c63befa954a194996e6"
+    },
+    {
+      "name": "doctrine/deprecations",
+      "version": "1.1.3",
+      "source_url": "https://github.com/doctrine/deprecations",
+      "source_commit": "dfbaa3c2d2e9a9df1118213f3b8b0c597bb99fab",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 2,
+      "declared_license": "MIT",
+      "license_file": "MIT-doctrine-deprecations.txt",
+      "sha256": "fab123d96d6e51e89e46358eb3578d1f3c72b794b9bdf2f0a9ff94d799721b6d"
+    },
+    {
+      "name": "dumb/php-time-compat",
+      "version": "1",
+      "source_url": "https://github.com/I-am-PUID-0/DUMB/tree/dev/scripts/chaptarr_php_time",
+      "source_commit": null,
+      "license": "GPL-3.0-only",
+      "declared_license": "GPL-3.0-only",
+      "license_file": "GNU-GPL-3.0.txt",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "status": "original_gpl3_compatibility_replacement",
+      "phar_scope": "vendor/sandreas/php-time",
+      "replaces": {
+        "name": "sandreas/php-time",
+        "version": "dev-master",
+        "source_url": "https://github.com/sandreas/php-time",
+        "source_commit": "e0bcc91af8d14e21445eb167050e58af205152fd",
+        "declared_license": "MIT",
+        "actual_license_file": "LICENSE",
+        "actual_license": "LicenseRef-DBAD-1.0",
+        "actual_license_sha256": "b65118a9b4461816d6015e92bf0a2c21a80b395e4cb6ecd719b050beefa93f49",
+        "conflict": "composer.json declares MIT but the exact source LICENSE is DBAD version 1. The original dependency code must not be included in the installed bundle."
+      },
+      "provenance_note": "An independently authored DUMB-owned public-API compatibility module replaces both original PHP files. Its exact source hashes and validation status must be bound by the conversion bundle manifest; original upstream PHP code and the original PHAR archive are excluded from the installed bundle.",
+      "runtime_build": "0.5.2+dumb.1"
+    },
+    {
+      "name": "humbug/requirement-checker",
+      "version": "4.x.x-dev (embedded Box namespace HumbugBox451)",
+      "source_url": "https://github.com/box-project/box",
+      "source_commit": null,
+      "license": "MIT",
+      "declared_license": "MIT",
+      "license_file": "Box-requirement-checker-MIT.txt",
+      "sha256": "ba2dfc30b9659262549c839894838d9a1fe78ca533d0338cebc2f4f634b3bb12",
+      "license_source_commit": "1e10a1e974a831b64dab801d09dffa6acd43bd7f",
+      "phar_scope": [
+        ".box/src",
+        ".box/bin",
+        ".box/.requirements.php"
+      ],
+      "provenance_note": "Embedded installed.php records no root reference. Box 4.5.1 is identified by the HumbugBox451 scoped namespace; its immutable published source supplies the MIT notice. Embedded PHP is scoped/transformed, so a byte-identical upstream source commit is not asserted."
+    },
+    {
+      "name": "lywzx/php-epub",
+      "version": "v0.1.2",
+      "source_url": "https://github.com/lywzx/php-epub",
+      "source_commit": "ad1a1173d97ff830ad6a7cd7be3164c6b20e60ed",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 13,
+      "declared_license": "MIT",
+      "license_file": "MIT-lywzx-php-epub.txt",
+      "sha256": "6460465b2542f96bf652daa602f90ccb83ee034b9230285257d0fea31a677bc2"
+    },
+    {
+      "name": "monolog/monolog",
+      "version": "1.27.1",
+      "source_url": "https://github.com/Seldaek/monolog",
+      "source_commit": "904713c5929655dc9b97288b69cfeedad610c9a1",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 97,
+      "declared_license": "MIT",
+      "license_file": "MIT-monolog-monolog.txt",
+      "sha256": "dd678c7de632ca2119083c763400237fabd45510dec4680b1eb5d6c0e7700379"
+    },
+    {
+      "name": "psr/cache",
+      "version": "3.0.0",
+      "source_url": "https://github.com/php-fig/cache",
+      "source_commit": "aa5030cfa5405eccfdcb1083ce040c2cb8d253bf",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 4,
+      "declared_license": "MIT",
+      "license_file": "MIT-psr-cache.txt",
+      "sha256": "a5291f8c6905c638db35dc564c0924ba99365248cdc8f9978b5b637f374af7d6"
+    },
+    {
+      "name": "psr/container",
+      "version": "2.0.2",
+      "source_url": "https://github.com/php-fig/container",
+      "source_commit": "c71ecc56dfe541dbd90c5360474fbc405f8d5963",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 3,
+      "declared_license": "MIT",
+      "license_file": "MIT-psr-container.txt",
+      "sha256": "0688ee39285c33067ad77d82349cdacb5569756bea4398b34bb223af9e57f1c0"
+    },
+    {
+      "name": "psr/http-message",
+      "version": "2.0",
+      "source_url": "https://github.com/php-fig/http-message",
+      "source_commit": "402d35bcb92c70c026d1a6a9883f06b2ead23d71",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 7,
+      "declared_license": "MIT",
+      "license_file": "MIT-psr-http-message.txt",
+      "sha256": "8d36e938943b04ef01994bb148793c971685b746d0ced31da03a97594a47ee62"
+    },
+    {
+      "name": "psr/log",
+      "version": "1.1.4",
+      "source_url": "https://github.com/php-fig/log",
+      "source_commit": "d49695b909c3b7628b6289db5479a1c204601f11",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 11,
+      "declared_license": "MIT",
+      "license_file": "MIT-psr-log.txt",
+      "sha256": "6e944907067bae93c00a9f2ad51032243820b22df34b77c77690d46cb2e98e24"
+    },
+    {
+      "name": "sandreas/php-strings",
+      "version": "dev-master",
+      "source_url": "https://github.com/sandreas/php-strings",
+      "source_commit": "971f8f94619655b186332eed4218577d7069cab1",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 10,
+      "declared_license": "MIT",
+      "license_file": "MIT-sandreas-php-strings.txt",
+      "sha256": "eda2432bf552989db82e79c21be8483de7269eb630726590a640e54ffc72f754"
+    },
+    {
+      "name": "symfony/cache",
+      "version": "v7.1.7",
+      "source_url": "https://github.com/symfony/cache",
+      "source_commit": "23b61c9592ee72233c31625f0ae805dd1571e928",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 64,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-cache.txt",
+      "sha256": "94b02414fb0c736c107f63e4f6fb7882ab1aa797b818acc7f52cf4902fb4bdf4"
+    },
+    {
+      "name": "symfony/cache-contracts",
+      "version": "v3.5.0",
+      "source_url": "https://github.com/symfony/cache-contracts",
+      "source_commit": "df6a1a44c890faded49a5fca33c2d5c5fd3c2197",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 5,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-cache-contracts.txt",
+      "sha256": "375396ec5755e9c27dd9c513c0eb4c2923881aba98b941f156e92ed6ec1cfa19"
+    },
+    {
+      "name": "symfony/console",
+      "version": "v7.1.7",
+      "source_url": "https://github.com/symfony/console",
+      "source_commit": "3284aafcac338b6e86fd955ee4d794cbe434151a",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 119,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-console.txt",
+      "sha256": "18da7e490d2aa77197a0619b25bcc771a0110132a9d76071665718d3295e73cb"
+    },
+    {
+      "name": "symfony/deprecation-contracts",
+      "version": "v3.5.0",
+      "source_url": "https://github.com/symfony/deprecation-contracts",
+      "source_commit": "0e0d29ce1f20deffb4ab1b016a7257c4f1e789a1",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 1,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-deprecation-contracts.txt",
+      "sha256": "b92809182501f0fa422167ea44484b41877e1736e8283d0377fdc9664bb9a02d"
+    },
+    {
+      "name": "symfony/polyfill-ctype",
+      "version": "v1.31.0",
+      "source_url": "https://github.com/symfony/polyfill-ctype",
+      "source_commit": "a3cc8b044a6ea513310cbd48ef7333b384945638",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 3,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-cache-contracts.txt",
+      "sha256": "375396ec5755e9c27dd9c513c0eb4c2923881aba98b941f156e92ed6ec1cfa19"
+    },
+    {
+      "name": "symfony/polyfill-intl-grapheme",
+      "version": "v1.31.0",
+      "source_url": "https://github.com/symfony/polyfill-intl-grapheme",
+      "source_commit": "b9123926e3b7bc2f98c02ad54f6a4b02b91a8abe",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 3,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-polyfill-intl-grapheme.txt",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "name": "symfony/polyfill-intl-normalizer",
+      "version": "v1.31.0",
+      "source_url": "https://github.com/symfony/polyfill-intl-normalizer",
+      "source_commit": "3833d7255cc303546435cb650316bff708a1c75c",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 8,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-polyfill-intl-grapheme.txt",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "name": "symfony/polyfill-mbstring",
+      "version": "v1.31.0",
+      "source_url": "https://github.com/symfony/polyfill-mbstring",
+      "source_commit": "85181ba99b2345b0ef10ce42ecac37612d9fd341",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 7,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-polyfill-intl-grapheme.txt",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "name": "symfony/polyfill-php81",
+      "version": "v1.31.0",
+      "source_url": "https://github.com/symfony/polyfill-php81",
+      "source_commit": "4a4cfc2d253c21a5ad0e53071df248ed48c6ce5c",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 4,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-polyfill-php81.txt",
+      "sha256": "a2ba3111206940764c7b262f3f3d2c0eefefff6171bc774f9f137d71e702be1c"
+    },
+    {
+      "name": "symfony/process",
+      "version": "v7.1.7",
+      "source_url": "https://github.com/symfony/process",
+      "source_commit": "9b8a40b7289767aa7117e957573c2a535efe6585",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 23,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-console.txt",
+      "sha256": "18da7e490d2aa77197a0619b25bcc771a0110132a9d76071665718d3295e73cb"
+    },
+    {
+      "name": "symfony/service-contracts",
+      "version": "v3.5.0",
+      "source_url": "https://github.com/symfony/service-contracts",
+      "source_commit": "bd1d9e59a81d8fa4acdcea3f617c581f7475a80f",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 11,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-cache-contracts.txt",
+      "sha256": "375396ec5755e9c27dd9c513c0eb4c2923881aba98b941f156e92ed6ec1cfa19"
+    },
+    {
+      "name": "symfony/string",
+      "version": "v7.1.6",
+      "source_url": "https://github.com/symfony/string",
+      "source_commit": "61b72d66bf96c360a727ae6232df5ac83c71f626",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 17,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-string.txt",
+      "sha256": "0bedd88a1c55457e9731dd9b99ceb976675bee5412d9565eb31ac84533df7bb5"
+    },
+    {
+      "name": "symfony/var-exporter",
+      "version": "v7.1.6",
+      "source_url": "https://github.com/symfony/var-exporter",
+      "source_commit": "90173ef89c40e7c8c616653241048705f84130ef",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 19,
+      "declared_license": "MIT",
+      "license_file": "MIT-symfony-cache-contracts.txt",
+      "sha256": "375396ec5755e9c27dd9c513c0eb4c2923881aba98b941f156e92ed6ec1cfa19"
+    },
+    {
+      "name": "twig/twig",
+      "version": "v3.14.2",
+      "source_url": "https://github.com/twigphp/Twig",
+      "source_commit": "0b6f9d8370bb3b7f1ce5313ed8feb0fafd6e399a",
+      "license": "BSD-3-Clause",
+      "phar_scope": "vendor",
+      "phar_files": 198,
+      "declared_license": "BSD-3-Clause",
+      "license_file": "BSD-3-Clause-twig-twig.txt",
+      "sha256": "316323176f9305a06009399e36725413f7e3ef69858c9ef5213a39dc8e914609"
+    },
+    {
+      "name": "wapmorgan/binary-stream",
+      "version": "0.4.0",
+      "source_url": "https://github.com/wapmorgan/BinaryStream",
+      "source_commit": "ca4989c15801635d79f65426b1b0fc6fe803b620",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 1,
+      "declared_license": "MIT",
+      "license_file": "MIT-wapmorgan-binary-stream.txt",
+      "sha256": "afb11426e09da40a1ae4f8fa17ddcc6b6a52d14df04c29bc5bcd06eb8730624d"
+    },
+    {
+      "name": "wapmorgan/file-type-detector",
+      "version": "1.1.2",
+      "source_url": "https://github.com/wapmorgan/FileTypeDetector",
+      "source_commit": "1db30747b674fe9444294c5393794d18f712f114",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 3,
+      "declared_license": "MIT",
+      "license_file": "MIT-wapmorgan-file-type-detector.txt",
+      "sha256": "2a50d5b85df79a0ad844670b1c93fbbbfa2d243e23109ab04c3b273950efa329"
+    },
+    {
+      "name": "wapmorgan/media-file",
+      "version": "0.1.4",
+      "source_url": "https://github.com/wapmorgan/MediaFile",
+      "source_commit": "263f773696e02d173fb9636c9a8111ac84032292",
+      "license": "MIT",
+      "phar_scope": "vendor",
+      "phar_files": 21,
+      "declared_license": "MIT",
+      "license_file": "MIT-wapmorgan-binary-stream.txt",
+      "sha256": "afb11426e09da40a1ae4f8fa17ddcc6b6a52d14df04c29bc5bcd06eb8730624d"
+    },
+    {
+      "name": "wapmorgan/mp3info",
+      "version": "0.1.0",
+      "source_url": "https://github.com/wapmorgan/Mp3Info",
+      "source_commit": "f4e3b0d606732f667729c116e1baa4f845a65f9d",
+      "license": "LGPL-3.0",
+      "phar_scope": "vendor",
+      "phar_files": 3,
+      "declared_license": "LGPL-3.0",
+      "license_file": "LGPL-3.0-wapmorgan-mp3info.txt",
+      "sha256": "f97bc4bb9b7ae8a653941073678b5c7775e8de44a01c3bcc21e7cdc148b90e61",
+      "supplementary_files": [
+        "GNU-GPL-3.0.txt"
+      ],
+      "license_basis": "The LGPL version 3 text incorporates GPL version 3; both complete texts are supplied.",
+      "corresponding_source": {
+        "filename": "mp3info-source.tar.gz",
+        "url": "https://codeload.github.com/wapmorgan/Mp3Info/tar.gz/f4e3b0d606732f667729c116e1baa4f845a65f9d",
+        "sha256": "fd7590a4d0471fd68d8e55af6e7ed689e645ad89e52a3d92dad2be0a72d8a233",
+        "size_bytes": 15605
+      }
+    }
+  ],
+  "provenance_limitations": [
+    "The original php-time metadata/license contradiction is retained as excluded-component provenance, not an active MIT or DBAD licensing claim. The installed build substitutes independently implemented GPLv3-compatible classes before runtime PHP is unpacked.",
+    "Composer autoload generation and embedded Box requirement-checker metadata do not record upstream commits; their embedded sources and full notices are retained without inventing source revisions."
+  ]
+}

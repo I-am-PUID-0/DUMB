@@ -60,6 +60,7 @@ ROLES = {
             "radarr",
             "sonarr",
             "lidarr",
+            "chaptarr",
             "whisparr",
             "neutarr",
             "profilarr",
@@ -122,6 +123,7 @@ OPTIONAL_KEYS = frozenset(
         "maintainerr",
         "aiostreams",
         "audiobookshelf",
+        "chaptarr",
         "sabnzbd",
         "mediastorm",
         "traefik_proxy_admin",
@@ -148,6 +150,7 @@ SERVICE_NAMES = {
     "jellyfin": "Jellyfin",
     "silo": "Silo Server",
     "lidarr": "Lidarr",
+    "chaptarr": "Chaptarr",
     "maintainerr": "Maintainerr",
     "mediastorm": "mediastorm",
     "neutarr": "NeutArr",
@@ -175,6 +178,32 @@ SERVICE_NAMES = {
 # These are actual user tasks. A process becoming ready never completes them.
 # (id, label, actionable instructions, required)
 MANUAL_TASKS = {
+    "chaptarr": (
+        (
+            "account",
+            "Configure Chaptarr authentication",
+            "Open Chaptarr and configure its native authentication. DUMB does not reset an existing account.",
+            True,
+        ),
+        (
+            "library",
+            "Choose audiobook and ebook libraries",
+            "Create dedicated library roots and choose quality, metadata, monitoring and import policy in Chaptarr. Keep media outside its settings directory.",
+            True,
+        ),
+        (
+            "indexers",
+            "Connect your indexers and download clients",
+            "Configure owned indexers and download clients in Chaptarr, then test paths and categories. DUMB does not change existing streaming or Prowlarr connections.",
+            True,
+        ),
+        (
+            "audiobookshelf",
+            "Connect Audiobookshelf when wanted",
+            "In Chaptarr Connect settings, choose the Audiobookshelf endpoint and /audiobookshelf URL base, an administrator API token, and explicit library-folder mappings. Verify the imported item appears; a connection test alone does not prove scan permissions.",
+            False,
+        ),
+    ),
     "sabnzbd": (
         (
             "server",

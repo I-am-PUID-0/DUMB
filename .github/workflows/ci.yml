@@ -88,8 +88,11 @@ jobs:
       - name: Install test system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tini gpgv gnupg ffmpeg
+          sudo apt-get install -y --no-install-recommends tini gpgv gnupg ffmpeg php-cli
           /usr/bin/ffmpeg -version
+
+      - name: PHP conversion compatibility
+        run: php scripts/chaptarr_php_time/test_contract.php
 
       - name: Unit tests
         run: poetry run python -m unittest discover -s tests

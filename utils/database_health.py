@@ -32,6 +32,7 @@ ARR_DATABASE_FILES = {
 SQLITE_SERVICE_KEYS = {
     "altmount",
     "audiobookshelf",
+    "chaptarr",
     "bazarr",
     "cli_battery",
     "cli_debrid",
@@ -405,6 +406,12 @@ class DatabaseHealthCollector:
             return [
                 ("main", os.path.join(config_dir, main_file)),
                 ("logs", os.path.join(config_dir, "logs.db")),
+            ]
+        if key == "chaptarr":
+            base = config_dir or "/chaptarr/config"
+            return [
+                ("main", os.path.join(base, "chaptarr.db")),
+                ("logs", os.path.join(base, "logs.db")),
             ]
         if key == "audiobookshelf":
             # CONFIG_PATH is controller-managed from config_dir at launch.

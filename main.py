@@ -1436,6 +1436,7 @@ def main():
             "maintainerr",
             "aiostreams",
             "audiobookshelf",
+            "chaptarr",
             "sabnzbd",
             "mediastorm",
             "cloudflared",

@@ -1174,6 +1174,41 @@ class ArrangementRuntime:
         mounts = mount_inventory()
         for resource in plan["services"]:
             cfg = resource_config(proposed, resource["id"])
+            if resource["service_key"] == "chaptarr":
+                path = str(cfg.get("config_dir") or "/chaptarr/config")
+                # Plan against the chosen persistence mapping even before the
+                # first bootstrap creates its controller-managed alias.
+                if path == "/chaptarr" or path.startswith("/chaptarr/"):
+                    path = os.path.join(
+                        proposed.get("data_root") or "/data", path.lstrip("/")
+                    )
+                kind = filesystem_for(path, mounts)
+                checks.append(
+                    {
+                        "key": "chaptarr_local_config",
+                        "label": "Chaptarr SQLite storage",
+                        "ok": kind
+                        not in {
+                            "unknown",
+                            "9p",
+                            "ceph",
+                            "cifs",
+                            "davfs",
+                            "davfs2",
+                            "glusterfs",
+                            "lustre",
+                            "nfs",
+                            "nfs4",
+                            "smb3",
+                            "smbfs",
+                            "sshfs",
+                        }
+                        and not kind.startswith("fuse"),
+                        "critical": True,
+                        "detail": "Chaptarr configuration must use known local storage; media libraries may use separate mounts.",
+                        "filesystem": kind,
+                    }
+                )
             if resource["service_key"] == "audiobookshelf":
                 path = str(cfg.get("config_dir") or "/audiobookshelf/config")
                 kind = filesystem_for(path, mounts)

@@ -12,8 +12,15 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     apt-get update && \
     apt-get install -y --no-install-recommends \
       libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev \
-      libpixman-1-dev librsvg2-dev tini gpgv gnupg util-linux mount && \
+      libpixman-1-dev librsvg2-dev tini gpgv gnupg util-linux mount \
+      cmake ninja-build php-cli php-mbstring php-xml php-curl php-zip && \
     rm -rf /var/lib/apt/lists/*
+
+COPY scripts/install_chaptarr_tools.py scripts/chaptarr_tool_licenses.json /tmp/dumb-dev-conversion/
+COPY scripts/chaptarr_tool_licenses /tmp/dumb-dev-conversion/chaptarr_tool_licenses
+COPY scripts/chaptarr_php_time /tmp/dumb-dev-conversion/chaptarr_php_time
+RUN python3 /tmp/dumb-dev-conversion/install_chaptarr_tools.py --prefix /opt/chaptarr-tools && \
+    rm -rf /tmp/dumb-dev-conversion
 
 COPY pyproject.toml poetry.lock /tmp/dumb-dev-dependencies/
 
