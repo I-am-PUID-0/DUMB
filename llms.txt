@@ -1,10 +1,10 @@
-# DUMB Latest release documentation (2.25.0)
+# DUMB Latest release documentation (2.26.0)
 
 > Channel: release. Canonical base: https://dumbarr.com/
 
-Guide snapshot: DUMB 2.25.0. Application source: c760fcad2ad1578962fec88c180f47488171201e.
+Guide snapshot: DUMB 2.26.0. Application source: 191b3bddc87cd291deff954c7b42470f26e91fa3.
 
-Documentation artifact: release 1.26.6. Source commit: a57d4b3eb02adee89d401a12cc0aebef7e9d5df9. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.6.
+Documentation artifact: release 1.26.7. Source commit: ff34e6c2a7ac12280057eeb7ce2b10f5a5a02454. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.7.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -124,6 +124,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Radarr](https://dumbarr.com/services/core/radarr/)
 - [Riven Backend](https://dumbarr.com/services/core/riven-backend/)
 - [Seerr](https://dumbarr.com/services/core/seerr/)
+- [Silo Server](https://dumbarr.com/services/core/silo/)
 - [Sonarr](https://dumbarr.com/services/core/sonarr/)
 - [Whisparr](https://dumbarr.com/services/core/whisparr/)
 - [CLI Battery](https://dumbarr.com/services/dependent/cli-battery/)
