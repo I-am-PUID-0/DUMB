@@ -1,4 +1,4 @@
-.PHONY: audit secret-scan security env-check env-example format format-check lint lock-check metadata regression-image regression-service-updates syntax test verify
+.PHONY: audit secret-scan security env-check env-example format format-check lint lock-check metadata regression-image regression-service-updates syntax test verify verify-checks
 
 POETRY ?= poetry
 PYTHON ?= $(POETRY) run python
@@ -54,4 +54,7 @@ regression-image:
 regression-service-updates:
 	$(REGRESSION_PYTHON) scripts/regression_service_updates.py --image $(REGRESSION_IMAGE) --jobs $(REGRESSION_JOBS) $(REGRESSION_ARGS)
 
-verify: metadata lock-check format-check lint syntax test security
+verify:
+	@bash .devcontainer/verify.sh
+
+verify-checks: metadata lock-check format-check lint syntax test security

@@ -50,6 +50,5 @@ if git rev-parse --git-dir >/dev/null 2>&1; then
         printf '%s\n' \
             'Git identity is not configured. Set it once with git config --local user.name/user.email, or provide GIT_USER_NAME and GIT_USER_EMAIL.' >&2
     fi
-    poetry run pre-commit install
-    poetry run pre-commit install --hook-type pre-push
+    bash .devcontainer/install-hooks.sh
 fi

@@ -22,6 +22,20 @@ The devcontainer installs local Git hooks with `pre-commit` after dependencies a
 installed. Commits and pushes from VS Code or a terminal inside the devcontainer
 run `make verify` before Git accepts the operation.
 
+When invoked as root in the DUMB devcontainer, `make verify` runs the same checks
+as the checkout's unprivileged owner in disposable mount and process namespaces.
+Runtime directories, temporary files and tool caches are isolated from the live
+development instance; the controller and its data are left running and untouched.
+This avoids testing service-ownership contracts as root and prevents verification
+from reading or changing the devcontainer's persistent service state. Outside
+that root devcontainer context, run verification as your normal development user.
+The generated Git launchers enter isolation before `pre-commit` temporarily
+shelves unstaged edits, so local verification fixes work before they are committed.
+Tests explicitly requiring controller-root privileges are skipped in this
+unprivileged gate, as on CI; a passing gate does not imply root runtime qualification.
+Normal cancellation restores shelved edits. Pre-commit recovery patches remain
+private in Git metadata, outside disposable runtime storage, if cleanup is interrupted.
+
 The devcontainer does not assign a maintainer identity. On create/attach it keeps
 an existing repository-local identity, or copies a complete global identity into
 the bind-mounted checkout so it survives container rebuilds. For a new checkout,
@@ -32,8 +46,7 @@ configure your own identity once with `git config --local user.name` and
 To install the same hooks manually in an existing checkout:
 
 ```bash
-poetry run pre-commit install
-poetry run pre-commit install --hook-type pre-push
+bash .devcontainer/install-hooks.sh
 ```
 
 Run the lightweight backend checks before opening a PR when touching `api/`, `utils/`, or `tests/`:
