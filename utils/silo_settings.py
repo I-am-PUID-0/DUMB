@@ -193,7 +193,7 @@ def silo_launch_config(config):
     }
 
 
-def _directory_chain(path, owner, *, create=False):
+def _directory_chain(path, owner, *, create=False, private_leaf=False):
     """Pin a canonical directory through no-follow descriptor-relative opens."""
     target = Path(path)
     if not target.is_absolute() or ".." in target.parts:
@@ -203,10 +203,20 @@ def _directory_chain(path, owner, *, create=False):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open("/", flags)
     try:
-        for part in target.parts[1:]:
+        for index, part in enumerate(target.parts[1:], 1):
+            created = False
             if create:
                 try:
-                    os.mkdir(part, mode=0o755, dir_fd=descriptor)
+                    os.mkdir(
+                        part,
+                        mode=(
+                            0o700
+                            if private_leaf and index == len(target.parts) - 1
+                            else 0o755
+                        ),
+                        dir_fd=descriptor,
+                    )
+                    created = True
                 except FileExistsError:
                     pass
             child = os.open(part, flags, dir_fd=descriptor)
@@ -216,10 +226,125 @@ def _directory_chain(path, owner, *, create=False):
                 raise SiloConfigurationError(
                     "Silo state requires parent directories owned by its controller or service."
                 )
+            if created and private_leaf and index == len(target.parts) - 1:
+                if os.fstat(descriptor).st_uid != os.geteuid():
+                    raise SiloConfigurationError(
+                        "Silo's new state directory changed ownership before preparation."
+                    )
+                os.fchmod(descriptor, 0o700)
+                if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
+                    raise SiloConfigurationError(
+                        "Silo's new private state permissions could not be verified."
+                    )
         return descriptor
     except BaseException:
         os.close(descriptor)
         raise
+
+
+def _require_local_state(path):
+    from utils.user_management import _filesystem_type
+
+    filesystem = str(_filesystem_type(str(path)) or "").lower()
+    if (
+        not filesystem
+        or filesystem in NETWORK_FILESYSTEMS
+        or filesystem.startswith("fuse.")
+    ):
+        raise SiloConfigurationError(
+            "Silo private runtime state must use local storage; media libraries may use network mounts."
+        )
+
+
+def _mount_id(descriptor):
+    with open(f"/proc/self/fdinfo/{descriptor}", encoding="ascii") as handle:
+        for line in handle.read(16384).splitlines():
+            if line.startswith("mnt_id:"):
+                return int(line.split(":", 1)[1])
+    raise SiloConfigurationError("Silo state mount identity is unavailable.")
+
+
+def _harden_empty_managed_state(path, descriptor, owner, controller_config):
+    """Repair only the empty, recognized leaf left by the legacy data mapper."""
+    original = os.fstat(descriptor)
+    if not original.st_mode & 0o022:
+        return
+    managed = Path(controller_config.get("data_root") or "/data").resolve() / "silo"
+    if (
+        path != managed
+        or original.st_uid not in {os.geteuid(), owner[0]}
+        or original.st_gid not in {os.getegid(), owner[1]}
+        or stat.S_IMODE(original.st_mode) & 0o7000 not in {0, stat.S_ISGID}
+        or stat.S_IMODE(original.st_mode) & 0o700 != 0o700
+    ):
+        return
+    with os.scandir(descriptor) as entries:
+        if next(entries, None) is not None:
+            return
+    attributes = os.listxattr(descriptor)
+    if any(
+        "acl" in name.lower() and name != "system.posix_acl_default"
+        for name in attributes
+    ):
+        raise SiloConfigurationError(
+            "Silo state has an access or unsupported ACL; review its dedicated directory before repair."
+        )
+    default_acl = (
+        os.getxattr(descriptor, "system.posix_acl_default")
+        if "system.posix_acl_default" in attributes
+        else None
+    )
+    parent = _directory_chain(path.parent, owner)
+    try:
+        if _mount_id(parent) != _mount_id(descriptor):
+            raise SiloConfigurationError(
+                "Silo's mounted state root requires explicit permission review; automatic repair was refused."
+            )
+        bound = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+
+        def stamp(info):
+            return (
+                info.st_dev,
+                info.st_ino,
+                info.st_uid,
+                info.st_gid,
+                info.st_mode,
+                info.st_nlink,
+                info.st_size,
+                info.st_mtime_ns,
+                info.st_ctime_ns,
+            )
+
+        if stamp(bound) != stamp(original) or stamp(os.fstat(descriptor)) != stamp(
+            original
+        ):
+            raise SiloConfigurationError(
+                "Silo state identity changed before permission repair."
+            )
+        os.fchmod(descriptor, 0o700)
+        with os.scandir(descriptor) as entries:
+            if next(entries, None) is not None:
+                raise SiloConfigurationError(
+                    "Silo state became populated during permission repair; all existing files were preserved."
+                )
+        current = os.fstat(descriptor)
+        bound = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (
+            stat.S_IMODE(current.st_mode) != 0o700
+            or (current.st_dev, current.st_ino, current.st_uid, current.st_gid)
+            != (original.st_dev, original.st_ino, original.st_uid, original.st_gid)
+            or (bound.st_dev, bound.st_ino) != (current.st_dev, current.st_ino)
+            or _mount_id(parent) != _mount_id(descriptor)
+            or (
+                default_acl is not None
+                and os.getxattr(descriptor, "system.posix_acl_default") != default_acl
+            )
+        ):
+            raise SiloConfigurationError(
+                "Silo's empty state directory hardening could not be verified; existing state was preserved."
+            )
+    finally:
+        os.close(parent)
 
 
 def _private_directory(path, owner, *, parent_fd=None):
@@ -265,6 +390,15 @@ def prepare_silo_configuration(config, controller_config):
         controller_config.get("pgid", os.getegid()),
     )
     state = Path(launch["config_dir"])
+    if (
+        state == MANAGED_STATE_ALIAS
+        and os.path.ismount(controller_config.get("data_root") or "/data")
+        and not state.is_symlink()
+        and not os.path.ismount(state)
+    ):
+        raise SiloConfigurationError(
+            "Silo's default state was not safely mapped to its data root. Preserve existing directories and review the mapping before starting."
+        )
     native_exists = os.path.lexists(NATIVE_STATE_ROOT)
     if native_exists and os.path.realpath(NATIVE_STATE_ROOT) != os.path.realpath(state):
         raise SiloConfigurationError(
@@ -284,8 +418,10 @@ def prepare_silo_configuration(config, controller_config):
         canonical_state = data_root.resolve() / "silo"
     else:
         canonical_state = state.parent.resolve() / state.name
-    state_fd = _directory_chain(canonical_state, owner, create=True)
+    _require_local_state(canonical_state)
+    state_fd = _directory_chain(canonical_state, owner, create=True, private_leaf=True)
     try:
+        _harden_empty_managed_state(canonical_state, state_fd, owner, controller_config)
         return _prepare_silo_state(
             config,
             controller_config,

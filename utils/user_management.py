@@ -577,8 +577,99 @@ def is_mount(path):
     return os.path.ismount(path)
 
 
-def migrate_and_symlink(original_path, data_path):
+def _prepare_silo_data_alias(original_path, data_path):
+    """Create only private, empty Silo state; never adopt legacy contents."""
+    if is_mount(original_path):
+        logger.info("Preserving Silo's directly mounted state directory.")
+        return
+    original = Path(original_path)
+    target = Path(data_path)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    allowed_owners = {os.geteuid(), user_id}
+    original_fd = target_parent_fd = target_fd = -1
     try:
+        original_fd = os.open(original.parent, flags)
+        try:
+            previous = os.stat(original.name, dir_fd=original_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            previous = None
+        if previous is not None:
+            if stat.S_ISLNK(previous.st_mode):
+                declared = os.readlink(original.name, dir_fd=original_fd)
+                if os.path.abspath(os.path.join(original.parent, declared)) != str(
+                    target.absolute()
+                ):
+                    raise ValueError(
+                        "Silo has an unexpected state alias; preserve it for review."
+                    )
+            elif stat.S_ISDIR(previous.st_mode) and previous.st_uid in allowed_owners:
+                descriptor = os.open(original.name, flags, dir_fd=original_fd)
+                try:
+                    if os.listdir(descriptor):
+                        raise ValueError(
+                            "Existing Silo state requires an explicit migration; original contents were preserved."
+                        )
+                finally:
+                    os.close(descriptor)
+            else:
+                raise ValueError(
+                    "Silo's original state is not an owned empty directory or declared alias."
+                )
+
+        target_parent_fd = os.open(target.parent, flags)
+        created = False
+        try:
+            os.mkdir(target.name, mode=0o700, dir_fd=target_parent_fd)
+            created = True
+        except FileExistsError:
+            pass
+        target_fd = os.open(target.name, flags, dir_fd=target_parent_fd)
+        info = os.fstat(target_fd)
+        if info.st_uid not in allowed_owners:
+            raise ValueError(
+                "Silo's mapped state has an unexpected owner; existing state was preserved."
+            )
+        if created:
+            # An inherited default ACL ignores umask, and SGID may be inherited.
+            # Set the requested leaf owner and exact mode without touching its parent.
+            if (info.st_uid, info.st_gid) != (user_id, group_id):
+                os.fchown(target_fd, user_id, group_id)
+            os.fchmod(target_fd, 0o700)
+            info = os.fstat(target_fd)
+            if (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (
+                user_id,
+                group_id,
+                0o700,
+            ):
+                raise ValueError(
+                    "Silo's new private state permissions could not be verified."
+                )
+        bound = os.stat(target.name, dir_fd=target_parent_fd, follow_symlinks=False)
+        if (bound.st_dev, bound.st_ino) != (info.st_dev, info.st_ino):
+            raise ValueError("Silo's mapped state changed during preparation.")
+        if previous is not None and stat.S_ISLNK(previous.st_mode):
+            return
+        if previous is not None:
+            current = os.stat(original.name, dir_fd=original_fd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino, current.st_uid) != (
+                previous.st_dev,
+                previous.st_ino,
+                previous.st_uid,
+            ):
+                raise ValueError("Silo's original state changed during preparation.")
+            os.rmdir(original.name, dir_fd=original_fd)
+        os.symlink(str(target), original.name, dir_fd=original_fd)
+    finally:
+        for descriptor in (target_fd, target_parent_fd, original_fd):
+            if descriptor >= 0:
+                os.close(descriptor)
+
+
+def migrate_and_symlink(original_path, data_path, *, private_silo=False):
+    try:
+        if private_silo:
+            _prepare_silo_data_alias(original_path, data_path)
+            return
         if not os.path.exists(data_path):
             os.makedirs(data_path, exist_ok=True)
             logger.debug(f"Created data path: {data_path}")
@@ -770,6 +861,14 @@ def migrate_symlinks():
                 )
 
             for original_path, data_path in symlink_map:
+                if original_path == "/silo":
+                    try:
+                        migrate_and_symlink(original_path, data_path, private_silo=True)
+                    except (OSError, ValueError, RuntimeError) as error:
+                        # Silo may be disabled. Preserve questionable state and let
+                        # its selected-service launch guard reject an unsafe alias.
+                        logger.warning("Silo state mapping requires review: %s", error)
+                    continue
                 migrate_and_symlink(original_path, data_path)
         else:
             logger.warning(

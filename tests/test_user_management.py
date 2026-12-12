@@ -858,5 +858,176 @@ class UserManagementSecurityTests(unittest.TestCase):
             self.assertEqual(record.stat().st_mode & 0o777, 0o600)
 
 
+class SiloDataAliasTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.parent = self.root / "data"
+        self.parent.mkdir()
+        self.original = self.root / "silo"
+        self.target = self.parent / "silo"
+        self.uid = os.geteuid()
+        self.gid = os.getegid()
+        self.patches = [
+            patch.object(user_management, "user_id", self.uid),
+            patch.object(user_management, "group_id", self.gid),
+            patch.object(user_management, "is_mount", return_value=False),
+        ]
+        for active in self.patches:
+            active.start()
+            self.addCleanup(active.stop)
+
+    def migrate(self):
+        user_management.migrate_and_symlink(
+            str(self.original), str(self.target), private_silo=True
+        )
+
+    def test_new_leaf_is_private_without_changing_shared_parent(self):
+        self.parent.chmod(0o2775)
+        self.original.mkdir()
+        before = self.parent.stat()
+        old_umask = os.umask(0o002)
+        try:
+            with patch.object(user_management, "chown_recursive") as recursive:
+                self.migrate()
+        finally:
+            os.umask(old_umask)
+        self.assertTrue(self.original.is_symlink())
+        self.assertEqual(self.original.resolve(), self.target)
+        self.assertEqual(self.target.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(
+            (self.target.stat().st_uid, self.target.stat().st_gid), (self.uid, self.gid)
+        )
+        self.assertEqual(self.parent.stat().st_mode, before.st_mode)
+        self.assertEqual(
+            (self.parent.stat().st_uid, self.parent.stat().st_gid),
+            (before.st_uid, before.st_gid),
+        )
+        recursive.assert_not_called()
+
+    def test_direct_mount_returns_before_any_target_creation_or_copy(self):
+        self.original.mkdir()
+        record = self.original / ".secret_key"
+        record.write_bytes(b"original-private-key")
+        with (
+            patch.object(user_management, "is_mount", return_value=True),
+            patch.object(user_management.shutil, "copytree") as copy,
+            patch.object(user_management, "chown_recursive") as recursive,
+        ):
+            self.migrate()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(record.read_bytes(), b"original-private-key")
+        copy.assert_not_called()
+        recursive.assert_not_called()
+
+    def test_populated_original_is_preserved_before_target_mutation(self):
+        self.original.mkdir()
+        key = self.original / ".secret_key"
+        key.write_bytes(b"retained-original")
+        before = key.stat()
+        with self.assertRaisesRegex(RuntimeError, "explicit migration"):
+            self.migrate()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(key.read_bytes(), b"retained-original")
+        self.assertEqual(
+            user_management._controller_state_stamp(key.stat()),
+            user_management._controller_state_stamp(before),
+        )
+
+    def test_foreign_empty_original_is_not_adopted(self):
+        self.original.mkdir()
+        with (
+            patch.object(user_management, "user_id", self.uid + 1),
+            patch.object(user_management.os, "geteuid", return_value=self.uid + 2),
+            self.assertRaisesRegex(RuntimeError, "owned empty directory"),
+        ):
+            self.migrate()
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse(self.original.is_symlink())
+        self.assertFalse(self.target.exists())
+
+    def test_target_symlink_and_unexpected_original_alias_are_preserved(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        self.target.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaises(RuntimeError):
+            self.migrate()
+        self.assertTrue(self.target.is_symlink())
+        self.assertFalse(self.original.exists())
+        self.target.unlink()
+        self.original.symlink_to(elsewhere, target_is_directory=True)
+        with self.assertRaisesRegex(RuntimeError, "unexpected state alias"):
+            self.migrate()
+        self.assertEqual(self.original.resolve(), elsewhere)
+        self.assertFalse(self.target.exists())
+
+    def test_existing_owned_target_contents_and_modes_are_not_rewritten(self):
+        self.target.mkdir()
+        self.target.chmod(0o777)
+        key = self.target / ".secret_key"
+        key.write_bytes(b"kept-by-launch-validator")
+        key.chmod(0o600)
+        before = key.stat()
+        self.migrate()
+        self.assertEqual(self.original.resolve(), self.target)
+        self.assertEqual(self.target.stat().st_mode & 0o7777, 0o777)
+        self.assertEqual(key.stat(), before)
+        self.assertEqual(key.read_bytes(), b"kept-by-launch-validator")
+        self.migrate()
+        self.assertEqual(self.original.resolve(), self.target)
+        self.assertEqual(self.target.stat().st_mode & 0o7777, 0o777)
+        self.assertEqual(
+            user_management._controller_state_stamp(key.stat()),
+            user_management._controller_state_stamp(before),
+        )
+
+    def test_other_services_keep_their_existing_creation_mode(self):
+        old_umask = os.umask(0o022)
+        try:
+            with patch.object(user_management, "chown_recursive"):
+                user_management.migrate_and_symlink(
+                    str(self.original), str(self.target)
+                )
+        finally:
+            os.umask(old_umask)
+        self.assertEqual(self.target.stat().st_mode & 0o7777, 0o755)
+
+    def test_silo_mapping_failure_does_not_block_later_service_mappings(self):
+        configuration = types.SimpleNamespace(
+            get=lambda key, default=None: {
+                "data_root": str(self.parent),
+                "infinidysk": {"runtime_generation": "2"},
+            }.get(key, default),
+            uses_legacy_infinidysk_identity=lambda: False,
+        )
+
+        def migrate(original, target, **kwargs):
+            if original == "/silo":
+                self.assertEqual(kwargs, {"private_silo": True})
+                raise RuntimeError("Silo requires review")
+            self.assertEqual(kwargs, {})
+
+        with (
+            patch.object(user_management, "config", configuration),
+            patch.object(user_management, "is_mount", return_value=True),
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "cleanup_broken_symlinks"),
+            patch.object(
+                user_management, "migrate_and_symlink", side_effect=migrate
+            ) as calls,
+            patch.object(
+                user_management, "_major_migration_recovery_pending", return_value=False
+            ),
+        ):
+            user_management.migrate_symlinks()
+        self.assertIn(
+            ("/emby", str(self.parent / "emby")),
+            [call.args for call in calls.call_args_list],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

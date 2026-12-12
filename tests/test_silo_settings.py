@@ -2,12 +2,17 @@ import copy
 import os
 from pathlib import Path
 import tempfile
+import struct
+import subprocess
+import sys
 import unittest
 from unittest.mock import Mock, patch
 
 import psycopg2
 
 from utils import silo_settings as settings
+from utils import user_management
+from types import SimpleNamespace
 
 
 class SiloSettingsTests(unittest.TestCase):
@@ -130,6 +135,239 @@ class SiloSettingsTests(unittest.TestCase):
         self.assertTrue((self.state / "compat").is_dir())
         self.assertTrue((self.cache / "transcode").is_dir())
         self.assertTrue((self.cache / "downloads").is_dir())
+
+    def _mapped_prepare(self, *, default_acl=False, legacy=False):
+        data_root = self.root / "data"
+        data_root.mkdir()
+        data_root.chmod(0o2775)
+        acl = None
+        if default_acl:
+            data_root.chmod(0o755)
+            acl = struct.pack("<I", 2) + b"".join(
+                struct.pack("<HHI", tag, 7, 0xFFFFFFFF) for tag in (1, 4, 32)
+            )
+            try:
+                os.setxattr(data_root, "system.posix_acl_default", acl)
+            except OSError as error:
+                self.skipTest(f"POSIX default ACL fixture unavailable: {error.errno}")
+            old_umask = os.umask(0o022)
+            try:
+                (data_root / "ordinary-fixture").mkdir()
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(
+                (data_root / "ordinary-fixture").stat().st_mode & 0o777, 0o777
+            )
+        if legacy:
+            (data_root / "silo").mkdir()
+            (data_root / "silo").chmod(0o777)
+            if (
+                (data_root / "silo").stat().st_uid,
+                (data_root / "silo").stat().st_gid,
+            ) != (self.controller["puid"], self.controller["pgid"]):
+                os.chown(
+                    data_root / "silo", self.controller["puid"], self.controller["pgid"]
+                )
+        alias = self.root / "silo"
+        alias.mkdir()
+        self.config["config_dir"] = str(alias)
+        self.controller["data_root"] = str(data_root)
+        before = (
+            data_root.stat().st_uid,
+            data_root.stat().st_gid,
+            data_root.stat().st_mode,
+        )
+        manager = SimpleNamespace(
+            get=lambda key, default=None: {
+                "data_root": str(data_root),
+                "infinidysk": {"runtime_generation": "2"},
+            }.get(key, default),
+            uses_legacy_infinidysk_identity=lambda: False,
+        )
+        migrate = user_management.migrate_and_symlink
+
+        def mapped(original, target, **kwargs):
+            if original == "/silo":
+                return migrate(str(alias), target, **kwargs)
+
+        with (
+            patch.object(user_management, "config", manager),
+            patch.object(user_management, "user_id", self.controller["puid"]),
+            patch.object(user_management, "group_id", self.controller["pgid"]),
+            patch.object(
+                user_management,
+                "is_mount",
+                side_effect=lambda path: str(path) == str(data_root),
+            ),
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "cleanup_broken_symlinks"),
+            patch.object(
+                user_management, "_major_migration_recovery_pending", return_value=False
+            ),
+            patch.object(user_management, "migrate_and_symlink", side_effect=mapped),
+            patch.object(settings, "MANAGED_STATE_ALIAS", alias),
+        ):
+            original_umask = os.umask(0o022 if default_acl else 0o002)
+            try:
+                user_management.migrate_symlinks()
+            finally:
+                os.umask(original_umask)
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(
+                (data_root / "silo").stat().st_mode & 0o7777, 0o777 if legacy else 0o700
+            )
+            launch = settings.prepare_silo_configuration(self.config, self.controller)
+        target = data_root / "silo"
+        self.assertEqual(target.stat().st_mode & 0o7777, 0o700)
+        self.assertEqual(
+            before,
+            (
+                data_root.stat().st_uid,
+                data_root.stat().st_gid,
+                data_root.stat().st_mode,
+            ),
+        )
+        self.assertEqual(alias.resolve(), target)
+        self.assertEqual(target.resolve(), self.native.resolve())
+        self.assertEqual((target / ".secret_key").stat().st_mode & 0o7777, 0o600)
+        self.assertEqual(launch["env"]["SECRET_KEY_FILE"], str(alias / ".secret_key"))
+        if acl is not None:
+            self.assertEqual(os.getxattr(data_root, "system.posix_acl_default"), acl)
+            self.assertEqual(os.getxattr(target, "system.posix_acl_default"), acl)
+        return data_root, alias, target, launch
+
+    def test_clean_managed_mapper_then_prepare_keeps_silo_private_under_shared_sgid_root(
+        self,
+    ):
+        self._mapped_prepare()
+
+    def test_basic_default_acl_does_not_make_clean_silo_state_or_key_shared(self):
+        self._mapped_prepare(default_acl=True)
+
+    def test_owned_empty_legacy_777_default_acl_leaf_is_hardened_without_acl_removal(
+        self,
+    ):
+        self._mapped_prepare(default_acl=True, legacy=True)
+
+    def test_empty_leaf_permission_repair_never_replaces_a_missing_existing_catalog_key(
+        self,
+    ):
+        self.rows = iter([(True,), (True,)])
+        with self.assertRaisesRegex(
+            settings.SiloConfigurationError, "original SECRET_KEY"
+        ):
+            self._mapped_prepare(default_acl=True, legacy=True)
+        target = self.root / "data" / "silo"
+        self.assertEqual(target.stat().st_mode & 0o7777, 0o700)
+        self.assertFalse((target / ".secret_key").exists())
+
+    def _managed_empty_leaf(self):
+        data = self.root / "data"
+        data.mkdir()
+        leaf = data / "silo"
+        leaf.mkdir()
+        leaf.chmod(0o777)
+        self.controller["data_root"] = str(data)
+        self.config["config_dir"] = str(leaf)
+        return leaf
+
+    def test_populated_owned_state_is_not_automatically_hardened_or_reassigned(self):
+        leaf = self._managed_empty_leaf()
+        key = leaf / ".secret_key"
+        key.write_text("original-" + "x" * 48)
+        key.chmod(0o600)
+        before = (key.read_bytes(), key.stat().st_uid, key.stat().st_gid)
+        with self.assertRaisesRegex(
+            settings.SiloConfigurationError, "not group or other writable"
+        ):
+            settings.prepare_silo_configuration(self.config, self.controller)
+        self.assertEqual(leaf.stat().st_mode & 0o7777, 0o777)
+        self.assertEqual(
+            before, (key.read_bytes(), key.stat().st_uid, key.stat().st_gid)
+        )
+        self.connect.assert_not_called()
+
+    def test_entry_inserted_during_empty_leaf_hardening_is_preserved_and_refused(self):
+        leaf = self._managed_empty_leaf()
+        chmod = os.fchmod
+        inserted = leaf / ".secret_key"
+
+        def race(descriptor, mode):
+            chmod(descriptor, mode)
+            inserted.write_text("preserved-original-key-" + "x" * 48)
+            inserted.chmod(0o600)
+
+        with patch.object(settings.os, "fchmod", side_effect=race):
+            with self.assertRaisesRegex(
+                settings.SiloConfigurationError, "became populated"
+            ):
+                settings.prepare_silo_configuration(self.config, self.controller)
+        self.assertEqual(inserted.read_text(), "preserved-original-key-" + "x" * 48)
+        self.assertEqual(leaf.stat().st_mode & 0o7777, 0o700)
+        self.connect.assert_not_called()
+
+    def test_nonlocal_or_unexpected_mounted_empty_leaf_is_not_repaired(self):
+        leaf = self._managed_empty_leaf()
+        self.filesystem.return_value = "nfs4"
+        with patch.object(settings.os, "fchmod") as change:
+            with self.assertRaisesRegex(
+                settings.SiloConfigurationError, "local storage"
+            ):
+                settings.prepare_silo_configuration(self.config, self.controller)
+        change.assert_not_called()
+        self.filesystem.return_value = "ext4"
+        with patch.object(settings, "_mount_id", side_effect=[1, 2]):
+            with self.assertRaisesRegex(
+                settings.SiloConfigurationError, "mounted state root"
+            ):
+                settings.prepare_silo_configuration(self.config, self.controller)
+        self.assertEqual(leaf.stat().st_mode & 0o7777, 0o777)
+        self.connect.assert_not_called()
+
+    def test_unknown_access_acl_metadata_refuses_empty_leaf_repair(self):
+        leaf = self._managed_empty_leaf()
+        with patch.object(
+            settings.os, "listxattr", return_value=["system.posix_acl_access"]
+        ):
+            with self.assertRaisesRegex(settings.SiloConfigurationError, "ACL"):
+                settings.prepare_silo_configuration(self.config, self.controller)
+        self.assertEqual(leaf.stat().st_mode & 0o7777, 0o777)
+        self.connect.assert_not_called()
+
+    @unittest.skipUnless(
+        os.geteuid() == 0, "requires actual distinct managed service UID"
+    )
+    def test_root_controller_repairs_legacy_acl_leaf_and_service_can_read_original_key(
+        self,
+    ):
+        self.root.chmod(0o711)
+        self.controller.update(puid=1001, pgid=1001)
+        _, alias, target, launch = self._mapped_prepare(default_acl=True, legacy=True)
+        key = target / ".secret_key"
+        before = key.read_bytes()
+        self.assertEqual((target.stat().st_uid, target.stat().st_gid), (1001, 1001))
+        self.assertEqual((key.stat().st_uid, key.stat().st_gid), (1001, 1001))
+        read = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                "from pathlib import Path; import sys; assert len(Path(sys.argv[1]).read_text().strip()) >= 32",
+                str(alias / ".secret_key"),
+            ],
+            user=1001,
+            group=1001,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(read.returncode, 0, read.stderr)
+        self.rows = iter([(True,), (True,)])
+        with patch.object(settings, "MANAGED_STATE_ALIAS", alias):
+            settings.prepare_silo_configuration(
+                {**self.config, "env": launch["env"]}, self.controller
+            )
+        self.assertEqual(key.read_bytes(), before)
 
     def test_next_start_preserves_key_and_refreshes_managed_db_file(self):
         first = settings.prepare_silo_configuration(self.config, self.controller)

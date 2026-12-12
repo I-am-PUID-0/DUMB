@@ -86,17 +86,19 @@ class ContainerInitTests(unittest.TestCase):
         self.assertEqual(29, result.returncode, result.stderr)
 
     def test_init_forwards_sigterm_to_the_controller(self):
+        # A signal can arrive before a readiness print releases its buffer lock.
         child = """
+import os
 import signal
 
 
 def stop(signum, frame):
-    print(f"received:{signum}", flush=True)
+    os.write(1, f"received:{signum}\\n".encode())
     raise SystemExit(37)
 
 
 signal.signal(signal.SIGTERM, stop)
-print("ready", flush=True)
+os.write(1, b"ready\\n")
 signal.pause()
 """
         process = subprocess.Popen(
