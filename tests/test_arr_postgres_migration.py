@@ -1938,6 +1938,44 @@ class ArrPostgresMigrationTests(unittest.TestCase):
         self.assertEqual([len(batch) for batch in batches], [1, 1, 1])
         self.assertEqual(batches[-1], [(b"c" * 200,)])
 
+    def test_quarantined_import_digest_reuses_existing_date_normalization(self):
+        source = sqlite3.connect(":memory:")
+        self.addCleanup(source.close)
+        source.execute(
+            'CREATE TABLE media (id INTEGER PRIMARY KEY, "mediaAddedAt" TEXT)'
+        )
+        marker = "NaN-NaN-NaN NaN:NaN:NaN.NaN"
+        source.execute("INSERT INTO media VALUES (1, ?)", [marker])
+        metadata = {
+            "id": {"data_type": "integer"},
+            "mediaAddedAt": {
+                "data_type": "timestamp with time zone",
+                "is_nullable": "YES",
+            },
+        }
+        cursor = MagicMock()
+        cursor.__enter__.return_value = cursor
+        cursor.__iter__.side_effect = lambda: iter([(1, None)])
+        target = Mock()
+        target.cursor.return_value = cursor
+        with patch(
+            "utils.arr_postgres_migration._postgres_table_columns",
+            return_value=metadata,
+        ):
+            self.assertEqual(
+                _validate_full_row_digests(
+                    source, target, ["media"], service_key="seerr"
+                ),
+                1,
+            )
+            with self.assertRaises(ArrPostgresMigrationError):
+                _validate_full_row_digests(
+                    source, target, ["media"], service_key="sonarr"
+                )
+        self.assertEqual(
+            source.execute('SELECT "mediaAddedAt" FROM media').fetchone()[0], marker
+        )
+
     def test_full_row_digest_detects_non_key_value_corruption(self):
         source = sqlite3.connect(":memory:")
         source.execute('CREATE TABLE "Items" ("Id" INTEGER PRIMARY KEY, "Value" TEXT)')
@@ -2963,11 +3001,17 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                 "validated": True,
                 "normalizations": [
                     {
+                        "table": "StaleReferences",
+                        "count": 1,
+                        "action": "quarantine_orphan_rows",
+                        "constraints": ["native_reference"],
+                    },
+                    {
                         "table": "media",
                         "column": "mediaAddedAt",
                         "count": 2,
                         "action": "invalid_date_to_null",
-                    }
+                    },
                 ],
             }
             with (
@@ -3006,6 +3050,10 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             ]
             initialize.assert_any_call(config.config["postgres"], stage_names)
             self.assertEqual(importer.call_args.args[2], stage_names[0])
+            self.assertEqual(
+                importer.call_args.kwargs["normalization_directory"],
+                Path(job["backup_dir"]) / "normalized-imports",
+            )
             clone_database.assert_not_called()
             drop_database.assert_has_calls(
                 [call(config.config["postgres"], name) for name in stage_names]

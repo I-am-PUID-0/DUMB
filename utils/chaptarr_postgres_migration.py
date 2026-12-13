@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from psycopg2 import sql
+from utils.postgres_migration_normalization import NORMALIZATION_POLICY
 
 from utils import chaptarr_postgres_validation as validation
 from utils.chaptarr_postgres import (
@@ -340,6 +341,7 @@ def build_chaptarr_preflight(config_manager, process_name, api_state=None, root=
     failures = sum(item["status"] == "fail" for item in checks)
     binding = {
         "contract": _CONTRACT,
+        "normalization_policy": NORMALIZATION_POLICY,
         "process_name": process_name,
         "service_key": "chaptarr",
         "runtime": identity,
@@ -692,6 +694,8 @@ def run_chaptarr_job(
             imports = {}
             contracts = {}
             import_sources = {}
+            normalization_directory = directory / "normalized-imports"
+            core._ensure_private_child_directory(directory, normalization_directory)
             for role, database in stages.items():
                 selected = role in snapshots and (
                     role != "log" or payload.get("include_logs")
@@ -707,10 +711,43 @@ def run_chaptarr_job(
                         source,
                         require_direct_source=True,
                     )
-                import_sources[role] = source
                 contract = validation.validate_import_contract(
-                    source, catalog["sqlite_paths"][role], postgres, database
+                    source,
+                    catalog["sqlite_paths"][role],
+                    postgres,
+                    database,
+                    normalized_destination=normalization_directory
+                    / (role + "-import.db"),
                 )
+                normalization = contract.get("normalization") or {}
+                source = Path(contract.get("import_source") or source)
+                import_sources[role] = source
+                if normalization:
+                    core._atomic_json(
+                        normalization_directory / (role + "-normalization.json"),
+                        {
+                            "policy": NORMALIZATION_POLICY,
+                            "original_snapshot": (
+                                snapshots[role].name
+                                if selected
+                                else "canonical-" + role + ".db"
+                            ),
+                            **{
+                                key: value
+                                for key, value in normalization.items()
+                                if key != "path"
+                            },
+                        },
+                    )
+                for entry in normalization.get("normalizations", []):
+                    manager._progress(
+                        payload,
+                        "normalization",
+                        f"Quarantined {entry['count']} orphan rows from {entry['table']} "
+                        "in the import copy; the original SQLite snapshot is preserved.",
+                        30,
+                        **entry,
+                    )
                 imported = core.import_sqlite_to_postgres(
                     source,
                     postgres,
@@ -724,6 +761,15 @@ def run_chaptarr_job(
                     )
                 )
                 imported["source_selected"] = selected
+                imported["normalizations"] = normalization.get(
+                    "normalizations", []
+                ) + imported.get("normalizations", [])
+                imported["original_row_counts"] = normalization.get(
+                    "original_row_counts", {}
+                )
+                imported["source_unchanged"] = normalization.get(
+                    "source_unchanged", True
+                )
                 imports[role] = imported
                 contracts[role] = {
                     "source": contract["source_contract"]["fingerprint"],
@@ -738,6 +784,12 @@ def run_chaptarr_job(
             "validated": True,
             "binding": copy.deepcopy(payload["binding"]),
             "imports": imports,
+            "normalization_policy": NORMALIZATION_POLICY,
+            "normalizations": [
+                entry
+                for imported in imports.values()
+                for entry in imported.get("normalizations", [])
+            ],
             "contracts": contracts,
             "runtime": catalog["runtime"],
             "mode": payload["mode"],

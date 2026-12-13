@@ -50,6 +50,10 @@ from utils.infinidysk_migration_admission import (
     infinidysk_v2_jobs_active,
 )
 from utils.postgres import initialize_postgres_databases
+from utils.postgres_migration_normalization import (
+    NORMALIZATION_POLICY,
+    prepare_import_source,
+)
 from utils.port_probe import is_port_available
 from utils.private_files import atomic_write_private_text
 from utils.service_postgres import (
@@ -372,6 +376,7 @@ def _preflight_binding(preflight: dict[str, Any]) -> dict[str, Any]:
             )
         return copy.deepcopy(binding)
     return {
+        "normalization_policy": NORMALIZATION_POLICY,
         "process_name": preflight.get("process_name"),
         "service_key": preflight.get("service_key"),
         "instance_name": preflight.get("instance_name"),
@@ -2267,7 +2272,8 @@ def _postgres_table_columns(connection, table: str) -> dict[str, dict[str, str]]
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT column_name, data_type, is_generated, is_identity, "
-            "identity_generation, is_nullable "
+            "identity_generation, is_nullable, collation_name, udt_name, "
+            "numeric_precision, numeric_scale, domain_name, collation_schema "
             "FROM information_schema.columns "
             "WHERE table_schema = 'public' AND table_name = %s "
             "ORDER BY ordinal_position",
@@ -2280,6 +2286,12 @@ def _postgres_table_columns(connection, table: str) -> dict[str, dict[str, str]]
                 "is_identity": row[3],
                 "identity_generation": row[4],
                 "is_nullable": row[5],
+                "collation_name": row[6] if len(row) > 6 else None,
+                "udt_name": row[7] if len(row) > 7 else None,
+                "numeric_precision": row[8] if len(row) > 8 else None,
+                "numeric_scale": row[9] if len(row) > 9 else None,
+                "domain_name": row[10] if len(row) > 10 else None,
+                "collation_schema": row[11] if len(row) > 11 else None,
             }
             for row in cursor.fetchall()
         }
@@ -2555,7 +2567,7 @@ def _postgres_foreign_key_specs(connection) -> list[dict[str, Any]]:
     with connection.cursor() as cursor:
         cursor.execute(
             "SELECT constraint_entry.conname, constraint_entry.convalidated, "
-            "constraint_entry.confdeltype, "
+            "constraint_entry.confdeltype, constraint_entry.confmatchtype, "
             "child_table.relname, parent_table.relname, "
             "ARRAY(SELECT child_attribute.attname "
             "FROM unnest(constraint_entry.conkey) WITH ORDINALITY "
@@ -2570,7 +2582,8 @@ def _postgres_foreign_key_specs(connection) -> list[dict[str, Any]]:
             "JOIN pg_attribute AS parent_attribute "
             "ON parent_attribute.attrelid = constraint_entry.confrelid "
             "AND parent_attribute.attnum = key_entry.attnum "
-            "ORDER BY key_entry.position) "
+            "ORDER BY key_entry.position), "
+            "(SELECT nspname FROM pg_namespace WHERE oid=parent_table.relnamespace) "
             "FROM pg_constraint AS constraint_entry "
             "JOIN pg_class AS child_table "
             "ON child_table.oid = constraint_entry.conrelid "
@@ -2585,19 +2598,23 @@ def _postgres_foreign_key_specs(connection) -> list[dict[str, Any]]:
                 "name": str(name),
                 "validated": bool(validated),
                 "delete_action": str(delete_action),
+                "match_type": str(match_type),
                 "child_table": str(child_table),
                 "parent_table": str(parent_table),
                 "child_columns": [str(item) for item in child_columns],
                 "parent_columns": [str(item) for item in parent_columns],
+                "parent_schema": str(parent_schema),
             }
             for (
                 name,
                 validated,
                 delete_action,
+                match_type,
                 child_table,
                 parent_table,
                 child_columns,
                 parent_columns,
+                parent_schema,
             ) in cursor.fetchall()
         ]
 
@@ -2637,8 +2654,12 @@ def _validate_postgres_foreign_keys(
     validated = []
     with connection.cursor() as cursor:
         for entry in specs:
+            if entry.get("parent_schema", "public") != "public":
+                raise ArrPostgresMigrationError(
+                    "Cross-schema PostgreSQL foreign keys cannot be validated for migration."
+                )
             pairs = list(zip(entry["child_columns"], entry["parent_columns"]))
-            if not pairs:
+            if not pairs or len(entry["child_columns"]) != len(entry["parent_columns"]):
                 raise ArrPostgresMigrationError(
                     f"PostgreSQL foreign key {entry['name']} has no columns."
                 )
@@ -2651,7 +2672,9 @@ def _validate_postgres_foreign_keys(
                 )
                 for child_column, parent_column in pairs
             )
-            non_null_condition = sql.SQL(" AND ").join(
+            non_null_condition = sql.SQL(
+                " OR " if entry.get("match_type") == "f" else " AND "
+            ).join(
                 sql.SQL("{}.{} IS NOT NULL").format(
                     sql.Identifier("child_row"), sql.Identifier(child_column)
                 )
@@ -2659,7 +2682,7 @@ def _validate_postgres_foreign_keys(
             )
             cursor.execute(
                 sql.SQL(
-                    "SELECT COUNT(*) FROM {} AS {} WHERE {} AND NOT EXISTS "
+                    "SELECT COUNT(*) FROM {} AS {} WHERE ({}) AND NOT EXISTS "
                     "(SELECT 1 FROM {} AS {} WHERE {})"
                 ).format(
                     sql.Identifier("public", entry["child_table"]),
@@ -2846,6 +2869,8 @@ def _validate_full_row_digests(
     source: sqlite3.Connection,
     target,
     tables: list[str],
+    *,
+    service_key: str | None = None,
 ) -> int:
     """Verify every imported value using order-independent per-table digests."""
 
@@ -2863,8 +2888,24 @@ def _validate_full_row_digests(
         source_columns = ", ".join(
             f'"{column.replace(chr(34), chr(34) * 2)}"' for column in columns
         )
+        source_cursor = source.execute(
+            f'SELECT {source_columns} FROM "{escaped_table}"'
+        )
+        source_rows = (
+            row
+            for batch in _converted_import_batches(
+                source_cursor,
+                columns,
+                target_columns,
+                batch_size=INFINIDYSK_FULL_ROW_DIGEST_ITERSIZE,
+                max_batch_bytes=INFINIDYSK_IMPORT_BATCH_BYTES,
+                table=table,
+                service_key=service_key,
+            )
+            for row in batch
+        )
         source_digest = _digest_rows(
-            source.execute(f'SELECT {source_columns} FROM "{escaped_table}"'),
+            source_rows,
             data_types,
             source_values=True,
         )
@@ -3262,6 +3303,45 @@ def _date_normalization_summary(
     ]
 
 
+def _prepare_migration_import_source(
+    source: Path,
+    postgres_config: dict[str, Any],
+    database: str,
+    directory: Path,
+    excluded_tables: set[str] | None = None,
+) -> dict[str, Any]:
+    """Qualify target references before normalizing only a private import copy."""
+    _ensure_private_child_directory(directory.parent, directory)
+    target = _pg_connect(postgres_config, database)
+    sqlite = None
+    try:
+        sqlite = sqlite3.connect(source.resolve().as_uri() + "?mode=ro", uri=True)
+        tables = _sqlite_tables(sqlite, excluded_tables)
+        _validate_public_table_resolution(target, tables)
+        columns = {table: _postgres_table_columns(target, table) for table in tables}
+        result = prepare_import_source(
+            source,
+            directory / (source.stem + "-import.db"),
+            foreign_keys=_postgres_foreign_key_specs(target),
+            table_columns=columns,
+            excluded_tables=excluded_tables or set(),
+        )
+        _atomic_json(
+            directory / (source.stem + "-normalization.json"),
+            {
+                "policy": NORMALIZATION_POLICY,
+                "original_snapshot": source.name,
+                "import_snapshot": Path(result["path"]).name,
+                **{key: value for key, value in result.items() if key != "path"},
+            },
+        )
+        return result
+    finally:
+        if sqlite is not None:
+            sqlite.close()
+        target.close()
+
+
 def import_sqlite_to_postgres(
     sqlite_path: str | Path,
     postgres_config: dict[str, Any],
@@ -3270,9 +3350,21 @@ def import_sqlite_to_postgres(
     batch_size: int = 500,
     excluded_tables: set[str] | None = None,
     service_key: str | None = None,
+    normalization_directory: str | Path | None = None,
 ) -> dict[str, Any]:
     """Import data into an application-created PostgreSQL schema and validate counts."""
     sqlite_path = Path(sqlite_path)
+    normalization = None
+    if normalization_directory is not None:
+        normalization = _prepare_migration_import_source(
+            sqlite_path,
+            postgres_config,
+            database,
+            Path(normalization_directory),
+            excluded_tables,
+        )
+        sqlite_path = Path(normalization["path"])
+    orphan_normalizations = (normalization or {}).get("normalizations", [])
     tables = _prepare_target_for_import(
         sqlite_path,
         postgres_config,
@@ -3385,9 +3477,8 @@ def import_sqlite_to_postgres(
                             "table_count": len(tables),
                             "processed_rows": processed_rows,
                             "total_rows": total_rows,
-                            "normalizations": _date_normalization_summary(
-                                normalized_dates
-                            ),
+                            "normalizations": orphan_normalizations
+                            + _date_normalization_summary(normalized_dates),
                         }
                     )
             imported[table] = imported_count
@@ -3426,21 +3517,41 @@ def import_sqlite_to_postgres(
         full_row_digests_validated = 0
         foreign_key_validation = []
         schema_validation = None
-        if service_key == "infinidysk":
+        if service_key == "infinidysk" or orphan_normalizations:
+            keyed_tables = [
+                table
+                for table in tables
+                if any(
+                    row[5]
+                    for row in source.execute(
+                        'PRAGMA table_info("' + table.replace('"', '""') + '")'
+                    )
+                )
+            ]
             primary_key_digests = _validate_primary_key_digests(
                 source,
                 target,
-                tables,
+                keyed_tables,
             )
             full_row_digests_validated = _validate_full_row_digests(
                 source,
                 target,
                 tables,
+                service_key=service_key,
             )
-            foreign_key_validation = _validate_postgres_foreign_keys(
+        foreign_key_validation = (
+            _validate_postgres_foreign_keys(
                 target,
-                expected_names=INFINIDYSK_POSTGRES_FOREIGN_KEYS,
+                expected_names=(
+                    INFINIDYSK_POSTGRES_FOREIGN_KEYS
+                    if service_key == "infinidysk"
+                    else ()
+                ),
             )
+            if normalization_directory is not None or service_key == "infinidysk"
+            else []
+        )
+        if service_key == "infinidysk":
             schema_validation = _validate_infinidysk_postgres_schema_connection(target)
         return {
             "database": database,
@@ -3455,7 +3566,14 @@ def import_sqlite_to_postgres(
                 schema_validation["fingerprint"] if schema_validation else None
             ),
             "row_counts": imported,
-            "normalizations": _date_normalization_summary(normalized_dates),
+            "normalizations": orphan_normalizations
+            + _date_normalization_summary(normalized_dates),
+            "normalization_policy": NORMALIZATION_POLICY,
+            "import_source": str(sqlite_path),
+            "source_unchanged": (normalization or {}).get("source_unchanged", True),
+            "original_row_counts": (normalization or {}).get(
+                "original_row_counts", source_counts
+            ),
             "validated": True,
         }
     except Exception:
@@ -5237,14 +5355,25 @@ class ArrPostgresMigrationManager:
                     import_progress,
                     excluded_tables=excluded_tables,
                     service_key=key,
+                    normalization_directory=backup_dir / "normalized-imports",
                 )
                 for normalization in results[label].get("normalizations", []):
+                    if normalization.get("action") == "quarantine_orphan_rows":
+                        message = (
+                            f"Quarantined {normalization['count']} orphan rows from "
+                            f"{normalization['table']} in the import copy; "
+                            "the complete original SQLite snapshot is preserved."
+                        )
+                    else:
+                        message = (
+                            f"Imported {normalization['count']} unavailable "
+                            f"{normalization['table']}.{normalization['column']} dates "
+                            "as NULL; SQLite source and backups were not changed."
+                        )
                     self._progress(
                         payload,
                         "normalization",
-                        f"Imported {normalization['count']} unavailable "
-                        f"{normalization['table']}.{normalization['column']} dates "
-                        "as NULL; SQLite source and backups were not changed.",
+                        message,
                         lower + span,
                         database=import_databases[label],
                         **normalization,
@@ -5258,7 +5387,10 @@ class ArrPostgresMigrationManager:
 
             self._progress(payload, "validation", "Validating imported data.", 88)
             key_counts = {}
-            source_counts = _sqlite_row_counts(sqlite_backups["main"], excluded_tables)
+            source_counts = _sqlite_row_counts(
+                Path(results["main"].get("import_source") or sqlite_backups["main"]),
+                excluded_tables,
+            )
             for table in spec["key_tables"]:
                 if table in source_counts:
                     key_counts[table] = source_counts[table]

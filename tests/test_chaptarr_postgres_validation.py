@@ -522,6 +522,46 @@ class ChaptarrPostgresValidationTests(unittest.TestCase):
         self.assertNotIn("private-orphan-body", str(raised.exception))
         self.assertEqual(before, source.read_bytes())
 
+    def test_workflow_normalizes_all_target_references_on_a_private_copy(self):
+        source, canonical, target = self.source_pair()
+        target["foreign_keys"] = [
+            {
+                "name": "any_native_reference",
+                "child_table": "Child",
+                "parent_table": "Parent",
+                "child_columns": ["ParentKey"],
+                "parent_columns": ["Key"],
+            }
+        ]
+        with sqlite3.connect(source) as connection:
+            connection.execute(
+                'INSERT INTO "Child" VALUES (?, ?, ?)',
+                ("unrelated-orphan", "missing-parent", "private-body"),
+            )
+        before = source.read_bytes()
+        destination = self.root / "normalized"
+        destination.mkdir(mode=0o700)
+        with patch.object(validation, "postgres_contract", return_value=target):
+            result = validation.validate_import_contract(
+                source,
+                canonical,
+                {},
+                "fixture-db",
+                normalized_destination=destination / "import.db",
+            )
+        self.assertEqual(source.read_bytes(), before)
+        self.assertNotEqual(Path(result["import_source"]), source)
+        with sqlite3.connect(result["import_source"]) as connection:
+            self.assertEqual(
+                connection.execute('SELECT "Token" FROM "Child"').fetchall(),
+                [("child",)],
+            )
+        normalization = result["normalization"]
+        self.assertEqual(normalization["quarantined_row_count"], 1)
+        self.assertEqual(normalization["original_row_counts"]["Child"], 2)
+        self.assertEqual(normalization["import_row_counts"]["Child"], 1)
+        self.assertNotIn("private-body", json.dumps(normalization, default=str))
+
     def test_nullable_postgres_foreign_key_and_read_only_sqlite_handle(self):
         source, canonical, target = self.source_pair()
         target["foreign_keys"] = [

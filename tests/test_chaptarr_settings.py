@@ -32,7 +32,11 @@ class ChaptarrSettingsTests(unittest.TestCase):
         self.assertNotIn("convertToQualityId", launch)
 
     def test_launch_uses_private_runtime_and_preserves_operator_credentials(self):
+        state_root = self.enterContext(
+            tempfile.TemporaryDirectory(prefix="dumb-chaptarr-launch-")
+        )
         config = {
+            "config_dir": str(Path(state_root) / "config"),
             "port": 9876,
             "env": {
                 "Chaptarr__Auth__ApiKey": "operator-test-key",
@@ -50,7 +54,7 @@ class ChaptarrSettingsTests(unittest.TestCase):
                 "/opt/chaptarr/dotnet/dotnet",
                 "/opt/chaptarr/Chaptarr.dll",
                 "-nobrowser",
-                "-data=/chaptarr/config",
+                f"-data={state_root}/config",
             ],
             launch["command"],
         )

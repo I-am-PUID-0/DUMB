@@ -311,7 +311,14 @@ def postgres_contract(postgres_config, database):
         connection.close()
 
 
-def validate_import_contract(snapshot, canonical_sqlite, postgres_config, database):
+def validate_import_contract(
+    snapshot,
+    canonical_sqlite,
+    postgres_config,
+    database,
+    *,
+    normalized_destination=None,
+):
     source = sqlite_contract(snapshot)
     canonical = sqlite_contract(canonical_sqlite)
     target = postgres_contract(postgres_config, database)
@@ -352,9 +359,21 @@ def validate_import_contract(snapshot, canonical_sqlite, postgres_config, databa
             raise ChaptarrMigrationValidationError(
                 f"Chaptarr primary keys differ for {table}."
             )
+    normalization = None
+    if normalized_destination is not None:
+        from utils.postgres_migration_normalization import prepare_import_source
+
+        normalization = prepare_import_source(
+            Path(snapshot),
+            Path(normalized_destination),
+            foreign_keys=target["foreign_keys"],
+            table_columns=target["tables"],
+            excluded_tables={"VersionInfo", *canonical["derived_tables"]},
+        )
+        snapshot = normalization["path"]
     connection = _sqlite_open(snapshot)
     try:
-        for foreign_key in target["foreign_keys"]:
+        for foreign_key in target["foreign_keys"] if normalization is None else []:
             child, parent = foreign_key["child_table"], foreign_key["parent_table"]
             pairs = list(
                 zip(foreign_key["child_columns"], foreign_key["parent_columns"])
@@ -379,6 +398,8 @@ def validate_import_contract(snapshot, canonical_sqlite, postgres_config, databa
         "excluded_tables": sorted({"VersionInfo", *canonical["derived_tables"]}),
         "source_contract": source,
         "target_contract": target,
+        "import_source": str(snapshot),
+        "normalization": normalization,
     }
 
 

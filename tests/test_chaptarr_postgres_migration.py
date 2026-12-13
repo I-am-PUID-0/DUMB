@@ -342,7 +342,7 @@ class ChaptarrPostgresMigrationTests(unittest.TestCase):
             paths[role] = str(path)
         return {"runtime": self.identity, "sqlite_paths": paths}
 
-    def _contract(self, source, canonical, postgres, database):
+    def _contract(self, source, canonical, postgres, database, **kwargs):
         return {
             "source_contract": {"fingerprint": "source-" + self._role(database)},
             "target_contract": {"fingerprint": "schema-" + self._role(database)},
@@ -489,6 +489,57 @@ class ChaptarrPostgresMigrationTests(unittest.TestCase):
         self.assertTrue(all(row[2] for row in self.operations if row[0] == "backup"))
         self.assertEqual({}, self.pg_databases)
         self.assertEqual({"main", "log", "cache"}, set(payload["result"]["imports"]))
+
+    def test_normalized_copy_is_imported_and_original_rollback_snapshots_survive(self):
+        payload = self._payload()
+        original = (self.state / "chaptarr.db").read_bytes()
+
+        def normalized_contract(source, canonical, postgres, database, **kwargs):
+            result = self._contract(source, canonical, postgres, database)
+            if self._role(database) != "main":
+                return result
+            destination = kwargs["normalized_destination"]
+            self._backup(source, destination, require_direct_source=True)
+            with sqlite3.connect(destination) as connection:
+                connection.execute('DELETE FROM "Records"')
+            result.update(
+                import_source=str(destination),
+                normalization={
+                    "source_unchanged": True,
+                    "original_row_counts": {"Records": 1},
+                    "normalizations": [
+                        {
+                            "action": "quarantine_orphan_rows",
+                            "table": "Records",
+                            "count": 1,
+                            "constraints": ["any_native_reference"],
+                        }
+                    ],
+                },
+            )
+            return result
+
+        with patch.object(
+            migration.validation,
+            "validate_import_contract",
+            side_effect=normalized_contract,
+        ):
+            self._run(payload)
+        self.assertEqual(payload["status"], "completed", payload.get("error"))
+        self.assertEqual((self.state / "chaptarr.db").read_bytes(), original)
+        snapshot = Path(payload["result"]["sqlite_backups"]["main"])
+        proof = json.loads((snapshot.parent / "chaptarr-recovery.json").read_text())
+        self.assertEqual(
+            hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+            proof["backup_hashes"][snapshot.name],
+        )
+        with sqlite3.connect(snapshot) as connection:
+            self.assertEqual(
+                connection.execute('SELECT COUNT(*) FROM "Records"').fetchone()[0], 1
+            )
+        self.assertEqual(payload["result"]["normalizations"][0]["count"], 1)
+        self.assertIn(("import", "main", "main-import.db"), self.operations)
+        self.stop.assert_not_called()
 
     def test_existing_cache_is_always_imported_even_when_logs_are_not_selected(self):
         payload = self._payload(include_logs=False)
