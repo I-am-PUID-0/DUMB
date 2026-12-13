@@ -141,6 +141,99 @@ class SiloServiceTests(unittest.TestCase):
         prepare.assert_called_once_with(self.config, self.controller)
         install.assert_not_called()
 
+    def test_configure_does_not_save_automatic_ffmpeg_and_reselects_new_bundle(self):
+        from utils import silo_settings
+
+        system = self.root / "system"
+        bundle = self.root / "bundle"
+        system.mkdir()
+        bundle.mkdir()
+
+        def executable(directory):
+            binary = directory / "ffmpeg"
+            binary.write_text("#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            return str(binary)
+
+        system_ffmpeg = executable(system)
+        launches = []
+
+        def prepare(config, controller):
+            launch = silo_settings.silo_launch_config(config)
+            launches.append(copy.deepcopy(launch))
+            return launch
+
+        with (
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "silo_runtime_ready", return_value=True),
+            patch.object(setup, "silo_runtime_matches_selection", return_value=True),
+            patch.object(setup, "prepare_silo_configuration", side_effect=prepare),
+            patch.object(
+                silo_settings, "JELLYFIN_FFMPEG_DIR", str(bundle), create=True
+            ),
+            patch.dict(os.environ, {"PATH": str(system), "SILO_FFMPEG_PATH": ""}),
+        ):
+            success, error = setup.setup_silo(Mock(), configure_only=True)
+            self.assertTrue(success, error)
+            self.assertEqual(system_ffmpeg, launches[-1]["env"]["SILO_FFMPEG_PATH"])
+            self.assertNotIn("SILO_FFMPEG_PATH", self.config["env"])
+            self.manager.save_config.assert_called_once_with("Silo Server")
+            bundled_ffmpeg = executable(bundle)
+            success, error = setup.setup_silo(Mock(), configure_only=True)
+            self.assertTrue(success, error)
+            self.assertEqual(bundled_ffmpeg, launches[-1]["env"]["SILO_FFMPEG_PATH"])
+            self.assertNotIn("SILO_FFMPEG_PATH", self.config["env"])
+
+    def test_configure_preserves_original_ffmpeg_override_including_empty_value(self):
+        from utils import silo_settings
+
+        for configured in ("/operator/ffmpeg", ""):
+            with self.subTest(configured=configured):
+                self.config["env"]["SILO_FFMPEG_PATH"] = configured
+                with (
+                    patch.object(setup, "CONFIG_MANAGER", self.manager),
+                    patch.object(setup, "silo_runtime_ready", return_value=True),
+                    patch.object(
+                        setup, "silo_runtime_matches_selection", return_value=True
+                    ),
+                    patch.object(
+                        setup,
+                        "prepare_silo_configuration",
+                        side_effect=lambda config, controller: silo_settings.silo_launch_config(
+                            config
+                        ),
+                    ),
+                    patch.object(
+                        silo_settings.shutil, "which", return_value="/usr/bin/ffmpeg"
+                    ),
+                ):
+                    success, error = setup.setup_silo(Mock(), configure_only=True)
+                self.assertTrue(success, error)
+                self.assertEqual(configured, self.config["env"]["SILO_FFMPEG_PATH"])
+
+    def test_configure_uses_native_environment_ffmpeg_without_saving_it(self):
+        from utils import silo_settings
+
+        launches = []
+
+        def prepare(config, controller):
+            launch = silo_settings.silo_launch_config(config)
+            launches.append(launch)
+            return launch
+
+        with (
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "silo_runtime_ready", return_value=True),
+            patch.object(setup, "silo_runtime_matches_selection", return_value=True),
+            patch.object(setup, "prepare_silo_configuration", side_effect=prepare),
+            patch.object(silo_settings.shutil, "which", return_value=None),
+            patch.dict(os.environ, {"SILO_FFMPEG_PATH": "/operator/ffmpeg"}),
+        ):
+            success, error = setup.setup_silo(Mock(), configure_only=True)
+        self.assertTrue(success, error)
+        self.assertEqual("/operator/ffmpeg", launches[-1]["env"]["SILO_FFMPEG_PATH"])
+        self.assertNotIn("SILO_FFMPEG_PATH", self.config["env"])
+
     def test_configure_without_runtime_does_not_prepare_database_or_state(self):
         with (
             patch.object(setup, "CONFIG_MANAGER", self.manager),
@@ -448,6 +541,8 @@ class SiloServiceTests(unittest.TestCase):
                 "PORT": "18070",
                 "DATABASE_URL_FILE": self.config["config_dir"] + "/.database_url",
                 "SECRET_KEY_FILE": self.config["config_dir"] + "/.secret_key",
+                "SILO_FFMPEG_PATH": "/operator/selected-ffmpeg",
+                "LIBVA_DRIVER_NAME": "selected-driver",
             },
         }
         with (
@@ -463,6 +558,9 @@ class SiloServiceTests(unittest.TestCase):
                     "DATABASE_URL": "postgresql://wrong@db.example.com/wrong",
                     "SECRET_KEY": "wrong",
                     "SILO_ARTWORK_PATH": "/wrong",
+                    "SILO_FFMPEG_PATH": "/wrong/ffmpeg",
+                    "LIBVA_DRIVER_NAME": "inherited-driver",
+                    "LIBVA_DRIVERS_PATH": "/operator/driver-directory",
                 },
             ),
         ):
@@ -475,6 +573,13 @@ class SiloServiceTests(unittest.TestCase):
         self.assertEqual(arguments["user"], os.geteuid())
         self.assertEqual(arguments["group"], os.getegid())
         self.assertEqual(arguments["env"]["PORT"], "18070")
+        self.assertEqual(
+            arguments["env"]["SILO_FFMPEG_PATH"], "/operator/selected-ffmpeg"
+        )
+        self.assertEqual(arguments["env"]["LIBVA_DRIVER_NAME"], "selected-driver")
+        self.assertEqual(
+            arguments["env"]["LIBVA_DRIVERS_PATH"], "/operator/driver-directory"
+        )
         self.assertEqual(
             arguments["env"]["DATABASE_URL_FILE"], launch["env"]["DATABASE_URL_FILE"]
         )

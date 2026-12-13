@@ -349,6 +349,26 @@ LABEL name="DUMB" \
       io.github.dumb.frontend.revision="${DUMB_FRONTEND_SHA}" \
       io.github.dumb.frontend.package-version="${DUMB_FRONTEND_PACKAGE_VERSION}"
 
+# Jellyfin FFmpeg supplies Silo's Intel media driver without installing Jellyfin.
+# Keep the distro tools for other services; Silo selects this separate bundle.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    if [ "$(dpkg --print-architecture)" = "amd64" ]; then \
+      install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d && \
+      curl -fsSL --retry 5 https://repo.jellyfin.org/jellyfin_team.gpg.key -o /etc/apt/keyrings/jellyfin.asc && \
+      chmod 0644 /etc/apt/keyrings/jellyfin.asc && \
+      . /etc/os-release && \
+      printf 'Types: deb\nURIs: https://repo.jellyfin.org/ubuntu\nSuites: %s\nComponents: main\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/jellyfin.asc\n' \
+        "$VERSION_CODENAME" > /etc/apt/sources.list.d/jellyfin.sources && \
+      chmod 0644 /etc/apt/sources.list.d/jellyfin.sources && \
+      apt-get -o Acquire::Retries=5 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update && \
+      apt-get install -y --no-install-recommends --no-remove jellyfin-ffmpeg8 && \
+      /usr/lib/jellyfin-ffmpeg/ffmpeg -version && \
+      /usr/lib/jellyfin-ffmpeg/ffprobe -version && \
+      test -s /usr/lib/jellyfin-ffmpeg/lib/dri/iHD_drv_video.so && \
+      dpkg-query -W -f='${Package} ${Version}\n' jellyfin-ffmpeg8 && \
+      rm -rf /var/lib/apt/lists/*; \
+    fi
+
 # Intel OpenCL is an image dependency, not a per-start installation. Ubuntu
 # publishes these GPU runtimes only for amd64. The legacy package is explicit:
 # --no-install-recommends must not silently omit older supported Intel GPUs.

@@ -18,6 +18,7 @@ from utils.private_files import atomic_write_private_text, read_private_text
 
 NATIVE_STATE_ROOT = Path("/var/lib/silo")
 MANAGED_STATE_ALIAS = Path("/silo")
+JELLYFIN_FFMPEG_DIR = "/usr/lib/jellyfin-ffmpeg"
 NETWORK_FILESYSTEMS = {
     "nfs",
     "nfs4",
@@ -145,8 +146,13 @@ def silo_launch_config(config):
     ]
     if len(set(ports)) != len(ports):
         raise SiloConfigurationError("Silo's three listener ports must be different.")
-    ffmpeg = shutil.which(
-        "ffmpeg", path="/usr/lib/jellyfin-ffmpeg:" + os.environ.get("PATH", "")
+    env = deepcopy(config.get("env") or {})
+    ffmpeg = (
+        env.get("SILO_FFMPEG_PATH")
+        or os.environ.get("SILO_FFMPEG_PATH")
+        or shutil.which(
+            "ffmpeg", path=JELLYFIN_FFMPEG_DIR + os.pathsep + os.environ.get("PATH", "")
+        )
     )
     if not ffmpeg:
         raise SiloConfigurationError(
@@ -168,7 +174,6 @@ def silo_launch_config(config):
         raise SiloConfigurationError(
             "Silo log_level must be DEBUG, INFO, WARNING, ERROR or CRITICAL."
         )
-    env = deepcopy(config.get("env") or {})
     env.setdefault("SILO_BACKUP_ENABLED", "true")
     env.update(
         {
@@ -181,7 +186,7 @@ def silo_launch_config(config):
             "SILO_PLUGIN_CACHE_DIR": os.path.join(state, "plugins"),
             "SILO_TRANSCODE_DIR": os.path.join(cache, "transcode"),
             "SILO_DOWNLOAD_ARTIFACT_DIR": os.path.join(cache, "downloads"),
-            "SILO_FFMPEG_PATH": env.get("SILO_FFMPEG_PATH") or ffmpeg,
+            "SILO_FFMPEG_PATH": ffmpeg,
             "SILO_LOG_FORMAT": "json",
             "SILO_LOG_LEVEL": levels[level],
         }

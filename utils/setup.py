@@ -8977,7 +8977,15 @@ def setup_silo(
             return True, None
         launch = prepare_silo_configuration(config, CONFIG_MANAGER.config)
         previous = copy.deepcopy(config)
-        config.update(launch)
+        saved_launch = copy.deepcopy(launch)
+        # Discovered binaries are launch state, not operator overrides. Keep the
+        # original choice so a later image's packaged FFmpeg can be selected.
+        configured_env = config.get("env") or {}
+        if "SILO_FFMPEG_PATH" in configured_env:
+            saved_launch["env"]["SILO_FFMPEG_PATH"] = configured_env["SILO_FFMPEG_PATH"]
+        else:
+            saved_launch["env"].pop("SILO_FFMPEG_PATH", None)
+        config.update(saved_launch)
         if config != previous:
             try:
                 CONFIG_MANAGER.save_config(config.get("process_name") or "Silo Server")

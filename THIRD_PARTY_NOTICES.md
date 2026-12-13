@@ -41,6 +41,25 @@ components and transitive dependencies.
 
 ---
 
+## Jellyfin FFmpeg and bundled Intel media drivers
+
+- Projects: <https://github.com/jellyfin/jellyfin-ffmpeg>,
+  <https://ffmpeg.org/>, <https://github.com/intel/media-driver>
+- Licenses: GNU GPL version 3 or later for the bundled FFmpeg binaries, plus
+  the component-specific terms recorded by the official package. The active
+  build reports its license with `/usr/lib/jellyfin-ffmpeg/ffmpeg -L`.
+- Note: AMD64 images install the official `jellyfin-ffmpeg8` package without
+  Jellyfin Server or its web client. Its FFmpeg, FFprobe and Intel userspace
+  media-driver bundle supports managed services such as Silo; it does not
+  replace the system FFmpeg or install a host kernel driver.
+- The package's authoritative copyright and license notices are retained at
+  `/usr/share/doc/jellyfin-ffmpeg8/copyright`. Corresponding source and packaging
+  are available from the official Jellyfin package repository and the project
+  above; the installed package version is recorded during the image build.
+- Intel OpenCL is supplied separately by the runtime packages below.
+
+---
+
 ## Intel GPU OpenCL runtime packages
 
 - Projects:

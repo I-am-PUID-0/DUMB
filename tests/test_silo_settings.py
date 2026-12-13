@@ -624,5 +624,108 @@ class SiloSettingsTests(unittest.TestCase):
                 settings.silo_database_url({**self.config, "env": env}, self.controller)
 
 
+class SiloFFmpegSelectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="dumb-silo-ffmpeg-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.system = self.root / "system"
+        self.bundle = self.root / "jellyfin-ffmpeg"
+        self.system.mkdir()
+        self.bundle.mkdir()
+        self.enterContext(
+            patch.object(settings, "JELLYFIN_FFMPEG_DIR", str(self.bundle), create=True)
+        )
+        self.enterContext(
+            patch.dict(os.environ, {"PATH": str(self.system), "SILO_FFMPEG_PATH": ""})
+        )
+        self.config = {
+            "runtime_dir": str(self.root / "runtime"),
+            "config_dir": str(self.root / "state"),
+            "env": {},
+        }
+
+    @staticmethod
+    def _executable(directory, name="ffmpeg"):
+        executable = directory / name
+        executable.write_text("#!/bin/sh\nexit 0\n")
+        executable.chmod(0o755)
+        return str(executable)
+
+    def test_packaged_ffmpeg_precedes_system_without_enabling_jellyfin(self):
+        self._executable(self.system)
+        packaged = self._executable(self.bundle)
+        self._executable(self.bundle, "ffprobe")
+        launch = settings.silo_launch_config(self.config)
+        self.assertEqual(packaged, launch["env"]["SILO_FFMPEG_PATH"])
+        self.assertNotIn("LIBVA_DRIVER_NAME", launch["env"])
+        self.assertNotIn("LIBVA_DRIVERS_PATH", launch["env"])
+        self.assertEqual({}, self.config["env"])
+
+    def test_newly_available_bundle_replaces_automatic_system_fallback(self):
+        system = self._executable(self.system)
+        self.assertEqual(
+            system, settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"]
+        )
+        packaged = self._executable(self.bundle)
+        self.assertEqual(
+            packaged,
+            settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"],
+        )
+        self.assertNotIn("SILO_FFMPEG_PATH", self.config["env"])
+
+    def test_explicit_override_does_not_require_a_default_ffmpeg(self):
+        custom = self.root / "custom"
+        custom.mkdir()
+        override = self._executable(custom)
+        self.config["env"] = {
+            "SILO_FFMPEG_PATH": override,
+            "LIBVA_DRIVER_NAME": "operator-driver",
+            "LIBVA_DRIVERS_PATH": "/operator/driver-directory",
+        }
+        launch = settings.silo_launch_config(self.config)
+        for key, value in self.config["env"].items():
+            self.assertEqual(value, launch["env"][key])
+
+    def test_explicit_missing_override_is_not_silently_replaced(self):
+        self._executable(self.bundle)
+        override = str(self.root / "operator-missing-ffmpeg")
+        self.config["env"]["SILO_FFMPEG_PATH"] = override
+        self.assertEqual(
+            override,
+            settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"],
+        )
+
+    def test_native_environment_override_needs_no_default_and_is_not_saved(self):
+        custom = self.root / "custom"
+        custom.mkdir()
+        inherited = self._executable(custom)
+        with patch.dict(os.environ, {"SILO_FFMPEG_PATH": inherited}):
+            self.assertEqual(
+                inherited,
+                settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"],
+            )
+        self.assertNotIn("SILO_FFMPEG_PATH", self.config["env"])
+
+    def test_configured_choice_precedes_native_environment_and_packaged_default(self):
+        packaged = self._executable(self.bundle)
+        configured = str(self.root / "configured-ffmpeg")
+        self.config["env"]["SILO_FFMPEG_PATH"] = configured
+        with patch.dict(os.environ, {"SILO_FFMPEG_PATH": packaged}):
+            self.assertEqual(
+                configured,
+                settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"],
+            )
+
+    def test_empty_override_uses_software_fallback_and_missing_default_refuses(self):
+        self.config["env"]["SILO_FFMPEG_PATH"] = ""
+        with self.assertRaisesRegex(settings.SiloConfigurationError, "requires FFmpeg"):
+            settings.silo_launch_config(self.config)
+        system = self._executable(self.system)
+        self.assertEqual(
+            system, settings.silo_launch_config(self.config)["env"]["SILO_FFMPEG_PATH"]
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
