@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.13">
+    <meta name="dumb-docs-package-version" content="1.26.14">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="081c4c992c8c363ad07dff33c247dc9ecff55119">
-    <meta name="dumb-docs-release-tag" content="1.26.13">
+    <meta name="dumb-docs-build-commit" content="17c9edb2530a9a1a79bcd74b31fe593888623f75">
+    <meta name="dumb-docs-release-tag" content="1.26.14">
   
 
     
@@ -6494,7 +6494,24 @@ guard errors visible rather than treating saved configuration as verified runtim
 <p>DUMB checks native playback and scan activity. It can stop an idle Silo during a storage outage and preserve a busy server while playback finishes. It refuses online scan protection if the native settings cannot be safely preserved, including enabled autoscan or an unacknowledged restart. A guard error remains visible for recovery; it does not mean protection succeeded.</p>
 <p>Changing native library roots can itself queue a scan. Do not change roots during an outage. See <a href="../../../features/media-library-protection/">Media Library Protection</a> for manual-operation choices, recovery and policy scope.</p>
 <h2 id="hardware-acceleration">Hardware acceleration<a class="headerlink" href="#hardware-acceleration" title="Permanent link">&para;</a></h2>
-<p>Provide the intended GPU device to the DUMB container, then configure hardware acceleration in Silo. DUMB supplies the installed FFmpeg executable, preferring the packaged Jellyfin FFmpeg when present. Device access, codec support, the selected acceleration method and a successful real transcode are separate checks. A native health response does not verify GPU playback.</p>
+<p>For supported Intel hardware, use a DUMB image or native helper containing the FFmpeg bundle correction. AMD64 images include Jellyfin's FFmpeg bundle and its Intel iHD media driver even when the Jellyfin service is disabled. OpenCL HDR-to-SDR tone mapping also needs a compatible compute runtime; the existing current/legacy Intel OpenCL packages remain separate from the media driver. ARM64 keeps the system or custom FFmpeg fallback and does not receive this Intel bundle.</p>
+<ol>
+<li>Prepare <a href="../../../deployment/docker/#intel-gpu-transcoding">Docker GPU access</a> or <a href="../../../deployment/proxmox/#silo-and-its-ffmpeg-bundle">native Proxmox GPU access</a>. The actual Silo service account must be able to use the selected <code>/dev/dri/renderD*</code> device through its primary or supplementary groups. A successful root-only test does not establish that access.</li>
+<li>In Silo, review <strong>Admin → Settings → Playback</strong> (<code>/admin/settings/playback</code>), including hardware acceleration, render device and tone-mapping choices. DUMB supplies the FFmpeg path; it does not force Silo's GPU or playback policy. Restart Silo when idle after changing its launch environment.</li>
+<li>Force a short transcode by choosing a lower resolution or bitrate, then inspect Silo's logs for the selected binary, hardware decoder/encoder and errors. Test HDR-to-SDR separately if you need tone mapping. Direct play, a listed encoder/filter, or a healthy service does not prove this path works.</li>
+</ol>
+<p>Check hardware-generation and codec support in <a href="https://jellyfin.org/docs/general/post-install/transcoding/hardware-acceleration/intel/">Jellyfin's Intel guide</a>. Its driver and device requirements apply to the shared FFmpeg tools; configure playback in Silo itself.</p>
+<h3 id="ffmpeg-selection-and-existing-overrides">FFmpeg selection and existing overrides<a class="headerlink" href="#ffmpeg-selection-and-existing-overrides" title="Permanent link">&para;</a></h3>
+<p>DUMB chooses the launch path in this order; a nonempty override always wins:</p>
+<ol>
+<li>A nonempty <code>silo.env.SILO_FFMPEG_PATH</code> in DUMB Config.</li>
+<li>A nonempty <code>SILO_FFMPEG_PATH</code> inherited from the Docker or native controller environment.</li>
+<li>The executable <code>/usr/lib/jellyfin-ffmpeg/ffmpeg</code>.</li>
+<li><code>ffmpeg</code> found on <code>PATH</code>.</li>
+</ol>
+<p>Use an absolute path <strong>inside DUMB</strong> for a custom override, and keep the matching <code>ffprobe</code> beside a normally named <code>ffmpeg</code> binary. The qualified Silo source derives that probe path from FFmpeg. An explicit path is preserved even if it is missing; it is not silently replaced with a different build. Explicit <code>LIBVA_DRIVER_NAME</code> and <code>LIBVA_DRIVERS_PATH</code> overrides are preserved too.</p>
+<p>Older controllers may have saved an automatically selected <code>/usr/bin/ffmpeg</code> into <code>silo.env</code>. DUMB cannot distinguish that value from an intentional override, so it remains selected. After verifying the replacement bundle and service-account GPU access, clear only the obsolete <code>SILO_FFMPEG_PATH</code> value, and any inherited override you no longer want, to resume automatic selection. New automatic or inherited selections are supplied at launch without being saved as per-service overrides.</p>
+<p>Keep a working FFmpeg bind mount, host package and environment overrides until the replacement is verified. A bind mount over <code>/usr/lib/jellyfin-ffmpeg</code> hides the image's bundle at that path; validate the new image separately before changing the working deployment. Updating Silo's source alone does not install missing image packages.</p>
 <h2 id="version-selection-and-troubleshooting">Version selection and troubleshooting<a class="headerlink" href="#version-selection-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <p>Silo currently has no supported release assets. DUMB's default is an exact reviewed source commit. On <strong>DUMB Config</strong>, use the advertised source controls to choose a different full 40-character commit SHA or an official branch. A commit pin takes precedence over the branch and prevents automatic advancement. Branch updates remain subject to the selected update policy.</p>
 <p>DUMB's source build applies a narrow PostgreSQL compatibility adjustment to the initial schema dump: it sets <code>transaction_timeout</code> only when the selected PostgreSQL server supports that parameter. The schema and data statements retain their upstream behavior. Build provenance records the upstream revision, <code>source_modified=true</code>, and compatibility patch level <code>1</code> so the installed program remains identifiable.</p>
@@ -6648,11 +6665,11 @@ guard errors visible rather than treating saved configuration as verified runtim
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.13</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.13">Release notes</a>
+              <span>Documentation release 1.26.14</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.14">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;081c4c992c8c363ad07dff33c247dc9ecff55119" title="Documentation source commit 081c4c992c8c363ad07dff33c247dc9ecff55119">Source 081c4c99</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;17c9edb2530a9a1a79bcd74b31fe593888623f75" title="Documentation source commit 17c9edb2530a9a1a79bcd74b31fe593888623f75">Source 17c9edb2</a>
             
             
           </div>
