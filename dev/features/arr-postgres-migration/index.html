@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.14">
+    <meta name="dumb-docs-package-version" content="1.26.16">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="17c9edb2530a9a1a79bcd74b31fe593888623f75">
-    <meta name="dumb-docs-release-tag" content="1.26.14">
+    <meta name="dumb-docs-build-commit" content="a3042ab2fdb29be0562988ad86a55d1906784064">
+    <meta name="dumb-docs-release-tag" content="1.26.16">
   
 
     
@@ -6565,6 +6565,34 @@ guarded rollback job lookup.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>└── backups/
 </code></pre></div>
 <p>Existing Sonarr/Radarr job history and rollback backups therefore remain visible after upgrading. DUMB never deletes the source SQLite database.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="automatic-handling-of-orphaned-records">Automatic handling of orphaned records<a class="headerlink" href="#automatic-handling-of-orphaned-records" title="Permanent link">&para;</a></h3>
+<p>SQLite can retain a record after another record it refers to has been deleted.
+PostgreSQL may reject that relationship because its foreign-key constraints are
+stricter. DUMB handles these orphaned records as part of migration; users do not
+need to edit the production SQLite database first.</p>
+<p>DUMB inspects the application's PostgreSQL foreign keys across the imported
+tables, rather than applying a service-specific or narrator-link exception. It
+keeps the complete original snapshot for recovery and prepares a separate import
+copy. Orphaned records are excluded from that copy, along with any records that
+would become orphaned as a result, until the remaining relationships are valid.
+The live SQLite source and original snapshot are not changed by this step. The
+original snapshot retains every excluded record; DUMB does not invent missing
+parent records or weaken PostgreSQL constraints to make the import pass.</p>
+<p>The rehearsal and cutover results report affected tables and how many records
+were quarantined from the import. Review those counts before confirming cutover:
+the excluded records remain recoverable in the complete SQLite backup but are
+not part of the application's active PostgreSQL data. A passed rehearsal does
+not switch the provider or authorize cutover automatically.</p>
+<p>DUMB validates the retained import and accounts for every quarantined row. For
+an import with quarantined records, it compares the remaining counts and full
+contents, record keys, foreign keys, and sequences. This is not a general repair
+for arbitrary database corruption. An incompatible schema, missing table or
+column, or foreign-key comparison that DUMB cannot safely reproduce stops the
+job with its recovery evidence intact rather than guessing or requesting manual
+production SQL edits.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">Keep an independent backup</p>
 <p>DUMB's job-specific recovery bundle is not a substitute for a verified
@@ -6597,10 +6625,10 @@ its complete configuration directory before rehearsal or cutover.</p>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the checks, backup requirements and migration choices for PostgreSQL.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/958f2a473ac6-c9ad35acc375-ce8894ecb290/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/8b45cdbeb632-9ddbab0cc3bb-393d4b4b2374/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/958f2a473ac6-c9ad35acc375-ce8894ecb290/dark/postgres-migration.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/958f2a473ac6-c9ad35acc375-ce8894ecb290/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/8b45cdbeb632-9ddbab0cc3bb-393d4b4b2374/dark/postgres-migration.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/8b45cdbeb632-9ddbab0cc3bb-393d4b4b2374/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6643,6 +6671,14 @@ receive this substitution. Keep the normal rehearsal and validation steps.</p>
 <p>Closing the migration popup does not cancel an active job. dmbdb asks for confirmation, then keeps a <strong>Database migration running in the background</strong> indicator on the service page with current progress and an <strong>Open progress</strong> action. For InfiniDysk, the 99% <code>finalizing</code> stage remains active while DUMB writes the durable PostgreSQL cutover authorization; the indicator and polling remain in place until the backend publishes a terminal result. Reopen the panel at any time to resume the detailed event view. Do not restart the DUMB API or container while the job is active.</p>
 <p>When a guarded cutover finishes, the panel displays <strong>Migration completed successfully — PostgreSQL cutover is complete</strong>. If it finishes while the popup is closed, the service page replaces the running indicator with a dismissible completion notice. This confirms that DUMB imported and validated the snapshot and switched the database configuration; still verify service health, application data, and integrations afterward.</p>
 <p>When validation succeeds, the panel displays <strong>Rehearsal passed — ready for PostgreSQL cutover</strong> and automatically selects <strong>Cut over to PostgreSQL</strong>. The service is still using SQLite at this point. Review the safeguards, enter the confirmation text again, and click <strong>Start guarded cutover</strong> to perform the actual switch.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>If the result reports quarantined orphaned records, review the affected-table
+counts as part of that decision. DUMB has preserved those records in the original
+SQLite snapshot and handled their exclusion from the import copy automatically;
+do not delete them from the live database to repeat the migration. Cutover takes
+a fresh snapshot and repeats the same checks and handling.</p>
+</div>
 <h3 id="3-run-guarded-cutover">3. Run guarded cutover<a class="headerlink" href="#3-run-guarded-cutover" title="Permanent link">&para;</a></h3>
 <p>Cutover stops the service, creates a fresh cold backup, resets the named PostgreSQL target databases, imports and validates the snapshot, switches the application configuration, and starts the service when it was running before the job. InfiniDysk cutover is stricter: the SQLite service must already be running with healthy <code>/health</code> and <code>/ready</code> responses, and DUMB requires the PostgreSQL service to remain healthy after restart before declaring success.</p>
 <div class="docs-dev-section">
@@ -6810,11 +6846,11 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.14</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.14">Release notes</a>
+              <span>Documentation release 1.26.16</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.16">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;17c9edb2530a9a1a79bcd74b31fe593888623f75" title="Documentation source commit 17c9edb2530a9a1a79bcd74b31fe593888623f75">Source 17c9edb2</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a3042ab2fdb29be0562988ad86a55d1906784064" title="Documentation source commit a3042ab2fdb29be0562988ad86a55d1906784064">Source a3042ab2</a>
             
             
           </div>
