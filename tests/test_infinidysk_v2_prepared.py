@@ -1,12 +1,18 @@
 """Prepared review survives restart and activates one accepted conversion."""
 
 from pathlib import Path
+import hashlib
+import json
+import os
+import shutil
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
 
 from tests import test_infinidysk_v2_migration as fixtures
+from utils import infinidysk_v2_runtime as runtime
+from utils.infinidysk_v2_releases import FORMAT, architecture
 from utils.infinidysk_v2_migration import InfiniDyskV2MigrationError
 
 
@@ -42,27 +48,168 @@ class PreparedMigrationTests(unittest.TestCase):
     preview_request = fixtures.InfiniDyskV2MigrationTests.preview_request
     wait = fixtures.InfiniDyskV2MigrationTests.wait
 
-    def prepare(self):
+    def install_runtime(self, release=runtime.RELEASE, *, legacy_marker=False):
+        program = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
+        program.mkdir(exist_ok=True)
+        binary = program / "infinidysk"
+        binary.write_bytes(b"fixture native executable " + release.encode())
+        binary.chmod(0o755)
+        commit = runtime.COMMIT if release == runtime.RELEASE else "a" * 40
+        (program / "version.txt").write_text(release)
+        (program / "commit.txt").write_text(commit)
+        (program / "LICENSE").write_text("fixture license")
+        marker = {
+            "format": FORMAT,
+            "release": release,
+            "commit": commit,
+            "architecture": architecture(),
+            "archive_sha256": "b" * 64,
+            "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        }
+        if legacy_marker:
+            marker.pop("format")
+            marker.pop("architecture")
+        (program / runtime.MARKER).write_text(json.dumps(marker))
+        (program / runtime.MARKER).chmod(0o600)
+        self.assertEqual(
+            runtime.installed_active_v2_version(self.config.config["infinidysk"]),
+            release,
+        )
+        return program
+
+    def prepare(
+        self,
+        *,
+        mode="migrate",
+        release=runtime.RELEASE,
+        selector=None,
+        expected_status="prepared",
+        legacy_marker=False,
+    ):
         self.executor = PreparedExecutor()
         self.manager.executor = self.executor
-        runtime = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
-        runtime.mkdir()
-        (runtime / "infinidysk").write_bytes(b"pinned native executable")
-        mocked = patch(
-            "utils.infinidysk_v2_prepared.installed_v2_version",
-            return_value="v2.0.0-beta.6",
+        self.install_runtime(release, legacy_marker=legacy_marker)
+        if mode == "fresh":
+            shutil.rmtree(self.source)
+            self.source.mkdir()
+            selected = release if selector is None else selector
+            self.config.config["infinidysk"].update(
+                release_version=selected,
+                release_version_enabled=selected != "latest",
+            )
+        preview = self.manager.preview(
+            {"mode": mode, "mount_backend": "rclone", "import_strategy": "preserve"}
         )
-        mocked.start()
-        self.addCleanup(mocked.stop)
-        _, request = self.preview_request()
+        self.assertTrue(preview["ready"], preview["blockers"])
+        request = {
+            "preview_token": preview["preview_token"],
+            "confirmation": preview["confirmation_text"],
+            "acknowledgements": dict.fromkeys(fixtures.ACKNOWLEDGEMENTS, True),
+        }
         job = self.wait(self.manager.prepare(request))
-        self.assertEqual("prepared", job["status"], job)
-        self.assertTrue(job["can_activate"])
-        self.assertTrue(job["can_rollback"])
+        self.assertEqual(expected_status, job["status"], job)
+        self.assertEqual(expected_status == "prepared", job["can_activate"])
+        self.assertEqual(expected_status == "prepared", job["can_rollback"])
         return job
 
     def activation(self, job):
         return {"job_id": job["job_id"], "confirmation": job["activate_confirmation"]}
+
+    def test_fresh_selected_release_prepares_and_activates_after_restart(self):
+        job = self.prepare(mode="fresh", release="v2.1.0", selector="latest")
+        restarted = self.new_manager()
+        self.managers.append(restarted)
+        self.manager = restarted
+        with patch.object(
+            runtime, "resolve_v2_release", side_effect=AssertionError("rediscovery")
+        ):
+            durable = restarted.get_job(job["job_id"])["job"]
+            completed = self.wait(restarted.activate(self.activation(durable)))
+        self.assertEqual("completed", completed["status"], completed)
+        self.assertEqual(["native_conversion", "activate"], self.executor.calls)
+
+    def test_fresh_explicit_prerelease_uses_its_verified_artifact(self):
+        job = self.prepare(mode="fresh", release="v2.0.0-beta.10")
+        completed = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("completed", completed["status"], completed)
+        self.assertEqual(["native_conversion", "activate"], self.executor.calls)
+
+    def test_fresh_beta6_official_marker_remains_supported(self):
+        job = self.prepare(mode="fresh")
+        completed = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("completed", completed["status"], completed)
+
+    def test_import_prepared_runtime_accepts_legacy_beta6_marker(self):
+        job = self.prepare(legacy_marker=True)
+        completed = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("completed", completed["status"], completed)
+
+    def test_import_preparation_refuses_a_different_verified_release(self):
+        original = (self.source / "db.sqlite").read_bytes()
+        job = self.prepare(release="v2.1.0", expected_status="failed_restored")
+        self.assertIn("The pinned native runtime changed", job["error"])
+        self.assertEqual(["native_conversion", "rollback"], self.executor.calls)
+        self.assertEqual(original, (self.source / "db.sqlite").read_bytes())
+
+    def test_fresh_binary_tampering_is_refused_before_activation(self):
+        job = self.prepare(mode="fresh", release="v2.1.0")
+        program = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
+        (program / "infinidysk").write_bytes(b"changed executable")
+        result = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("failed_restored", result["status"], result)
+        self.assertIn("prepared native runtime could not be verified", result["error"])
+        self.assertIn("restore the previous installation", result["error"])
+        self.assertNotIn("activate", self.executor.calls)
+
+    def test_fresh_marker_tampering_is_refused_before_activation(self):
+        job = self.prepare(mode="fresh", release="v2.1.0")
+        program = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
+        marker_path = program / runtime.MARKER
+        marker = json.loads(marker_path.read_text())
+        marker["commit"] = "c" * 40
+        marker_path.write_text(json.dumps(marker))
+        result = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("failed_restored", result["status"], result)
+        self.assertIn("prepared native runtime could not be verified", result["error"])
+        self.assertNotIn("activate", self.executor.calls)
+
+    def test_fresh_other_verified_release_cannot_replace_prepared_artifact(self):
+        job = self.prepare(mode="fresh", release="v2.1.0", selector="latest")
+        self.install_runtime("v2.2.0")
+        restarted = self.new_manager()
+        self.managers.append(restarted)
+        self.manager = restarted
+        result = self.wait(restarted.activate(self.activation(job)))
+        self.assertEqual("failed_restored", result["status"], result)
+        self.assertIn("runtime or migration proof changed", result["error"])
+        self.assertIn("restore the previous installation", result["error"])
+        self.assertNotIn("activate", self.executor.calls)
+
+    def test_fresh_runtime_metadata_change_keeps_the_fingerprint_guard(self):
+        job = self.prepare(mode="fresh", release="v2.1.0")
+        program = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
+        marker = program / runtime.MARKER
+        info = marker.stat()
+        os.utime(marker, ns=(info.st_atime_ns, info.st_mtime_ns + 1))
+        self.assertEqual(
+            runtime.installed_active_v2_version(self.config.config["infinidysk"]),
+            "v2.1.0",
+        )
+        result = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("failed_restored", result["status"], result)
+        self.assertIn("runtime or migration proof changed", result["error"])
+        self.assertNotIn("activate", self.executor.calls)
+
+    def test_prepared_unknown_operation_mode_is_refused_before_activation(self):
+        job = self.prepare()
+        path = self.manager._job_path(job["job_id"])
+        private = self.manager._read(path)
+        private["plan"]["mode"] = "unknown"
+        self.manager._write(path, private)
+        result = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("failed_restored", result["status"], result)
+        self.assertIn("prepared operation mode is unsupported", result["error"])
+        self.assertNotIn("activate", self.executor.calls)
 
     def test_same_conversion_is_activated_once_after_controller_restart(self):
         job = self.prepare()

@@ -184,6 +184,79 @@ class NativeMigrationAdmissionTests(unittest.TestCase):
                 own.has_blocking_job.return_value = False
                 own.has_recovery_pending_job.return_value = False
 
+    def test_configured_recovery_control_plane_does_not_read_unavailable_state(self):
+        with (
+            patch.object(
+                admission, "_installation_blocked", side_effect=OSError("private")
+            ) as installation,
+            patch.object(
+                admission,
+                "infinidysk_namespace_recovery_pending",
+                side_effect=OSError("private"),
+            ) as recovery,
+        ):
+            for key in ("dumb_api_service", "dumb_frontend"):
+                with self.subTest(service=key):
+                    self.assertIsNone(
+                        admission.infinidysk_recovery_blocks_service(
+                            key, "Customized control plane name"
+                        )
+                    )
+        installation.assert_not_called()
+        recovery.assert_not_called()
+
+    def test_unavailable_migration_state_blocks_consumers_and_ingress(self):
+        for failing_guard in (
+            "infinidysk_namespace_recovery_pending",
+            "infinidysk_v2_recovery_pending",
+            "infinidysk_postgres_recovery_pending",
+        ):
+            with (
+                patch.object(admission, "_installation_blocked", return_value=None),
+                patch.object(
+                    admission,
+                    "infinidysk_namespace_recovery_pending",
+                    return_value=False,
+                ),
+                patch.object(
+                    admission, "infinidysk_v2_recovery_pending", return_value=False
+                ),
+                patch.object(
+                    admission,
+                    "infinidysk_postgres_recovery_pending",
+                    return_value=False,
+                ),
+                patch.object(
+                    admission, failing_guard, side_effect=OSError("private-secret")
+                ),
+            ):
+                services = ("infinidysk", "postgres")
+                if failing_guard != "infinidysk_postgres_recovery_pending":
+                    services += ("radarr", "traefik", "unrecognized")
+                for key in services:
+                    with self.subTest(guard=failing_guard, service=key):
+                        # A consumer's display name is not control-plane authority.
+                        blocker = admission.infinidysk_recovery_blocks_service(
+                            key, "DUMB Frontend"
+                        )
+                        self.assertEqual(blocker, admission.RECOVERY_PENDING_BLOCKER)
+                        self.assertNotIn("private-secret", blocker)
+
+    def test_readable_pending_migration_preserves_existing_ingress_exception(self):
+        with (
+            patch.object(admission, "_installation_blocked", return_value=None),
+            patch.object(
+                admission, "infinidysk_namespace_recovery_pending", return_value=True
+            ),
+        ):
+            self.assertIsNone(
+                admission.infinidysk_recovery_blocks_service("traefik", "Traefik")
+            )
+            self.assertEqual(
+                admission.infinidysk_recovery_blocks_service("radarr", "Example Arr"),
+                admission.RECOVERY_PENDING_BLOCKER,
+            )
+
     def race(self, left, right):
         barrier = threading.Barrier(3)
         outcomes = []

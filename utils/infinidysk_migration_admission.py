@@ -328,21 +328,29 @@ def infinidysk_recovery_blocks_service(
     """Return a fail-closed boot blocker for migration recovery states."""
 
     key = str(service_key or "").strip().lower()
+    # These keys come from the configured process lookup, not its display name.
+    # Recovery must remain reachable even when private state cannot be read.
+    if key in {"dumb_api_service", "dumb_frontend"}:
+        return None
     installation = _installation_blocked()
-    if installation and key not in {"dumb", "dumb_frontend"}:
+    if installation and key != "dumb":
         return installation
     normalized_name = str(process_name or "").replace(" ", "").strip().lower()
-    if infinidysk_namespace_recovery_pending() or infinidysk_v2_recovery_pending():
-        # Preserve the API/frontend/Traefik control plane so the operator can
-        # inspect and resolve recovery. Other managed services remain frozen
-        # because the retained namespace inventory can include any of them.
-        if key not in {"dumb", "dumb_frontend", "traefik"} and normalized_name not in {
-            "dumbapi",
-            "dumbfrontend",
-            "traefik",
-        }:
+    try:
+        if infinidysk_namespace_recovery_pending() or infinidysk_v2_recovery_pending():
+            # Preserve existing ingress for readable recovery state. Unknown or
+            # unsafe records must not grant Traefik this exception.
+            if key not in {"dumb", "traefik"} and normalized_name not in {
+                "dumbapi",
+                "dumbfrontend",
+                "traefik",
+            }:
+                return RECOVERY_PENDING_BLOCKER
+        if key in {"infinidysk", "postgres"} and infinidysk_postgres_recovery_pending():
             return RECOVERY_PENDING_BLOCKER
-    if key in {"infinidysk", "postgres"} and infinidysk_postgres_recovery_pending():
+    except Exception:
+        # Normal consumers stay frozen without leaking private record errors
+        # or taking down the independently admitted recovery control plane.
         return RECOVERY_PENDING_BLOCKER
     return None
 

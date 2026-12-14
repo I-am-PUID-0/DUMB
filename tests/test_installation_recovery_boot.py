@@ -9,7 +9,7 @@ import sys
 import tempfile
 import threading
 import time
-from types import ModuleType, SimpleNamespace
+from types import MethodType, ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -88,6 +88,7 @@ class RecoveryBootTests(unittest.TestCase):
                 "backup-storage",
             },
             _repair_private_controller_tree=private,
+            repair_infinidysk_v2_state=Mock(return_value=(True, None)),
             create_system_user=Mock(side_effect=lambda: events.append("create_user")),
         )
         namespace = definitions(
@@ -221,6 +222,130 @@ class RecoveryBootTests(unittest.TestCase):
         self.assertIn(
             "unavailable", ns["_start_recovery_control_plane"].call_args.args[2]
         )
+
+    def test_unreadable_migration_state_keeps_real_recovery_frontend_admitted(self):
+        ns, controller, handler, manager, users, events, _ = self.namespace()
+        admission = sys.modules["utils.infinidysk_migration_admission"]
+
+        def first_migration_read():
+            events.append("major_read")
+            raise OSError("private-secret")
+
+        admission.infinidysk_major_recovery_pending.side_effect = first_migration_read
+        users.repair_infinidysk_v2_state.side_effect = lambda *_: events.append(
+            "migration_repair"
+        ) or (True, None)
+        admission.RECOVERY_PENDING_BLOCKER = "Migration recovery requires review."
+        admission.INFINIDYSK_MIGRATION_ADMISSION_LOCK = threading.RLock()
+        admission._installation_blocked = Mock(return_value=None)
+        admission.infinidysk_namespace_recovery_pending = Mock(return_value=False)
+        admission.infinidysk_v2_recovery_pending = Mock(
+            side_effect=OSError("private-secret")
+        )
+        definitions(
+            "utils/infinidysk_migration_admission.py",
+            {"infinidysk_recovery_blocks_service"},
+            admission.__dict__,
+        )
+        process_source = Path(__file__).parents[1] / "utils" / "processes.py"
+        handler_class = next(
+            node
+            for node in ast.parse(process_source.read_text()).body
+            if isinstance(node, ast.ClassDef) and node.name == "ProcessHandler"
+        )
+        start = next(
+            node
+            for node in handler_class.body
+            if isinstance(node, ast.FunctionDef) and node.name == "start_process"
+        )
+        keys = {
+            "Customized dashboard": "dumb_frontend",
+            "Example Arr": "radarr",
+            "Traefik": "traefik",
+        }
+        method_namespace = {
+            "CONFIG_MANAGER": SimpleNamespace(
+                find_key_for_process=lambda name: (keys.get(name), None)
+            )
+        }
+        exec(  # noqa: S102
+            compile(
+                ast.Module(body=[start], type_ignores=[]), str(process_source), "exec"
+            ),
+            method_namespace,
+        )
+        handler.start_process = MethodType(method_namespace["start_process"], handler)
+        handler._start_process_admitted = Mock(return_value=(True, None))
+        handler.logger = ns["logger"]
+        root = {
+            "api_service": {"enabled": True, "process_name": "Customized API"},
+            "frontend": {
+                "enabled": True,
+                "process_name": "Customized dashboard",
+                "command": ["node", "installed.mjs"],
+            },
+        }
+        manager.get = lambda key, default=None: (
+            root if key == "dumb" else {"puid": 1001, "pgid": 1001}.get(key, default)
+        )
+
+        ns["main"]()
+
+        ns["start_fastapi_process"].assert_called_once_with()
+        handler._start_process_admitted.assert_called_once()
+        self.assertEqual(
+            handler._start_process_admitted.call_args.args[0], "Customized dashboard"
+        )
+        handler.set_recovery_required.assert_called_once()
+        self.assertIn(
+            "InfiniDysk migration recovery",
+            handler.set_recovery_required.call_args.args[0],
+        )
+        self.assertEqual(
+            events,
+            [
+                "migration_repair",
+                "initialize_controller",
+                "major_read",
+                "dependencies_recovery",
+                "wait",
+            ],
+        )
+        self.assertTrue(ns["initialize_dependencies"].call_args.kwargs["recovery_only"])
+        users.create_system_user.assert_not_called()
+        controller.start_scheduler.assert_not_called()
+        handler.start_auto_restart_monitor.assert_not_called()
+        admission.infinidysk_v2_recovery_pending.assert_not_called()
+        for name in ("Example Arr", "Traefik"):
+            self.assertEqual(
+                handler.start_process(name),
+                (False, admission.RECOVERY_PENDING_BLOCKER),
+            )
+        self.assertEqual(handler._start_process_admitted.call_count, 1)
+        self.assertNotIn("private-secret", repr(ns["logger"].mock_calls))
+
+    def test_unsafe_migration_metadata_repair_holds_before_first_migration_read(self):
+        ns, controller, handler, manager, users, _, _ = self.namespace()
+        users.repair_infinidysk_v2_state.return_value = (
+            False,
+            "Unsafe migration metadata requires review.",
+        )
+        admission = sys.modules["utils.infinidysk_migration_admission"]
+        ns["_start_recovery_control_plane"] = Mock()
+
+        ns["main"]()
+
+        users.repair_infinidysk_v2_state.assert_called_once_with(
+            str(Path(manager.file_path).parent), os.geteuid(), os.getegid(), 1001, 1001
+        )
+        admission.infinidysk_major_recovery_pending.assert_not_called()
+        controller.initialize_controller.assert_not_called()
+        users.create_system_user.assert_not_called()
+        handler.start_auto_restart_monitor.assert_not_called()
+        controller.start_scheduler.assert_not_called()
+        self.assertTrue(ns["initialize_dependencies"].call_args.kwargs["recovery_only"])
+        ns["_start_recovery_control_plane"].assert_called_once()
+        self.assertIn("Unsafe migration metadata", controller.boot_error)
 
     def test_private_repair_only_visits_existing_fixed_state(self):
         ns, _, _, manager, users, _, _ = self.namespace()

@@ -10,7 +10,11 @@ import threading
 import time
 
 from utils.infinidysk_migration_admission import INFINIDYSK_MIGRATION_ADMISSION_LOCK
-from utils.infinidysk_v2_runtime import installed_v2_version, runtime_dir
+from utils.infinidysk_v2_runtime import (
+    installed_active_v2_version,
+    installed_v2_version,
+    runtime_dir,
+)
 
 
 class PreparedMigration:
@@ -30,21 +34,39 @@ class PreparedMigration:
         plan = job["plan"]
         manager._assert_job_owner(job)
         manager._assert_stopped(plan)
+        mode = plan.get("mode")
+        if mode not in {"fresh", "migrate"}:
+            self._refuse(
+                "The prepared operation mode is unsupported. Preserve recovery files and restore the previous installation."
+            )
+        restoration = (
+            "restore the previous installation" if mode == "fresh" else "restore v1"
+        )
         if _digest(manager._owned_for_job(manager._config(), job)) != _digest(
             manager._owned_for_job(plan["config_snapshot"], job)
         ):
             self._refuse(
-                "Migration configuration changed while the prepared database was paused. Restore v1 before preparing again."
+                f"Migration configuration changed while the prepared database was paused. {restoration.capitalize()} before preparing again."
             )
         candidate = Path(workspace["candidate_data"])
         if _identity(candidate) != job["snapshot"]["candidate_identity"]:
             self._refuse(
-                "The prepared database directory was replaced. Keep the recovery archive and restore v1."
+                f"The prepared database directory was replaced. Keep the recovery archive and {restoration}."
             )
         service = plan["target"]["service"]
-        if not installed_v2_version(service):
+        # Fresh preparation installs its selected official release. Only the
+        # v1 importer is pinned to beta.6; the fingerprint below still freezes
+        # the exact installed artifact through review and later activation.
+        verified = (
+            installed_active_v2_version(service)
+            if mode == "fresh"
+            else installed_v2_version(service)
+        )
+        if not verified:
             self._refuse(
                 "The pinned native runtime changed. Keep the recovery archive and restore v1."
+                if mode == "migrate"
+                else "The prepared native runtime could not be verified. Keep the recovery archive and restore the previous installation."
             )
         self.manager.executor._assert_unmounted(plan["target"]["mount_path"])
         return {
@@ -78,18 +100,23 @@ class PreparedMigration:
 
     def verify(self, job, workspace):
         manager = self.manager
+        restoration = (
+            "restore the previous installation"
+            if job["plan"].get("mode") == "fresh"
+            else "restore v1"
+        )
         receipt = manager._read(Path(workspace["receipt_path"]))
         if (
             not isinstance(receipt, dict)
             or receipt.get("candidate_prepared") is not True
         ):
             self._refuse(
-                "The prepared conversion receipt is unavailable. Restore v1 before preparing again."
+                f"The prepared conversion receipt is unavailable. {restoration.capitalize()} before preparing again."
             )
         manager._validate_receipt(job, receipt)
         if job.get("prepared_binding") != self._binding(job, workspace):
             self._refuse(
-                "The prepared database, runtime or migration proof changed. Keep recovery files and restore v1."
+                f"The prepared database, runtime or migration proof changed. Keep recovery files and {restoration}."
             )
         # Reuse the accepted conversion. Revalidate retained originals/archive,
         # never rerun capture, staging or native conversion.

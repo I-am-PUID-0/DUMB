@@ -1094,7 +1094,12 @@ def _repair_boot_controller_state(config_manager):
     managed_uid, managed_gid = config_manager.get("puid"), config_manager.get("pgid")
     if any(type(value) is not int or value < 0 for value in (managed_uid, managed_gid)):
         return "Private controller state requires valid configured service UID/GID before recovery can continue."
-    installation_error = None
+    # InfiniDysk recovery inspection precedes create_system_user(), so legacy
+    # service-owned journals must be repaired here, not during ordinary chown.
+    success, migration_error = user_management.repair_infinidysk_v2_state(
+        config_root, os.geteuid(), os.getegid(), managed_uid, managed_gid
+    )
+    installation_error = None if success else migration_error
     for name in sorted(user_management.PRIVATE_CONTROLLER_CONFIG_ENTRIES):
         directory = os.path.join(config_root, name)
         if not os.path.lexists(directory):

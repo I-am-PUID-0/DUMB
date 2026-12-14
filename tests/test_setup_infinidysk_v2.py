@@ -104,6 +104,18 @@ class NativeSetupTests(unittest.TestCase):
             any(item["action"] == "native_transition" for item in plan["actions"])
         )
         self.assertEqual(self.config, before)
+        fields = {item["key"]: item for item in plan["arrangement_schema"]["fields"]}
+        generation = fields["infinidysk::runtime_generation"]
+        self.assertEqual(generation["default"], "1")
+        self.assertEqual(
+            generation["options"],
+            [
+                {"value": "1", "label": "InfiniDysk 1 (legacy)"},
+                {"value": "2", "label": "InfiniDysk 2"},
+            ],
+        )
+        self.assertIn("different feature coverage", generation["description"])
+        self.assertIn("without installing v1", generation["description"])
 
     def test_fresh_native_fuse_handoff_blocks_start_before_any_worker_or_enable(self):
         payload = self.payload("2", "fuse")

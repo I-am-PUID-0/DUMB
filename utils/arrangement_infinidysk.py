@@ -36,6 +36,12 @@ NATIVE_SETTINGS_REASON = (
     "Configure NNTP, Arr clients, WebDAV and playback integrations in its native UI; "
     "the legacy setup adapter is not applied."
 )
+RUNTIME_CHOICE_DESCRIPTION = (
+    "InfiniDysk 2 has stable releases and different feature coverage from legacy v1; "
+    "review the selected release before switching. Fresh v2 setup installs that "
+    "official release directly, without installing v1; existing v1 data uses the "
+    "guarded migration."
+)
 
 
 def project_choice(current, target, options, values, config):
@@ -123,7 +129,7 @@ def choice_fields(resource, current, proposed):
         (
             "runtime_generation",
             "InfiniDysk runtime generation",
-            [("1", "InfiniDysk 1"), ("2", "InfiniDysk 2 beta")],
+            [("1", "InfiniDysk 1 (legacy)"), ("2", "InfiniDysk 2")],
             generation(proposed),
         ),
         (
@@ -152,7 +158,11 @@ def choice_fields(resource, current, proposed):
                 "description": (
                     "The existing native topology is preserved. Database and mount transitions use their guarded workflow."
                     if locked
-                    else "Generation 2 installation or migration opens the guarded native wizard before setup can continue."
+                    else (
+                        RUNTIME_CHOICE_DESCRIPTION
+                        if name == "runtime_generation"
+                        else "Generation 2 installation or migration opens the guarded native wizard before setup can continue."
+                    )
                 ),
             }
         )

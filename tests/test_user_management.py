@@ -386,6 +386,42 @@ class UserManagementSecurityTests(unittest.TestCase):
             )
             managed_repair.assert_not_called()
 
+    def test_startup_migrations_delegate_without_recursively_adopting_backups(self):
+        for outcome in ((True, None), (False, "Unsafe migration metadata.")):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as root:
+                backups = Path(root) / "migrations" / "infinidysk-v2" / "backups"
+                backups.mkdir(parents=True)
+                database = backups / "retained.sqlite"
+                database.write_bytes(b"retained service database")
+                before = database.stat(), database.read_bytes()
+                info = os.stat(root)
+                with (
+                    patch.object(
+                        user_management,
+                        "repair_infinidysk_v2_state",
+                        return_value=outcome,
+                    ) as migration_repair,
+                    patch.object(user_management, "chown_recursive") as recursive,
+                    patch.object(
+                        user_management, "_repair_controller_owned_tree"
+                    ) as generic,
+                ):
+                    actual = user_management.chown_startup_directory(
+                        root,
+                        info.st_uid,
+                        info.st_gid,
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                        controller_uid=info.st_uid,
+                        controller_gid=info.st_gid,
+                    )
+                self.assertEqual(actual, outcome)
+                migration_repair.assert_called_once_with(
+                    root, info.st_uid, info.st_gid, info.st_uid, info.st_gid
+                )
+                recursive.assert_not_called()
+                generic.assert_not_called()
+                self.assertEqual(before, (database.stat(), database.read_bytes()))
+
     def test_controller_owned_tree_rejects_symlink(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             protected = os.path.join(temp_dir, "arr-postgres-migration")

@@ -1,6 +1,7 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
 from utils.resource_limits import available_cpu_count
+from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
 from utils.cli_debrid_runtime import cli_battery_is_managed, prepare_cli_debrid_runtime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +37,8 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
     {".dumb-setup", "installation-backups", "backup-storage", "silo-updates"}
 )
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
-    frozenset({"arr-postgres-migration"}) | PRIVATE_CONTROLLER_CONFIG_ENTRIES
+    frozenset({"arr-postgres-migration", "migrations"})
+    | PRIVATE_CONTROLLER_CONFIG_ENTRIES
 )
 
 
@@ -532,7 +534,17 @@ def chown_startup_directory(
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
-                    if entry.name in PRIVATE_CONTROLLER_CONFIG_ENTRIES:
+                    if entry.name == "migrations":
+                        # This mixed tree includes retained service databases.
+                        # Never recursively assign it to either identity.
+                        success, error = repair_infinidysk_v2_state(
+                            directory,
+                            controller_uid,
+                            controller_gid,
+                            user_id,
+                            group_id,
+                        )
+                    elif entry.name in PRIVATE_CONTROLLER_CONFIG_ENTRIES:
                         success, error = _repair_private_controller_tree(
                             entry.path,
                             controller_uid,

@@ -305,6 +305,28 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         self.assertNotIn("config_snapshot", public)
         saved = next((self.root / "state" / "previews").glob("*.json"))
         self.assertEqual(0o600, saved.stat().st_mode & 0o777)
+        self.assertTrue(
+            any(
+                "v1 migration importer uses v2.0.0-beta.6" in warning
+                and "NNTP" in warning
+                and "real contained rehearsal" in warning
+                for warning in preview["warnings"]
+            )
+        )
+
+    def test_release_review_keeps_the_legacy_beta_acknowledgement_key_required(self):
+        preview, request = self.preview_request()
+        self.assertEqual(
+            ACKNOWLEDGEMENTS,
+            ("backup", "downtime", "beta", "oidc_policy", "downstream"),
+        )
+        self.assertIn("beta", preview["required_acknowledgements"])
+        request["acknowledgements"].pop("beta")
+        with self.assertRaisesRegex(
+            InfiniDyskV2MigrationError, "selected release and feature differences"
+        ):
+            self.manager._request_plan(request, revalidate=False)
+        self.assertFalse(self.executor.calls)
 
     def test_preview_reports_compatibility_auth_policy_without_changing_config(self):
         original = copy.deepcopy(self.config.config)
@@ -958,6 +980,13 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         preview = self.manager.preview({"mode": "fresh"})
         self.assertTrue(preview["ready"], preview["blockers"])
         self.assertTrue(preview["target"]["enabled"])
+        self.assertFalse(preview["rehearsal_required"])
+        warnings = " ".join(preview["warnings"])
+        self.assertIn("does not install v1 or use the v1 migration importer", warnings)
+        self.assertIn("does not create v1 data to roll back to", warnings)
+        self.assertNotIn("v2.0.0-beta.6", warnings)
+        self.assertNotIn("and the v1 source", warnings)
+        self.assertIn("beta", preview["required_acknowledgements"])
 
     def test_fresh_plan_preserves_selected_v2_release_without_changing_source(self):
         shutil.rmtree(self.source)

@@ -1947,10 +1947,22 @@ class InfiniDyskV2MigrationManager:
                         if plan["target"]["mount_backend"] == "rclone"
                         else []
                     ),
-                    "The native beta import can read NNTP and requires a real contained rehearsal.",
-                    "Keep independent backups. Rollback returns to retained v1 data and never merges later v2 writes.",
+                    (
+                        "The v1 migration importer uses v2.0.0-beta.6, can read NNTP, and requires a real contained rehearsal."
+                        if plan["mode"] == "migrate"
+                        else "Fresh setup installs the selected official InfiniDysk 2 release directly; it does not install v1 or use the v1 migration importer. Review the selected release's features and stability."
+                    ),
+                    (
+                        "Keep independent backups. Rollback returns to retained v1 data and never merges later v2 writes."
+                        if plan["mode"] == "migrate"
+                        else "Keep independent backups. A fresh v2 installation does not create v1 data to roll back to."
+                    ),
                     "Timezone, existing library paths and outputs are preserved; OIDC must be explicitly verified.",
-                    "Rehearsal can temporarily stop all affected managed consumers and the v1 source.",
+                    (
+                        "Rehearsal can temporarily stop all affected managed consumers and the v1 source."
+                        if plan["mode"] == "migrate"
+                        else "Fresh setup can temporarily stop affected managed services during guarded installation and mount changes."
+                    ),
                     "Verify external media/Arr mount paths, remote mappings and existing symlink/STRM origins, and stop external writers and scanners during the upgrade. Managed mount readiness does not qualify external playback.",
                 ],
                 "inventory": plan["inventory"],
@@ -2012,7 +2024,7 @@ class InfiniDyskV2MigrationManager:
             )
         ):
             raise InfiniDyskV2MigrationError(
-                "Acknowledge backup, downtime, beta, login policy and downstream paths/playback."
+                "Acknowledge backup, downtime, the selected release and feature differences, login policy, and downstream paths/playback."
             )
         if plan["blockers"]:
             raise InfiniDyskV2MigrationError("; ".join(plan["blockers"]))
