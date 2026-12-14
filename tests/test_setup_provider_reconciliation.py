@@ -444,7 +444,7 @@ class ProviderEdgeTests(unittest.TestCase):
         self.assertTrue(alt._sync_arr_instances(instances, "radarr", [], owned))
         self.assertEqual(instances, [foreign])
 
-    def _download_client_fixture(self):
+    def _download_client_fixture(self, mask_secrets=False):
         clients = []
         requests = []
         desired = {
@@ -467,9 +467,16 @@ class ProviderEdgeTests(unittest.TestCase):
             if url.endswith("/test"):
                 return []
             if method == "GET":
-                return copy.deepcopy(
+                found = copy.deepcopy(
                     clients if url.endswith("/downloadclient") else clients[0]
                 )
+                if mask_secrets:
+                    # Sonarr/Radarr/Whisparr never return a saved password.
+                    for item in found if isinstance(found, list) else [found]:
+                        for field in item.get("fields") or []:
+                            if field.get("name") == "password" and field.get("value"):
+                                field["value"] = "********"
+                return found
             if method == "POST":
                 item = {**copy.deepcopy(data), "id": 1}
                 clients.append(item)
@@ -509,6 +516,30 @@ class ProviderEdgeTests(unittest.TestCase):
         self.assertEqual(apply(), (False, 1))
         self.assertEqual(len([item for item in requests if item[0] == "PUT"]), before)
         self.assertEqual(observed[-1].verification, "passed")
+
+    def test_download_client_ownership_survives_arr_masked_password(self):
+        clients, requests, desired, apply = self._download_client_fixture(
+            mask_secrets=True
+        )
+        observed = []
+        with results.integration_results(observed):
+            self.assertEqual(apply(), (True, 1))
+        self.assertEqual(observed[-1].verification, "passed")
+        self.assertNotIn(
+            "private-fixture", (self.root / ".dumb-integrations.json").read_text()
+        )
+        # A later start sees the masked value and must neither rewrite the
+        # client nor treat it as edited outside DUMB.
+        puts = len([item for item in requests if item[0] == "PUT"])
+        with results.integration_results(observed):
+            self.assertEqual(apply(), (False, 1))
+        self.assertEqual(len([item for item in requests if item[0] == "PUT"]), puts)
+        self.assertEqual(observed[-1].execution, "already_present")
+        # A rotated API key is still pushed even though the Arr hides it.
+        desired["fields"][2]["value"] = "rotated-fixture"
+        self.assertEqual(apply(), (True, 1))
+        self.assertEqual(clients[0]["fields"][2]["value"], "rotated-fixture")
+        self.assertEqual(apply(), (False, 1))
 
     def test_download_client_preserves_unowned_and_user_edited_connections(self):
         clients, requests, desired, apply = self._download_client_fixture()
