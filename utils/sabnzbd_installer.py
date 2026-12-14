@@ -407,7 +407,7 @@ def _build_candidate(root, env, expected_version):
         raise SABnzbdInstallError(
             "SABnzbd source archive unexpectedly contains a virtual environment."
         )
-    _run([sys.executable, "-m", "venv", str(root / ".venv")], root, env)
+    _run([sys.executable, "-m", "venv", "--copies", str(root / ".venv")], root, env)
     python = str(root / ".venv/bin/python")
     _run(
         [
@@ -438,12 +438,35 @@ def install_sabnzbd_runtime(
     before_activate=None,
     force: bool = False,
     downloader: Downloader | None = None,
+    install_state=None,
+    cache=None,
+    compatibility=None,
 ) -> dict:
+    from utils.sabnzbd_cache import install_cached_sabnzbd
+
     with SABNZBD_INSTALL_LOCK:
-        return _install(config, before_activate, force, downloader)
+        return install_cached_sabnzbd(
+            config,
+            before_activate=before_activate,
+            force=force,
+            downloader=downloader,
+            install_state=install_state,
+            cache=cache,
+            compatibility=compatibility,
+        )
 
 
-def _install(config, before_activate, force, downloader):
+def _install(
+    config,
+    before_activate,
+    force,
+    downloader,
+    *,
+    target_override=None,
+    download_options=None,
+    qualify_candidate=None,
+    after_activate=None,
+):
     selector = sabnzbd_install_selector(config)
     runtime = _safe_runtime(config)
     validate_sabnzbd_dependencies()
@@ -455,7 +478,7 @@ def _install(config, before_activate, force, downloader):
             "runtime_dir": str(runtime),
         }
     client = downloader or Downloader()
-    target = _resolve_target(client, selector)
+    target = target_override or _resolve_target(client, selector)
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "SABnzbd"
     )
@@ -467,7 +490,10 @@ def _install(config, before_activate, force, downloader):
             f"https://github.com/sabnzbd/sabnzbd/archive/{target['commit_sha']}.tar.gz"
         )
         success, error = client.download_and_extract(
-            url, str(candidate), zip_folder_name=f"sabnzbd-{target['commit_sha']}"
+            url,
+            str(candidate),
+            zip_folder_name=f"sabnzbd-{target['commit_sha']}",
+            **(download_options or {}),
         )
         if not success:
             raise SABnzbdInstallError(
@@ -497,6 +523,8 @@ def _install(config, before_activate, force, downloader):
             ("source-commit.txt", target["commit_sha"]),
         ):
             (candidate / name).write_text(value + "\n", encoding="utf-8")
+        if qualify_candidate is not None:
+            qualify_candidate(candidate, metadata)
         if not sabnzbd_runtime_ready(candidate):
             raise SABnzbdInstallError(
                 "SABnzbd candidate runtime failed readiness validation."
@@ -509,6 +537,8 @@ def _install(config, before_activate, force, downloader):
                 "SABnzbd runtime configuration changed during installation."
             )
         transaction.activate()
+        if after_activate is not None:
+            after_activate(metadata)
     except Exception:
         if transaction.activated:
             transaction.rollback()

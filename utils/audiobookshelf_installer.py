@@ -14,7 +14,22 @@ import subprocess
 import tempfile
 
 from utils.download import Downloader
-from utils.install_cache import InstallCache, _repair_cache_tree, install_cache_root
+from utils.install_cache import (
+    InstallCache,
+    _repair_cache_tree,
+    install_cache_root,
+    install_cache_enabled,
+)
+from utils.runtime_install_state import RuntimeInstallStateError
+from utils.runtime_artifacts import (
+    artifact_key as runtime_artifact_key,
+    canonical_digest,
+    normalize_candidate as normalize_runtime_candidate,
+    observation_digest as runtime_observation_digest,
+    payload_digest as runtime_payload_digest,
+    qualified_artifact_key,
+    runtime_install_state,
+)
 from utils.transactional_install import DirectoryReleaseTransaction
 
 AUDIOBOOKSHELF_REPO_OWNER = "advplyr"
@@ -23,6 +38,8 @@ AUDIOBOOKSHELF_ROUTER_BASE = "/audiobookshelf"
 _VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)")
 _SHA = re.compile(r"[0-9a-f]{40}")
 _MARKER = ".dumb-audiobookshelf.json"
+_SERVICE = "audiobookshelf"
+_BUILDER = "audiobookshelf-artifact-v1"
 
 
 class AudiobookshelfInstallError(RuntimeError):
@@ -559,12 +576,311 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
             shutil.rmtree(path)
 
 
+def payload_digest(cache, root):
+    return runtime_payload_digest(cache, root, service_key=_SERVICE)
+
+
+def observation_digest(cache, root):
+    return runtime_observation_digest(cache, root, service_key=_SERVICE)
+
+
+def audiobookshelf_compatibility():
+    env = os.environ.copy()
+    raw = _run(
+        [
+            "node",
+            "-p",
+            "JSON.stringify({version:process.version,abi:process.versions.modules,napi:process.versions.napi})",
+        ],
+        Path("/"),
+        env,
+        timeout=30,
+    )
+    if len(raw) > 4096:
+        raise AudiobookshelfInstallError("Audiobookshelf Node ABI identity is invalid.")
+    try:
+        node = json.loads(raw)
+    except ValueError:
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf Node ABI identity is invalid."
+        ) from None
+    if not isinstance(node, dict) or not re.fullmatch(
+        r"v24\.\d+\.\d+", str(node.get("version") or "")
+    ):
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf requires an identified Node.js 24 runtime."
+        )
+    for key in ("abi", "napi"):
+        value = node.get(key)
+        if (
+            not isinstance(value, str)
+            or not re.fullmatch(r"[0-9]{1,5}", value)
+            or int(value) > 65535
+        ):
+            raise AudiobookshelfInstallError(
+                "Audiobookshelf native module ABI identity is invalid."
+            )
+    npm = _run(["npm", "--version"], Path("/"), env, timeout=30).strip()
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", npm):
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf npm build identity is invalid."
+        )
+    userspace = {}
+    with open("/etc/os-release", encoding="utf-8") as handle:
+        for line in handle.read(16384).splitlines():
+            key, separator, value = line.partition("=")
+            if separator and key in {"ID", "VERSION_ID"}:
+                userspace[key] = value.strip('"')
+    if set(userspace) != {"ID", "VERSION_ID"}:
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf runtime userspace is unidentified."
+        )
+    libc = ":".join(platform.libc_ver())
+    return {
+        "system": platform.system(),
+        "machine": platform.machine().lower(),
+        "libc": libc,
+        "abi": canonical_digest(
+            {
+                "userspace": userspace,
+                "libc": libc,
+                "node_abi": node["abi"],
+                "napi": node["napi"],
+            }
+        ),
+        "builder": _BUILDER,
+        "toolchain": node["version"],
+        "node_major": 24,
+        "node_abi": node["abi"],
+        "napi": node["napi"],
+        "npm_version": npm,
+        "build_flags": "npm-ci+server-build+client-generate+production-prune;router-base=/audiobookshelf",
+    }
+
+
+def _source_identity(metadata):
+    kind = _source_kind(metadata)
+    result = {
+        "source_kind": kind,
+        "commit_sha": metadata.get("commit_sha", ""),
+        "version": metadata.get("version", ""),
+    }
+    if kind == "release":
+        result["release_tag"] = metadata.get("release_tag", "")
+    elif kind == "branch":
+        result["branch"] = metadata.get("branch", "")
+    return result
+
+
+def _accepted_source(receipt):
+    if receipt is not None and not _valid_source_metadata(
+        {
+            **receipt["identity"],
+            "install_selector": receipt["selector"],
+            "node_major": 24,
+        }
+    ):
+        raise AudiobookshelfInstallError(
+            "Accepted Audiobookshelf source identity contradicts its selector. Preserve its receipt for review."
+        )
+
+
+def _runtime_result(metadata, runtime, selector, status):
+    return {
+        **metadata,
+        "runtime_dir": str(runtime),
+        "install_selector": selector,
+        "display_version": _display_version(metadata),
+        "source_kind": _source_kind(metadata),
+        "runtime_cache_status": status,
+    }
+
+
+def _smoke_candidate(root, env):
+    """Load native SQLite in memory, without bootstrapping an app or library."""
+    validation = "const sqlite=require('sqlite3');const db=new sqlite.Database(':memory:');db.get('SELECT 1 AS healthy',(error,row)=>{if(error||row.healthy!==1){process.exitCode=1;}db.close();});"
+    _run(["node", "-e", validation], Path(root), env, timeout=30)
+    _run(["node", "--check", "dist-server/index.js"], Path(root), env, timeout=30)
+
+
+def _qualified_cache(cache, root, selector, identity, compatibility):
+    digest = payload_digest(cache, root)
+    key = None
+    if install_cache_enabled():
+        proposed = qualified_artifact_key(
+            runtime_artifact_key(_SERVICE, selector, identity, compatibility), digest
+        )
+        try:
+            cache.store_artifact(_SERVICE, proposed, root)
+            cached = cache.artifacts / _SERVICE / proposed
+            if payload_digest(cache, cached / "files") != digest:
+                cache.quarantine_path(cached, "audiobookshelf-receipt-mismatch")
+                cache.store_artifact(_SERVICE, proposed, root)
+                if payload_digest(cache, cached / "files") != digest:
+                    raise ValueError(
+                        "Copied Audiobookshelf artifact differs from its qualified candidate."
+                    )
+            key = proposed
+        except (OSError, ValueError):
+            key = None
+    return key, digest
+
+
+def _runtime_observation(runtime, cache):
+    if not os.path.lexists(runtime):
+        return None
+    info = runtime.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise AudiobookshelfInstallError("Audiobookshelf runtime changed its type.")
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        observation_digest(cache, runtime),
+    )
+
+
+def _assert_prepared_selection(
+    config, selector, runtime, data_paths, observation, cache
+):
+    configured = Path(config.get("runtime_dir") or "/opt/audiobookshelf")
+    current_data = tuple(
+        os.path.realpath(config.get(key) or default)
+        for key, default in (
+            ("config_dir", "/audiobookshelf/config"),
+            ("metadata_dir", "/audiobookshelf/metadata"),
+        )
+    )
+    if (
+        audiobookshelf_install_selector(config) != selector
+        or configured.is_symlink()
+        or configured.resolve() != runtime
+        or current_data != data_paths
+        or _runtime_observation(runtime, cache) != observation
+    ):
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf source, paths or program changed during preparation. Existing changes were preserved; preview the install again."
+        )
+
+
+def _reuse_runtime(
+    config, runtime, selector, state, receipt, cache, compatibility, env
+):
+    if not audiobookshelf_runtime_matches_selection(runtime, selector):
+        return None
+    data_paths = tuple(
+        os.path.realpath(config.get(key) or default)
+        for key, default in (
+            ("config_dir", "/audiobookshelf/config"),
+            ("metadata_dir", "/audiobookshelf/metadata"),
+        )
+    )
+    before = _runtime_observation(runtime, cache)
+    metadata = _metadata(runtime)
+    identity = _source_identity(metadata)
+    if receipt and receipt["selector"] == selector:
+        if receipt["identity"] != identity:
+            raise AudiobookshelfInstallError(
+                "Installed Audiobookshelf and its accepted source differ. Preserve both states for review."
+            )
+        if receipt["compatibility"] != compatibility:
+            return None
+        if receipt.get("artifact_manifest_sha256"):
+            if payload_digest(cache, runtime) != receipt["artifact_manifest_sha256"]:
+                raise AudiobookshelfInstallError(
+                    "Accepted Audiobookshelf program payload changed."
+                )
+            _assert_prepared_selection(
+                config, selector, runtime, data_paths, before, cache
+            )
+            return _runtime_result(metadata, runtime, selector, "reused")
+    source_sha = (
+        receipt.get("package_sha256")
+        if receipt and receipt["identity"] == identity
+        else None
+    )
+    try:
+        payload_digest(cache, runtime)
+    except (OSError, ValueError):
+        # Preserve historically runnable trees without changing their modes or
+        # treating them as cache execution authority. Only their source choice
+        # is remembered so recreation can rebuild that exact official source.
+        if (
+            not receipt
+            or receipt["selector"] != selector
+            or receipt["identity"] != identity
+        ):
+            _assert_prepared_selection(
+                config, selector, runtime, data_paths, before, cache
+            )
+            state.write(
+                _SERVICE,
+                runtime,
+                selector=selector,
+                identity=identity,
+                compatibility=compatibility,
+                package_sha256=source_sha,
+            )
+        return _runtime_result(metadata, runtime, selector, "reused_uncached")
+    _smoke_candidate(runtime, env)
+    key, digest = _qualified_cache(cache, runtime, selector, identity, compatibility)
+    _assert_prepared_selection(config, selector, runtime, data_paths, before, cache)
+    state.write(
+        _SERVICE,
+        runtime,
+        selector=selector,
+        identity=identity,
+        compatibility=compatibility,
+        cache_key=key,
+        artifact_manifest_sha256=digest,
+        package_sha256=source_sha,
+    )
+    return _runtime_result(metadata, runtime, selector, "reused")
+
+
+def remember_audiobookshelf_runtime(
+    config, *, install_state=None, cache=None, compatibility=None
+):
+    try:
+        selector = audiobookshelf_install_selector(config)
+        runtime = _safe_runtime_path(config)
+        state = install_state or runtime_install_state()
+        receipt = state.read(_SERVICE, runtime)
+        _accepted_source(receipt)
+        cache = cache or InstallCache(root=install_cache_root())
+        compatibility = compatibility or audiobookshelf_compatibility()
+        return _reuse_runtime(
+            config,
+            runtime,
+            selector,
+            state,
+            receipt,
+            cache,
+            compatibility,
+            os.environ.copy(),
+        )
+    except (
+        RuntimeInstallStateError,
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+    ) as error:
+        raise AudiobookshelfInstallError(str(error)) from None
+
+
 def install_audiobookshelf_runtime(
     config: dict,
     *,
     before_activate=None,
     force: bool = False,
     downloader: Downloader | None = None,
+    install_state=None,
+    cache=None,
+    compatibility=None,
 ) -> dict:
     selector = audiobookshelf_install_selector(config)
     runtime = _safe_runtime_path(config)
@@ -575,7 +891,6 @@ def install_audiobookshelf_runtime(
             "CYPRESS_INSTALL_BINARY": "0",
             "NUXT_TELEMETRY_DISABLED": "1",
             "ROUTER_BASE_PATH": AUDIOBOOKSHELF_ROUTER_BASE,
-            "npm_config_cache": _npm_cache(),
         }
     )
     _check_node(env)
@@ -588,67 +903,172 @@ def install_audiobookshelf_runtime(
         raise AudiobookshelfInstallError(
             "Audiobookshelf currently supports Linux amd64 and arm64 runtimes."
         )
-    if not force and audiobookshelf_runtime_matches_selection(runtime, selector):
-        metadata = _metadata(runtime)
-        return {
-            **metadata,
-            "runtime_dir": str(runtime),
-            "install_selector": selector,
-            "display_version": _display_version(metadata),
-            "source_kind": _source_kind(metadata),
-        }
+    data_paths = tuple(
+        os.path.realpath(config.get(key) or default)
+        for key, default in (
+            ("config_dir", "/audiobookshelf/config"),
+            ("metadata_dir", "/audiobookshelf/metadata"),
+        )
+    )
+    try:
+        state = install_state or runtime_install_state()
+        receipt = state.read(_SERVICE, runtime)
+        _accepted_source(receipt)
+        cache = cache or InstallCache(root=install_cache_root())
+        compatibility = compatibility or audiobookshelf_compatibility()
+        if not force:
+            reused = _reuse_runtime(
+                config, runtime, selector, state, receipt, cache, compatibility, env
+            )
+            if reused:
+                return reused
+    except (
+        RuntimeInstallStateError,
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+    ) as error:
+        raise AudiobookshelfInstallError(str(error)) from None
     client = downloader or Downloader()
-    release = _resolve_target(client, selector)
+    if not force and receipt and receipt["selector"] == selector:
+        release = dict(receipt["identity"])
+    elif (
+        not force
+        and audiobookshelf_runtime_owned(runtime)
+        and _metadata(runtime).get("install_selector") == selector
+    ):
+        release = _source_identity(_metadata(runtime))
+    else:
+        release = _resolve_target(client, selector)
+    source_sha = (
+        receipt.get("package_sha256")
+        if receipt and receipt["identity"].get("commit_sha") == release["commit_sha"]
+        else None
+    )
+    runtime_observation = _runtime_observation(runtime, cache)
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Audiobookshelf"
     )
     candidate = Path(transaction.prepare())
+    restored = False
     try:
         candidate.chmod(0o700)
         transaction.mark_building()
-        archive_url = (
-            f"https://github.com/{AUDIOBOOKSHELF_REPO_OWNER}/{AUDIOBOOKSHELF_REPO_NAME}"
-            f"/archive/{release['commit_sha']}.tar.gz"
-        )
-        success, error = client.download_and_extract(
-            archive_url,
-            str(candidate),
-            zip_folder_name=f"{AUDIOBOOKSHELF_REPO_NAME}-{release['commit_sha']}",
-        )
-        if not success:
-            raise AudiobookshelfInstallError(
-                error or "Cannot download the Audiobookshelf source."
+        if (
+            not force
+            and install_cache_enabled()
+            and receipt
+            and receipt["selector"] == selector
+            and receipt["identity"] == _source_identity(release)
+            and receipt["compatibility"] == compatibility
+            and receipt.get("cache_key")
+            and receipt.get("artifact_manifest_sha256")
+        ):
+            key = receipt["cache_key"]
+            try:
+                cache.ensure()
+                copied, _reason = cache.restore_artifact(_SERVICE, key, candidate)
+                if copied:
+                    if (
+                        payload_digest(cache, candidate)
+                        != receipt["artifact_manifest_sha256"]
+                    ):
+                        raise ValueError(
+                            "Copied Audiobookshelf program differs from its trusted receipt."
+                        )
+                    if not audiobookshelf_runtime_ready(candidate) or _source_identity(
+                        _metadata(candidate)
+                    ) != _source_identity(release):
+                        raise ValueError(
+                            "Restored Audiobookshelf artifact is incompatible."
+                        )
+                    _smoke_candidate(candidate, env)
+                    restored = True
+            except (OSError, ValueError):
+                cache.quarantine_path(
+                    cache.artifacts / _SERVICE / key, "audiobookshelf-receipt-mismatch"
+                )
+            if not restored:
+                shutil.rmtree(candidate)
+                candidate.mkdir(mode=0o700)
+        if not restored:
+            env["npm_config_cache"] = _npm_cache()
+            archive_url = f"https://github.com/{AUDIOBOOKSHELF_REPO_OWNER}/{AUDIOBOOKSHELF_REPO_NAME}/archive/{release['commit_sha']}.tar.gz"
+            observed = {}
+            success, error = client.download_and_extract(
+                archive_url,
+                str(candidate),
+                zip_folder_name=f"{AUDIOBOOKSHELF_REPO_NAME}-{release['commit_sha']}",
+                expected_sha256=source_sha,
+                cache_read=bool(source_sha),
+                verified_content_sha256=lambda digest: observed.update(sha256=digest),
             )
-        _build_candidate(candidate, env, release["version"])
-        metadata = {
-            **release,
-            "install_selector": selector,
-            "node_major": 24,
-            "router_base_path": AUDIOBOOKSHELF_ROUTER_BASE,
-        }
-        metadata["display_version"] = _display_version(metadata)
-        (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
-        (candidate / _MARKER).chmod(0o644)
-        (candidate / "version.txt").write_text(
-            metadata["display_version"] + "\n", encoding="utf-8"
-        )
-        (candidate / "install-selector.txt").write_text(
-            selector + "\n", encoding="utf-8"
-        )
-        (candidate / "source-commit.txt").write_text(
-            release["commit_sha"] + "\n", encoding="utf-8"
-        )
+            if not success:
+                raise AudiobookshelfInstallError(
+                    error or "Cannot download the Audiobookshelf source."
+                )
+            source_sha = observed.get("sha256")
+            if not isinstance(source_sha, str) or not re.fullmatch(
+                r"[a-f0-9]{64}", source_sha
+            ):
+                raise AudiobookshelfInstallError(
+                    "Audiobookshelf source download did not provide verified byte identity."
+                )
+            _build_candidate(candidate, env, release["version"])
+            metadata = {
+                **release,
+                "install_selector": selector,
+                "node_major": 24,
+                "router_base_path": AUDIOBOOKSHELF_ROUTER_BASE,
+                "runtime_compatibility": compatibility,
+            }
+            metadata["display_version"] = _display_version(metadata)
+            (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
+            (candidate / _MARKER).chmod(0o644)
+            for name, value in (
+                ("version.txt", metadata["display_version"]),
+                ("install-selector.txt", selector),
+                ("source-commit.txt", release["commit_sha"]),
+            ):
+                (candidate / name).write_text(value + "\n", encoding="utf-8")
+            normalize_runtime_candidate(candidate, service_key=_SERVICE)
+            payload_digest(cache, candidate)
+            _smoke_candidate(candidate, env)
+        else:
+            metadata = _metadata(candidate)
         if not audiobookshelf_runtime_ready(candidate):
             raise AudiobookshelfInstallError(
                 "Audiobookshelf candidate runtime is incomplete."
             )
+        identity = _source_identity(metadata)
+        key, digest = _qualified_cache(
+            cache, candidate, selector, identity, compatibility
+        )
         candidate.chmod(0o755)
+        _assert_prepared_selection(
+            config, selector, runtime, data_paths, runtime_observation, cache
+        )
         if before_activate is not None:
             before_activate()
+        _assert_prepared_selection(
+            config, selector, runtime, data_paths, runtime_observation, cache
+        )
         transaction.activate()
-    except Exception:
+        state.write(
+            _SERVICE,
+            runtime,
+            selector=selector,
+            identity=identity,
+            compatibility=compatibility,
+            cache_key=key,
+            artifact_manifest_sha256=digest,
+            package_sha256=source_sha,
+        )
+    except Exception as error:
         if transaction.activated:
             transaction.rollback()
+        if isinstance(error, RuntimeInstallStateError):
+            raise AudiobookshelfInstallError(str(error)) from None
         raise
     finally:
         if not transaction.activated:
@@ -663,4 +1083,6 @@ def install_audiobookshelf_runtime(
             "did not complete. Preserve the transaction recovery files and "
             "resolve cleanup permissions before retrying."
         ) from error
-    return {**metadata, "runtime_dir": str(runtime)}
+    return _runtime_result(
+        metadata, runtime, selector, "restored" if restored else "built"
+    )

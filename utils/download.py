@@ -255,6 +255,9 @@ class Downloader:
         zip_folder_name=None,
         exclude_dirs=None,
         staging_validator=None,
+        expected_sha256_override=None,
+        cache_read=True,
+        verified_content_sha256=None,
     ):
         try:
             if (
@@ -413,6 +416,19 @@ class Downloader:
                 return False, f"No release asset found for {process_name}."
 
             expected_sha256 = self._github_asset_sha256(selected_asset)
+            if expected_sha256_override is not None:
+                accepted = str(expected_sha256_override).removeprefix("sha256:").lower()
+                if re.fullmatch(r"[a-f0-9]{64}", accepted) is None:
+                    return False, "Accepted package SHA-256 is invalid."
+                if (
+                    expected_sha256
+                    and expected_sha256.removeprefix("sha256:") != accepted
+                ):
+                    return (
+                        False,
+                        "Published package checksum differs from the accepted package.",
+                    )
+                expected_sha256 = accepted
             if expected_sha256:
                 self.logger.info(
                     "Verifying %s against its GitHub-published SHA-256 checksum; "
@@ -444,6 +460,8 @@ class Downloader:
                 exclude_dirs=exclude_dirs,
                 staging_validator=staging_validator,
                 expected_sha256=expected_sha256,
+                cache_read=cache_read,
+                verified_content_sha256=verified_content_sha256,
             )
             if not success:
                 logger.error(
@@ -1359,9 +1377,16 @@ class Downloader:
         exclude_dirs=None,
         expected_sha256=None,
         staging_validator=None,
+        cache_read=True,
+        verified_content_sha256=None,
     ):
         workspace = None
         try:
+            if type(cache_read) is not bool or (
+                verified_content_sha256 is not None
+                and not callable(verified_content_sha256)
+            ):
+                return False, "Download verification options are invalid."
             expected_digest = ""
             if expected_sha256 is not None:
                 if not isinstance(expected_sha256, str):
@@ -1373,21 +1398,31 @@ class Downloader:
                     return False, "Expected SHA-256 digest is invalid."
             self.logger.debug(f"Downloading from {url}")
             headers = dict(headers or self.get_headers())
-            cached_content, cached_metadata = INSTALL_CACHE.lookup_download(url)
+            cached_content, cached_metadata = (
+                INSTALL_CACHE.lookup_download(url) if cache_read else (None, {})
+            )
             if cached_metadata.get("etag"):
                 headers["If-None-Match"] = cached_metadata["etag"]
             if cached_metadata.get("last_modified"):
                 headers["If-Modified-Since"] = cached_metadata["last_modified"]
             response = self.fetch_with_retries(
-                url, headers, accepted_statuses=(200, 304)
+                url, headers, accepted_statuses=(200, 304) if cache_read else (200,)
             )
             limits = self._archive_limits()
 
             cached_fallback = response is None and cached_content is not None
             if response is None and not cached_fallback:
                 return False, "Failed to download."
-            if response is not None and response.status_code not in (200, 304):
+            if response is not None and response.status_code not in (
+                (200, 304) if cache_read else (200,)
+            ):
                 return False, "Failed to download."
+            if not cache_read and (
+                response is None
+                or not url.startswith("https://")
+                or not str(getattr(response, "url", url)).startswith("https://")
+            ):
+                return False, "An authoritative HTTPS download is required."
 
             if cached_fallback:
                 self.logger.warning(
@@ -1414,14 +1449,17 @@ class Downloader:
             size = len(content)
             if size > limits["download_bytes"]:
                 return False, "Download exceeds the configured size limit."
-            if expected_digest:
+            if expected_digest or verified_content_sha256 is not None:
                 actual_digest = hashlib.sha256(content).hexdigest()
+            if expected_digest:
                 if actual_digest != expected_digest:
                     INSTALL_CACHE.invalidate_download(url, "digest-mismatch")
                     return (
                         False,
                         "Downloaded archive failed its published SHA-256 verification.",
                     )
+            if verified_content_sha256 is not None:
+                verified_content_sha256(actual_digest)
             self.logger.debug(
                 f"{zip_folder_name} download successful. Content size: {size} bytes"
             )

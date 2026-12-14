@@ -285,6 +285,7 @@ jobs:
           provenance: true
           sbom: ${{ github.ref_name == 'master' }}
           build-args: |
+            DUMB_IMAGE_BUILD_ID=${{ github.run_id }}.${{ github.run_attempt }}.${{ github.sha }}
             SYS_STATS_TAG=${{ needs.fetch-latest-tags.outputs.SYS_STATS_TAG }}
             ZILEAN_TAG=${{ needs.fetch-latest-tags.outputs.ZILEAN_TAG }}
             DUMB_FRONTEND_SOURCE_KIND=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE_KIND }}
@@ -364,6 +365,7 @@ jobs:
           provenance: true
           sbom: ${{ github.ref_name == 'master' }}
           build-args: |
+            DUMB_IMAGE_BUILD_ID=${{ github.run_id }}.${{ github.run_attempt }}.${{ github.sha }}
             SYS_STATS_TAG=${{ needs.fetch-latest-tags.outputs.SYS_STATS_TAG }}
             ZILEAN_TAG=${{ needs.fetch-latest-tags.outputs.ZILEAN_TAG }}
             DUMB_FRONTEND_SOURCE_KIND=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE_KIND }}

@@ -411,7 +411,30 @@ class Versions:
                 if not config:
                     raise ValueError(f"Configuration for {process_name} not found.")
                 version_path = config.get("config_dir") + "/zurg"
-                is_file = False
+                from utils.runtime_install_state import RuntimeInstallState
+                from utils.standalone_runtime import read_native_version_marker
+
+                if not os.path.isfile(version_path):
+                    return None, "Zurg is not installed."
+                controller_path = getattr(CONFIG_MANAGER, "file_path", None)
+                receipt = (
+                    RuntimeInstallState(controller_path).read("zurg", version_path)
+                    if isinstance(controller_path, (str, os.PathLike))
+                    else None
+                )
+                if receipt:
+                    return receipt["identity"]["version"], None
+                version = read_native_version_marker(
+                    os.path.join(config["config_dir"], "version.txt")
+                )
+                return (
+                    (version, None)
+                    if version
+                    else (
+                        None,
+                        "Zurg's legacy version is unknown; its installed executable was not run as the controller.",
+                    )
+                )
             elif key == "jellyfin":
                 try:
                     config = CONFIG_MANAGER.get_instance(instance_name, key)
@@ -536,28 +559,41 @@ class Versions:
                     return None, f"Error reading rclone version: {e}"
             elif key == "traefik":
                 try:
-                    command = CONFIG_MANAGER.get("traefik", {}).get("command")
+                    config = CONFIG_MANAGER.get("traefik", {})
+                    command = config.get("command")
                     traefik_bin = "/traefik/traefik"
                     if isinstance(command, str):
                         command = shlex.split(command)
                     if isinstance(command, list) and command:
                         traefik_bin = command[0]
-                    result = subprocess.run(
-                        [traefik_bin, "version"],
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                    )
-                    if result.returncode == 0:
-                        match = re.search(
-                            r"Version:\s*v?(\d+\.\d+\.\d+)", result.stdout
+                    from utils.runtime_install_state import RuntimeInstallState
+                    from utils.standalone_runtime import read_native_version_marker
+
+                    if not os.path.isfile(traefik_bin):
+                        return None, "Traefik is not installed."
+                    controller_path = getattr(CONFIG_MANAGER, "file_path", None)
+                    receipt = (
+                        RuntimeInstallState(controller_path).read(
+                            "traefik", traefik_bin
                         )
-                        if match:
-                            return f"v{match.group(1)}", None
-                        return result.stdout.strip() or None, None
+                        if isinstance(controller_path, (str, os.PathLike))
+                        else None
+                    )
+                    if receipt:
+                        return receipt["identity"]["version"], None
+                    for marker in (
+                        os.path.join(os.path.dirname(traefik_bin), "VERSION"),
+                        os.path.join(
+                            config.get("config_dir") or os.path.dirname(traefik_bin),
+                            "traefik.version",
+                        ),
+                    ):
+                        version = read_native_version_marker(marker)
+                        if version:
+                            return version, None
                     return (
                         None,
-                        f"Failed to get Traefik version: {result.stderr.strip()}",
+                        "Traefik's legacy version is unknown; its installed executable was not run as the controller.",
                     )
                 except Exception as e:
                     return None, f"Error reading Traefik version: {e}"

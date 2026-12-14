@@ -52,6 +52,12 @@ class AudiobookshelfServiceTests(unittest.TestCase):
         )
 
     def _setup_context(self):
+        self.enterContext(
+            patch(
+                "utils.audiobookshelf_installer.remember_audiobookshelf_runtime",
+                return_value={"runtime_cache_status": "reused"},
+            )
+        )
         return (
             patch.object(setup, "CONFIG_MANAGER", self.manager),
             patch.object(setup, "validate_audiobookshelf_node_runtime"),

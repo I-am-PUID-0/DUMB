@@ -20,7 +20,22 @@ from urllib.parse import urljoin, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from utils.download import Downloader
-from utils.install_cache import InstallCache, _repair_cache_tree, install_cache_root
+from utils.install_cache import (
+    InstallCache,
+    _repair_cache_tree,
+    install_cache_root,
+    install_cache_enabled,
+)
+from utils.runtime_install_state import RuntimeInstallStateError
+from utils.runtime_artifacts import (
+    artifact_key,
+    qualified_artifact_key,
+    payload_digest,
+    observation_digest,
+    normalize_candidate,
+    runtime_install_state,
+)
+from utils.chaptarr_runtime_cache import chaptarr_compatibility
 from utils.transactional_install import DirectoryReleaseTransaction, TransactionError
 from utils.chaptarr_settings import chaptarr_paths
 
@@ -493,8 +508,8 @@ def _safe_runtime_path(config: dict) -> Path:
     return runtime
 
 
-def _build_cache() -> Path:
-    cache = InstallCache(root=install_cache_root())
+def _build_cache(*, cache=None) -> Path:
+    cache = cache or InstallCache(root=install_cache_root())
     cache.ensure()
     path = cache.root
     try:
@@ -842,8 +857,176 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
         encoding="utf-8",
     )
     shutil.rmtree(source)
+    normalize_candidate(root, service_key="chaptarr")
     validate_chaptarr_dotnet_runtime(root)
     _probe_candidate(root)
+
+
+def _runtime_identity(metadata):
+    return {
+        "source_kind": _source_kind(metadata),
+        **{
+            key: metadata.get(key, "")
+            for key in ("version", "release_tag", "branch", "commit_sha")
+        },
+    }
+
+
+def _accepted_runtime(receipt):
+    if receipt is not None and not _valid_source_metadata(
+        {
+            **receipt["identity"],
+            "install_selector": receipt["selector"],
+            "node_major": 24,
+            "dotnet_major": 10,
+        }
+    ):
+        raise ChaptarrInstallError(
+            "The accepted Chaptarr identity contradicts its selector; preserve its receipt for review."
+        )
+
+
+def _cache_runtime(cache, root, selector, identity, compatibility):
+    digest = payload_digest(cache, root, service_key="chaptarr")
+    key = None
+    if install_cache_enabled():
+        profile = artifact_key("chaptarr", selector, identity, compatibility)
+        proposed = qualified_artifact_key(profile, digest)
+        try:
+            cache.store_artifact("chaptarr", proposed, root)
+            stored = cache.artifacts / "chaptarr" / proposed
+            if (
+                payload_digest(cache, stored / "files", service_key="chaptarr")
+                != digest
+            ):
+                cache.quarantine_path(stored, "chaptarr-receipt-mismatch")
+                cache.store_artifact("chaptarr", proposed, root)
+                if (
+                    payload_digest(cache, stored / "files", service_key="chaptarr")
+                    != digest
+                ):
+                    raise ValueError("Copied Chaptarr artifact changed.")
+            key = proposed
+        except (OSError, ValueError):
+            key = None
+    return key, digest
+
+
+def _reuse_runtime(config, runtime, selector, state, receipt, cache, compatibility):
+    if not chaptarr_runtime_matches_selection(runtime, selector):
+        return None
+    data = os.path.realpath(chaptarr_paths(config)["config_dir"])
+    observed = _observe_runtime(runtime, cache)
+    metadata = _metadata(runtime)
+    identity = _runtime_identity(metadata)
+    if receipt and receipt["selector"] == selector:
+        if receipt["identity"] != identity:
+            raise ChaptarrInstallError(
+                "Installed Chaptarr identity differs from its accepted receipt."
+            )
+        if receipt["compatibility"] != compatibility:
+            return None
+        if receipt.get("artifact_manifest_sha256"):
+            if (
+                payload_digest(cache, runtime, service_key="chaptarr")
+                != receipt["artifact_manifest_sha256"]
+            ):
+                raise ChaptarrInstallError("Accepted Chaptarr program bytes changed.")
+            _unchanged_selection(config, selector, runtime, data, observed, cache)
+            return {
+                **metadata,
+                "runtime_dir": str(runtime),
+                "runtime_cache_status": "reused",
+                "display_version": _display_version(metadata),
+            }
+    try:
+        payload_digest(cache, runtime, service_key="chaptarr")
+        immutable = True
+    except ValueError:
+        immutable = False
+    validate_chaptarr_dotnet_runtime(runtime)
+    _probe_candidate(runtime)
+    key, digest = (
+        _cache_runtime(cache, runtime, selector, identity, compatibility)
+        if immutable
+        else (None, None)
+    )
+    _unchanged_selection(config, selector, runtime, data, observed, cache)
+    state.write(
+        "chaptarr",
+        runtime,
+        selector=selector,
+        identity=identity,
+        compatibility=compatibility,
+        cache_key=key,
+        artifact_manifest_sha256=digest,
+        package_sha256=(
+            receipt.get("package_sha256")
+            if receipt
+            and receipt["identity"].get("commit_sha") == identity["commit_sha"]
+            else None
+        ),
+    )
+    return {
+        **metadata,
+        "runtime_dir": str(runtime),
+        "runtime_cache_status": "reused" if immutable else "reused_uncached",
+        "display_version": _display_version(metadata),
+    }
+
+
+def remember_chaptarr_runtime(
+    config, *, install_state=None, cache=None, compatibility=None
+):
+    try:
+        selector = chaptarr_install_selector(config)
+        runtime = _safe_runtime_path(config)
+        state = install_state or runtime_install_state()
+        receipt = state.read("chaptarr", runtime)
+        _accepted_runtime(receipt)
+        return _reuse_runtime(
+            config,
+            runtime,
+            selector,
+            state,
+            receipt,
+            cache or InstallCache(root=install_cache_root()),
+            compatibility or chaptarr_compatibility(),
+        )
+    except (RuntimeInstallStateError, OSError, ValueError) as error:
+        raise ChaptarrInstallError(str(error)) from None
+
+
+def _observe_runtime(runtime, cache):
+    if not os.path.lexists(runtime):
+        return None
+    info = runtime.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise ChaptarrInstallError("Chaptarr runtime changed its type.")
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        observation_digest(cache, runtime, service_key="chaptarr"),
+    )
+
+
+def _unchanged_selection(config, selector, runtime, data, observed, cache):
+    configured = Path(chaptarr_paths(config)["runtime_dir"])
+    if (
+        chaptarr_install_selector(config) != selector
+        or configured.is_symlink()
+        or configured.resolve() != runtime
+        or os.path.realpath(chaptarr_paths(config)["config_dir"]) != data
+        or _observe_runtime(runtime, cache) != observed
+    ):
+        raise ChaptarrInstallError(
+            "Chaptarr source, program or data path changed during preparation; existing changes were preserved."
+        )
 
 
 def install_chaptarr_runtime(
@@ -852,16 +1035,12 @@ def install_chaptarr_runtime(
     before_activate=None,
     force: bool = False,
     downloader: Downloader | None = None,
+    install_state=None,
+    cache=None,
+    compatibility=None,
 ) -> dict:
     selector = chaptarr_install_selector(config)
     runtime = _safe_runtime_path(config)
-    if not force and chaptarr_runtime_matches_selection(runtime, selector):
-        metadata = _metadata(runtime)
-        return {
-            **metadata,
-            "runtime_dir": str(runtime),
-            "display_version": _display_version(metadata),
-        }
     if platform.system() != "Linux" or platform.machine().lower() not in {
         "x86_64",
         "amd64",
@@ -869,8 +1048,31 @@ def install_chaptarr_runtime(
         "arm64",
     }:
         raise ChaptarrInstallError("Chaptarr supports Linux amd64 and arm64 runtimes.")
+    try:
+        state = install_state or runtime_install_state()
+        receipt = state.read("chaptarr", runtime)
+        _accepted_runtime(receipt)
+        cache = cache or InstallCache(root=install_cache_root())
+        compatibility = compatibility or chaptarr_compatibility()
+        if not force:
+            reused = _reuse_runtime(
+                config, runtime, selector, state, receipt, cache, compatibility
+            )
+            if reused:
+                return reused
+    except (RuntimeInstallStateError, OSError, ValueError) as error:
+        raise ChaptarrInstallError(str(error)) from None
     client = downloader or Downloader()
-    release = _resolve_target(client, selector)
+    if not force and receipt and receipt["selector"] == selector:
+        release = dict(receipt["identity"])
+    elif (
+        not force
+        and chaptarr_runtime_owned(runtime)
+        and _valid_source_metadata({**_metadata(runtime), "install_selector": selector})
+    ):
+        release = _runtime_identity(_metadata(runtime))
+    else:
+        release = _resolve_target(client, selector)
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Chaptarr"
     )
@@ -880,64 +1082,141 @@ def install_chaptarr_runtime(
         raise ChaptarrInstallError(
             "Cannot prepare the Chaptarr install transaction."
         ) from error
+    restored = False
+    source_sha = (
+        receipt.get("package_sha256")
+        if receipt and receipt["identity"].get("commit_sha") == release["commit_sha"]
+        else None
+    )
     try:
+        data = os.path.realpath(chaptarr_paths(config)["config_dir"])
+        observed = _observe_runtime(runtime, cache)
         candidate.chmod(0o700)
         transaction.mark_building()
-        source = candidate / "source"
-        source.mkdir()
-        archive_url = (
-            f"https://github.com/{CHAPTARR_REPO_OWNER}/{CHAPTARR_REPO_NAME}"
-            f"/archive/{release['commit_sha']}.tar.gz"
-        )
-        success, error = client.download_and_extract(
-            archive_url,
-            str(source),
-            zip_folder_name=f"{CHAPTARR_REPO_NAME}-{release['commit_sha']}",
-        )
-        if not success:
-            raise ChaptarrInstallError(error or "Cannot download the Chaptarr source.")
-        cache = _build_cache()
-        with tempfile.TemporaryDirectory(prefix="build-", dir=cache) as scratch:
-            _build_candidate(
-                candidate, _build_environment(cache, Path(scratch)), release["version"]
-            )
-        metadata = {
-            **release,
-            "install_selector": selector,
-            "node_major": 24,
-            "dotnet_major": 10,
-            "router_base_path": CHAPTARR_ROUTER_BASE,
-        }
-        metadata["display_version"] = _display_version(metadata)
-        (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
-        (candidate / _MARKER).chmod(0o644)
-        for name, value in (
-            ("version.txt", metadata["display_version"]),
-            ("install-selector.txt", selector),
-            ("source-commit.txt", release["commit_sha"]),
+        if (
+            not force
+            and install_cache_enabled()
+            and receipt
+            and receipt["selector"] == selector
+            and receipt["identity"] == _runtime_identity(release)
+            and receipt["compatibility"] == compatibility
+            and receipt.get("cache_key")
+            and receipt.get("artifact_manifest_sha256")
         ):
-            (candidate / name).write_text(value + "\n", encoding="utf-8")
-        # Cached SDK inputs are private; installed runtime must be service-readable.
-        for current, directories, filenames in os.walk(candidate):
-            Path(current).chmod(0o755)
-            for filename in filenames:
-                path = Path(current) / filename
-                if not path.is_symlink():
-                    path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
+            key = receipt["cache_key"]
+            try:
+                cache.ensure()
+                copied, _reason = cache.restore_artifact("chaptarr", key, candidate)
+                if copied:
+                    if (
+                        payload_digest(cache, candidate, service_key="chaptarr")
+                        != receipt["artifact_manifest_sha256"]
+                    ):
+                        raise ValueError(
+                            "Copied Chaptarr bytes differ from ROOT receipt."
+                        )
+                    if (
+                        not chaptarr_runtime_ready(candidate)
+                        or _runtime_identity(_metadata(candidate))
+                        != receipt["identity"]
+                    ):
+                        raise ValueError(
+                            "Restored Chaptarr payload is incomplete or incompatible."
+                        )
+                    # No cached executable, including the private .NET host,
+                    # runs until the copied payload matches ROOT authority.
+                    validate_chaptarr_dotnet_runtime(candidate)
+                    _probe_candidate(candidate)
+                    restored = True
+            except (OSError, ValueError, ChaptarrInstallError):
+                cache.quarantine_path(
+                    cache.artifacts / "chaptarr" / key, "chaptarr-receipt-mismatch"
+                )
+            if not restored:
+                shutil.rmtree(candidate)
+                candidate.mkdir(mode=0o700)
+        if not restored:
+            source = candidate / "source"
+            source.mkdir()
+            observed_source = {}
+            success, error = client.download_and_extract(
+                f"https://github.com/{CHAPTARR_REPO_OWNER}/{CHAPTARR_REPO_NAME}/archive/{release['commit_sha']}.tar.gz",
+                str(source),
+                zip_folder_name=f"{CHAPTARR_REPO_NAME}-{release['commit_sha']}",
+                expected_sha256=source_sha,
+                cache_read=bool(source_sha),
+                verified_content_sha256=lambda digest: observed_source.update(
+                    sha256=digest
+                ),
+            )
+            if not success:
+                raise ChaptarrInstallError(
+                    error or "Cannot download the Chaptarr source."
+                )
+            source_sha = observed_source.get("sha256")
+            if not isinstance(source_sha, str) or not re.fullmatch(
+                r"[a-f0-9]{64}", source_sha
+            ):
+                raise ChaptarrInstallError(
+                    "Chaptarr source byte identity was not verified."
+                )
+            build_cache = _build_cache(cache=cache)
+            with tempfile.TemporaryDirectory(
+                prefix="build-", dir=build_cache
+            ) as scratch:
+                _build_candidate(
+                    candidate,
+                    _build_environment(build_cache, Path(scratch)),
+                    release["version"],
+                )
+            metadata = {
+                **release,
+                "install_selector": selector,
+                "node_major": 24,
+                "dotnet_major": 10,
+                "router_base_path": CHAPTARR_ROUTER_BASE,
+                "runtime_compatibility": compatibility,
+            }
+            metadata["display_version"] = _display_version(metadata)
+            (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
+            for name, value in (
+                ("version.txt", metadata["display_version"]),
+                ("install-selector.txt", selector),
+                ("source-commit.txt", release["commit_sha"]),
+            ):
+                (candidate / name).write_text(value + "\n", encoding="utf-8")
+            normalize_candidate(candidate, service_key="chaptarr")
+        else:
+            metadata = _metadata(candidate)
         if not chaptarr_runtime_ready(candidate):
             raise ChaptarrInstallError(
                 "Chaptarr candidate runtime is incomplete or unsafe."
             )
+        identity = _runtime_identity(metadata)
+        key, digest = _cache_runtime(
+            cache, candidate, selector, identity, compatibility
+        )
+        _unchanged_selection(config, selector, runtime, data, observed, cache)
         if before_activate is not None:
             before_activate()
+        _unchanged_selection(config, selector, runtime, data, observed, cache)
+        candidate.chmod(0o755)
         transaction.activate()
+        state.write(
+            "chaptarr",
+            runtime,
+            selector=selector,
+            identity=identity,
+            compatibility=compatibility,
+            cache_key=key,
+            artifact_manifest_sha256=digest,
+            package_sha256=source_sha,
+        )
     except Exception as error:
-        if transaction.activated:
-            if not transaction.rollback():
-                raise ChaptarrCleanupError(
-                    "Chaptarr activation failed and runtime rollback could not finish; "
-                    "preserve the transaction recovery files."
-                ) from error
+        if transaction.activated and not transaction.rollback():
+            raise ChaptarrCleanupError(
+                "Chaptarr activation failed and runtime rollback could not finish; preserve transaction recovery files."
+            ) from error
         if isinstance(error, ChaptarrInstallError):
             raise
         raise ChaptarrInstallError(f"Chaptarr installation failed: {error}") from error
@@ -948,7 +1227,11 @@ def install_chaptarr_runtime(
         transaction.commit()
     except OSError as error:
         raise ChaptarrCleanupError(
-            "Chaptarr runtime was activated, but previous-runtime cleanup did not complete. "
-            "Preserve transaction recovery files and resolve cleanup permissions."
+            "Chaptarr runtime was activated, but previous-runtime cleanup did not complete. Preserve transaction recovery files and resolve cleanup permissions."
         ) from error
-    return {**metadata, "runtime_dir": str(runtime)}
+    return {
+        **metadata,
+        "runtime_dir": str(runtime),
+        "display_version": _display_version(metadata),
+        "runtime_cache_status": "restored" if restored else "built",
+    }

@@ -1,4 +1,5 @@
 import io
+from contextlib import nullcontext
 import tarfile
 import tempfile
 import unittest
@@ -7,6 +8,10 @@ from unittest.mock import MagicMock, mock_open, patch
 
 from utils import altmount_settings
 from utils import setup as setup_module
+from utils import download as download_module
+from utils import standalone_runtime
+from utils.install_cache import InstallCache
+from utils.runtime_install_state import RuntimeInstallState
 from utils.altmount_settings import (
     download_altmount_binary,
     prepare_altmount_mount_path,
@@ -60,6 +65,11 @@ class AltMountSetupTests(unittest.TestCase):
 
             with (
                 patch.object(setup_module, "CONFIG_MANAGER", manager),
+                patch.object(
+                    altmount_settings,
+                    "download_altmount_binary",
+                    return_value=(True, None),
+                ),
                 patch.object(
                     altmount_settings,
                     "prepare_altmount_mount_path",
@@ -190,6 +200,11 @@ arrs:
             archive_payload = archive_bytes.getvalue()
 
             class FakeResponse:
+                status_code = 200
+                content = archive_payload
+                url = "https://github.com/javi11/altmount/releases/download/v0.2.0/altmount-cli_v0.2.0_linux_amd64.tar.gz"
+                headers = {"Content-Type": "application/gzip"}
+
                 def __enter__(self):
                     return self
 
@@ -208,7 +223,7 @@ arrs:
                 "assets": [
                     {
                         "name": "altmount-cli_v0.2.0_linux_amd64.tar.gz",
-                        "browser_download_url": "https://example.test/altmount.tar.gz",
+                        "browser_download_url": FakeResponse.url,
                     }
                 ],
             }
@@ -235,11 +250,27 @@ arrs:
                     return_value="linux-amd64",
                 ),
                 patch.object(
-                    altmount_settings.requests, "get", return_value=FakeResponse()
+                    altmount_settings.downloader,
+                    "fetch_with_retries",
+                    return_value=FakeResponse(),
+                ),
+                patch.object(
+                    altmount_settings.downloader, "get_headers", return_value={}
+                ),
+                patch.object(standalone_runtime, "probe_native_version"),
+                patch.object(
+                    download_module, "INSTALL_CACHE", InstallCache(root=root / "cache")
                 ),
                 patch.object(altmount_settings.logger, "info") as log_info,
             ):
-                success, error = download_altmount_binary(config, str(target_bin))
+                success, error = download_altmount_binary(
+                    config,
+                    str(target_bin),
+                    install_state=RuntimeInstallState(
+                        root / "controller.json", persistence_work=lambda: nullcontext()
+                    ),
+                    cache=InstallCache(root=root / "cache"),
+                )
 
             self.assertTrue(success, error)
             self.assertTrue(target_bin.exists())
@@ -248,7 +279,7 @@ arrs:
             log_info.assert_called_once_with(
                 "Downloading AltMount %s from %s",
                 "v0.2.0",
-                "https://example.test/altmount.tar.gz",
+                FakeResponse.url,
             )
 
     def test_release_update_uses_altmount_binary_asset_installer(self):

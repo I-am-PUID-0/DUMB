@@ -1,4 +1,5 @@
 import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import tempfile
@@ -7,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from utils import chaptarr_installer as installer
+from utils.runtime_install_state import RuntimeInstallState
 
 
 class ChaptarrInstallerTests(unittest.TestCase):
@@ -18,6 +20,27 @@ class ChaptarrInstallerTests(unittest.TestCase):
             "runtime_dir": str(self.root / "runtime"),
             "config_dir": str(self.root / "state"),
         }
+        self.state = RuntimeInstallState(
+            self.root / "controller.json", persistence_work=lambda: nullcontext()
+        )
+        self.enterContext(
+            patch.object(installer, "runtime_install_state", return_value=self.state)
+        )
+        self.enterContext(
+            patch.object(
+                installer,
+                "chaptarr_compatibility",
+                return_value={
+                    "system": "Linux",
+                    "machine": "fixture",
+                    "dotnet_major": 10,
+                    "builder": "chaptarr-artifact-v1",
+                },
+            )
+        )
+        self.native_probe = installer._probe_candidate
+        self.enterContext(patch.object(installer, "_probe_candidate"))
+        self.enterContext(patch.object(installer, "validate_chaptarr_dotnet_runtime"))
         self.downloader = Mock()
         self.downloader.get_latest_release.return_value = ("v0.9.1000", None)
         self.downloader.fetch_github_release_info.return_value = (
@@ -90,6 +113,7 @@ class ChaptarrInstallerTests(unittest.TestCase):
         self.assertEqual("chaptarr-" + "a" * 40, kwargs["zip_folder_name"])
         destination = Path(destination)
         (destination / "source-evidence").write_text("preserve until compiled")
+        kwargs["verified_content_sha256"]("f" * 64)
         return True, None
 
     def _build(self, candidate, env, version):
@@ -338,7 +362,7 @@ class ChaptarrInstallerTests(unittest.TestCase):
             patch.object(installer, "_stop_group") as stop,
             self.assertRaisesRegex(installer.ChaptarrInstallError, "native startup"),
         ):
-            installer._probe_candidate(self.root)
+            self.native_probe(self.root)
         stop.assert_called_once_with(process)
         env = popen.call_args.kwargs["env"]
         self.assertEqual("127.0.0.1", env["Chaptarr__Server__BindAddress"])

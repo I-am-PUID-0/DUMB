@@ -1,6 +1,7 @@
 """Source selection and non-destructive SABnzbd runtime activation contracts."""
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 import sys
 import signal
@@ -10,6 +11,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from utils import sabnzbd_installer as installer
+from utils import sabnzbd_cache
+from utils.install_cache import InstallCache
+from utils.runtime_install_state import RuntimeInstallState
 
 
 class SABnzbdInstallerTests(unittest.TestCase):
@@ -44,6 +48,26 @@ class SABnzbdInstallerTests(unittest.TestCase):
             )
         )
         self.enterContext(patch.object(installer, "validate_sabnzbd_dependencies"))
+        self.state = RuntimeInstallState(
+            self.root / "controller.json", persistence_work=lambda: nullcontext()
+        )
+        self.cache = InstallCache(self.root / "cache")
+        self.enterContext(
+            patch.object(
+                sabnzbd_cache, "runtime_install_state", return_value=self.state
+            )
+        )
+        self.enterContext(
+            patch.object(sabnzbd_cache, "InstallCache", return_value=self.cache)
+        )
+        self.enterContext(
+            patch.object(
+                sabnzbd_cache,
+                "python_compatibility",
+                return_value={"system": "Linux", "builder": "fixture-python-v1"},
+            )
+        )
+        self.enterContext(patch.object(sabnzbd_cache, "_probe"))
 
     def _source(self, root, version="5.1.3"):
         root = Path(root)
@@ -68,6 +92,8 @@ class SABnzbdInstallerTests(unittest.TestCase):
         )
         self.assertEqual("sabnzbd-" + "a" * 40, kwargs["zip_folder_name"])
         self._source(target)
+        if kwargs.get("verified_content_sha256"):
+            kwargs["verified_content_sha256"]("d" * 64)
         return True, None
 
     def _build(self, root, env, expected):

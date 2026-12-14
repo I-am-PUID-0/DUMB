@@ -210,11 +210,6 @@ class UpdateNotificationTests(unittest.TestCase):
             "emby",
             "profilarr",
             "aiostreams",
-            "sonarr",
-            "radarr",
-            "lidarr",
-            "prowlarr",
-            "readarr",
         ):
             with self.subTest(key=key):
                 updater = self._updater()
@@ -240,6 +235,28 @@ class UpdateNotificationTests(unittest.TestCase):
                     )
                 self.assertTrue(success, message)
                 dedicated.assert_called_once_with(updater.process_handler, key)
+                generic.assert_not_called()
+
+    def test_configured_arr_releases_use_candidate_first_native_installer(self):
+        for key in ("sonarr", "radarr", "lidarr", "prowlarr", "readarr"):
+            with self.subTest(key=key):
+                updater = self._updater()
+                config = {"release_version_enabled": True, "release_version": "v1.2.3"}
+                with (
+                    patch.object(
+                        updater,
+                        "update_check_arr_latest",
+                        return_value=(True, "updated"),
+                    ) as native,
+                    patch("utils.auto_update.setup_release_version") as generic,
+                ):
+                    self.assertEqual(
+                        (True, "updated"),
+                        updater._install_configured_target(
+                            key, config, key, None, "release"
+                        ),
+                    )
+                native.assert_called_once_with(key, config, key, None, force=True)
                 generic.assert_not_called()
 
     def test_configured_frontend_release_bypasses_scheduled_update_guard(self):

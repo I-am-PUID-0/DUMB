@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import os
-import shutil
+import json
 import subprocess
-import tarfile
 import threading
 import time
-import zipfile
+from pathlib import Path
 from typing import Any
 
-import requests
 import yaml
 
 from utils.config_loader import CONFIG_MANAGER
@@ -37,6 +35,13 @@ from utils.private_files import atomic_write_private_text
 from utils.integration_ownership import fingerprint, read_ownership, write_ownership
 from utils.url_security import safe_request, safe_urlopen
 from utils.versions import Versions
+from utils.standalone_runtime import (
+    StandaloneRuntimeError,
+    _identity,
+    install_native_release,
+    read_native_marker,
+    write_native_marker,
+)
 
 ALTMOUNT_MOUNT_TYPES = {"dfs", "rclone", "external_rclone", "none"}
 
@@ -390,128 +395,123 @@ def _desired_rclone_config(config: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def download_altmount_binary(config: dict, target_bin: str) -> tuple[bool, str | None]:
+def download_altmount_binary(
+    config: dict,
+    target_bin: str,
+    *,
+    force=False,
+    install_state=None,
+    cache=None,
+    compatibility=None,
+) -> tuple[bool, str | None]:
     requested = versions.normalize_release_version(config.get("pinned_version"))
-    if requested == "latest":
-        latest_version, latest_error = downloader.get_latest_release(
+    owner, repository = config.get("repo_owner", "javi11"), config.get(
+        "repo_name", "altmount"
+    )
+    architecture = downloader.get_architecture()
+    captured = (
+        requested,
+        owner,
+        repository,
+        os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
+    )
+    source_selector = json.dumps(
+        {"version": requested, "repo_owner": owner, "repo_name": repository},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+    def guard():
+        current = (
+            versions.normalize_release_version(config.get("pinned_version")),
             config.get("repo_owner", "javi11"),
             config.get("repo_name", "altmount"),
-            nightly=False,
+            os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
         )
-        if not latest_version:
-            return False, latest_error or "Failed to resolve latest AltMount release."
-        requested = latest_version
+        if current != captured:
+            raise StandaloneRuntimeError(
+                "AltMount source or runtime path changed during preparation."
+            )
 
-    release_info, error = downloader.fetch_github_release_info(
-        config.get("repo_owner", "javi11"),
-        config.get("repo_name", "altmount"),
-        requested,
-    )
-    if error or not release_info:
-        return False, error or "Failed to fetch AltMount release information."
+    def package_url(tag):
+        return f"https://github.com/{owner}/{repository}/releases/download/{tag}/altmount-cli_{tag}_{architecture.replace('-', '_')}.tar.gz"
 
-    release_tag = release_info.get("tag_name") or requested
-    architecture = downloader.get_architecture()
-    arch_asset_token = architecture.replace("-", "_")
-    asset = None
-    for candidate in release_info.get("assets", []):
-        name = str(candidate.get("name") or "")
-        lower_name = name.lower()
-        if (
-            lower_name.startswith("altmount-cli_")
-            and arch_asset_token in lower_name
-            and (lower_name.endswith(".tar.gz") or lower_name.endswith(".zip"))
-        ):
-            asset = candidate
-            break
-    if not asset:
-        return False, f"No AltMount archive asset found for {architecture}."
-    download_url = asset.get("browser_download_url")
-    if not download_url:
-        return False, "AltMount asset download URL missing."
+    def resolve():
+        tag = requested
+        if tag == "latest":
+            tag, error = downloader.get_latest_release(owner, repository, nightly=False)
+            if not tag:
+                raise StandaloneRuntimeError(
+                    error or "Failed to resolve latest AltMount release."
+                )
+        release, error = downloader.fetch_github_release_info(owner, repository, tag)
+        if error or not release:
+            raise StandaloneRuntimeError(
+                error or "Failed to fetch AltMount release information."
+            )
+        tag = release.get("tag_name") or tag
+        token = architecture.replace("-", "_")
+        assets = [
+            asset
+            for asset in release.get("assets", [])
+            if str(asset.get("name") or "").lower().startswith("altmount-cli_")
+            and token in str(asset.get("name") or "").lower()
+            and str(asset.get("name") or "").lower().endswith((".tar.gz", ".zip"))
+        ]
+        if len(assets) != 1:
+            raise StandaloneRuntimeError(
+                f"No unambiguous AltMount archive asset found for {architecture}."
+            )
+        url = assets[0].get("browser_download_url")
+        logger.info("Downloading AltMount %s from %s", tag, url)
+        return _identity(
+            "altmount",
+            tag,
+            architecture,
+            url,
+            owner=owner,
+            repository=repository,
+            release=release,
+        )
 
-    logger.info("Downloading AltMount %s from %s", release_tag, download_url)
-    os.makedirs(os.path.dirname(target_bin), exist_ok=True)
-    temp_archive = f"{target_bin}.download"
-    temp_extract_dir = f"{target_bin}.extract"
-    with requests.get(download_url, stream=True, timeout=60) as response:
-        response.raise_for_status()
-        with open(temp_archive, "wb") as handle:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    handle.write(chunk)
+    def legacy(binary):
+        return read_native_marker(
+            target_bin,
+            service="altmount",
+            selector=requested,
+            architecture=architecture,
+            owner=owner,
+            repository=repository,
+            package_url=package_url,
+        )
 
-    if os.path.isdir(temp_extract_dir):
-        shutil.rmtree(temp_extract_dir)
-    os.makedirs(temp_extract_dir, exist_ok=True)
     try:
-        asset_name = str(asset.get("name") or "").lower()
-        extract_root = os.path.abspath(temp_extract_dir)
-
-        def safe_target_path(member_name: str) -> str:
-            target_path = os.path.abspath(os.path.join(extract_root, member_name))
-            if not target_path.startswith(extract_root + os.sep):
-                raise ValueError(f"Unsafe AltMount archive member: {member_name}")
-            return target_path
-
-        if asset_name.endswith(".zip"):
-            with zipfile.ZipFile(temp_archive) as archive:
-                for member in archive.infolist():
-                    if member.is_dir():
-                        continue
-                    mode = (member.external_attr >> 16) & 0o170000
-                    if mode == 0o120000:
-                        continue
-                    target_path = safe_target_path(member.filename)
-                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
-                    with (
-                        archive.open(member) as source,
-                        open(target_path, "wb") as dest,
-                    ):
-                        shutil.copyfileobj(source, dest)
-        else:
-            with tarfile.open(temp_archive, "r:gz") as archive:
-                for member in archive.getmembers():
-                    if not member.isfile():
-                        continue
-                    target_path = safe_target_path(member.name)
-                    source = archive.extractfile(member)
-                    if source is None:
-                        continue
-                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
-                    with source, open(target_path, "wb") as dest:
-                        shutil.copyfileobj(source, dest)
-
-        binary_source = None
-        for root, _, files in os.walk(temp_extract_dir):
-            for filename in files:
-                normalized_filename = filename.lower()
-                if normalized_filename in {
-                    "altmount",
-                    "altmount-cli",
-                } or normalized_filename.startswith("altmount-cli-"):
-                    binary_source = os.path.join(root, filename)
-                    break
-            if binary_source:
-                break
-        if not binary_source:
-            return False, "AltMount archive did not contain an altmount executable."
-        shutil.copy2(binary_source, target_bin)
-    finally:
-        try:
-            os.remove(temp_archive)
-        except OSError:
-            pass
-        shutil.rmtree(temp_extract_dir, ignore_errors=True)
-
-    os.chmod(target_bin, 0o755)
-    with open(
-        versions.version_marker_path(os.path.dirname(target_bin)),
-        "w",
-        encoding="utf-8",
-    ) as handle:
-        handle.write(str(release_tag))
-    return True, None
+        record = install_native_release(
+            "altmount",
+            target_bin,
+            selector=source_selector,
+            resolve=resolve,
+            filename="altmount",
+            allowed_names=lambda name: name.lower() in {"altmount", "altmount-cli"}
+            or name.lower().startswith("altmount-cli-"),
+            arguments=("--help",),
+            probe_tokens=("AltMount", "serve"),
+            legacy_identity=legacy,
+            configuration_guard=guard,
+            force=force,
+            install_state=install_state,
+            cache=cache,
+            compatibility=compatibility,
+            downloader=downloader,
+        )
+        if record.get("identity"):
+            write_native_marker(
+                versions.version_marker_path(os.path.dirname(target_bin)),
+                record["identity"]["version"],
+            )
+        return True, None
+    except (RuntimeError, OSError, ValueError) as error:
+        return False, str(error)
 
 
 def write_altmount_default_config(config: dict) -> None:

@@ -5,16 +5,29 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from contextlib import closing
+from contextlib import closing, nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from utils import arr
 from utils.auto_update import Update
 from tests.test_whisparr_setup import write_whisparr_runtime
+from utils.runtime_install_state import RuntimeInstallState
 
 
 class WhisparrUpdateTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = RuntimeInstallState(
+            Path(directory.name) / "controller.json",
+            persistence_work=lambda: nullcontext(),
+        )
+        self.enterContext(
+            patch.object(arr, "runtime_install_state", return_value=state)
+        )
+        self.enterContext(patch.object(arr.ArrInstaller, "_native_help_probe"))
+
     def _updater(self):
         updater = object.__new__(Update)
         updater.logger = Mock()
@@ -134,6 +147,7 @@ class WhisparrUpdateTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", "2.2.0.231"
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download
@@ -184,6 +198,7 @@ class WhisparrUpdateTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", "3.6.4.1865"
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download
@@ -265,6 +280,7 @@ class WhisparrUpdateTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", "3.6.4.1865"
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download
@@ -457,6 +473,7 @@ class WhisparrUpdateTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", "2.2.0.231"
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download

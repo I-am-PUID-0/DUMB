@@ -6,6 +6,7 @@ from unittest.mock import patch
 from yaml import safe_load
 
 from utils import setup
+from utils import standalone_runtime
 from utils.zurg_config import ZurgConfigError
 
 
@@ -34,26 +35,30 @@ class SetupZurgTests(unittest.TestCase):
                     return {"instances": {"RealDebrid": instance}}
                 return 1000
 
-            def download(**kwargs):
-                binary = Path(kwargs["target_dir"]) / "zurg"
+            def download(service, config, **kwargs):
+                self.assertEqual("zurg", service)
+                binary = Path(config["config_dir"]) / "zurg"
                 binary.write_bytes(b"binary")
-                return True, None
+                binary.chmod(0o755)
+                return {"runtime_cache_status": "built"}
 
             with (
                 patch.object(setup.CONFIG_MANAGER, "get", side_effect=config_get),
                 patch.object(setup, "chown_recursive"),
                 patch.object(
-                    setup.downloader,
-                    "download_release_version",
+                    standalone_runtime,
+                    "install_named_native_release",
                     side_effect=download,
-                ),
-                patch.object(setup.downloader, "set_permissions") as permissions,
+                ) as install,
             ):
                 success, error = setup.zurg_setup(install_only=True)
 
             self.assertTrue(success, error)
             self.assertTrue(data_target.is_dir())
-            permissions.assert_called_once_with(str(config_link / "zurg"), 0o755)
+            self.assertTrue((config_link / "zurg").stat().st_mode & 0o111)
+            install.assert_called_once_with(
+                "zurg", instance, downloader=setup.downloader
+            )
 
     def config_file(self, content):
         temporary = tempfile.TemporaryDirectory(prefix="dumb-zurg-test-")

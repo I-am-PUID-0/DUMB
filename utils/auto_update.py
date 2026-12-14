@@ -2881,6 +2881,16 @@ class Update:
         instance_name,
         block_reason,
     ):
+        if key in {"dumb_frontend", "cli_debrid", "zilean"}:
+            result = self._update_image_runtime_override(
+                process_name, config, key, instance_name, force=True
+            )
+            if result is not None:
+                return result
+        if key == "bazarr":
+            return self._update_bazarr(
+                process_name, config, key, instance_name, force=True
+            )
         if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
             payload = self._update_native_runtime(
                 process_name,
@@ -2893,6 +2903,10 @@ class Update:
             return payload.get("status") == "updated", payload.get("message")
         if key in {"whisparr", "whisparr-v3"}:
             return self._update_whisparr(
+                process_name, config, key, instance_name, force=True
+            )
+        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+            return self.update_check_arr_latest(
                 process_name, config, key, instance_name, force=True
             )
 
@@ -5193,6 +5207,14 @@ class Update:
             self.updating.release()
 
     def update_check(self, process_name, config, key, instance_name):
+        if key in {"dumb_frontend", "cli_debrid", "zilean"}:
+            result = self._update_image_runtime_override(
+                process_name, config, key, instance_name
+            )
+            if result is not None:
+                return result
+        if key == "bazarr":
+            return self._update_bazarr(process_name, config, key, instance_name)
         if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
             payload = self._update_native_runtime(
                 process_name, config, key, instance_name
@@ -5255,6 +5277,10 @@ class Update:
             )
         if key == "aiostreams":
             return self.update_check_aiostreams(
+                process_name, config, key, instance_name
+            )
+        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+            return self.update_check_arr_latest(
                 process_name, config, key, instance_name
             )
         if key in [
@@ -5705,18 +5731,32 @@ class Update:
         return True, f"Updated {process_name} to {target_version}."
 
     def update_check_jellyfin_latest(self, process_name, config, key, instance_name):
-        jellyfin_service_path = "/usr/lib/jellyfin/bin/jellyfin"
-        if not os.path.exists(jellyfin_service_path):
-            self.logger.info(
-                f"{process_name} not installed yet; deferring install to setup."
+        installer = JellyfinInstaller()
+        current_version = installer.installed_version()
+        if not current_version:
+            if process_name in self.process_handler.process_names:
+                return (
+                    False,
+                    "The running Jellyfin packages could not be verified; review them before replacement.",
+                )
+            success, error = installer.ensure_installed()
+            if not success:
+                return False, f"Failed to restore {process_name}: {error}"
+            success, error = setup_project(self.process_handler, process_name)
+            if not success:
+                return False, f"Failed to configure {process_name}: {error}"
+            process, error = self.start_process(
+                process_name, config, key, instance_name
             )
-            return False, f"No updates available for {process_name}."
-
-        versions = Versions()
-        current_version, error = versions.version_check(
-            process_name, instance_name, key
-        )
-        latest_version, latest_error = self.get_jellyfin_latest_version()
+            return (
+                (True, f"Restored {process_name} from its accepted/configured target.")
+                if process
+                else (False, f"Failed to start {process_name}: {error}")
+            )
+        if config.get("pinned_version"):
+            latest_version, latest_error = config["pinned_version"], None
+        else:
+            latest_version, latest_error = self.get_jellyfin_latest_version()
         if not latest_version:
             return False, f"Failed to get latest Jellyfin version: {latest_error}"
         self.logger.info(
@@ -5734,8 +5774,7 @@ class Update:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
 
-        installer = JellyfinInstaller()
-        success, error = installer.install_jellyfin_server()
+        success, error = installer.install_jellyfin_server(version=latest_version)
         if not success:
             return (
                 False,
@@ -5757,11 +5796,34 @@ class Update:
         return True, f"Updated {process_name} to {latest_version}."
 
     def update_check_emby_latest(self, process_name, config, key, instance_name):
-        versions = Versions()
-        current_version, error = versions.version_check(
-            process_name, instance_name, key
-        )
-        latest_version, latest_error = self.get_emby_latest_version(config)
+        from utils.emby import EmbyInstaller
+
+        installer = EmbyInstaller()
+        current_version = installer.installed_version()
+        if not current_version:
+            if process_name in self.process_handler.process_names:
+                return (
+                    False,
+                    "The running Emby program could not be verified; review it before replacement.",
+                )
+            success, error = installer.ensure_installed()
+            if not success:
+                return False, f"Failed to restore {process_name}: {error}"
+            success, error = setup_project(self.process_handler, process_name)
+            if not success:
+                return False, f"Failed to configure {process_name}: {error}"
+            process, error = self.start_process(
+                process_name, config, key, instance_name
+            )
+            return (
+                (True, f"Restored {process_name} from its accepted/configured target.")
+                if process
+                else (False, f"Failed to start {process_name}: {error}")
+            )
+        if config.get("release_version_enabled"):
+            latest_version, latest_error = config.get("release_version"), None
+        else:
+            latest_version, latest_error = self.get_emby_latest_version(config)
         if not latest_version:
             return False, f"Failed to get latest Emby version: {latest_error}"
         self.logger.info(
@@ -5779,20 +5841,14 @@ class Update:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
 
-        original_release_enabled = config.get("release_version_enabled")
-        original_release_version = config.get("release_version")
-        config["release_version_enabled"] = True
-        config["release_version"] = latest_version
-        try:
-            success, error = setup_project(self.process_handler, process_name)
-            if not success:
-                return (
-                    False,
-                    f"Failed to update {process_name} to {latest_version}: {error}",
-                )
-        finally:
-            config["release_version_enabled"] = original_release_enabled
-            config["release_version"] = original_release_version
+        # Keep the real configured selector. A temporary config pin would bind
+        # the accepted receipt to a selector that disappears after the update.
+        success, error = installer.install_emby_server(version=latest_version)
+        if not success:
+            return False, f"Failed to update {process_name}: {error}"
+        success, error = setup_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure {process_name}: {error}"
 
         process, start_error = self.start_process(
             process_name, config, key, instance_name
@@ -5801,7 +5857,142 @@ class Update:
             return False, f"Failed to start {process_name}: {start_error}"
         return True, f"Updated {process_name} to {latest_version}."
 
-    def update_check_arr_latest(self, process_name, config, key, instance_name):
+    def _update_image_runtime_override(
+        self, process_name, config, key, instance_name, *, force=False
+    ):
+        from utils.image_runtime_overrides import (
+            ImageRuntimeOverrideError,
+            ensure_image_runtime_override,
+            image_runtime_override_target_status,
+        )
+
+        stopped = []
+
+        def before_activate():
+            names = [process_name]
+            if key == "cli_debrid":
+                battery = CONFIG_MANAGER.get("cli_battery") or {}
+                names.append(battery.get("process_name") or "CLI Battery")
+            for name in names:
+                if name in self.process_handler.process_names:
+                    if self.stop_process(name) is False:
+                        raise ImageRuntimeOverrideError(
+                            "The shared runtime could not be stopped; activation was refused."
+                        )
+                    stopped.append(name)
+            with self.process_handler.setup_tracker_lock:
+                for name in names:
+                    self.process_handler.setup_tracker.discard(name)
+
+        try:
+            result = None
+            if not force:
+                with _get_install_lock(key):
+                    prepared = ensure_image_runtime_override(
+                        key, config, before_activate=before_activate
+                    )
+                if prepared is None:
+                    return None
+                status = prepared.get("runtime_cache_status")
+                if status in {"restored", "built"}:
+                    result = prepared
+                elif status == "reused_uncached":
+                    return (
+                        False,
+                        f"No updates applied for {process_name}: untracked legacy runtime retained.",
+                    )
+            if result is None:
+                target = image_runtime_override_target_status(key, config)
+                if target is None:
+                    return None
+                if not force and config.get("commit_sha"):
+                    return (
+                        False,
+                        f"No updates available for {process_name}: source commit is pinned.",
+                    )
+                if not force and target["installed"]:
+                    return False, f"No updates available for {process_name}."
+                with _get_install_lock(key):
+                    result = ensure_image_runtime_override(
+                        key, config, force=True, before_activate=before_activate
+                    )
+                    if result is None:
+                        raise ImageRuntimeOverrideError(
+                            "The image-runtime layout changed during preparation."
+                        )
+        except (ImageRuntimeOverrideError, OSError) as error:
+            for name in stopped:
+                if name == process_name:
+                    self.start_process(name, config, key, instance_name)
+                else:
+                    self.start_process(
+                        name,
+                        CONFIG_MANAGER.get("cli_battery") or {},
+                        "cli_battery",
+                        None,
+                    )
+            return False, f"Failed image-runtime update: {error}"
+        configured, error = configure_project(self.process_handler, process_name)
+        if not configured:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        for name in stopped:
+            if name != process_name:
+                started, error = self.start_process(
+                    name, CONFIG_MANAGER.get("cli_battery") or {}, "cli_battery", None
+                )
+                if not started:
+                    return (
+                        False,
+                        f"Shared runtime updated, but {name} could not restart: {error}",
+                    )
+        return True, f"Updated {process_name} to {result['identity']['version']}."
+
+    def _update_bazarr(self, process_name, config, key, instance_name, *, force=False):
+        from utils.bazarr_runtime import (
+            BazarrRuntimeError,
+            bazarr_target_status,
+            install_bazarr_runtime,
+        )
+
+        stopped = False
+
+        def before_activate():
+            nonlocal stopped
+            if process_name in self.process_handler.process_names:
+                if self.stop_process(process_name) is False:
+                    raise BazarrRuntimeError(
+                        "Bazarr could not be stopped; activation was refused."
+                    )
+                stopped = True
+            with self.process_handler.setup_tracker_lock:
+                self.process_handler.setup_tracker.discard(process_name)
+
+        try:
+            target = bazarr_target_status(config)
+            if not force and target["installed"]:
+                return False, f"No updates available for {process_name}."
+            with _get_install_lock("bazarr"):
+                result = install_bazarr_runtime(
+                    config, force=True, before_activate=before_activate
+                )
+        except (BazarrRuntimeError, OSError) as error:
+            if stopped:
+                self.start_process(process_name, config, key, instance_name)
+            return False, f"Failed Bazarr update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        return True, f"Updated {process_name} to {result['identity']['version']}."
+
+    def update_check_arr_latest(
+        self, process_name, config, key, instance_name, *, force=False
+    ):
         if key in {"whisparr", "whisparr-v3"}:
             return self._update_whisparr(process_name, config, key, instance_name)
         versions = Versions()
@@ -5816,31 +6007,58 @@ class Update:
             )
         installer = ArrInstaller(
             key,
+            version=config.get("pinned_version") or "4",
             install_dir=install_dir,
             branch=config.get("branch"),
             repo_owner=config.get("repo_owner"),
             repo_name=config.get("repo_name"),
+            release_selector=(
+                str(config.get("release_version") or "latest")
+                if config.get("release_version_enabled")
+                and config.get("repo_owner")
+                and config.get("repo_name")
+                else None
+            ),
+            application_config=config,
         )
-        latest_version, latest_error = installer.get_latest_version()
+        if installer.release_selector:
+            try:
+                latest_version = installer._resolve_runtime_release()["version"]
+                latest_error = None
+            except Exception as error:
+                return False, f"Failed to resolve {key} release: {error}"
+        elif config.get("pinned_version"):
+            latest_version, latest_error = config["pinned_version"], None
+        else:
+            latest_version, latest_error = installer.get_latest_version()
         if not latest_version:
             return False, f"Failed to get latest {key} version: {latest_error}"
         self.logger.info(
             f"{key.capitalize()} latest version: {latest_version} (current: {current_version or 'unknown'})."
         )
-        if current_version == latest_version:
+        if not force and current_version == latest_version:
             return False, f"No updates available for {process_name}."
 
         self.logger.info(
             f"Updating {process_name} from {current_version or 'unknown'} to {latest_version}."
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
-        with self.process_handler.setup_tracker_lock:
-            if process_name in self.process_handler.setup_tracker:
-                self.process_handler.setup_tracker.remove(process_name)
+        stopped = False
 
-        success, error = installer.install(force=True)
+        def before_activate():
+            nonlocal stopped
+            if process_name in self.process_handler.process_names:
+                if self.stop_process(process_name) is False:
+                    raise RuntimeError(
+                        f"Failed to stop {process_name}; runtime activation was refused."
+                    )
+                stopped = True
+            with self.process_handler.setup_tracker_lock:
+                self.process_handler.setup_tracker.discard(process_name)
+
+        success, error = installer.install(force=True, before_activate=before_activate)
         if not success:
+            if stopped:
+                self.start_process(process_name, config, key, instance_name)
             return (
                 False,
                 f"Failed to update {process_name} to {latest_version}: {error}",
@@ -5896,16 +6114,20 @@ class Update:
 
     def update_check_plex(self, process_name, config, key, instance_name):
         installer = PlexInstaller()
-        plex_media_server_dir = config.get(
-            "plex_media_server_dir", "/usr/lib/plexmediaserver"
-        )
-        if not os.path.exists(plex_media_server_dir):
+        if not installer.installed_version():
+            if process_name in self.process_handler.process_names:
+                return (
+                    False,
+                    "The running Plex installation could not be verified; review its runtime before attempting replacement.",
+                )
             pinned_version = installer.normalize_version(config.get("pinned_version"))
-            install_label = pinned_version or "latest"
+            install_label = pinned_version or "the accepted/configured target"
             self.logger.info(
-                f"Plex Media Server not found; installing {install_label} for {process_name}."
+                f"Plex Media Server runtime missing or incomplete; restoring {install_label} for {process_name}."
             )
-            success, error = installer.install_plex_media_server(version=pinned_version)
+            success, error = installer.install_plex_media_server(
+                version=pinned_version, restore_accepted=True
+            )
             if not success:
                 return (
                     False,

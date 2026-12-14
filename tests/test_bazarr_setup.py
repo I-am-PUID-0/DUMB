@@ -132,7 +132,7 @@ class BazarrSetupTests(unittest.TestCase):
             ],
         )
         sync_port.assert_called_once_with("/bazarr/data/config/config.yaml", 6767)
-        patch_cleanup.assert_called_once_with("/opt/bazarr")
+        patch_cleanup.assert_not_called()
 
     def test_missing_postgres_driver_is_installed_from_bazarr_requirements(self):
         process_handler = Mock()

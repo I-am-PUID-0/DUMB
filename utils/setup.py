@@ -79,6 +79,7 @@ from utils.silo_installer import (
     silo_runtime_matches_selection,
     silo_runtime_ready,
     install_silo_runtime,
+    remember_silo_runtime,
 )
 from utils.silo_settings import (
     SiloConfigurationError,
@@ -100,6 +101,7 @@ from utils.chaptarr_installer import (
     chaptarr_runtime_matches_selection,
     chaptarr_runtime_ready,
     install_chaptarr_runtime,
+    remember_chaptarr_runtime,
     validate_chaptarr_dotnet_runtime,
 )
 from utils.audiobookshelf_settings import (
@@ -221,6 +223,7 @@ _NZBDAV_SERVICE_PROVIDER = json.dumps(
 # Shared setup and explicit manual installs must agree on this ownership boundary.
 SERVICE_MANAGED_SOURCE_KEYS = frozenset(
     {
+        "bazarr",
         "emby",
         "profilarr",
         "aiostreams",
@@ -1633,11 +1636,72 @@ def _install_nzbdav_prebuilt_release(
 
 
 def setup_release_version(process_handler, config, process_name, key):
+    if key in {"dumb_frontend", "cli_debrid", "zilean"}:
+        from utils.image_runtime_overrides import (
+            ImageRuntimeOverrideError,
+            ensure_image_runtime_override,
+        )
+
+        try:
+            with _get_install_lock(key):
+                result = ensure_image_runtime_override(key, config, force=True)
+            if result is not None:
+                return True, None
+        except ImageRuntimeOverrideError as error:
+            return False, str(error)
+    if key == "bazarr":
+        from utils.bazarr_runtime import BazarrRuntimeError, install_bazarr_runtime
+
+        try:
+            with _get_install_lock("bazarr"):
+                install_bazarr_runtime(config, force=True)
+            return True, None
+        except BazarrRuntimeError as error:
+            return False, str(error)
+    if key in {"phalanx_db", "riven_frontend", "riven_backend"}:
+        from utils.node_program_runtime import install_node_program
+
+        try:
+            install_node_program(key, config, force=True, downloader=downloader)
+            return True, None
+        except (RuntimeError, OSError, ValueError) as error:
+            return False, str(error)
     if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
         return infinidysk_v2_runtime.ensure_active_v2_runtime(
             process_handler, process_name, config
         )
+    # Standalone releases replace only executable bytes, never state.
+    if key == "zurg" or key == "decypharr" and not _source_build_enabled(config):
+        from utils.standalone_runtime import install_named_native_release
+
+        try:
+            install_named_native_release(
+                key,
+                config,
+                selector=str(config.get("release_version") or "latest"),
+                force=True,
+                downloader=downloader,
+            )
+        except (RuntimeError, OSError, ValueError) as error:
+            return False, str(error)
+        return additional_setup(process_handler, process_name, config, key)
     logger.info(f"Using release version {config['release_version']} for {process_name}")
+
+    if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+        from utils.arr import ArrInstaller
+
+        target = config.get("install_dir") or f"/opt/{key}"
+        installer = ArrInstaller(
+            key,
+            install_dir=target,
+            branch=config.get("branch"),
+            repo_owner=config.get("repo_owner"),
+            repo_name=config.get("repo_name"),
+            release_selector=str(config.get("release_version") or "latest"),
+            application_config=config,
+        )
+        with _get_install_lock(key):
+            return installer.install(force=True)
 
     if key in {"whisparr", "whisparr-v3"}:
         try:
@@ -1655,6 +1719,7 @@ def setup_release_version(process_handler, config, process_name, key):
             installed = install_authelia_release(
                 config.get("install_dir") or "/authelia",
                 str(config.get("release_version") or "latest"),
+                force=True,
             )
             config["release_version"] = installed
             versions.version_write(
@@ -1686,6 +1751,20 @@ def setup_release_version(process_handler, config, process_name, key):
             result["image_digest"],
         )
         return True, None
+
+    if key == "cloudflared":
+        release_config = dict(config)
+        release_config["pinned_version"] = str(
+            config.get("release_version") or "latest"
+        )
+        success, error = _download_cloudflared_binary(
+            release_config,
+            os.path.join(config.get("config_dir") or "/cloudflared", "cloudflared"),
+            force=True,
+        )
+        if not success:
+            return False, error
+        return additional_setup(process_handler, process_name, config, key)
 
     if key == "silo":
         try:
@@ -1757,7 +1836,9 @@ def setup_release_version(process_handler, config, process_name, key):
         release_config = dict(config)
         release_config["pinned_version"] = config["release_version"]
         altmount_bin = os.path.join(target_dir, "altmount")
-        success, error = download_altmount_binary(release_config, altmount_bin)
+        success, error = download_altmount_binary(
+            release_config, altmount_bin, force=True
+        )
         if not success:
             return False, f"Failed to download release: {error}"
         return additional_setup(process_handler, process_name, config, key)
@@ -1940,6 +2021,27 @@ def setup_release_version(process_handler, config, process_name, key):
 
 
 def setup_branch_version(process_handler, config, process_name, key):
+    if key in {"dumb_frontend", "cli_debrid", "zilean"}:
+        from utils.image_runtime_overrides import (
+            ImageRuntimeOverrideError,
+            ensure_image_runtime_override,
+        )
+
+        try:
+            with _get_install_lock(key):
+                result = ensure_image_runtime_override(key, config, force=True)
+            if result is not None:
+                return True, None
+        except ImageRuntimeOverrideError as error:
+            return False, str(error)
+    if key in {"phalanx_db", "riven_frontend", "riven_backend"}:
+        from utils.node_program_runtime import install_node_program
+
+        try:
+            install_node_program(key, config, force=True, downloader=downloader)
+            return True, None
+        except (RuntimeError, OSError, ValueError) as error:
+            return False, str(error)
     """Install an exact commit pin or a configured branch source archive."""
     if key == "sabnzbd":
         try:
@@ -2593,6 +2695,17 @@ def _setup_project_inner(
     if not config:
         raise ValueError(f"Configuration for {process_name} not found.")
 
+    if key in {"phalanx_db", "riven_frontend", "riven_backend"} and install_phase:
+        from utils.node_program_runtime import install_node_program
+
+        try:
+            install_node_program(key, config, downloader=downloader)
+        except (RuntimeError, OSError, ValueError) as error:
+            return False, str(error)
+        if not configure_phase:
+            return True, None
+        install_phase = False
+
     if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config):
         if install_phase:
             success, error = infinidysk_v2_runtime.ensure_active_v2_runtime(
@@ -2650,10 +2763,25 @@ def _setup_project_inner(
     try:
         bootstrap_installed = False
         preserve_installed_nzbdav_runtime = False
+        image_override_handled = False
         if install_phase:
+            if key in {"dumb_frontend", "cli_debrid", "cli_battery", "zilean"}:
+                from utils.image_runtime_overrides import ensure_image_runtime_override
+
+                shared_key = "cli_debrid" if key == "cli_battery" else key
+                source_config = (
+                    (CONFIG_MANAGER.get("cli_debrid") or {})
+                    if key == "cli_battery"
+                    else config
+                )
+                with _get_install_lock(shared_key):
+                    image_override_handled = (
+                        ensure_image_runtime_override(shared_key, source_config)
+                        is not None
+                    )
             cli_debrid_source_valid = True
             cli_debrid_source_error = None
-            if key == "cli_debrid":
+            if key == "cli_debrid" and not image_override_handled:
                 cli_debrid_source_valid, cli_debrid_source_error = (
                     _validate_cli_debrid_source(config.get("config_dir", "/cli_debrid"))
                 )
@@ -2767,7 +2895,9 @@ def _setup_project_inner(
                         process_name,
                         runtime_error or "runtime validation failed",
                     )
-            source_managed_by_service_setup = key in SERVICE_MANAGED_SOURCE_KEYS
+            source_managed_by_service_setup = (
+                key in SERVICE_MANAGED_SOURCE_KEYS or image_override_handled
+            )
             if (
                 not bootstrap_installed
                 and not source_managed_by_service_setup
@@ -3946,325 +4076,60 @@ def _install_arr_binary(
             return True, None, install_dir, resolved, True
         except WhisparrConfigurationError as error:
             return False, str(error), install_dir, binary_path, True
-    binary_path = os.path.join(install_dir, key.capitalize(), f"{key.capitalize()}")
-    pinned_version = (instance.get("pinned_version") or "").strip()
+    from utils.arr import ArrInstaller
 
-    release_enabled = instance.get("release_version_enabled")
-    branch_enabled = instance.get("branch_enabled")
-    repo_owner = instance.get("repo_owner")
-    repo_name = instance.get("repo_name")
-    has_repo = repo_owner and repo_name
-
-    # Arr branch builds require source compilation; disable branch installs for arr services
-    if branch_enabled and key in {
-        "sonarr",
-        "radarr",
-        "lidarr",
-        "prowlarr",
-        "readarr",
-        "whisparr",
-        "whisparr-v3",
-    }:
+    pinned = str(instance.get("pinned_version") or "").strip()
+    release = None
+    if (
+        instance.get("release_version_enabled")
+        and instance.get("repo_owner")
+        and instance.get("repo_name")
+    ):
+        release = str(instance.get("release_version") or "latest")
+    if instance.get("branch_enabled"):
         logger.warning(
-            "%s has 'branch_enabled' set, but branch builds are disabled for arr services. "
-            "Set 'release_version_enabled' instead.",
+            "%s source branch compilation is disabled; retaining its native release channel.",
             process_name,
         )
-        branch_enabled = False
-
-    # Check for conflicting flags - release_version_enabled takes priority
-    if release_enabled and branch_enabled:
-        logger.warning(
-            "%s has both 'release_version_enabled' and 'branch_enabled' set to True. "
-            "Using 'release_version_enabled'. Set only one option to avoid this warning.",
-            process_name,
-        )
-        branch_enabled = False
-
-    # Determine if using a custom fork (non-official repo)
-    official_repos = {
-        "sonarr": ("Sonarr", "Sonarr"),
-        "radarr": ("Radarr", "Radarr"),
-        "lidarr": ("Lidarr", "Lidarr"),
-        "prowlarr": ("Prowlarr", "Prowlarr"),
-        "readarr": ("Readarr", "Readarr"),
-        "whisparr": ("Whisparr", "Whisparr"),
-        "whisparr-v3": ("Whisparr", "Whisparr"),
-    }
-    official_owner, official_name = official_repos.get(key, (None, None))
-    is_custom_fork = has_repo and (
-        repo_owner != official_owner or repo_name != official_name
-    )
-
-    use_github_release = release_enabled and has_repo
-    # For branch_enabled, download source and build with dotnet
-    use_github_branch_build = branch_enabled and has_repo
-
     with _get_install_lock(key):
-        if use_github_branch_build:
-            # Download source from GitHub branch and build with dotnet
-            branch = instance.get("branch")
-            logger.info(
-                "Installing %s from GitHub branch (%s/%s @ %s) - building from source...",
-                key.capitalize(),
-                repo_owner,
-                repo_name,
-                branch,
-            )
-            from utils.download import Downloader
-
-            downloader = Downloader()
-
-            # Create install_dir if needed
-            os.makedirs(install_dir, exist_ok=True)
-
-            # Download branch source
-            branch_url, zip_folder_name = downloader.get_branch(
-                repo_owner, repo_name, branch
-            )
-            if not branch_url:
-                return (
-                    False,
-                    f"Failed to get branch URL for {branch}",
-                    install_dir,
-                    binary_path,
-                    is_instance_dir,
-                )
-
-            success, error = downloader.download_and_extract(
-                branch_url,
+        installer = ArrInstaller(
+            key,
+            version=pinned or "4",
+            install_dir=install_dir,
+            branch=instance.get("branch"),
+            repo_owner=instance.get("repo_owner"),
+            repo_name=instance.get("repo_name"),
+            release_selector=release,
+            application_config=instance,
+        )
+        existing = _find_arr_binary(install_dir, key)
+        force = bool(existing and not _binary_interpreter_exists(existing))
+        success, error = installer.install(force=force)
+        if not success:
+            return False, error, install_dir, None, is_instance_dir
+        binary_path = _find_arr_binary(install_dir, key)
+        if not binary_path:
+            return (
+                False,
+                f"{key.capitalize()} native apphost is missing after installation.",
                 install_dir,
-                zip_folder_name=zip_folder_name,
-                headers=downloader.get_headers(),
-                exclude_dirs=instance.get("exclude_dirs", []),
+                None,
+                is_instance_dir,
             )
-            if not success:
-                return False, error, install_dir, binary_path, is_instance_dir
-
-            # Build from source using dotnet
-            if process_handler:
-                success, error = _build_arr_from_source(
-                    process_handler, key, install_dir, binary_path
-                )
-                if not success:
-                    return False, error, install_dir, binary_path, is_instance_dir
-            else:
-                logger.warning(
-                    "%s source downloaded but cannot build without process_handler. "
-                    "Service may not start.",
-                    key.capitalize(),
-                )
-
-        elif use_github_release:
-            # GitHub release-based installation (like other repo-based services)
-            release_version = instance.get("release_version", "latest")
-            current_version = None
-            if os.path.exists(binary_path):
-                current_version, _ = versions.read_arr_version_from_dir(
-                    key, install_dir
-                )
-
-            # Check if we need to install/update
-            need_install = not os.path.exists(binary_path)
-            if not need_install and os.path.exists(binary_path):
-                if not _binary_interpreter_exists(binary_path):
-                    logger.warning(
-                        "%s binary interpreter missing for %s; forcing reinstall.",
-                        key.capitalize(),
-                        binary_path,
-                    )
-                    need_install = True
-            if not need_install and current_version:
-                # Compare versions to see if update needed
-                from utils.download import Downloader
-
-                downloader = Downloader()
-                from utils.versions import Versions
-
-                nightly = (
-                    "nightly" in release_version.lower() if release_version else False
-                )
-                prerelease = (
-                    "prerelease" in release_version.lower()
-                    if release_version
-                    else False
-                )
-
-                if release_version.lower() in ("latest", "nightly", "prerelease"):
-                    latest_version, _ = downloader.get_latest_release(
-                        instance.get("repo_owner"),
-                        instance.get("repo_name"),
-                        nightly=nightly,
-                        prerelease=prerelease,
-                    )
-                    normalized_current = Versions._normalize_arr_version(
-                        current_version
-                    )
-                    normalized_latest = Versions._normalize_arr_version(latest_version)
-                    if latest_version and normalized_current != normalized_latest:
-                        need_install = True
-                        release_version = latest_version
-                else:
-                    normalized_current = Versions._normalize_arr_version(
-                        current_version
-                    )
-                    normalized_target = Versions._normalize_arr_version(release_version)
-                    if normalized_current != normalized_target:
-                        need_install = True
-
-            if need_install:
-                logger.info(
-                    "Installing %s from GitHub (%s/%s) version %s...",
-                    key.capitalize(),
-                    instance.get("repo_owner"),
-                    instance.get("repo_name"),
-                    release_version,
-                )
-                from utils.download import Downloader
-
-                downloader = Downloader()
-
-                # Create install_dir if needed
-                os.makedirs(install_dir, exist_ok=True)
-
-                success, error = downloader.download_release_version(
-                    process_name=process_name,
-                    key=key,
-                    repo_owner=instance.get("repo_owner"),
-                    repo_name=instance.get("repo_name"),
-                    release_version=release_version,
-                    target_dir=install_dir,
-                )
-                if not success:
-                    return False, error, install_dir, binary_path, is_instance_dir
-        else:
-            # Traditional Arr updater installation (uses arr update servers)
-            # This handles: default installs, pinned_version, and branch_enabled with official repos
-            from utils.arr import ArrInstaller
-
-            branch = instance.get("branch")
-            need_install = not os.path.exists(binary_path)
-            if not need_install and os.path.exists(binary_path):
-                if not _binary_interpreter_exists(binary_path):
-                    logger.warning(
-                        "%s binary interpreter missing for %s; forcing reinstall.",
-                        key.capitalize(),
-                        binary_path,
-                    )
-                    need_install = True
-
-            if need_install:
-                if branch_enabled:
-                    logger.info(
-                        "Installing %s from arr update servers (branch: %s)...",
-                        key.capitalize(),
-                        branch,
-                    )
-                else:
-                    logger.warning(
-                        "%s binary not found in %s. Installing...",
-                        key.capitalize(),
-                        install_dir,
-                    )
-
-                installer = ArrInstaller(
-                    key,
-                    version=pinned_version or "4",
-                    install_dir=install_dir,
-                    branch=branch,
-                    repo_owner=repo_owner,
-                    repo_name=repo_name,
-                )
-                success, error = installer.install()
-                if not success:
-                    return False, error, install_dir, binary_path, is_instance_dir
-            elif branch_enabled:
-                # branch_enabled: check if we need to update to match the specified branch
-                logger.info(
-                    "Checking %s for branch update (branch: %s)...",
-                    key.capitalize(),
-                    branch,
-                )
-                installer = ArrInstaller(
-                    key,
-                    version=pinned_version or "4",
-                    install_dir=install_dir,
-                    branch=branch,
-                    repo_owner=repo_owner,
-                    repo_name=repo_name,
-                )
-                latest_version, _ = installer.get_latest_version()
-                current_version, _ = versions.read_arr_version_from_dir(
-                    key, install_dir
-                )
-                if latest_version and current_version != latest_version:
-                    logger.info(
-                        "%s updating from %s to %s (branch: %s)...",
-                        key.capitalize(),
-                        current_version or "unknown",
-                        latest_version,
-                        branch,
-                    )
-                    success, error = installer.install()
-                    if not success:
-                        return False, error, install_dir, binary_path, is_instance_dir
-            elif pinned_version:
-                current_version, _ = versions.read_arr_version_from_dir(
-                    key, install_dir
-                )
-                if not current_version:
-                    logger.warning(
-                        "Failed to read %s version for pin check in %s.",
-                        key.capitalize(),
-                        install_dir,
-                    )
-                elif current_version != pinned_version:
-                    logger.info(
-                        "%s pinned to %s; installing over %s in %s.",
-                        key.capitalize(),
-                        pinned_version,
-                        current_version,
-                        install_dir,
-                    )
-                    from utils.arr import ArrInstaller
-
-                    installer = ArrInstaller(
-                        key,
-                        version=pinned_version or "4",
-                        install_dir=install_dir,
-                        branch=instance.get("branch"),
-                        repo_owner=instance.get("repo_owner"),
-                        repo_name=instance.get("repo_name"),
-                    )
-                    success, error = installer.install()
-                    if not success:
-                        return False, error, install_dir, binary_path, is_instance_dir
-
-        if not os.path.exists(binary_path):
-            resolved = _find_arr_binary(install_dir, key)
-            if resolved:
-                binary_path = resolved
-                logger.info("Resolved %s binary to %s", key.capitalize(), binary_path)
-            else:
-                return (
-                    False,
-                    f"{key.capitalize()} binary missing in {install_dir}",
-                    install_dir,
-                    binary_path,
-                    is_instance_dir,
-                )
-
-        if not os.access(binary_path, os.X_OK):
-            logger.warning("%s not executable. Fixing permissions...", binary_path)
-            os.chmod(binary_path, 0o755)
-
-        # Ensure bundled ffprobe is executable if present (Whisparr/others)
-        ffprobe_path = os.path.join(os.path.dirname(binary_path), "ffprobe")
-        if os.path.isfile(ffprobe_path) and not os.access(ffprobe_path, os.X_OK):
-            logger.warning(
-                "ffprobe not executable at %s. Fixing permissions...", ffprobe_path
+        if binary_path.endswith(".dll"):
+            return (
+                False,
+                f"{key.capitalize()} release is missing its native apphost.",
+                install_dir,
+                None,
+                is_instance_dir,
             )
-            os.chmod(ffprobe_path, 0o755)
+        for executable in (
+            binary_path,
+            os.path.join(os.path.dirname(binary_path), "ffprobe"),
+        ):
+            if os.path.isfile(executable) and not os.access(executable, os.X_OK):
+                os.chmod(executable, 0o755)
     return True, None, install_dir, binary_path, is_instance_dir
 
 
@@ -4624,6 +4489,12 @@ def setup_bazarr(
         data_dir = bazarr_data_directory(config)
         bazarr_py_path = os.path.join(install_path, "bazarr.py")
 
+        if not configure_only:
+            from utils.bazarr_runtime import install_bazarr_runtime
+
+            with _get_install_lock("bazarr"):
+                install_bazarr_runtime(config)
+
         if not os.path.isfile(bazarr_py_path):
             if configure_only:
                 return False, f"Bazarr is not installed at {bazarr_py_path}."
@@ -4642,13 +4513,6 @@ def setup_bazarr(
         if not os.path.isfile(bazarr_py_path):
             return False, f"Bazarr install did not create {bazarr_py_path}."
 
-        if service_postgres_enabled(config):
-            patched, patch_error = _patch_bazarr_postgres_job_cleanup(install_path)
-            if not patched:
-                logger.warning(
-                    "Bazarr PostgreSQL session cleanup skipped: %s", patch_error
-                )
-
         # Bazarr downloads its architecture-specific archive helper on first
         # start. Keep the application tree root-owned, but make that narrow
         # runtime directory writable by DUMB's configured service user.
@@ -4660,13 +4524,6 @@ def setup_bazarr(
 
         if install_only:
             return True, None
-
-        if service_postgres_enabled(config):
-            success, error = _ensure_bazarr_postgres_driver(
-                process_handler, install_path
-            )
-            if not success:
-                return False, error
 
         os.makedirs(data_dir, exist_ok=True)
         success, error = chown_recursive(data_dir, user_id, group_id)
@@ -5000,37 +4857,12 @@ def setup_decypharr(install_only: bool = False, configure_only: bool = False):
                 except Exception as e:
                     logger.debug("Failed to read Decypharr version.txt: %s", e)
 
-        if not configure_only and (
-            not os.path.isfile(binary_path) or force_release_install
-        ):
-            logger.warning(
-                f"Decypharr project not found at {decypharr_config_dir}. Downloading..."
+        if not configure_only and not _source_build_enabled(config):
+            from utils.standalone_runtime import install_named_native_release
+
+            install_named_native_release(
+                "decypharr", config, force=force_release_install, downloader=downloader
             )
-            if not _source_build_enabled(config):
-                release, error = downloader.get_latest_release(
-                    repo_owner=config.get("repo_owner"),
-                    repo_name=config.get("repo_name"),
-                )
-                if not release:
-                    return False, f"Failed to get latest release: {error}"
-
-                success, error = downloader.download_release_version(
-                    process_name=config.get("process_name"),
-                    key="decypharr",
-                    repo_owner=config.get("repo_owner"),
-                    repo_name=config.get("repo_name"),
-                    release_version=release,
-                    target_dir=decypharr_config_dir,
-                )
-                if not success:
-                    return False, f"Failed to download Decypharr: {error}"
-
-                versions.version_write(
-                    process_name=config.get("process_name"),
-                    key="decypharr",
-                    version_path=os.path.join(decypharr_config_dir, "version.txt"),
-                    version=release,
-                )
         if os.path.isfile(binary_path):
             os.chmod(binary_path, 0o755)
             logger.debug(f"Marked {binary_path} as executable")
@@ -6679,40 +6511,12 @@ def phalanx_setup(
             return False, "Invalid Phalanx setup phase."
         phalanx_config_dir = config.get("config_dir")
         phalanx_data_dir = os.path.join(phalanx_config_dir, "data")
-        original_package_file = os.path.join(phalanx_config_dir, "package.json")
-        platforms = config.get("platforms", [])
+        if not configure_only:
+            from utils.node_program_runtime import install_node_program
 
-        if not os.path.isfile(original_package_file):
-            if configure_only:
-                return False, "Phalanx DB not installed."
-            logger.warning(
-                f"Phalanx project not found at {phalanx_config_dir}. Downloading..."
-            )
-            release, error = downloader.get_latest_release(
-                repo_owner=config.get("repo_owner"),
-                repo_name=config.get("repo_name"),
-            )
-            if not release:
-                return False, f"Failed to get latest release: {error}"
-            logger.info(
-                f"Downloading Phalanx release {release} from {config.get('repo_owner')}/{config.get('repo_name')}"
-            )
-            success, error = downloader.download_release_version(
-                process_name=config.get("process_name"),
-                key="phalanx_db",
-                repo_owner=config.get("repo_owner"),
-                repo_name=config.get("repo_name"),
-                release_version=release,
-                target_dir=phalanx_config_dir,
-            )
-            if not success:
-                return False, f"Failed to download Phalanx DB: {error}"
-            if platforms:
-                success, error = setup_environment(
-                    process_handler, "phalanx_db", platforms, phalanx_config_dir
-                )
-                if not success:
-                    return False, f"Failed to set up environment: {error}"
+            install_node_program("phalanx_db", config, downloader=downloader)
+        if not os.path.isfile(os.path.join(phalanx_config_dir, "package.json")):
+            return False, "Phalanx DB is not installed; run its installation phase."
 
         if install_only:
             return True, None
@@ -6810,47 +6614,27 @@ def setup_plex(install_only: bool = False, configure_only: bool = False):
         logger.info("Plex is disabled. Skipping setup.")
         return True, None
 
-    def normalize_version(version):
-        if not version:
-            return version
-        return version[1:] if version.startswith("v") else version
-
     if install_only and configure_only:
         return False, "Invalid Plex setup phase."
 
     plex_media_server_dir = config.get(
         "plex_media_server_dir", "/usr/lib/plexmediaserver"
     )
-    pinned_version = config.get("pinned_version")
-    installer = PlexInstaller()
-    if not os.path.exists(plex_media_server_dir):
-        logger.warning(
-            f"Plex Media Server directory {plex_media_server_dir} does not exist. Installing Plex Media Server..."
-        )
-        success, error = installer.install_plex_media_server(
-            version=normalize_version(pinned_version) if pinned_version else None
-        )
-        if not success:
-            logger.error(f"Plex install failed: {error}")
-            return False, error
-    elif pinned_version:
-        current_version, error = versions.version_check(
-            config.get("process_name", "Plex Media Server"), None, "plex"
-        )
-        current_version = normalize_version(current_version)
-        target_version = normalize_version(pinned_version)
-        if not current_version:
-            logger.warning(
-                f"Failed to read current Plex version for pin check: {error}"
+    installer = PlexInstaller(runtime_dir=plex_media_server_dir)
+    if configure_only:
+        current_version = installer.installed_version()
+        pinned_version = installer.normalize_version(config.get("pinned_version"))
+        if not current_version or (
+            pinned_version and current_version != pinned_version
+        ):
+            return (
+                False,
+                "Plex package is not verified for configuration; run its installation phase while stopped.",
             )
-        elif current_version != target_version:
-            logger.info(
-                f"Plex pinned to {target_version}; installing over {current_version}."
-            )
-            success, error = installer.install_plex_media_server(version=target_version)
-            if not success:
-                logger.error(f"Plex pinned install failed: {error}")
-                return False, error
+    success, error = installer.ensure_installed(allow_install=not configure_only)
+    if not success:
+        logger.error("Plex package preparation failed: %s", error)
+        return False, error
 
     if install_only:
         return True, None
@@ -8065,23 +7849,40 @@ def setup_authelia(
 
     binary = os.path.join(install_dir, "authelia")
     version_marker = os.path.join(install_dir, "version.txt")
-    if not os.path.isfile(binary):
-        if configure_only:
-            return False, "Authelia is not installed."
+    if configure_only and not os.path.isfile(binary):
+        return False, "Authelia is not installed."
+    if not configure_only:
+        selected = str(config.get("release_version") or "latest")
+        captured = (
+            selected,
+            os.path.realpath(install_dir),
+            os.path.realpath(config_dir),
+        )
+
+        def guard_authelia_selection():
+            current = (
+                str(config.get("release_version") or "latest"),
+                os.path.realpath(config.get("install_dir") or "/authelia"),
+                os.path.realpath(config.get("config_dir") or "/config/authelia"),
+            )
+            if current != captured:
+                raise AutheliaSetupError(
+                    "Authelia source or installation path changed during preparation."
+                )
+
         try:
             installed = install_authelia_release(
-                install_dir, str(config.get("release_version") or "latest")
+                install_dir, selected, configuration_guard=guard_authelia_selection
             )
         except (AutheliaSetupError, requests.RequestException) as exc:
             return False, str(exc)
-        config["release_version"] = installed
-        versions.version_write(
-            config.get("process_name", "Authelia"),
-            "authelia",
-            version_path=version_marker,
-            version=installed,
-        )
-        changed = True
+        if installed and config.get("release_version") != installed:
+            config["release_version"] = installed
+            changed = True
+        if installed:
+            from utils.standalone_runtime import write_native_marker
+
+            write_native_marker(version_marker, installed)
 
     if (
         not str(config.get("public_url") or "").strip()
@@ -8127,6 +7928,22 @@ def setup_authelia(
 
     validation_env = os.environ.copy()
     validation_env.update({key: str(value) for key, value in env.items()})
+    validation_env["HOME"] = config_dir
+    puid, pgid = int(CONFIG_MANAGER.get("puid")), int(CONFIG_MANAGER.get("pgid"))
+    owned, ownership_error = chown_recursive(config_dir, puid, pgid)
+    if not owned:
+        return (
+            False,
+            f"Unable to prepare Authelia validation ownership: {ownership_error}",
+        )
+    validation_identity = {}
+    if os.geteuid() == 0:
+        validation_identity = {"user": puid, "group": pgid, "extra_groups": []}
+    elif (os.geteuid(), os.getegid()) != (puid, pgid):
+        return (
+            False,
+            "Authelia configuration validation requires its configured managed identity.",
+        )
     try:
         result = subprocess.run(
             [binary, "config", "validate", "--config", configuration_path],
@@ -8135,6 +7952,7 @@ def setup_authelia(
             capture_output=True,
             text=True,
             timeout=30,
+            **validation_identity,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"Unable to validate Authelia configuration: {exc}"
@@ -8145,8 +7963,6 @@ def setup_authelia(
         detail = (result.stdout or result.stderr or "validation failed").strip()
         return False, f"Authelia configuration validation failed: {detail[:1200]}"
 
-    chown_recursive(config_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
-    chown_recursive(install_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
     if changed and not install_only:
         CONFIG_MANAGER.save_config(config.get("process_name", "Authelia"))
     if install_only:
@@ -8247,7 +8063,7 @@ def setup_altmount(
         needs_download = True
     if needs_download and configure_only:
         return False, f"AltMount binary not found at {altmount_bin}."
-    if needs_download:
+    if needs_download or not configure_only:
         success, error = download_altmount_binary(config, altmount_bin)
         if not success:
             return False, error
@@ -8329,7 +8145,11 @@ def _normalize_cloudflared_version(value: str | None) -> str:
     value = str(value or "latest").strip()
     if not value or value.lower() == "latest":
         return "latest"
-    return value if value.startswith("v") else f"v{value}"
+    # Cloudflare publishes numeric release tags without the common v prefix.
+    # Accept either operator spelling without changing the upstream target.
+    if value[:1].lower() == "v" and value[1:2].isdigit():
+        return value[1:]
+    return value
 
 
 def _cloudflared_version_file(config_dir: str) -> str:
@@ -8347,55 +8167,112 @@ def _read_cloudflared_version(config_dir: str) -> str | None:
 
 
 def _download_cloudflared_binary(
-    config: dict, target_bin: str
+    config: dict,
+    target_bin: str,
+    *,
+    force=False,
+    install_state=None,
+    cache=None,
+    compatibility=None,
 ) -> tuple[bool, str | None]:
-    requested = _normalize_cloudflared_version(config.get("pinned_version"))
-    release_tag = requested
-    if requested == "latest":
-        latest_version, latest_error = downloader.get_latest_release(
-            "cloudflare", "cloudflared", nightly=False
-        )
-        if not latest_version:
-            return (
-                False,
-                latest_error or "Failed to resolve latest cloudflared release.",
-            )
-        requested = latest_version
-    release_info, error = downloader.fetch_github_release_info(
-        "cloudflare", "cloudflared", requested
+    from utils.standalone_runtime import (
+        StandaloneRuntimeError,
+        _identity,
+        install_native_release,
+        read_native_marker,
     )
-    if error or not release_info:
-        return False, error or "Failed to fetch cloudflared release information."
-    release_tag = release_info.get("tag_name") or requested
+
+    requested = _normalize_cloudflared_version(config.get("pinned_version"))
     arch = downloader.get_architecture()
     expected_asset = f"cloudflared-{arch}"
-    asset = None
-    for candidate in release_info.get("assets", []):
-        if candidate.get("name") == expected_asset:
-            asset = candidate
-            break
-    if not asset:
-        return False, f"No cloudflared asset found for {arch}."
-    download_url = asset.get("browser_download_url")
-    if not download_url:
-        return False, "cloudflared asset download URL missing."
+    captured = (
+        requested,
+        os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
+    )
 
-    logger.info("Downloading cloudflared %s from %s", release_tag, download_url)
-    os.makedirs(os.path.dirname(target_bin), exist_ok=True)
-    temp_path = f"{target_bin}.download"
-    with requests.get(download_url, stream=True, timeout=60) as response:
-        response.raise_for_status()
-        with open(temp_path, "wb") as handle:
-            for chunk in response.iter_content(chunk_size=1024 * 1024):
-                if chunk:
-                    handle.write(chunk)
-    os.replace(temp_path, target_bin)
-    os.chmod(target_bin, 0o755)
-    with open(
-        _cloudflared_version_file(os.path.dirname(target_bin)), "w", encoding="utf-8"
-    ) as handle:
-        handle.write(str(release_tag))
-    return True, None
+    def guard():
+        if (
+            _normalize_cloudflared_version(config.get("pinned_version")),
+            os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
+        ) != captured:
+            raise StandaloneRuntimeError(
+                "Cloudflared source or runtime path changed during preparation."
+            )
+
+    def package_url(tag):
+        return f"https://github.com/cloudflare/cloudflared/releases/download/{tag}/{expected_asset}"
+
+    def resolve():
+        tag = requested
+        if tag == "latest":
+            tag, error = downloader.get_latest_release(
+                "cloudflare", "cloudflared", nightly=False
+            )
+            if not tag:
+                raise StandaloneRuntimeError(
+                    error or "Failed to resolve latest cloudflared release."
+                )
+        release, error = downloader.fetch_github_release_info(
+            "cloudflare", "cloudflared", tag
+        )
+        if error or not release:
+            raise StandaloneRuntimeError(
+                error or "Failed to fetch cloudflared release information."
+            )
+        assets = [
+            asset
+            for asset in release.get("assets", [])
+            if asset.get("name") == expected_asset
+        ]
+        if len(assets) != 1:
+            raise StandaloneRuntimeError(
+                f"No unambiguous cloudflared asset found for {arch}."
+            )
+        return _identity(
+            "cloudflared",
+            release.get("tag_name") or tag,
+            arch,
+            assets[0].get("browser_download_url"),
+            owner="cloudflare",
+        )
+
+    def legacy(_binary):
+        return read_native_marker(
+            target_bin,
+            service="cloudflared",
+            selector=requested,
+            architecture=arch,
+            owner="cloudflare",
+            package_url=package_url,
+        )
+
+    try:
+        record = install_native_release(
+            "cloudflared",
+            target_bin,
+            selector=requested,
+            resolve=resolve,
+            filename="cloudflared",
+            allowed_names=lambda name: name in {"cloudflared", expected_asset},
+            arguments=("--version",),
+            legacy_identity=legacy,
+            configuration_guard=guard,
+            force=force,
+            install_state=install_state,
+            cache=cache,
+            compatibility=compatibility,
+            downloader=downloader,
+        )
+        if record.get("identity"):
+            from utils.standalone_runtime import write_native_marker
+
+            write_native_marker(
+                _cloudflared_version_file(os.path.dirname(target_bin)),
+                record["identity"]["version"],
+            )
+        return True, None
+    except (RuntimeError, OSError, ValueError) as error:
+        return False, str(error)
 
 
 def setup_cloudflared(
@@ -8453,7 +8330,7 @@ def setup_cloudflared(
         needs_download = True
     if needs_download and configure_only:
         return False, f"cloudflared binary not found at {cloudflared_bin}."
-    if needs_download:
+    if not configure_only:
         success, error = _download_cloudflared_binary(config, cloudflared_bin)
         if not success:
             return False, error
@@ -8965,6 +8842,9 @@ def setup_silo(
         matches = silo_runtime_ready(runtime) and (
             silo_runtime_matches_selection(runtime, selector)
         )
+        if matches:
+            with _get_install_lock("silo"):
+                matches = bool(remember_silo_runtime(config))
         if not matches:
             if configure_only:
                 return False, (
@@ -9007,6 +8887,8 @@ def setup_silo(
 def setup_audiobookshelf(
     process_handler, install_only: bool = False, configure_only: bool = False
 ):
+    from utils.audiobookshelf_installer import remember_audiobookshelf_runtime
+
     del process_handler
     config = CONFIG_MANAGER.get("audiobookshelf")
     if not config:
@@ -9022,6 +8904,9 @@ def setup_audiobookshelf(
         matches = audiobookshelf_runtime_ready(runtime) and (
             audiobookshelf_runtime_matches_selection(runtime, selector)
         )
+        if matches:
+            with _get_install_lock("audiobookshelf"):
+                matches = bool(remember_audiobookshelf_runtime(config))
         if not matches:
             if configure_only:
                 return False, (
@@ -9077,6 +8962,9 @@ def setup_chaptarr(
         matches = chaptarr_runtime_ready(runtime) and (
             chaptarr_runtime_matches_selection(runtime, selector)
         )
+        if matches:
+            with _get_install_lock("chaptarr"):
+                matches = bool(remember_chaptarr_runtime(config))
         if not matches:
             if configure_only:
                 return False, (
@@ -11003,52 +10891,17 @@ def setup_jellyfin(install_only: bool = False, configure_only: bool = False):
         logger.info("Jellyfin is disabled. Skipping setup.")
         return True, None
 
-    def get_jellyfin_package_version():
-        try:
-            result = subprocess.run(
-                ["dpkg-query", "-W", "-f=${Version}", "jellyfin"],
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode == 0:
-                return result.stdout.strip()
-            return None
-        except Exception:
-            return None
-
     if install_only and configure_only:
         return False, "Invalid Jellyfin setup phase."
 
-    jellyfin_service_path = "/usr/lib/jellyfin/bin/jellyfin"
-    pinned_version = config.get("pinned_version")
-    if not os.path.exists(jellyfin_service_path):
-        logger.warning("Jellyfin service not found. Installing Jellyfin...")
-        from utils.jellyfin import JellyfinInstaller
+    from utils.jellyfin import JellyfinInstaller
 
-        installer = JellyfinInstaller()
-        success, error = installer.install_jellyfin_server(version=pinned_version)
-        if not success:
-            return False, error
-    elif pinned_version:
-        current_version = get_jellyfin_package_version()
-        if not current_version:
-            logger.warning("Failed to read Jellyfin package version for pin check.")
-        elif current_version != pinned_version:
-            logger.info(
-                f"Jellyfin pinned to {pinned_version}; installing over {current_version}."
-            )
-            from utils.jellyfin import JellyfinInstaller
-
-            installer = JellyfinInstaller()
-            success, error = installer.install_jellyfin_server(version=pinned_version)
-            if not success:
-                return False, error
-
+    installer = JellyfinInstaller()
+    success, error = installer.ensure_installed(allow_install=not configure_only)
+    if not success:
+        return False, error
     if install_only:
         return True, None
-
-    if configure_only and not os.path.exists(jellyfin_service_path):
-        return False, f"Jellyfin not installed at {jellyfin_service_path}."
 
     os.makedirs(config["config_dir"], exist_ok=True)
     chown_recursive(
@@ -11104,134 +10957,32 @@ def setup_emby(install_only: bool = False, configure_only: bool = False):
     try:
         if install_only and configure_only:
             return False, "Invalid Emby setup phase."
-        emby_config_dir = config.get("config_dir") or "/emby"
-        emby_config_file = config.get("config_file")
+        from utils.emby import EmbyInstaller
 
-        if not os.path.exists(emby_config_dir):
-            logger.debug(f"Creating Emby config directory at {emby_config_dir}")
-            os.makedirs(emby_config_dir, exist_ok=True)
-        chown_single(emby_config_dir, user_id, group_id)
-
-        candidate_bins = [
-            "/opt/emby-server/bin/emby-server",
-            "/opt/emby-server/system/EmbyServer",
-            "/opt/emby-server/system/EmbyServer.dll",
-            "/usr/lib/emby-server/bin/EmbyServer",
-            "/opt/emby-server/bin/EmbyServer",
-        ]
-        emby_bin = next((p for p in candidate_bins if os.path.exists(p)), None)
-        target_release = (
-            config.get("release_version")
-            if config.get("release_version_enabled") and config.get("release_version")
-            else None
-        )
-
-        def install_emby(release):
-            target_dir = "/tmp/emby_download"
-            success, error = downloader.download_release_version(
-                process_name=config.get("process_name"),
-                key="emby",
-                repo_owner=config.get("repo_owner"),
-                repo_name=config.get("repo_name"),
-                release_version=release,
-                target_dir=target_dir,
-                zip_folder_name=None,
-            )
-            if not success:
-                return False, f"Failed to download Emby: {error}", None
-
-            deb_path = None
-            deb_candidates = [
-                name
-                for name in os.listdir(target_dir)
-                if name.startswith("emby-server-deb_") and name.endswith(".deb")
-            ]
-            if release:
-                release_prefix = f"emby-server-deb_{release}_"
-                release_matches = [
-                    name for name in deb_candidates if name.startswith(release_prefix)
-                ]
-                if release_matches:
-                    deb_path = os.path.join(target_dir, sorted(release_matches)[0])
-            if not deb_path and deb_candidates:
-                deb_path = os.path.join(target_dir, sorted(deb_candidates)[0])
-            if not deb_path:
-                return (
-                    False,
-                    "Downloaded release does not contain an Emby .deb asset.",
-                    None,
-                )
-
-            try:
-                for name in deb_candidates:
-                    candidate_path = os.path.join(target_dir, name)
-                    if candidate_path != deb_path:
-                        os.remove(candidate_path)
-            except Exception:
-                pass
-
-            logger.info(f"Extracting Emby from {deb_path}")
-            subprocess.run(["dpkg-deb", "-x", deb_path, "/"], check=True)
-            for unit in (
-                "/usr/lib/systemd/system/emby-server.service",
-                "/lib/systemd/system/emby-server.service",
-            ):
-                if os.path.exists(unit):
-                    try:
-                        os.remove(unit)
-                    except Exception:
-                        pass
-            emby_bin = next((p for p in candidate_bins if os.path.exists(p)), None)
-            if not emby_bin:
-                return (
-                    False,
-                    "Emby installed but binary not found in expected locations.",
-                    None,
-                )
-
-            try:
-                version_path = os.path.join(emby_config_dir, "version.txt")
-                versions.version_write(
-                    config.get("process_name", "Emby Media Server"),
-                    "emby",
-                    version_path=version_path,
-                    version=release,
-                )
-                logger.debug(f"Emby version {release} written to {version_path}")
-            except Exception:
-                pass
-            return True, None, emby_bin
-
+        installer = EmbyInstaller()
+        success, error = installer.ensure_installed(allow_install=not configure_only)
+        if not success:
+            return False, error
+        emby_bin = installer.binary_path()
         if not emby_bin:
-            logger.warning("Emby service not found. Installing Emby…")
-            if target_release:
-                release = target_release
-            else:
-                release, error = downloader.get_latest_release(
-                    repo_owner=config.get("repo_owner"),
-                    repo_name=config.get("repo_name"),
-                )
-                if not release:
-                    return False, f"Failed to get latest release: {error}"
-            success, error, emby_bin = install_emby(release)
-            if not success:
-                return False, error
-        elif target_release:
-            current_version, error = versions.version_check(
-                config.get("process_name", "Emby Media Server"), None, "emby"
-            )
-            if not current_version or current_version != target_release:
-                logger.info(
-                    f"Emby pinned to {target_release}; installing over {current_version or 'unknown'}."
-                )
-                success, error, emby_bin = install_emby(target_release)
-                if not success:
-                    return False, error
+            return False, "Emby package is verified but its entrypoint is unavailable."
         if install_only:
             return True, None
 
-        if configure_only and not emby_bin:
-            return False, "Emby binary not installed."
+        emby_config_dir = config.get("config_dir") or "/emby"
+        if not os.path.exists(emby_config_dir):
+            os.makedirs(emby_config_dir, exist_ok=True)
+        chown_single(emby_config_dir, user_id, group_id)
+        # Kept for older version-display consumers only; this appdata sidecar
+        # never authorizes package selection or proves installation health.
+        current_version = installer.installed_version()
+        if current_version:
+            versions.version_write(
+                config.get("process_name", "Emby Media Server"),
+                "emby",
+                version_path=os.path.join(emby_config_dir, "version.txt"),
+                version=current_version,
+            )
 
         if emby_bin.endswith(".dll"):
             cmd = ["dotnet", emby_bin]
@@ -11330,29 +11081,14 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                     instance_config_dir, "plex_update.sh"
                 )
                 if install_only:
-                    if not os.path.exists(instance_zurg_binaries):
-                        logger.debug(
-                            "Zurg binary not found at %s. Downloading...",
-                            instance_zurg_binaries,
+                    if not os.path.exists("/config/zurg"):
+                        from utils.standalone_runtime import (
+                            install_named_native_release,
                         )
-                        release_version = (
-                            instance.get("release_version")
-                            if instance.get("release_version_enabled")
-                            else "latest"
+
+                        install_named_native_release(
+                            "zurg", instance, downloader=downloader
                         )
-                        success, error = downloader.download_release_version(
-                            process_name=instance["process_name"],
-                            key="zurg",
-                            repo_owner=instance["repo_owner"],
-                            repo_name=instance["repo_name"],
-                            release_version=release_version,
-                            target_dir=instance_config_dir,
-                            zip_folder_name=None,
-                            exclude_dirs=instance.get("exclude_dirs", []),
-                        )
-                        if not success:
-                            return False, f"Failed to download Zurg: {error}"
-                        downloader.set_permissions(instance_zurg_binaries, 0o755)
                     return True, None
 
                 if os.path.exists("/config/zurg"):
@@ -11430,57 +11166,14 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                 logger.info(
                     f"Zurg instance '{key_type}' configured with port {instance_port}."
                 )
-                if not os.path.exists(instance_zurg_binaries):
-                    if configure_only:
-                        return False, f"Zurg binary missing for {key_type}."
-                    logger.debug(
-                        f"Zurg binary not found at {instance_zurg_binaries}. Downloading..."
+                if configure_only and not os.path.exists(instance_zurg_binaries):
+                    return False, f"Zurg binary missing for {key_type}."
+                if not configure_only and not os.path.exists("/config/zurg"):
+                    from utils.standalone_runtime import install_named_native_release
+
+                    install_named_native_release(
+                        "zurg", instance, downloader=downloader
                     )
-                    if instance.get("release_version_enabled"):
-                        release_version = instance.get("release_version")
-                    else:
-                        release_version = "latest"
-                    success, error = downloader.download_release_version(
-                        process_name=instance["process_name"],
-                        key="zurg",
-                        repo_owner=instance["repo_owner"],
-                        repo_name=instance["repo_name"],
-                        release_version=release_version,
-                        target_dir=instance_config_dir,
-                        zip_folder_name=None,
-                        exclude_dirs=instance.get("exclude_dirs", []),
-                    )
-                    if not success:
-                        return False, f"Failed to download Zurg: {error}"
-                    downloader.set_permissions(instance_zurg_binaries, 0o755)
-                elif os.path.exists(instance_zurg_binaries) and not configure_only:
-                    logger.debug(f"Zurg binary found at {instance_zurg_binaries}.")
-                    if not instance.get("release_version_enabled"):
-                        current_version, update_info = versions.compare_versions(
-                            process_name=instance["process_name"],
-                            repo_owner=instance["repo_owner"],
-                            repo_name=instance["repo_name"],
-                            instance_name=key_type,
-                            key="zurg",
-                        )
-                        if current_version:
-                            logger.info(
-                                f"Zurg instance '{key_type}' Current version: {update_info.get('current_version', 'unknown')} (latest: {update_info.get('latest_version', 'unknown')})"
-                            )
-                            release_version = "latest"
-                            success, error = downloader.download_release_version(
-                                process_name=instance["process_name"],
-                                key="zurg",
-                                repo_owner=instance["repo_owner"],
-                                repo_name=instance["repo_name"],
-                                release_version=release_version,
-                                target_dir=instance_config_dir,
-                                zip_folder_name=None,
-                                exclude_dirs=instance.get("exclude_dirs", []),
-                            )
-                            if not success:
-                                return False, f"Failed to download Zurg: {error}"
-                            downloader.set_permissions(instance_zurg_binaries, 0o755)
                 logger.info(f"Zurg instance '{key_type}' setup complete.")
                 return True, None
 

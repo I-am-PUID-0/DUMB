@@ -15,7 +15,23 @@ import subprocess
 import tempfile
 
 from utils.download import Downloader
-from utils.install_cache import InstallCache, _repair_cache_tree, install_cache_root
+from utils.install_cache import (
+    InstallCache,
+    _repair_cache_tree,
+    install_cache_root,
+    install_cache_enabled,
+)
+from utils.runtime_install_state import RuntimeInstallStateError
+from utils.runtime_artifacts import qualified_artifact_key
+from utils.silo_runtime_cache import (
+    artifact_key,
+    payload_digest,
+    runtime_install_state,
+    silo_compatibility,
+    source_identity,
+    observation_digest,
+    normalize_candidate,
+)
 from utils.resource_limits import available_memory_bytes
 from utils.transactional_install import DirectoryReleaseTransaction
 
@@ -308,8 +324,8 @@ def _safe_runtime_path(config: dict) -> Path:
     return runtime
 
 
-def _build_cache(namespace: str) -> str:
-    cache = InstallCache(root=install_cache_root())
+def _build_cache(namespace: str, *, cache=None) -> str:
+    cache = cache or InstallCache(root=install_cache_root())
     cache.ensure()
     path = cache.root
     try:
@@ -481,6 +497,8 @@ def _build_candidate(root: Path, env: dict, commit: str) -> dict:
     shutil.rmtree(root / "web/node_modules")
     return {
         "go_version": minimum.group(0).removeprefix("go "),
+        "go_toolchain_version": version.strip(),
+        "node_version": node,
         "pnpm_version": pnpm_version,
         "source_modified": source_modified,
     }
@@ -501,12 +519,180 @@ def _smoke_candidate(root: Path, env: dict) -> None:
     _run([str(root / "silo"), "-h"], root, isolated, timeout=30)
 
 
+def _cache_qualified_runtime(cache, root, selector, identity, compatibility):
+    digest = payload_digest(cache, root)
+    key = None
+    if install_cache_enabled():
+        proposed = qualified_artifact_key(
+            artifact_key(selector, identity, compatibility), digest
+        )
+        try:
+            cache.store_artifact("silo", proposed, root)
+            cached = cache.artifacts / "silo" / proposed
+            if payload_digest(cache, cached / "files") != digest:
+                cache.quarantine_path(cached, "silo-receipt-mismatch")
+                cache.store_artifact("silo", proposed, root)
+                if payload_digest(cache, cached / "files") != digest:
+                    raise ValueError("The copied artifact differs from its candidate.")
+            key = proposed
+        except (OSError, ValueError):
+            key = None
+    return key, digest
+
+
+def _accepted_source(receipt):
+    if receipt is None:
+        return
+    metadata = {
+        **receipt["identity"],
+        "format": 1,
+        "node_major": 24,
+        "install_selector": receipt["selector"],
+    }
+    if not _valid_metadata(metadata):
+        raise SiloInstallError(
+            "The accepted Silo source identity contradicts its selector. Preserve its receipt for review."
+        )
+
+
+def _runtime_observation(runtime, cache):
+    if not os.path.lexists(runtime):
+        return None
+    info = runtime.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise SiloInstallError("The Silo program destination changed its type.")
+    try:
+        observed = observation_digest(cache, runtime)
+    except (OSError, ValueError) as error:
+        raise SiloInstallError(str(error)) from None
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+        observed,
+    )
+
+
+def _assert_prepared_selection(
+    config, selector, runtime, state_path, observation, cache
+):
+    configured = Path(config.get("runtime_dir") or "/opt/silo")
+    if (
+        silo_install_selector(config) != selector
+        or configured.is_symlink()
+        or configured.resolve() != runtime
+        or os.path.realpath(config.get("config_dir") or "/silo") != state_path
+        or _runtime_observation(runtime, cache) != observation
+    ):
+        raise SiloInstallError(
+            "Silo source selection, runtime or state path changed while preparing its candidate. Existing changes were preserved; preview the install again."
+        )
+
+
+def _reuse_silo_runtime(
+    runtime, selector, state, receipt, cache, compatibility, config
+):
+    if not silo_runtime_matches_selection(runtime, selector):
+        return None
+    observation = _runtime_observation(runtime, cache)
+    state_path = os.path.realpath(config.get("config_dir") or "/silo")
+    metadata = _metadata(runtime)
+    identity = source_identity(metadata)
+    if receipt and receipt["selector"] == selector:
+        if receipt["identity"] != identity:
+            raise SiloInstallError(
+                "The installed Silo source differs from its accepted runtime receipt. Preserve recovery evidence and review the selected source."
+            )
+        if receipt["compatibility"] != compatibility:
+            return None
+        if receipt.get("artifact_manifest_sha256"):
+            if payload_digest(cache, runtime) != receipt["artifact_manifest_sha256"]:
+                raise SiloInstallError("The accepted Silo program payload changed.")
+            _assert_prepared_selection(
+                config, selector, runtime, state_path, observation, cache
+            )
+            return {
+                **metadata,
+                "runtime_dir": str(runtime),
+                "runtime_cache_status": "reused",
+            }
+    # A historical marker is not a current ABI qualification. Validate the
+    # controller-owned payload and execute help before its first adoption.
+    try:
+        payload_digest(cache, runtime)
+        immutable = True
+    except ValueError:
+        # Legacy source tarballs retain 0664 files. This is native runtime reuse,
+        # not permission to cache or bless that whole historical source tree.
+        immutable = False
+    _smoke_candidate(runtime, os.environ.copy())
+    key, digest = (
+        _cache_qualified_runtime(cache, runtime, selector, identity, compatibility)
+        if immutable
+        else (None, None)
+    )
+    _assert_prepared_selection(
+        config, selector, runtime, state_path, observation, cache
+    )
+    state.write(
+        "silo",
+        runtime,
+        selector=selector,
+        identity=identity,
+        compatibility=compatibility,
+        cache_key=key,
+        artifact_manifest_sha256=digest,
+        package_sha256=(
+            receipt.get("package_sha256")
+            if receipt
+            and receipt["identity"].get("commit_sha") == identity["commit_sha"]
+            else None
+        ),
+    )
+    return {
+        **metadata,
+        "runtime_dir": str(runtime),
+        "runtime_cache_status": "reused" if immutable else "reused_uncached",
+    }
+
+
+def remember_silo_runtime(
+    config, *, install_state=None, cache=None, compatibility=None
+):
+    """Remember only a qualified installed runtime; never discover branch HEAD."""
+    try:
+        selector = silo_install_selector(config)
+        runtime = _safe_runtime_path(config)
+        state = install_state or runtime_install_state()
+        receipt = state.read("silo", runtime)
+        _accepted_source(receipt)
+        cache = cache or InstallCache(root=install_cache_root())
+        compatibility = compatibility or silo_compatibility(SILO_COMPATIBILITY_PATCH)
+        return _reuse_silo_runtime(
+            runtime, selector, state, receipt, cache, compatibility, config
+        )
+    except (
+        RuntimeInstallStateError,
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+    ) as error:
+        raise SiloInstallError(str(error)) from None
+
+
 def install_silo_runtime(
     config: dict,
     *,
     before_activate=None,
     force: bool = False,
     downloader: Downloader | None = None,
+    install_state=None,
+    cache=None,
+    compatibility=None,
 ) -> dict:
     selector = silo_install_selector(config)
     runtime = _safe_runtime_path(config)
@@ -519,10 +705,37 @@ def install_silo_runtime(
         raise SiloInstallError(
             "Silo currently supports Linux amd64 and arm64 runtimes."
         )
-    if not force and silo_runtime_matches_selection(runtime, selector):
-        return {**_metadata(runtime), "runtime_dir": str(runtime)}
+    try:
+        state = install_state or runtime_install_state()
+        receipt = state.read("silo", runtime)
+        _accepted_source(receipt)
+        cache = cache or InstallCache(root=install_cache_root())
+        compatibility = compatibility or silo_compatibility(SILO_COMPATIBILITY_PATCH)
+        if not force:
+            reused = _reuse_silo_runtime(
+                runtime, selector, state, receipt, cache, compatibility, config
+            )
+            if reused:
+                return reused
+    except (
+        RuntimeInstallStateError,
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+    ) as error:
+        raise SiloInstallError(str(error)) from None
     client = downloader or Downloader()
-    target = _resolve_target(client, selector)
+    if not force and receipt and receipt["selector"] == selector:
+        target = {**receipt["identity"], "release_tag": ""}
+    elif (
+        not force
+        and silo_runtime_owned(runtime)
+        and _metadata(runtime).get("install_selector") == selector
+        and _metadata(runtime).get("smoke_verified") is True
+    ):
+        target = {**source_identity(_metadata(runtime)), "release_tag": ""}
+    else:
+        target = _resolve_target(client, selector)
     env = os.environ.copy()
     env.update(
         {
@@ -536,57 +749,148 @@ def install_silo_runtime(
                 "arm64": "arm64",
             }[platform.machine().lower()],
             "NODE_ENV": "development",
-            "GOCACHE": _build_cache("go-build"),
-            "GOMODCACHE": _build_cache("go-mod"),
-            "SILO_PNPM_STORE": _build_cache("pnpm"),
-            "PNPM_HOME": _build_cache("pnpm-home"),
-            "XDG_CACHE_HOME": _build_cache("xdg"),
         }
     )
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Silo"
     )
     candidate = Path(transaction.prepare())
+    source_sha = (
+        receipt.get("package_sha256")
+        if receipt and receipt["identity"].get("commit_sha") == target["commit_sha"]
+        else None
+    )
+    restored = False
     try:
+        selected_state_path = os.path.realpath(config.get("config_dir") or "/silo")
+        runtime_observation = _runtime_observation(runtime, cache)
         candidate.chmod(0o700)
         transaction.mark_building()
-        success, error = client.download_and_extract(
-            f"https://github.com/{SILO_REPO_OWNER}/{SILO_REPO_NAME}/archive/{target['commit_sha']}.tar.gz",
-            str(candidate),
-            zip_folder_name=f"{SILO_REPO_NAME}-{target['commit_sha']}",
-        )
-        if not success:
-            raise SiloInstallError(error or "Cannot download the Silo source.")
-        toolchain = _build_candidate(candidate, env, target["commit_sha"])
-        _smoke_candidate(candidate, env)
-        metadata = {
-            **target,
-            **toolchain,
-            "format": 1,
-            "install_selector": selector,
-            "node_major": 24,
-            "machine": platform.machine().lower(),
-            "compatibility_patch": SILO_COMPATIBILITY_PATCH,
-            "smoke_verified": True,
-        }
-        metadata["display_version"] = _display_version(metadata)
-        (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
-        (candidate / _MARKER).chmod(0o644)
-        for filename, value in (
-            ("version.txt", metadata["display_version"]),
-            ("install-selector.txt", selector),
-            ("source-commit.txt", target["commit_sha"]),
+        if (
+            not force
+            and install_cache_enabled()
+            and receipt
+            and receipt["selector"] == selector
+            and receipt["identity"] == source_identity(target)
+            and receipt["compatibility"] == compatibility
+            and receipt.get("cache_key")
+            and receipt.get("artifact_manifest_sha256")
         ):
-            (candidate / filename).write_text(value + "\n", encoding="utf-8")
+            key = receipt["cache_key"]
+            try:
+                cache.ensure()
+                copied, _reason = cache.restore_artifact("silo", key, candidate)
+                if copied:
+                    if (
+                        payload_digest(cache, candidate)
+                        != receipt["artifact_manifest_sha256"]
+                    ):
+                        raise ValueError(
+                            "The copied Silo payload differs from its trusted receipt."
+                        )
+                    if not silo_runtime_ready(candidate) or source_identity(
+                        _metadata(candidate)
+                    ) != source_identity(target):
+                        raise ValueError("The restored Silo artifact is incompatible.")
+                    # The copied private payload must match ROOT authority before execution.
+                    _smoke_candidate(candidate, env)
+                    restored = True
+            except (OSError, ValueError):
+                cache.quarantine_path(
+                    cache.artifacts / "silo" / key, "silo-receipt-mismatch"
+                )
+            if not restored:
+                shutil.rmtree(candidate)
+                candidate.mkdir(mode=0o700)
+        if not restored:
+            env.update(
+                {
+                    "GOCACHE": _build_cache("go-build", cache=cache),
+                    "GOMODCACHE": _build_cache("go-mod", cache=cache),
+                    "SILO_PNPM_STORE": _build_cache("pnpm", cache=cache),
+                    "PNPM_HOME": _build_cache("pnpm-home", cache=cache),
+                    "XDG_CACHE_HOME": _build_cache("xdg", cache=cache),
+                }
+            )
+            observed = {}
+            success, error = client.download_and_extract(
+                f"https://github.com/{SILO_REPO_OWNER}/{SILO_REPO_NAME}/archive/{target['commit_sha']}.tar.gz",
+                str(candidate),
+                zip_folder_name=f"{SILO_REPO_NAME}-{target['commit_sha']}",
+                expected_sha256=source_sha,
+                cache_read=bool(source_sha),
+                verified_content_sha256=lambda digest: observed.update(sha256=digest),
+            )
+            if not success:
+                raise SiloInstallError(error or "Cannot download the Silo source.")
+            source_sha = observed.get("sha256")
+            if not isinstance(source_sha, str) or not re.fullmatch(
+                r"[a-f0-9]{64}", source_sha
+            ):
+                raise SiloInstallError(
+                    "The Silo source download did not provide verified byte identity."
+                )
+            toolchain = _build_candidate(candidate, env, target["commit_sha"])
+            metadata = {
+                **target,
+                **toolchain,
+                "format": 1,
+                "install_selector": selector,
+                "node_major": 24,
+                "machine": platform.machine().lower(),
+                "compatibility_patch": SILO_COMPATIBILITY_PATCH,
+                "runtime_compatibility": compatibility,
+                "smoke_verified": False,
+            }
+            metadata["display_version"] = _display_version(metadata)
+            (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
+            (candidate / _MARKER).chmod(0o644)
+            for filename, value in (
+                ("version.txt", metadata["display_version"]),
+                ("install-selector.txt", selector),
+                ("source-commit.txt", target["commit_sha"]),
+            ):
+                (candidate / filename).write_text(value + "\n", encoding="utf-8")
+            try:
+                normalize_candidate(candidate)
+            except (OSError, ValueError) as error:
+                raise SiloInstallError(str(error)) from None
+            _smoke_candidate(candidate, env)
+            metadata["smoke_verified"] = True
+            (candidate / _MARKER).write_text(json.dumps(metadata), encoding="utf-8")
+        else:
+            metadata = _metadata(candidate)
         if not silo_runtime_ready(candidate):
             raise SiloInstallError("Silo candidate runtime is incomplete.")
+        identity = source_identity(metadata)
+        key, digest = _cache_qualified_runtime(
+            cache, candidate, selector, identity, compatibility
+        )
         candidate.chmod(0o755)
+        _assert_prepared_selection(
+            config, selector, runtime, selected_state_path, runtime_observation, cache
+        )
         if before_activate is not None:
             before_activate()
+        _assert_prepared_selection(
+            config, selector, runtime, selected_state_path, runtime_observation, cache
+        )
         transaction.activate()
-    except Exception:
+        state.write(
+            "silo",
+            runtime,
+            selector=selector,
+            identity=identity,
+            compatibility=compatibility,
+            cache_key=key,
+            artifact_manifest_sha256=digest,
+            package_sha256=source_sha,
+        )
+    except Exception as error:
         if transaction.activated:
             transaction.rollback()
+        if isinstance(error, RuntimeInstallStateError):
+            raise SiloInstallError(str(error)) from None
         raise
     finally:
         if not transaction.activated:
@@ -597,4 +901,8 @@ def install_silo_runtime(
         raise SiloInstallError(
             "Silo runtime was activated, but previous-runtime cleanup did not complete. Preserve transaction recovery files before retrying."
         ) from error
-    return {**metadata, "runtime_dir": str(runtime)}
+    return {
+        **metadata,
+        "runtime_dir": str(runtime),
+        "runtime_cache_status": "restored" if restored else "built",
+    }

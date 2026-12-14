@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import nullcontext
 import io
 import tarfile
 import threading
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from utils import arr, setup
+from utils.runtime_install_state import RuntimeInstallState
 
 
 def write_whisparr_runtime(binary, version):
@@ -22,6 +24,18 @@ def write_whisparr_runtime(binary, version):
 
 
 class WhisparrSetupTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = RuntimeInstallState(
+            Path(directory.name) / "controller.json",
+            persistence_work=lambda: nullcontext(),
+        )
+        self.enterContext(
+            patch.object(arr, "runtime_install_state", return_value=state)
+        )
+        self.enterContext(patch.object(arr.ArrInstaller, "_native_help_probe"))
+
     def test_managed_directory_stays_per_instance_across_install_modes(self):
         modes = (
             {},
@@ -167,6 +181,7 @@ class WhisparrSetupTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", actual_version
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download
@@ -809,6 +824,7 @@ class WhisparrSetupTests(unittest.TestCase):
                 write_whisparr_runtime(
                     Path(kwargs["target_dir"]) / "Whisparr", "2.2.0.231"
                 )
+                kwargs["verified_content_sha256"]("f" * 64)
                 return True, None
 
             downloader.download_release_version.side_effect = download

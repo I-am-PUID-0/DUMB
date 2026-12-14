@@ -1,3 +1,4 @@
+import ast
 import tempfile
 import unittest
 from pathlib import Path
@@ -123,11 +124,29 @@ class SetupPnpmTests(unittest.TestCase):
             'riven_data_dir = os.path.join(config["config_dir"], "data")',
             setup_source,
         )
-        self.assertIn(
-            "source_managed_by_service_setup = key in SERVICE_MANAGED_SOURCE_KEYS",
-            setup_source,
+        source_assignment = next(
+            node
+            for node in ast.walk(ast.parse(setup_source))
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name)
+                and target.id == "source_managed_by_service_setup"
+                for target in node.targets
+            )
         )
-        self.assertIn('"/opt/emby-server/bin/emby-server",', setup_source)
+        self.assertIn(
+            "key in SERVICE_MANAGED_SOURCE_KEYS", ast.unparse(source_assignment.value)
+        )
+        self.assertIn(
+            "image_override_handled",
+            {
+                node.id
+                for node in ast.walk(source_assignment.value)
+                if isinstance(node, ast.Name)
+            },
+        )
+        self.assertIn("from utils.emby import EmbyInstaller", setup_source)
+        self.assertIn("emby_bin = installer.binary_path()", setup_source)
         self.assertIn('config["env"]["EMBY_DATA"] = emby_config_dir', setup_source)
 
     def test_arr_binary_resolution_prefers_native_apphost_before_dll(self):

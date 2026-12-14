@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from utils import silo_installer as installer
+from utils.runtime_install_state import RuntimeInstallState
+from contextlib import nullcontext
 
 
 class SiloInstallerTests(unittest.TestCase):
@@ -27,6 +29,26 @@ class SiloInstallerTests(unittest.TestCase):
         self.downloader.download_and_extract.side_effect = self._download
         self.smoke_candidate = installer._smoke_candidate
         self.smoke = self.enterContext(patch.object(installer, "_smoke_candidate"))
+        self.install_state = RuntimeInstallState(
+            self.root / "controller.json", persistence_work=lambda: nullcontext()
+        )
+        self.enterContext(
+            patch.object(
+                installer, "runtime_install_state", return_value=self.install_state
+            )
+        )
+        self.enterContext(
+            patch.object(
+                installer,
+                "silo_compatibility",
+                return_value={
+                    "system": "Linux",
+                    "machine": platform.machine().lower(),
+                    "abi": "fixture",
+                    "builder": "silo-artifact-v1",
+                },
+            )
+        )
         for target in (
             "utils.silo_installer.install_cache_root",
             "utils.transactional_install.install_cache_root",
@@ -64,6 +86,9 @@ class SiloInstallerTests(unittest.TestCase):
         )
 
     def _download(self, url, root, **kwargs):
+        callback = kwargs.get("verified_content_sha256")
+        if callback:
+            callback("f" * 64)
         self.assertEqual(
             "https://github.com/Silo-Server/silo-server/archive/"
             + "a" * 40

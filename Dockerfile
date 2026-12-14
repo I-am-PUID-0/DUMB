@@ -334,6 +334,8 @@ ARG TARGETARCH
 ARG DEV_VERSION
 ARG DUMB_API_VERSION
 ARG ZURG_REF=main
+ARG CLI_DEBRID_TAG
+ARG ZILEAN_TAG
 ARG DUMB_FRONTEND_SOURCE_KIND
 ARG DUMB_FRONTEND_REF
 ARG DUMB_FRONTEND_SHA
@@ -413,6 +415,13 @@ COPY . /./
 RUN if [ -n "$DUMB_API_VERSION" ]; then \
       python3 /scripts/sync_dev_version.py --root / --stamp-image --version "$DUMB_API_VERSION"; \
     fi
+
+# Stamp only fresh image programs, never a persistent/runtime override tree.
+# A cached identical layer retains its origin; CI supplies a per-build token.
+ARG DUMB_IMAGE_BUILD_ID
+RUN find /dumb/frontend /cli_debrid /zilean -type d -exec chmod go-w '{}' + && \
+    find /dumb/frontend /cli_debrid /zilean -type f -exec chmod go-w '{}' + && \
+    python3 /utils/runtime_origins.py --root / --build-id "${DUMB_IMAGE_BUILD_ID}"
 
 
 ENV XDG_CONFIG_HOME=/config \

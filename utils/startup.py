@@ -44,6 +44,10 @@ def frontend_start_readiness(frontend_config: dict) -> tuple[bool, str | None]:
         return False, "DUMB Frontend commit installation is enabled."
     if frontend_config.get("branch_enabled"):
         return False, "DUMB Frontend branch installation is enabled."
+    from utils.image_runtime_overrides import image_runtime_override_preinstall_required
+
+    if image_runtime_override_preinstall_required("dumb_frontend", frontend_config):
+        return False, "DUMB Frontend accepted runtime preparation is required."
     if not frontend_config.get("release_version_enabled"):
         return True, None
 

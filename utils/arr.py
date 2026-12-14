@@ -2,6 +2,15 @@ from utils.global_logger import logger
 import platform, subprocess, os, re, requests, json, time, shutil, tarfile, stat
 from utils.download import Downloader
 from utils.transactional_install import DirectoryReleaseTransaction
+from utils.prebuilt_runtime import (
+    install_prebuilt_runtime,
+    PrebuiltRuntimeError,
+    runtime_install_state,
+)
+from pathlib import Path
+import tempfile
+import signal
+from urllib.parse import urlencode, urlsplit, urlunsplit, parse_qsl
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     normalize_whisparr_release_version,
@@ -25,17 +34,37 @@ class ArrInstaller:
         repo_name: str = None,
         *,
         whisparr_config: dict | None = None,
+        release_selector: str | None = None,
+        install_state=None,
+        cache=None,
+        compatibility=None,
+        application_config=None,
     ):
         self.logger = logger
         self.app_name = app_name.lower()
         self.app_name_cap = app_name.capitalize()
         self.version = version
         self.branch = branch
+        if not branch or branch == "main":
+            self.branch = {
+                "sonarr": "main",
+                "radarr": "master",
+                "lidarr": "master",
+                "prowlarr": "master",
+                "readarr": "develop",
+            }.get(self.app_name, branch)
         self.install_dir = install_dir or f"/opt/{self.app_name}"
         self.repo_owner = repo_owner
         self.repo_name = repo_name
         self.whisparr_config = None
         self._whisparr_release_tag = None
+        self.release_selector = release_selector
+        self.install_state = install_state
+        self.cache = cache
+        self.compatibility = compatibility
+        self.application_config = (
+            application_config if application_config is not None else whisparr_config
+        )
         if self.app_name in {"whisparr", "whisparr-v3"}:
             legacy_v3 = self.app_name == "whisparr-v3"
             self.app_name = "whisparr"
@@ -728,7 +757,379 @@ class ArrInstaller:
 
         return None, f"No matching Linux {arch_key} tarball found on GitHub."
 
+    def _runtime_selector(self):
+        if self.whisparr_config is not None:
+            return json.dumps(
+                {
+                    "repository": whisparr_repository(self.whisparr_config),
+                    "family": resolve_whisparr_version(self.whisparr_config),
+                    "release": whisparr_release_selector(self.whisparr_config),
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        return json.dumps(
+            {
+                "app": self.app_name,
+                "branch": self.branch or "",
+                "pin": self.version if self.version not in {"3", "4"} else "",
+                "release": self.release_selector or "",
+                "owner": self.repo_owner or "",
+                "repository": self.repo_name or "",
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+
+    def _program_binary(self, root):
+        root = Path(root)
+        for relative in (
+            Path(self.app_name_cap) / self.app_name_cap,
+            Path(self.app_name_cap),
+            Path(self.app_name) / self.app_name,
+        ):
+            candidate = root / relative
+            if candidate.is_file() and not candidate.is_symlink():
+                return candidate
+        return None
+
+    def _runtime_program_path(self, state):
+        outer = Path(self.install_dir).resolve()
+        nested = outer / self.app_name_cap
+        if nested.is_dir() or state.read(self.app_name, nested):
+            return nested
+        if nested.is_file() or state.read(self.app_name, outer):
+            if any((outer / name).exists() for name in ("instances", "v2", "v3")):
+                raise PrebuiltRuntimeError(
+                    "A flat Arr runtime overlaps other managed instances; preserve those directories and select a separate program directory."
+                )
+            return outer
+        return nested
+
+    def _program_version(self, root):
+        from utils.versions import Versions
+
+        if self.whisparr_config is not None:
+            binary = self._program_binary(root)
+            return read_whisparr_version(str(binary)) if binary else None
+        version, _error = Versions().read_arr_version_from_dir(self.app_name, str(root))
+        if version is None:
+            core = Path(root) / f"{self.app_name_cap}.Core.dll"
+            if core.is_file():
+                with core.open("rb") as handle:
+                    match = re.search(
+                        rb""
+                        + self.app_name_cap.encode()
+                        + rb"\.Common, Version=([0-9.]+)",
+                        handle.read(32 * 1024 * 1024),
+                    )
+                version = match.group(1).decode() if match else None
+        return version
+
+    def _release_identity(self, version, *, tag=None, url=None):
+        identity = {
+            "source_kind": "release",
+            "version": str(version),
+            "architecture": platform.machine().lower(),
+        }
+        if tag:
+            identity["release_tag"] = tag
+        if url:
+            identity["package_url"] = url
+        if self.repo_owner and self.repo_name:
+            identity.update(repo_owner=self.repo_owner, repo_name=self.repo_name)
+        if self.whisparr_config is not None:
+            owner, repo = whisparr_repository(self.whisparr_config)
+            identity.update(repo_owner=owner, repo_name=repo)
+        return identity
+
+    def _resolve_runtime_release(self):
+        if self.whisparr_config is not None:
+            tag = self._resolve_whisparr_release_tag()
+            return self._release_identity(
+                normalize_whisparr_release_version(tag), tag=tag
+            )
+        if self.release_selector:
+            client = Downloader()
+            tag = self.release_selector
+            if tag in {"latest", "nightly", "prerelease"}:
+                tag, error = client.get_latest_release(
+                    self.repo_owner,
+                    self.repo_name,
+                    nightly=tag == "nightly",
+                    prerelease=tag == "prerelease",
+                )
+                if not tag:
+                    raise PrebuiltRuntimeError(
+                        error or "Cannot resolve the Arr release."
+                    )
+            info, error = client.fetch_github_release_info(
+                self.repo_owner, self.repo_name, tag
+            )
+            if not info:
+                raise PrebuiltRuntimeError(error or "Cannot read the Arr release.")
+            arch = {
+                "x86_64": "x64",
+                "amd64": "x64",
+                "aarch64": "arm64",
+                "arm64": "arm64",
+                "armv7l": "arm",
+            }.get(platform.machine().lower())
+            runtime = "linux-musl" if "musl" in platform.libc_ver()[0] else "linux"
+            url, _ = client.find_asset_download_url(info, f"{runtime}-{arch}")
+            if not url:
+                raise PrebuiltRuntimeError("No matching Arr native release asset.")
+            version = str(tag).removeprefix("v")
+            return self._release_identity(version, tag=tag, url=url)
+        if self.version not in {"3", "4", "", None}:
+            version = self.version
+        else:
+            version, error = self.get_latest_version()
+            if not version:
+                raise PrebuiltRuntimeError(error or "Cannot resolve the Arr version.")
+        # Store a version-qualified official endpoint, not a moving selector.
+        original = self.version
+        try:
+            self.version = version
+            url = self.get_download_url()
+        finally:
+            self.version = original
+        parsed = urlsplit(url)
+        query = dict(parse_qsl(parsed.query))
+        query["version"] = str(version)
+        url = urlunsplit(
+            (parsed.scheme, parsed.netloc, parsed.path, urlencode(query), "")
+        )
+        return self._release_identity(version, url=url)
+
+    def _download_runtime_release(self, candidate, identity, expected_sha, report):
+        if self.whisparr_config is not None or self.release_selector:
+            owner, repo = (
+                whisparr_repository(self.whisparr_config)
+                if self.whisparr_config is not None
+                else (self.repo_owner, self.repo_name)
+            )
+            success, error = Downloader().download_release_version(
+                process_name=self.app_name_cap,
+                key=self.app_name,
+                repo_owner=owner,
+                repo_name=repo,
+                release_version=identity.get("release_tag") or identity["version"],
+                target_dir=str(candidate),
+                expected_sha256_override=expected_sha,
+                cache_read=bool(expected_sha),
+                verified_content_sha256=report,
+            )
+            if not success:
+                raise PrebuiltRuntimeError(
+                    error or "Cannot download the accepted Arr release."
+                )
+            return
+        url = identity.get("package_url")
+        if not url:
+            original_version, original_tag = self.version, self._whisparr_release_tag
+            try:
+                self.version = identity["version"]
+                self._whisparr_release_tag = identity.get("release_tag") or (
+                    "v" + identity["version"]
+                    if self.whisparr_config is not None
+                    else None
+                )
+                url = self.get_download_url()
+            finally:
+                self.version, self._whisparr_release_tag = (
+                    original_version,
+                    original_tag,
+                )
+        success, error = Downloader().download_and_extract(
+            url,
+            str(candidate),
+            zip_folder_name=self.app_name_cap,
+            expected_sha256=expected_sha,
+            cache_read=bool(expected_sha),
+            verified_content_sha256=report,
+        )
+        if not success:
+            raise PrebuiltRuntimeError(
+                error or "Cannot download the accepted Arr package."
+            )
+
+    def _probe_runtime_release(self, root, identity):
+        binary = self._program_binary(root)
+        if not binary:
+            raise PrebuiltRuntimeError("The Arr package has no native apphost.")
+        if self.whisparr_config is not None:
+            validate_whisparr_runtime(self.whisparr_config, str(binary))
+        actual = self._program_version(root)
+        if actual != identity["version"]:
+            raise PrebuiltRuntimeError(
+                f"Arr package version {actual!r}, but the selected release is {identity['version']}."
+            )
+        self._native_help_probe(root, binary)
+
+    def _native_help_probe(self, root, binary):
+        with tempfile.TemporaryDirectory(prefix="dumb-arr-probe-") as temporary:
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "HOME": temporary,
+                "TMPDIR": temporary,
+                "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+                "DOTNET_NOLOGO": "1",
+            }
+            with tempfile.TemporaryFile() as output:
+                process = subprocess.Popen(
+                    [str(binary), "-nobrowser", f"-data={temporary}", "-?"],
+                    cwd=root,
+                    env=env,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                try:
+                    if process.wait(timeout=30) != 0:
+                        raise PrebuiltRuntimeError("The Arr native help probe failed.")
+                except subprocess.TimeoutExpired:
+                    raise PrebuiltRuntimeError(
+                        "The Arr native help probe did not finish."
+                    ) from None
+                finally:
+                    try:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait(timeout=5)
+
+    def _legacy_runtime_identity(self, root):
+        version = self._program_version(root)
+        if not version:
+            return None
+        if self.whisparr_config is not None:
+            selector = whisparr_release_selector(self.whisparr_config)
+            expected = normalize_whisparr_release_version(selector)
+            if expected and version != expected:
+                return None
+            if (
+                version.split(".", 1)[0]
+                != resolve_whisparr_version(self.whisparr_config)[1:]
+            ):
+                return None
+        elif self.version not in {"3", "4", "", None} and version != self.version:
+            return None
+        elif (
+            self.release_selector
+            and self.release_selector not in {"latest", "nightly", "prerelease"}
+            and version != self.release_selector.removeprefix("v")
+        ):
+            return None
+        return self._release_identity(version)
+
     def install(self, force=False, *, before_activate=None):
+        outer_existed = os.path.lexists(self.install_dir)
+        try:
+            state = self.install_state or runtime_install_state()
+            if self.whisparr_config is not None:
+                resolve_whisparr_version(self.whisparr_config)
+                selected = whisparr_release_selector(self.whisparr_config)
+                known = state.read(
+                    "whisparr", Path(self.install_dir).resolve() / "Whisparr"
+                ) or state.read("whisparr", Path(self.install_dir).resolve())
+                legacy_moving = selected in {
+                    "latest",
+                    "prerelease",
+                } and legacy_whisparr_database(self.whisparr_config)
+                existing = self._find_whisparr_binary(self.install_dir)
+                if not force and not known and existing and legacy_moving:
+                    validate_whisparr_runtime(self.whisparr_config, existing)
+                    os.chmod(existing, 0o755)
+                    return True, None
+                if not force and not known and not existing:
+                    saved = (self.whisparr_config.get("whisparr_profiles") or {}).get(
+                        resolve_whisparr_version(self.whisparr_config), {}
+                    )
+                    if legacy_moving or saved.get("initialized"):
+                        if self._adopt_legacy_whisparr(before_activate=before_activate):
+                            return True, None
+            selector = self._runtime_selector()
+            source_config = self.application_config or self.whisparr_config
+            watched = (
+                {
+                    name: source_config.get(name)
+                    for name in (
+                        "config_dir",
+                        "install_dir",
+                        "branch",
+                        "pinned_version",
+                        "release_version",
+                        "release_version_enabled",
+                        "repo_owner",
+                        "repo_name",
+                        "whisparr_version",
+                        "branch_enabled",
+                    )
+                }
+                if source_config
+                else None
+            )
+            data = (
+                os.path.realpath(source_config.get("config_dir"))
+                if source_config and source_config.get("config_dir")
+                else None
+            )
+            target = os.path.realpath(self.install_dir)
+            if data and os.path.commonpath((data, target)) in {data, target}:
+                raise PrebuiltRuntimeError(
+                    "Arr program and application data must be separate."
+                )
+
+            def unchanged():
+                if (
+                    self._runtime_selector() != selector
+                    or os.path.realpath(self.install_dir) != target
+                    or (
+                        data
+                        and os.path.realpath(source_config.get("config_dir")) != data
+                    )
+                    or (
+                        watched is not None
+                        and {name: source_config.get(name) for name in watched}
+                        != watched
+                    )
+                ):
+                    raise PrebuiltRuntimeError(
+                        "The selected Arr source or paths changed during preparation."
+                    )
+
+            install_prebuilt_runtime(
+                self.app_name,
+                self._runtime_program_path(state),
+                selector=selector,
+                resolve=self._resolve_runtime_release,
+                download=self._download_runtime_release,
+                probe=self._probe_runtime_release,
+                legacy_identity=self._legacy_runtime_identity,
+                force=force,
+                before_activate=before_activate,
+                configuration_guard=unchanged,
+                install_state=state,
+                cache=self.cache,
+                compatibility=self.compatibility,
+            )
+            return True, None
+        except Exception as error:
+            self.logger.error("Failed to install %s: %s", self.app_name_cap, error)
+            return False, str(error)
+        finally:
+            if not outer_existed:
+                try:
+                    os.rmdir(self.install_dir)
+                except OSError:
+                    pass
+
+    def _install_legacy_download(self, force=False, *, before_activate=None):
         try:
             if self.whisparr_config is not None:
                 return self._install_whisparr(

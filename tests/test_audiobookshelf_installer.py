@@ -1,12 +1,16 @@
+from contextlib import nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 from utils import audiobookshelf_installer as installer
+from utils.runtime_install_state import RuntimeInstallState
 
 
 class AudiobookshelfInstallerTests(unittest.TestCase):
@@ -35,6 +39,29 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
             "version": "2.37.1",
         }
         self.downloader.fetch_with_retries.return_value = self.package_response
+        self.install_state = RuntimeInstallState(
+            self.root / "controller.json", persistence_work=lambda: nullcontext()
+        )
+        self.native_smoke_candidate = installer._smoke_candidate
+        self.enterContext(
+            patch.object(
+                installer, "runtime_install_state", return_value=self.install_state
+            )
+        )
+        self.enterContext(
+            patch.object(
+                installer,
+                "audiobookshelf_compatibility",
+                return_value={
+                    "system": "Linux",
+                    "machine": platform.machine().lower(),
+                    "abi": "fixture-userspace-abi",
+                    "builder": "audiobookshelf-artifact-v1",
+                    "node_major": 24,
+                },
+            )
+        )
+        self.enterContext(patch.object(installer, "_smoke_candidate"))
         for target in (
             "utils.audiobookshelf_installer.install_cache_root",
             "utils.transactional_install.install_cache_root",
@@ -76,6 +103,10 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
         commit="a" * 40,
     ):
         root = Path(self.config["runtime_dir"])
+        # Each helper call represents a newly constructed legacy installation,
+        # not an overwrite authorized by an unrelated earlier fixture receipt.
+        for path in (self.root / "runtime-installations").glob("audiobookshelf-*.json"):
+            path.unlink()
         self._compiled(root, version)
         metadata = {
             "version": version,
@@ -95,6 +126,9 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
     def _download(self, url, target_dir, **kwargs):
         self.assertIn("/archive/" + "a" * 40 + ".tar.gz", url)
         self.assertEqual("audiobookshelf-" + "a" * 40, kwargs["zip_folder_name"])
+        kwargs["verified_content_sha256"](
+            hashlib.sha256(("fixture-archive:" + "a" * 40).encode()).hexdigest()
+        )
         self._source(target_dir)
         return True, None
 

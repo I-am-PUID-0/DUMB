@@ -25,7 +25,7 @@ class RivenFrontendSetupTests(unittest.TestCase):
             self.assertTrue(setup._riven_frontend_runtime_ready(str(root)))
             self.assertFalse(setup._needs_riven_bootstrap("riven_frontend", str(root)))
 
-    def test_install_repairs_source_tree_with_missing_build(self):
+    def test_install_delegates_missing_build_to_guarded_runtime_installer(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             (root / "package.json").write_text("{}", encoding="utf-8")
@@ -41,11 +41,15 @@ class RivenFrontendSetupTests(unittest.TestCase):
             process_handler = Mock()
             process_handler.setup_tracker = set()
             process_handler.setup_tracker_lock = threading.Lock()
-            requested_versions = []
 
-            def install_release(_handler, release_config, _process_name, _key):
-                requested_versions.append(release_config["release_version"])
-                return True, None
+            def install_runtime(key, selected_config, **_kwargs):
+                self.assertEqual(key, "riven_frontend")
+                self.assertIs(selected_config, config)
+                self.assertFalse(selected_config["release_version_enabled"])
+                self.assertEqual(selected_config["release_version"], "v0.17.0")
+                (root / "build").mkdir()
+                (root / "build/index.js").write_text("console.log('qualified')\n")
+                return {"runtime_cache_status": "built"}
 
             with (
                 patch.object(
@@ -54,17 +58,22 @@ class RivenFrontendSetupTests(unittest.TestCase):
                     return_value=("riven_frontend", None),
                 ),
                 patch.object(setup.CONFIG_MANAGER, "get_instance", return_value=config),
-                patch.object(
-                    setup, "setup_release_version", side_effect=install_release
-                ) as install_release,
+                patch(
+                    "utils.node_program_runtime.install_node_program",
+                    side_effect=install_runtime,
+                ) as install_runtime,
+                patch.object(setup, "setup_release_version") as install_release,
             ):
                 success, error = setup.install_project(
                     process_handler, "Riven Frontend"
                 )
 
             self.assertTrue(success, error)
-            install_release.assert_called_once()
-            self.assertEqual(["latest"], requested_versions)
+            install_runtime.assert_called_once_with(
+                "riven_frontend", config, downloader=setup.downloader
+            )
+            install_release.assert_not_called()
+            self.assertTrue(setup._riven_frontend_runtime_ready(str(root)))
             self.assertEqual("v0.17.0", config["release_version"])
 
 

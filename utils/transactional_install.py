@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
 import shutil
 import time
 import uuid
@@ -33,6 +34,83 @@ def _reflink_or_copy(source: str, destination: str) -> str:
 
 class TransactionError(RuntimeError):
     pass
+
+
+class TransactionBoundaryError(OSError):
+    """Recovery evidence contains mounted data and must remain untouched."""
+
+
+def _guard_program_trees(*paths):
+    roots = [
+        Path(path).resolve()
+        for path in paths
+        if path is not None and os.path.lexists(path) and not Path(path).is_symlink()
+    ]
+    if not roots:
+        return
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as handle:
+            inventory = handle.read(4 * 1024 * 1024 + 1)
+        if len(inventory) > 4 * 1024 * 1024:
+            raise ValueError("mount inventory exceeds its bound")
+        for line in inventory.splitlines():
+            fields = line.split()
+            if len(fields) < 6:
+                raise ValueError("mount inventory is unavailable")
+            point = fields[4]
+            for encoded, decoded in (
+                (r"\040", " "),
+                (r"\011", "\t"),
+                (r"\012", "\n"),
+                (r"\134", "\\"),
+            ):
+                point = point.replace(encoded, decoded)
+            if any(root in Path(point).parents for root in roots):
+                raise TransactionBoundaryError(
+                    errno.EBUSY,
+                    "Install transaction contains a nested mount; preserve its journal and program paths for review.",
+                )
+    except TransactionBoundaryError:
+        raise
+    except (OSError, ValueError) as error:
+        raise TransactionBoundaryError(
+            errno.EBUSY,
+            "Install transaction mount boundaries could not be checked; preserve recovery evidence.",
+        ) from error
+
+
+def _guarded_rmtree(path, *args, **kwargs):
+    _guard_program_trees(path)
+    return shutil.rmtree(path, *args, **kwargs)
+
+
+def _journal_program_path(target, raw, kind):
+    """A cache journal cannot authorize operations on arbitrary filesystem paths."""
+    if not isinstance(raw, str):
+        raise TransactionBoundaryError(
+            errno.EBUSY,
+            "Install journal has an invalid program path; preserve recovery evidence.",
+        )
+    path = Path(raw)
+    legacy = f".{target.name}.{kind}"
+    prefix = f".{target.name}.dumb-{kind}-"
+    if (
+        not path.is_absolute()
+        or str(path) != raw
+        or ".." in path.parts
+        or path.parent != target.parent
+        or path.is_symlink()
+        or not (
+            path.name == legacy
+            or path.name.startswith(prefix)
+            and re.fullmatch(r"[a-f0-9]{32}", path.name[len(prefix) :])
+        )
+    ):
+        raise TransactionBoundaryError(
+            errno.EBUSY,
+            "Install journal refers outside its reserved program siblings; preserve recovery evidence.",
+        )
+    return path
 
 
 class DirectoryReleaseTransaction:
@@ -95,27 +173,36 @@ class DirectoryReleaseTransaction:
                 payload = json.loads(journal.read_text(encoding="utf-8"))
                 if Path(payload.get("target", "")).resolve() != target:
                     continue
-                candidate = Path(payload.get("candidate", ""))
-                previous = Path(payload.get("previous", ""))
+                candidate = _journal_program_path(
+                    target, payload.get("candidate"), "candidate"
+                )
+                previous = _journal_program_path(
+                    target, payload.get("previous"), "previous"
+                )
                 previous_staging_value = payload.get("previous_staging")
                 previous_staging = (
-                    Path(previous_staging_value) if previous_staging_value else None
+                    _journal_program_path(
+                        target, previous_staging_value, "previous-staging"
+                    )
+                    if previous_staging_value
+                    else None
                 )
+                _guard_program_trees(target, candidate, previous, previous_staging)
                 state = payload.get("state")
                 if state == "copying_previous":
                     if previous_staging and previous_staging.is_dir():
-                        shutil.rmtree(previous_staging, ignore_errors=True)
+                        _guarded_rmtree(previous_staging, ignore_errors=True)
                     if previous.exists():
-                        shutil.rmtree(previous, ignore_errors=True)
+                        _guarded_rmtree(previous, ignore_errors=True)
                     if candidate.exists():
-                        shutil.rmtree(candidate, ignore_errors=True)
+                        _guarded_rmtree(candidate, ignore_errors=True)
                     journal.unlink(missing_ok=True)
                     recovered.append("discarded_incomplete_overlay_copy")
                     continue
                 if state == "replacing_overlay_target" and previous.exists():
                     if target.exists():
                         if target.is_dir() and not target.is_symlink():
-                            shutil.rmtree(target)
+                            _guarded_rmtree(target)
                         else:
                             target.unlink(missing_ok=True)
                     os.replace(previous, target)
@@ -138,21 +225,23 @@ class DirectoryReleaseTransaction:
                         )
                         os.replace(target, failed)
                         if failed.is_dir() and not failed.is_symlink():
-                            shutil.rmtree(failed, ignore_errors=True)
+                            _guarded_rmtree(failed, ignore_errors=True)
                         else:
                             failed.unlink(missing_ok=True)
                     os.replace(previous, target)
                     recovered.append("rolled_back_uncommitted_activation")
                 if state in {"prepared", "building", "failed"} and candidate.exists():
-                    shutil.rmtree(candidate)
+                    _guarded_rmtree(candidate)
                     recovered.append("removed_candidate")
                 if target.exists() and previous.exists():
-                    shutil.rmtree(previous)
+                    _guarded_rmtree(previous)
                 if candidate.exists():
-                    shutil.rmtree(candidate, ignore_errors=True)
+                    _guarded_rmtree(candidate, ignore_errors=True)
                 if previous_staging and previous_staging.is_dir():
-                    shutil.rmtree(previous_staging, ignore_errors=True)
+                    _guarded_rmtree(previous_staging, ignore_errors=True)
                 journal.unlink(missing_ok=True)
+            except TransactionBoundaryError:
+                raise
             except (OSError, ValueError, json.JSONDecodeError) as error:
                 logger.warning(
                     "Unable to recover install transaction %s: %s", journal, error
@@ -160,10 +249,11 @@ class DirectoryReleaseTransaction:
         return recovered
 
     def prepare(self) -> str:
+        _guard_program_trees(self.target)
         self.recover_incomplete(str(self.target))
         self.target.parent.mkdir(parents=True, exist_ok=True)
         if self.candidate.exists():
-            shutil.rmtree(self.candidate)
+            _guarded_rmtree(self.candidate)
         self.candidate.mkdir()
         self._write_journal("prepared")
         return str(self.candidate)
@@ -173,9 +263,12 @@ class DirectoryReleaseTransaction:
 
     def _activate_overlay_fallback(self) -> None:
         """Replace a lower/merged overlay directory with a writable candidate."""
+        _guard_program_trees(
+            self.target, self.candidate, self.previous, self.previous_staging
+        )
         self._write_journal("copying_previous")
         if self.previous_staging.exists():
-            shutil.rmtree(self.previous_staging)
+            _guarded_rmtree(self.previous_staging)
         shutil.copytree(
             self.target,
             self.previous_staging,
@@ -184,10 +277,13 @@ class DirectoryReleaseTransaction:
         )
         os.replace(self.previous_staging, self.previous)
         self._write_journal("replacing_overlay_target")
-        shutil.rmtree(self.target)
+        _guarded_rmtree(self.target)
         os.replace(self.candidate, self.target)
 
     def activate(self) -> None:
+        _guard_program_trees(
+            self.target, self.candidate, self.previous, self.previous_staging
+        )
         if not self.candidate.is_dir():
             raise TransactionError("install candidate does not exist")
         self._write_journal("activating")
@@ -215,18 +311,21 @@ class DirectoryReleaseTransaction:
             if self.previous.exists():
                 if self.target.exists():
                     if self.target.is_dir() and not self.target.is_symlink():
-                        shutil.rmtree(self.target)
+                        _guarded_rmtree(self.target)
                     else:
                         self.target.unlink(missing_ok=True)
                 os.replace(self.previous, self.target)
             if self.previous_staging.is_dir():
-                shutil.rmtree(self.previous_staging, ignore_errors=True)
+                _guarded_rmtree(self.previous_staging, ignore_errors=True)
             self._write_journal("failed", str(error))
             raise TransactionError(
                 f"failed activating install candidate: {error}"
             ) from error
 
     def rollback(self) -> bool:
+        _guard_program_trees(
+            self.target, self.candidate, self.previous, self.previous_staging
+        )
         self._write_journal("rolling_back")
         try:
             if self.activated and self.target.exists():
@@ -234,11 +333,11 @@ class DirectoryReleaseTransaction:
                     f".{self.target.name}.dumb-failed-{self.identifier}"
                 )
                 os.replace(self.target, failed)
-                shutil.rmtree(failed, ignore_errors=True)
+                _guarded_rmtree(failed, ignore_errors=True)
             if self.previous.exists():
                 os.replace(self.previous, self.target)
             if self.candidate.exists():
-                shutil.rmtree(self.candidate, ignore_errors=True)
+                _guarded_rmtree(self.candidate, ignore_errors=True)
             self.activated = False
             self._write_journal("rolled_back")
             self.journal.unlink(missing_ok=True)
@@ -249,13 +348,16 @@ class DirectoryReleaseTransaction:
             return False
 
     def commit(self, keep_previous: bool = False) -> None:
+        _guard_program_trees(
+            self.target, self.candidate, self.previous, self.previous_staging
+        )
         self._write_journal("committing")
         if self.candidate.exists():
-            shutil.rmtree(self.candidate, ignore_errors=True)
+            _guarded_rmtree(self.candidate, ignore_errors=True)
         if self.previous_staging.exists():
-            shutil.rmtree(self.previous_staging, ignore_errors=True)
+            _guarded_rmtree(self.previous_staging, ignore_errors=True)
         if self.previous.exists() and not keep_previous:
-            shutil.rmtree(self.previous)
+            _guarded_rmtree(self.previous)
         self._write_journal("committed")
         self.journal.unlink(missing_ok=True)
 
@@ -264,9 +366,9 @@ class DirectoryReleaseTransaction:
             self.rollback()
             return
         if self.candidate.exists():
-            shutil.rmtree(self.candidate, ignore_errors=True)
+            _guarded_rmtree(self.candidate, ignore_errors=True)
         if self.previous_staging.exists():
-            shutil.rmtree(self.previous_staging, ignore_errors=True)
+            _guarded_rmtree(self.previous_staging, ignore_errors=True)
         self._write_journal("failed", message)
         self.journal.unlink(missing_ok=True)
 
@@ -320,7 +422,7 @@ class RuntimeRollbackSnapshot:
         if not self.target.is_dir():
             return False
         if self.snapshot.exists():
-            shutil.rmtree(self.snapshot)
+            _guarded_rmtree(self.snapshot)
 
         def ignore(directory, names):
             relative_root = Path(directory).resolve().relative_to(self.target)
@@ -358,7 +460,7 @@ class RuntimeRollbackSnapshot:
                         ):
                             remove_replaceable(entry)
                         else:
-                            shutil.rmtree(entry)
+                            _guarded_rmtree(entry)
                     else:
                         entry.unlink(missing_ok=True)
 
@@ -380,7 +482,7 @@ class RuntimeRollbackSnapshot:
             return False
 
     def commit(self) -> None:
-        shutil.rmtree(self.snapshot, ignore_errors=True)
+        _guarded_rmtree(self.snapshot, ignore_errors=True)
 
 
 class DeferredClearTransaction:
@@ -488,7 +590,7 @@ class DeferredClearTransaction:
                 symlinks=True,
                 copy_function=shutil.copy2,
             )
-            shutil.rmtree(self.backup)
+            _guarded_rmtree(self.backup)
             self.captured = False
             self.capture_complete = False
             return True
@@ -497,6 +599,6 @@ class DeferredClearTransaction:
             return False
 
     def commit(self) -> None:
-        shutil.rmtree(self.backup, ignore_errors=True)
+        _guarded_rmtree(self.backup, ignore_errors=True)
         self.captured = False
         self.capture_complete = False

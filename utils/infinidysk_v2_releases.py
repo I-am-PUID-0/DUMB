@@ -341,6 +341,61 @@ def _download(plan, destination):
         ) from None
 
 
+def _cached_download(plan, destination, *, cache=None):
+    """Reuse only bytes bound by the existing native release authority."""
+    from utils.install_cache import INSTALL_CACHE, install_cache_enabled
+
+    cache = cache or INSTALL_CACHE
+    if install_cache_enabled():
+        cached = cache.lookup_content(plan["archive_sha256"])
+        if cached is not None:
+            descriptor = os.open(cached, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                info = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or info.st_nlink != 1
+                    or info.st_size != plan["archive_size"]
+                ):
+                    raise NativeReleaseError(
+                        "Cached native archive has unsafe size or metadata."
+                    )
+                count, digest = 0, hashlib.sha256()
+                with (
+                    os.fdopen(os.dup(descriptor), "rb") as source,
+                    open(destination, "xb") as output,
+                ):
+                    while chunk := source.read(
+                        min(1024 * 1024, plan["archive_size"] - count + 1)
+                    ):
+                        count += len(chunk)
+                        if count > plan["archive_size"]:
+                            raise NativeReleaseError(
+                                "Cached native archive exceeds its verified size."
+                            )
+                        digest.update(chunk)
+                        output.write(chunk)
+                    output.flush()
+                    os.fsync(output.fileno())
+                if (
+                    count != plan["archive_size"]
+                    or digest.hexdigest() != plan["archive_sha256"]
+                ):
+                    raise NativeReleaseError(
+                        "Copied native archive does not match the accepted release digest."
+                    )
+                return
+            finally:
+                os.close(descriptor)
+    _download(plan, destination)
+    if install_cache_enabled():
+        try:
+            cache.store_content_file(destination, plan["archive_sha256"])
+        except OSError:
+            # A rebuildable-cache failure cannot replace release/journal authority.
+            pass
+
+
 def _extract(archive, candidate, plan):
     prefix = plan["asset_name"][:-7]
     limits = {
@@ -414,7 +469,7 @@ def stage_release(service, plan, *, uid, gid):
             staging = Path(temporary)
             staging.chmod(0o755)
             archive = staging / "archive.tar.gz"
-            _download(plan, archive)
+            _cached_download(plan, archive)
             candidate = staging / "candidate"
             candidate.mkdir(mode=0o755)
             _extract(archive, candidate, plan)

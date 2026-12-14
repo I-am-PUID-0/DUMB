@@ -26,6 +26,11 @@ class ChaptarrServiceTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="dumb-chaptarr-service-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self.enterContext(
+            patch.object(
+                setup, "remember_chaptarr_runtime", return_value={"accepted": True}
+            )
+        )
         self.config = copy.deepcopy(
             json.loads((ROOT / "utils/dumb_config.json").read_text())["chaptarr"]
         )

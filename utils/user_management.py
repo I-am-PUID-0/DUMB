@@ -2,6 +2,7 @@ from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
 from utils.resource_limits import available_cpu_count
 from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
+from utils.runtime_install_state import validate_runtime_installations
 from utils.cli_debrid_runtime import cli_battery_is_managed, prepare_cli_debrid_runtime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
@@ -42,9 +43,11 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
         "notice-preferences",
     }
 )
+STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
     frozenset({"arr-postgres-migration", "migrations"})
     | PRIVATE_CONTROLLER_CONFIG_ENTRIES
+    | STRICT_CONTROLLER_CONFIG_ENTRIES
 )
 
 
@@ -540,7 +543,13 @@ def chown_startup_directory(
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
-                    if entry.name == "migrations":
+                    if entry.name in STRICT_CONTROLLER_CONFIG_ENTRIES:
+                        # Executable authority is never eligible for legacy
+                        # service-user adoption or generic ownership repair.
+                        success, error = validate_runtime_installations(
+                            directory, controller_uid, controller_gid
+                        )
+                    elif entry.name == "migrations":
                         # This mixed tree includes retained service databases.
                         # Never recursively assign it to either identity.
                         success, error = repair_infinidysk_v2_state(

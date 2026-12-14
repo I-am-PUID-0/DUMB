@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import platform
+import re
 import secrets
-import shutil
-import tarfile
-import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import requests
 import yaml
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import (
@@ -26,6 +22,13 @@ from passlib.hash import pbkdf2_sha512
 
 from utils.auth import get_password_hash
 from utils.private_files import atomic_write_private_text
+from utils.standalone_runtime import (
+    StandaloneRuntimeError,
+    _identity,
+    install_native_release,
+    read_native_marker,
+)
+from utils.download import Downloader
 
 AUTHELIA_REPOSITORY = "authelia/authelia"
 AUTHELIA_DEFAULT_VERSION = "v4.39.20"
@@ -416,73 +419,97 @@ def _architecture() -> str:
         ) from exc
 
 
-def install_release(install_dir: str, version: str) -> str:
+def install_release(
+    install_dir: str,
+    version: str,
+    *,
+    force=False,
+    install_state=None,
+    cache=None,
+    compatibility=None,
+    configuration_guard=None,
+) -> str | None:
     selected = str(version or "latest").strip()
     if selected.lower() == "latest":
-        response = requests.get(
-            f"https://api.github.com/repos/{AUTHELIA_REPOSITORY}/releases/latest",
-            timeout=20,
-        )
-        response.raise_for_status()
-        selected = str(response.json().get("tag_name") or "")
-    if not selected.startswith("v"):
+        selected = "latest"
+    elif not selected.startswith("v"):
         selected = f"v{selected}"
-    if not selected or "/" in selected or "\\" in selected:
+    if selected != "latest" and not re.fullmatch(
+        r"v[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?", selected
+    ):
         raise AutheliaSetupError("Authelia release version is invalid")
+    client = Downloader()
+    architecture = f"linux-{_architecture()}"
+    checksums = {}
 
-    asset = f"authelia-{selected}-linux-{_architecture()}.tar.gz"
-    base = f"https://github.com/{AUTHELIA_REPOSITORY}/releases/download/{selected}"
-    with tempfile.TemporaryDirectory(prefix="dumb-authelia-") as temp_dir:
-        archive = os.path.join(temp_dir, asset)
-        checksums_path = os.path.join(temp_dir, "checksums.sha256")
-        for url, destination in (
-            (f"{base}/{asset}", archive),
-            (f"{base}/checksums.sha256", checksums_path),
-        ):
-            try:
-                with requests.get(url, stream=True, timeout=60) as response:
-                    response.raise_for_status()
-                    with open(destination, "wb") as output:
-                        for chunk in response.iter_content(1024 * 1024):
-                            if chunk:
-                                output.write(chunk)
-            except requests.RequestException as exc:
-                raise AutheliaSetupError("Failed to download Authelia release") from exc
-        expected = ""
-        for line in Path(checksums_path).read_text(encoding="utf-8").splitlines():
-            digest, _, filename = line.partition("  ")
-            if filename.strip().lstrip("*") == asset:
-                expected = digest.strip().lower()
-                break
-        actual = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
-        if not expected or not secrets.compare_digest(actual, expected):
-            raise AutheliaSetupError("Authelia release checksum verification failed")
+    def package_url(tag):
+        return f"https://github.com/{AUTHELIA_REPOSITORY}/releases/download/{tag}/authelia-{tag}-{architecture}.tar.gz"
 
-        extract_dir = os.path.join(temp_dir, "extract")
-        os.makedirs(extract_dir)
-        with tarfile.open(archive, "r:gz") as bundle:
-            for member in bundle.getmembers():
-                target = os.path.realpath(os.path.join(extract_dir, member.name))
-                if not target.startswith(os.path.realpath(extract_dir) + os.sep):
-                    raise AutheliaSetupError("Authelia archive contains an unsafe path")
-                if member.issym() or member.islnk() or member.isdev():
-                    raise AutheliaSetupError(
-                        "Authelia archive contains an unsupported entry"
-                    )
-            bundle.extractall(extract_dir, filter="data")
-        binary = next(
-            (
-                str(path)
-                for path in Path(extract_dir).rglob("authelia")
-                if path.is_file()
-            ),
-            "",
+    def resolve():
+        tag = selected
+        if tag == "latest":
+            tag, error = client.get_latest_release(
+                "authelia", "authelia", nightly=False
+            )
+            if not tag:
+                raise AutheliaSetupError(
+                    error or "Unable to resolve the Authelia release."
+                )
+        identity = _identity("authelia", tag, architecture, package_url(tag))
+        checksum_url = f"https://github.com/{AUTHELIA_REPOSITORY}/releases/download/{tag}/checksums.sha256"
+        response = client.fetch_with_retries(
+            checksum_url, client.get_headers(), accepted_statuses=(200,)
         )
-        if not binary:
-            raise AutheliaSetupError("Authelia release did not contain its binary")
-        os.makedirs(install_dir, exist_ok=True)
-        temp_binary = os.path.join(install_dir, ".authelia.new")
-        shutil.copy2(binary, temp_binary)
-        os.chmod(temp_binary, 0o755)
-        os.replace(temp_binary, os.path.join(install_dir, "authelia"))
-    return selected
+        if (
+            response is None
+            or response.status_code != 200
+            or not str(response.url).startswith("https://")
+            or len(response.content) > 2 * 1024 * 1024
+        ):
+            raise AutheliaSetupError(
+                "Failed to obtain authoritative Authelia release checksums."
+            )
+        asset = package_url(tag).rsplit("/", 1)[-1]
+        for line in response.content.decode("utf-8").splitlines():
+            fields = line.split()
+            if (
+                len(fields) == 2
+                and fields[1].lstrip("*") == asset
+                and re.fullmatch(r"[a-fA-F0-9]{64}", fields[0])
+            ):
+                checksums["sha256"] = fields[0].lower()
+                break
+        if "sha256" not in checksums:
+            raise AutheliaSetupError("Authelia release checksum is missing or invalid.")
+        return identity
+
+    def legacy(binary):
+        return read_native_marker(
+            Path(install_dir) / "authelia",
+            service="authelia",
+            selector=selected,
+            architecture=architecture,
+            package_url=package_url,
+        )
+
+    try:
+        record = install_native_release(
+            "authelia",
+            Path(install_dir) / "authelia",
+            selector=selected,
+            resolve=resolve,
+            filename="authelia",
+            allowed_names=lambda name: name == "authelia",
+            arguments=("--version",),
+            legacy_identity=legacy,
+            configuration_guard=configuration_guard,
+            force=force,
+            install_state=install_state,
+            cache=cache,
+            compatibility=compatibility,
+            downloader=client,
+            published_sha=lambda: checksums.get("sha256"),
+        )
+        return record["identity"]["version"] if record.get("identity") else None
+    except (RuntimeError, OSError, ValueError) as error:
+        raise AutheliaSetupError(str(error)) from None

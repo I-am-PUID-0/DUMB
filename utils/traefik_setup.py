@@ -2,9 +2,20 @@ from utils.config_loader import CONFIG_MANAGER
 from utils.download import Downloader
 from utils.global_logger import logger
 from utils.versions import Versions
+from utils.standalone_runtime import (
+    StandaloneRuntimeError,
+    _identity,
+    install_native_release,
+    install_uncached_native,
+    read_native_marker,
+    read_native_version_marker,
+    write_native_marker,
+)
 from typing import Any, Dict, List, Optional, Tuple
 from pathlib import Path
 import copy, os, re, shlex, shutil, tempfile, threading, yaml
+import hashlib
+import json
 from urllib.parse import urlparse
 from ruamel.yaml import YAML
 
@@ -631,10 +642,9 @@ def _read_traefik_version_stamp() -> Optional[str]:
     for path in _get_traefik_version_stamps():
         if os.path.exists(path):
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    data = handle.read().strip()
-                    if data:
-                        return data
+                data = read_native_version_marker(path)
+                if data:
+                    return data
             except Exception:
                 continue
     return None
@@ -646,16 +656,13 @@ def _write_traefik_version_stamp(version: Optional[str]) -> None:
     for path in _get_traefik_version_stamps():
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(str(version))
+            write_native_marker(path, version)
         except Exception:
             logger.debug("Failed to write Traefik version stamp to %s.", path)
 
 
 def _current_traefik_version() -> Optional[str]:
-    current, _ = _versions.version_check(process_name="Traefik", key="traefik")
-    if current:
-        return current
+    # Legacy stamps are selection hints, never controller executable authority.
     return _read_traefik_version_stamp()
 
 
@@ -679,74 +686,180 @@ def _find_traefik_binary(root_dir: str) -> Optional[str]:
 def _select_traefik_asset(
     assets: List[Dict[str, Any]], arch_tag: Optional[str]
 ) -> Optional[Dict[str, Any]]:
-    if not assets:
+    if not arch_tag:
         return None
-    if arch_tag:
-        for asset in assets:
-            name = asset.get("name", "").lower()
-            if arch_tag in name and name.endswith(".tar.gz"):
-                return asset
-        for asset in assets:
-            name = asset.get("name", "").lower()
-            if arch_tag in name:
-                return asset
-    return assets[0]
+    matching = [
+        asset
+        for asset in assets
+        if re.fullmatch(
+            r"traefik_v[0-9][A-Za-z0-9.+_-]*_" + re.escape(arch_tag) + r"\.tar\.gz",
+            str(asset.get("name") or "").lower(),
+        )
+    ]
+    return matching[0] if len(matching) == 1 else None
 
 
 def _download_traefik_from_url(download_url: str, version: Optional[str]) -> None:
-    logger.info("Downloading Traefik from %s", download_url)
-    with tempfile.TemporaryDirectory() as temp_dir:
-        success, error = _downloader.download_and_extract(download_url, temp_dir)
-        if not success:
-            raise RuntimeError(f"Failed to download Traefik: {error}")
-        extracted_path = _find_traefik_binary(temp_dir)
-        if not extracted_path:
-            raise RuntimeError("Traefik binary not found in download.")
-        shutil.copy2(extracted_path, get_traefik_bin())
-    os.chmod(get_traefik_bin(), 0o755)
-    _write_traefik_version_stamp(version)
+    ensure_traefik_binary(version=version, force=True, download_url=download_url)
 
 
 def _download_traefik_release(version: str) -> None:
-    release_info, error = _downloader.fetch_github_release_info(
-        "traefik", "traefik", version
-    )
-    if error or not release_info:
-        raise RuntimeError(error or "Failed to fetch Traefik release info.")
-
-    arch_tag = _downloader.get_architecture().replace("-", "_")
-    asset = _select_traefik_asset(release_info.get("assets", []), arch_tag)
-    if not asset:
-        raise RuntimeError("No Traefik release asset matched this platform.")
-
-    download_url = asset.get("browser_download_url")
-    if not download_url:
-        raise RuntimeError("Traefik asset download URL missing.")
-
-    _download_traefik_from_url(download_url, version)
+    ensure_traefik_binary(version=version, force=True)
 
 
-def ensure_traefik_binary(version: Optional[str] = None) -> None:
+def ensure_traefik_binary(
+    version: Optional[str] = None,
+    *,
+    force=False,
+    download_url=None,
+    install_state=None,
+    cache=None,
+    compatibility=None,
+) -> None:
     """Ensure the Traefik binary exists at the configured path."""
     normalized_version = _normalize_version(
         version or os.environ.get("TRAEFIK_VERSION", "v2.11.4")
     )
-    traefik_bin = get_traefik_bin()
-    if os.path.exists(traefik_bin) and os.access(traefik_bin, os.X_OK):
-        if _traefik_version_matches(normalized_version):
-            return
-
-    os.makedirs(os.path.dirname(traefik_bin), exist_ok=True)
-
-    download_url = os.environ.get("TRAEFIK_DOWNLOAD_URL")
-    if download_url:
-        _download_traefik_from_url(download_url, normalized_version)
-        return
-
+    normalized_version = (
+        "latest" if normalized_version == "vlatest" else normalized_version
+    )
     if not normalized_version:
         raise RuntimeError("Traefik version not specified for download.")
+    traefik_bin = get_traefik_bin()
+    architecture = _downloader.get_architecture()
+    override_url = download_url or os.environ.get("TRAEFIK_DOWNLOAD_URL")
+    source_selector = json.dumps(
+        {
+            "version": normalized_version,
+            "download_url_sha256": (
+                hashlib.sha256(override_url.encode()).hexdigest()
+                if override_url
+                else None
+            ),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    captured = (
+        os.path.realpath(traefik_bin),
+        override_url,
+        str(
+            _get_traefik_config().get("pinned_version")
+            or _get_traefik_config().get("version")
+            or ""
+        ),
+    )
 
-    _download_traefik_release(normalized_version)
+    def guard():
+        current = (
+            os.path.realpath(get_traefik_bin()),
+            download_url or os.environ.get("TRAEFIK_DOWNLOAD_URL"),
+            str(
+                _get_traefik_config().get("pinned_version")
+                or _get_traefik_config().get("version")
+                or ""
+            ),
+        )
+        if current != captured:
+            raise StandaloneRuntimeError(
+                "Traefik source or runtime path changed during preparation."
+            )
+
+    def package_url(tag):
+        return (
+            override_url
+            or f"https://github.com/traefik/traefik/releases/download/{tag}/traefik_{tag}_{architecture.replace('-', '_')}.tar.gz"
+        )
+
+    if override_url:
+        parsed = urlparse(override_url)
+        if parsed.username or parsed.password or parsed.query:
+            current = _read_traefik_version_stamp()
+            if (
+                force
+                or not os.path.isfile(traefik_bin)
+                or (current and _normalize_version(current) != normalized_version)
+            ):
+                install_uncached_native(
+                    traefik_bin,
+                    url=override_url,
+                    version=normalized_version,
+                    filename="traefik",
+                    arguments=("version",),
+                    configuration_guard=guard,
+                )
+                _write_traefik_version_stamp(normalized_version)
+            return
+
+    def resolve():
+        tag = normalized_version
+        if tag == "latest":
+            tag, error = _downloader.get_latest_release(
+                "traefik", "traefik", nightly=False
+            )
+            if not tag:
+                raise StandaloneRuntimeError(
+                    error or "Failed to resolve the Traefik release."
+                )
+        url = override_url
+        if not url:
+            release, error = _downloader.fetch_github_release_info(
+                "traefik", "traefik", tag
+            )
+            if error or not release:
+                raise StandaloneRuntimeError(
+                    error or "Failed to fetch Traefik release info."
+                )
+            asset = _select_traefik_asset(
+                release.get("assets", []), architecture.replace("-", "_")
+            )
+            if not asset:
+                raise StandaloneRuntimeError(
+                    "No unambiguous Traefik release asset matched this platform."
+                )
+            tag, url = release.get("tag_name") or tag, asset.get("browser_download_url")
+        identity = _identity("traefik", tag, architecture, url)
+        if override_url:
+            # The configured URL is selected by its opaque hash, not copied
+            # into controller receipts. Cache misses enforce accepted bytes.
+            identity.pop("package_url")
+        return identity
+
+    def legacy(_binary):
+        mismatch = False
+        for marker in _get_traefik_version_stamps():
+            identity = read_native_marker(
+                traefik_bin,
+                service="traefik",
+                selector=normalized_version,
+                architecture=architecture,
+                package_url=package_url,
+                marker=marker,
+            )
+            if identity:
+                return identity
+            mismatch = mismatch or identity is False
+        return False if mismatch else None
+
+    record = install_native_release(
+        "traefik",
+        traefik_bin,
+        selector=source_selector,
+        resolve=resolve,
+        filename="traefik",
+        allowed_names=lambda name: name == "traefik",
+        arguments=("version",),
+        legacy_identity=legacy,
+        configuration_guard=guard,
+        force=force,
+        install_state=install_state,
+        cache=cache,
+        compatibility=compatibility,
+        downloader=_downloader,
+        source_url=override_url,
+    )
+    if record.get("identity"):
+        _write_traefik_version_stamp(record["identity"]["version"])
 
 
 def setup_traefik(

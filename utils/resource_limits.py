@@ -70,14 +70,42 @@ def _cgroup_available_memory_bytes():
     maximum = _read_positive_int("/sys/fs/cgroup/memory.max")
     current = _read_positive_int("/sys/fs/cgroup/memory.current")
     if maximum and current is not None:
-        return max(0, maximum - current)
+        reclaimable = _inactive_file_bytes(
+            "/sys/fs/cgroup/memory.stat", "inactive_file"
+        )
+        return max(0, maximum - max(0, current - reclaimable))
 
     maximum = _read_positive_int("/sys/fs/cgroup/memory/memory.limit_in_bytes")
     current = _read_positive_int("/sys/fs/cgroup/memory/memory.usage_in_bytes")
     # Linux commonly reports an effectively unlimited v1 value near 2^63.
     if maximum and maximum < 1 << 60 and current is not None:
-        return max(0, maximum - current)
+        reclaimable = _inactive_file_bytes(
+            "/sys/fs/cgroup/memory/memory.stat", "total_inactive_file"
+        )
+        return max(0, maximum - max(0, current - reclaimable))
     return None
+
+
+def _inactive_file_bytes(path, field):
+    """Discount only the kernel's reclaimable inactive file working set.
+
+    Raw cgroup usage includes disk cache populated by downloads and package
+    extraction. Treating that cache as occupied heap can make native builds fail
+    on otherwise adequately sized containers. Do not discount active file pages,
+    anonymous memory or tmpfs/shmem; missing or malformed counters stay conservative.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            contents = handle.read(16385)
+        if len(contents) > 16384:
+            return 0
+        values = [line.split() for line in contents.splitlines()]
+        matches = [parts for parts in values if parts and parts[0] == field]
+        if len(matches) != 1 or len(matches[0]) != 2:
+            return 0
+        return max(0, int(matches[0][1]))
+    except (OSError, ValueError):
+        return 0
 
 
 def available_memory_bytes():

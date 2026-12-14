@@ -31,7 +31,9 @@ class JellyfinSettingsTests(unittest.TestCase):
                 patch.object(setup.os.path, "exists", return_value=True),
                 patch.object(setup, "chown_recursive"),
                 patch.object(jellyfin_settings, "patch_jellyfin_config"),
+                patch("utils.jellyfin.JellyfinInstaller") as factory,
             ):
+                factory.return_value.ensure_installed.return_value = (True, None)
                 success, error = setup.setup_jellyfin(configure_only=True)
         self.assertTrue(success, error)
         self.assertIn("--datadir", config["command"])

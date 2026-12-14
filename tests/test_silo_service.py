@@ -45,6 +45,11 @@ class SiloServiceTests(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory(prefix="dumb-silo-service-")
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
+        self.enterContext(
+            patch.object(
+                setup, "remember_silo_runtime", return_value={"accepted": True}
+            )
+        )
         receipt_patch = patch(
             "utils.silo_lifecycle.RECEIPT_ROOT", self.root / "receipts"
         )

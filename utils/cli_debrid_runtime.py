@@ -336,7 +336,14 @@ def prepare_cli_debrid_runtime(config, data_root, uid, gid):
             if path.is_absolute() and path not in alias_paths:
                 _create_directory(path, uid, gid)
         if (root / "utilities").is_dir():
-            _own_runtime_leaf(root, "utilities", uid, gid)
+            from utils.runtime_origins import read_runtime_origin
+
+            # utilities is executable Python code, not a runtime data folder.
+            # New image-origin closures keep it protected; their mutable files
+            # follow USER_CONFIG/USER_DB_CONTENT/USER_LOGS instead. Old images
+            # without origin evidence retain their legacy ownership behavior.
+            if read_runtime_origin("cli_debrid") is None:
+                _own_runtime_leaf(root, "utilities", uid, gid)
         if (root / "database" / "collection_poster_renderer.py").is_file():
             _own_runtime_leaf(root, "static/img/collection_poster_previews", uid, gid)
     except (OSError, ValueError) as error:
