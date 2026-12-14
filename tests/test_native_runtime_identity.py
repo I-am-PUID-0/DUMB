@@ -115,6 +115,17 @@ class AutheliaValidationIdentityTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.logs = self.root / "log"
+        makedirs = os.makedirs
+
+        def private_logs(path, *args, **kwargs):
+            # Keep program/config creation real while isolating the one absolute
+            # log directory that does not exist on unprivileged hosted runners.
+            if os.fspath(path) == "/log":
+                path = self.logs
+            return makedirs(path, *args, **kwargs)
+
+        self.enterContext(patch.object(setup.os, "makedirs", side_effect=private_logs))
         self.runtime = self.root / "program"
         self.runtime.mkdir()
         (self.runtime / "authelia").write_text("legacy service executable")
@@ -184,6 +195,9 @@ class AutheliaValidationIdentityTests(unittest.TestCase):
                 (True, None), setup.setup_authelia(object(), configure_only=True)
             )
         execute.assert_called_once()
+        self.assertTrue(self.logs.is_dir())
+        self.assertTrue(self.runtime.is_dir())
+        self.assertTrue(self.data.is_dir())
 
     def test_failed_ownership_prevents_any_legacy_execution(self):
         with (

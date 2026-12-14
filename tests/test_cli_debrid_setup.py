@@ -8,6 +8,18 @@ from utils import setup
 
 
 class CliDebridSetupTests(unittest.TestCase):
+    def setUp(self):
+        # These contracts model legacy images without protected origin metadata.
+        # Do not inspect the host's /usr hierarchy to choose that fixture mode.
+        self.enterContext(
+            patch(
+                "utils.image_runtime_overrides.read_runtime_origin", return_value=None
+            )
+        )
+        self.enterContext(
+            patch("utils.runtime_origins.read_runtime_origin", return_value=None)
+        )
+
     @staticmethod
     def _write_source(
         root: Path,

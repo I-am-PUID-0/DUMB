@@ -17,6 +17,18 @@ from utils import startup
 
 
 class FrontendStartupTests(unittest.TestCase):
+    def setUp(self):
+        # These contracts model legacy images without protected origin metadata.
+        # Do not inspect the host's /usr hierarchy to choose that fixture mode.
+        self.enterContext(
+            patch(
+                "utils.image_runtime_overrides.read_runtime_origin", return_value=None
+            )
+        )
+        self.enterContext(
+            patch("utils.runtime_origins.read_runtime_origin", return_value=None)
+        )
+
     def _frontend_config(self, root: Path, version: str = "1.2.0") -> dict:
         entrypoint = root / ".output" / "server" / "index.mjs"
         entrypoint.parent.mkdir(parents=True)

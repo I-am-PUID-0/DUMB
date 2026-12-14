@@ -15,6 +15,18 @@ from utils.dependency_map import build_conditional_dependency_map
 
 
 class CliDebridRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        # These contracts model legacy images without protected origin metadata.
+        # Do not inspect the host's /usr hierarchy to choose that fixture mode.
+        self.enterContext(
+            patch(
+                "utils.image_runtime_overrides.read_runtime_origin", return_value=None
+            )
+        )
+        self.enterContext(
+            patch("utils.runtime_origins.read_runtime_origin", return_value=None)
+        )
+
     def _source(self, root, topology):
         package = root / "cli_battery" / "app"
         package.mkdir(parents=True, exist_ok=True)

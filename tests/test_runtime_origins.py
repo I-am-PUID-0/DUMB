@@ -136,6 +136,13 @@ class RuntimeOriginTests(unittest.TestCase):
                 changed_abi[service]["baked_manifest_sha256"],
             )
 
+    def test_missing_origin_under_unsafe_ancestor_still_fails_closed(self):
+        self.root.chmod(0o775)
+        self.assertFalse(self.manifest.exists())
+        with self.assertRaisesRegex(origins.RuntimeOriginError, "unsafe path ancestor"):
+            origins.read_runtime_origin("dumb_frontend")
+        self.assertFalse(self.manifest.exists())
+
     def test_missing_origin_is_normal_without_creating_any_files(self):
         self.assertIsNone(origins.read_runtime_origin("zilean"))
         self.assertFalse(self.manifest.parent.exists())
