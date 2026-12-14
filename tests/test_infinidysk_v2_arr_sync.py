@@ -61,6 +61,211 @@ class RecurringArrTests(unittest.TestCase):
     def ledger(self):
         return self.fixture.root / ".dumb-integrations.json"
 
+    def production_generic_receipt(self, key, *, masked):
+        """Create the ledger through the actual shared SAB-client producer."""
+        from utils import nzbdav_settings
+        from utils.decypharr_settings import _ARR_MASKED_SECRET
+
+        schema = {
+            "implementation": "Sabnzbd",
+            "implementationName": "SABnzbd",
+            "configContract": "SabnzbdSettings",
+            "fields": copy.deepcopy(self.fixture.client["fields"]),
+        }
+        created = False
+        manager = SimpleNamespace(
+            config=self.fixture.config,
+            get=lambda name, default=None: self.fixture.config.get(name, default),
+        )
+
+        def response(item):
+            item = copy.deepcopy(item)
+            if masked:
+                next(
+                    field
+                    for field in item["fields"]
+                    if field["name"].lower() == "apikey"
+                )["value"] = _ARR_MASKED_SECRET
+            return item
+
+        def producer_request(url, token, method="GET", payload=None):
+            nonlocal created
+            self.assertEqual(token, "arr-fixture-only-token")
+            if method == "GET":
+                return (
+                    (
+                        [
+                            response(self.fixture.client),
+                            copy.deepcopy(self.fixture.other),
+                        ]
+                        if created
+                        else [copy.deepcopy(self.fixture.other)]
+                    )
+                    if url.endswith("/downloadclient")
+                    else response(self.fixture.client)
+                )
+            if method == "POST" and url.endswith("/downloadclient"):
+                self.fixture.client = {**copy.deepcopy(payload), "id": 4}
+                self.fixture.stored_key = key
+                created = True
+                return response(self.fixture.client)
+            raise AssertionError("Unexpected producer operation")
+
+        with patch.object(nzbdav_settings, "_get_sab_schema", return_value=schema):
+            self.assertEqual(
+                nzbdav_settings.ensure_nzbdav_download_client(
+                    "http://127.0.0.1:8990",
+                    "arr-fixture-only-token",
+                    8181,
+                    key,
+                    "sonarr",
+                    category="sonarr-infinidysk",
+                    config_manager=manager,
+                    request_fn=producer_request,
+                ),
+                (True, 4),
+            )
+        self.fixture.field("apiKey")["value"] = _ARR_MASKED_SECRET if masked else key
+        original_request = self.fixture.request
+
+        def native_request(origin, token, api, path, method="GET", payload=None):
+            result = original_request(origin, token, api, path, method, payload)
+            if method == "PUT" and path == "downloadclient/4":
+                self.fixture.field("apiKey")["value"] = (
+                    _ARR_MASKED_SECRET if masked else self.fixture.stored_key
+                )
+            if method == "GET" and isinstance(result, dict):
+                return response(self.fixture.client)
+            return result
+
+        self.enterContext(
+            patch.object(self.fixture, "request", side_effect=native_request)
+        )
+        return json.loads(self.ledger().read_text())["infinidysk.usenet"]
+
+    def test_actual_generic_masked_receipt_is_recognized_without_test_fallback(self):
+        self.production_generic_receipt(self.key, masked=True)
+        with patch.object(
+            sync,
+            "_passes",
+            side_effect=AssertionError(
+                "Generic ownership must be recognized, not rescued by Test"
+            ),
+        ):
+            self.assertFalse(self.run_sync()[0]["changed"])
+        self.assertEqual(self.fixture.puts, [])
+        self.assertIn(sync._OWNER, json.loads(self.ledger().read_text()))
+        self.assertNotIn(self.key, self.ledger().read_text())
+
+    def test_actual_generic_masked_receipt_repairs_rotated_native_key_same_id(self):
+        previous = "previous-native-fixture-key"
+        self.production_generic_receipt(previous, masked=True)
+        before = copy.deepcopy(self.fixture.client)
+        other = copy.deepcopy(self.fixture.other)
+        self.fixture.accepted = {self.key}
+        with patch.object(
+            sync,
+            "_passes",
+            side_effect=AssertionError(
+                "Old saved key cannot authorize itself after rotation"
+            ),
+        ):
+            self.assertTrue(self.run_sync()[0]["changed"])
+        expected = copy.deepcopy(before)
+        next(
+            field for field in expected["fields"] if field["name"].lower() == "apikey"
+        )["value"] = self.key
+        self.assertEqual(self.fixture.puts, [expected])
+        self.assertEqual(self.fixture.other, other)
+        self.assertFalse(self.run_sync()[0]["changed"])
+        self.assertEqual(len(self.fixture.puts), 1)
+
+    def test_actual_generic_receipt_rejects_visible_external_key_edit(self):
+        self.production_generic_receipt("previous-native-fixture-key", masked=False)
+        self.fixture.field("apiKey")["value"] = "externally-edited-fixture-key"
+        self.fixture.stored_key = "externally-edited-fixture-key"
+        self.fixture.accepted = {self.key}
+        before, ledger = copy.deepcopy(self.fixture.client), self.ledger().read_text()
+        with self.assertRaisesRegex(ArrClientReconciliationError, "no verified"):
+            self.run_sync()
+        self.assertEqual(self.fixture.puts, [])
+        self.assertEqual(self.fixture.client, before)
+        self.assertEqual(self.ledger().read_text(), ledger)
+
+    def test_established_binding_keeps_visible_external_key_for_review(self):
+        self.run_sync()
+        self.fixture.field("apiKey")["value"] = "external-visible-fixture-key"
+        self.fixture.stored_key = "external-visible-fixture-key"
+        before, ledger = copy.deepcopy(self.fixture.client), self.ledger().read_text()
+        with self.assertRaisesRegex(ArrClientReconciliationError, "scope changed"):
+            self.run_sync()
+        self.assertEqual(self.fixture.puts, [])
+        self.assertEqual(self.fixture.client, before)
+        self.assertEqual(self.ledger().read_text(), ledger)
+
+    def test_established_binding_allows_visible_last_owned_key_during_rotation(self):
+        previous = self.key
+        self.production_generic_receipt(previous, masked=False)
+        self.run_sync()
+        self.key = "next-native-fixture-key"
+        self.fixture.config["infinidysk"]["env"]["INFINIDYSK__SAB__API_KEY"] = self.key
+        self.fixture.accepted = {self.key}
+        self.assertTrue(self.run_sync()[0]["changed"])
+        self.assertEqual(self.fixture.field("apiKey")["value"], self.key)
+        self.assertEqual([item["id"] for item in self.fixture.puts], [4])
+
+    def test_masked_client_does_not_authorize_malformed_native_credential_proof(self):
+        self.run_sync()
+        original = json.loads(self.ledger().read_text())
+        for value in (None, "", "not-a-digest", 0, "A" * 64):
+            with self.subTest(value=value):
+                malformed = copy.deepcopy(original)
+                if value is None:
+                    malformed[sync._OWNER].pop("credential_fingerprint")
+                else:
+                    malformed[sync._OWNER]["credential_fingerprint"] = value
+                self.ledger().write_text(json.dumps(malformed))
+                before = self.ledger().read_text()
+                with self.assertRaisesRegex(
+                    ArrClientReconciliationError, "scope changed"
+                ):
+                    self.run_sync()
+                self.assertEqual(self.fixture.puts, [])
+                self.assertEqual(before, self.ledger().read_text())
+
+    def test_visible_edit_during_candidate_test_is_preserved_before_native_put(self):
+        self.production_generic_receipt(self.key, masked=False)
+        self.run_sync()
+        self.key = "next-native-fixture-key"
+        self.fixture.config["infinidysk"]["env"]["INFINIDYSK__SAB__API_KEY"] = self.key
+        self.fixture.accepted = {self.key}
+        ledger = self.ledger().read_text()
+        original_request = self.fixture.request
+
+        def edited(origin, token, api, path, method="GET", payload=None):
+            result = original_request(origin, token, api, path, method, payload)
+            if (
+                method == "POST"
+                and path == "downloadclient/test"
+                and sync._fields(payload).get("apikey") == self.key
+            ):
+                self.fixture.field("apiKey")[
+                    "value"
+                ] = "concurrent-external-fixture-key"
+                self.fixture.stored_key = "concurrent-external-fixture-key"
+            return result
+
+        with (
+            patch.object(self.fixture, "request", side_effect=edited),
+            self.assertRaisesRegex(ArrClientReconciliationError, "scope changed"),
+        ):
+            self.run_sync()
+        self.assertEqual(self.fixture.puts, [])
+        self.assertEqual(
+            "concurrent-external-fixture-key", self.fixture.field("apiKey")["value"]
+        )
+        self.assertEqual(ledger, self.ledger().read_text())
+
     def test_passing_legacy_client_binds_then_configured_key_change_repairs_same_id(
         self,
     ):
@@ -191,6 +396,10 @@ class RecurringArrTests(unittest.TestCase):
     def test_existing_generic_ownership_authorizes_key_repair_without_name_adoption(
         self,
     ):
+        # A successful legacy producer stored the exact returned visible key.
+        # Its failed masked readback instead retained a real desired-key hash,
+        # never a mask-only fingerprint without credential proof.
+        self.fixture.field("apiKey")["value"] = fixtures._SOURCE_ALIAS
         values = sync._fields(self.fixture.client)
         self.ledger().write_text(
             json.dumps(
@@ -214,11 +423,49 @@ class RecurringArrTests(unittest.TestCase):
         )
         self.ledger().chmod(0o600)
         self.fixture.stored_key = fixtures._SOURCE_ALIAS
-        self.assertTrue(self.run_sync()[0]["changed"])
+        original_request = self.fixture.request
+
+        def visible_request(origin, token, api, path, method="GET", payload=None):
+            result = original_request(origin, token, api, path, method, payload)
+            if method == "PUT":
+                self.fixture.field("apiKey")["value"] = self.fixture.stored_key
+            return result
+
+        with patch.object(self.fixture, "request", side_effect=visible_request):
+            self.assertTrue(self.run_sync()[0]["changed"])
         self.assertEqual(
             json.loads(self.ledger().read_text())["unrelated.integration"],
             {"keep": True},
         )
+
+    def test_mask_only_generic_record_without_credential_proof_is_not_adopted(self):
+        values = sync._fields(self.fixture.client)
+        self.ledger().write_text(
+            json.dumps(
+                {
+                    "infinidysk.usenet": {
+                        "id": 4,
+                        "fingerprint": _fingerprint(
+                            {
+                                "name": self.fixture.client["name"],
+                                "implementation": self.fixture.client["implementation"],
+                                "fields": {
+                                    name: values.get(name)
+                                    for name in sync._MANAGED_FIELDS
+                                },
+                            }
+                        ),
+                    }
+                }
+            )
+        )
+        self.ledger().chmod(0o600)
+        before = self.ledger().read_text()
+        self.fixture.stored_key = fixtures._SOURCE_ALIAS
+        with self.assertRaisesRegex(ArrClientReconciliationError, "no verified"):
+            self.run_sync()
+        self.assertEqual(self.fixture.puts, [])
+        self.assertEqual(before, self.ledger().read_text())
 
     def test_resource_edit_after_binding_is_preserved_for_review(self):
         self.run_sync()

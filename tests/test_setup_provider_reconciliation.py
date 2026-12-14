@@ -444,7 +444,7 @@ class ProviderEdgeTests(unittest.TestCase):
         self.assertTrue(alt._sync_arr_instances(instances, "radarr", [], owned))
         self.assertEqual(instances, [foreign])
 
-    def _download_client_fixture(self, mask_secrets=False):
+    def _download_client_fixture(self, mask_secrets=False, secret_names=("password",)):
         clients = []
         requests = []
         desired = {
@@ -457,7 +457,10 @@ class ProviderEdgeTests(unittest.TestCase):
             "fields": [
                 {"name": "host", "value": "127.0.0.1"},
                 {"name": "port", "value": 8282},
-                {"name": "password", "value": "private-fixture"},
+                *[
+                    {"name": name, "value": "private-fixture" + str(index or "")}
+                    for index, name in enumerate(secret_names)
+                ],
             ],
         }
 
@@ -474,15 +477,30 @@ class ProviderEdgeTests(unittest.TestCase):
                     # Sonarr/Radarr/Whisparr never return a saved password.
                     for item in found if isinstance(found, list) else [found]:
                         for field in item.get("fields") or []:
-                            if field.get("name") == "password" and field.get("value"):
+                            masked_names = (
+                                {str(name).lower() for name in secret_names}
+                                if mask_secrets is True
+                                else {str(name).lower() for name in mask_secrets}
+                            )
+                            if str(
+                                field.get("name")
+                            ).lower() in masked_names and field.get("value"):
                                 field["value"] = "********"
                 return found
             if method == "POST":
                 item = {**copy.deepcopy(data), "id": 1}
                 clients.append(item)
                 return copy.deepcopy(item)
-            clients[0] = copy.deepcopy(data)
-            return copy.deepcopy(data)
+            item = copy.deepcopy(data)
+            old_fields = {
+                str(field["name"]).lower(): field.get("value")
+                for field in clients[0]["fields"]
+            }
+            for field in item["fields"]:
+                if field.get("value") == dec._ARR_MASKED_SECRET:
+                    field["value"] = old_fields[str(field["name"]).lower()]
+            clients[0] = item
+            return copy.deepcopy(item)
 
         def apply(**kwargs):
             return dec._upsert_managed_download_client(
@@ -490,7 +508,7 @@ class ProviderEdgeTests(unittest.TestCase):
                 "arr-key",
                 desired,
                 provider="decypharr",
-                managed_fields={"host", "port", "password"},
+                managed_fields={"host", "port", *secret_names},
                 request_fn=request,
                 **kwargs,
             )
@@ -554,6 +572,302 @@ class ProviderEdgeTests(unittest.TestCase):
         with self.assertRaises(dec.ManagedIntegrationConflict):
             apply()
         self.assertEqual(clients, before)
+
+    def test_visible_secret_edits_and_clears_hold_before_any_port_update(self):
+        for name in ("password", "apiKey"):
+            for external in ("externally-edited", "", None):
+                with self.subTest(name=name, external=external):
+                    clients, requests, desired, apply = self._download_client_fixture(
+                        secret_names=(name,)
+                    )
+                    apply()
+                    clients[0]["fields"][2]["value"] = external
+                    desired["fields"][1]["value"] = 8283
+                    before = copy.deepcopy(clients)
+                    ledger = self.root / ".dumb-integrations.json"
+                    receipt = ledger.read_bytes()
+                    with self.assertRaises(dec.ManagedIntegrationConflict):
+                        apply()
+                    self.assertEqual(clients, before)
+                    self.assertEqual(ledger.read_bytes(), receipt)
+                    self.assertFalse(any(method == "PUT" for method, *_ in requests))
+
+    def test_secret_rotation_and_explicit_clear_work_with_visible_or_masked_arr(self):
+        for name in ("password", "apiKey"):
+            for mask in (False, True):
+                with self.subTest(name=name, mask=mask):
+                    clients, requests, desired, apply = self._download_client_fixture(
+                        mask_secrets=mask, secret_names=(name,)
+                    )
+                    apply()
+                    desired["fields"][2]["value"] = "operator-requested-rotation"
+                    self.assertEqual(apply(), (True, 1))
+                    self.assertEqual(
+                        clients[0]["fields"][2]["value"], "operator-requested-rotation"
+                    )
+                    self.assertEqual(apply(), (False, 1))
+                    desired["fields"][2]["value"] = ""
+                    self.assertEqual(apply(), (True, 1))
+                    self.assertEqual(clients[0]["fields"][2]["value"], "")
+                    self.assertEqual(apply(), (False, 1))
+
+    def test_mixed_secret_visibility_preserves_noop_and_independent_rotation(self):
+        for masked_name in ("password", "apikey"):
+            for field_index in (2, 3):
+                with self.subTest(masked_name=masked_name, field_index=field_index):
+                    clients, requests, desired, apply = self._download_client_fixture(
+                        mask_secrets={masked_name}, secret_names=("password", "apiKey")
+                    )
+                    apply()
+                    self.assertEqual(apply(), (False, 1))
+                    desired["fields"][field_index]["value"] = "rotated-mixed-fixture"
+                    self.assertEqual(apply(), (True, 1))
+                    self.assertEqual(
+                        clients[0]["fields"][field_index]["value"],
+                        "rotated-mixed-fixture",
+                    )
+                    self.assertEqual(apply(), (False, 1))
+                    visible_index = 3 if masked_name == "password" else 2
+                    clients[0]["fields"][visible_index][
+                        "value"
+                    ] = "external-mixed-fixture"
+                    desired["fields"][1]["value"] = 8283
+                    before = copy.deepcopy(clients)
+                    with self.assertRaises(dec.ManagedIntegrationConflict):
+                        apply()
+                    self.assertEqual(clients, before)
+
+    def test_unrelated_write_preserves_an_opaque_current_credential(self):
+        clients, requests, desired, apply = self._download_client_fixture(
+            mask_secrets=True
+        )
+        apply()
+        clients[0]["fields"][2]["value"] = "externally-hidden-fixture"
+        desired["fields"][1]["value"] = 8283
+        self.assertEqual(apply(), (True, 1))
+        self.assertEqual(clients[0]["fields"][2]["value"], "externally-hidden-fixture")
+        payload = next(
+            data for method, _url, data in reversed(requests) if method == "PUT"
+        )
+        self.assertEqual(payload["fields"][2]["value"], dec._ARR_MASKED_SECRET)
+
+    def _seed_legacy_download_client(self, clients, desired, *, different_secret=False):
+        clients.append({**copy.deepcopy(desired), "id": 1})
+        old = copy.deepcopy(clients[0])
+        if different_secret:
+            old["fields"][2]["value"] = "different-unproven-value"
+        ledger = self.root / ".dumb-integrations.json"
+        unrelated = {"id": 91, "fingerprint": "f" * 64, "note": "retain"}
+        write_ownership(
+            ledger,
+            {
+                "decypharr.torrent": {
+                    "id": 1,
+                    "fingerprint": fingerprint(
+                        dec.download_client_owned_snapshot(
+                            old,
+                            {
+                                "host",
+                                "port",
+                                *(field["name"] for field in desired["fields"][2:]),
+                            },
+                            masked=False,
+                        )
+                    ),
+                    "note": "legacy metadata retained",
+                },
+                "unrelated.provider": unrelated,
+            },
+        )
+        return ledger, unrelated
+
+    def test_exact_legacy_raw_or_failed_masked_create_upgrades_without_put(self):
+        for name in ("password", "apiKey"):
+            for mask in (False, True):
+                with self.subTest(name=name, mask=mask):
+                    clients, requests, desired, apply = self._download_client_fixture(
+                        mask_secrets=mask, secret_names=(name,)
+                    )
+                    ledger, unrelated = self._seed_legacy_download_client(
+                        clients, desired
+                    )
+                    before = copy.deepcopy(clients)
+                    self.assertEqual(apply(), (False, 1))
+                    self.assertEqual(clients, before)
+                    self.assertFalse(
+                        any(method in {"PUT", "POST"} for method, *_ in requests)
+                    )
+                    records = read_ownership(ledger)
+                    self.assertEqual(records["unrelated.provider"], unrelated)
+                    self.assertEqual(
+                        records["decypharr.torrent"]["note"], "legacy metadata retained"
+                    )
+                    self.assertIn(
+                        name.lower(),
+                        records["decypharr.torrent"]["secret_fingerprints"],
+                    )
+                    self.assertNotIn("private-fixture", ledger.read_text())
+
+    def test_visible_legacy_secret_proves_old_credential_before_dumb_rotation(self):
+        clients, requests, desired, apply = self._download_client_fixture()
+        self._seed_legacy_download_client(clients, desired)
+        desired["fields"][2]["value"] = "rotated-after-legacy-proof"
+        self.assertEqual(apply(), (True, 1))
+        self.assertEqual(clients[0]["fields"][2]["value"], "rotated-after-legacy-proof")
+        self.assertEqual(sum(method == "PUT" for method, *_ in requests), 1)
+
+    def test_unknown_or_different_legacy_record_cannot_be_adopted_from_a_mask(self):
+        clients, requests, desired, apply = self._download_client_fixture(
+            mask_secrets=True
+        )
+        ledger, _ = self._seed_legacy_download_client(
+            clients, desired, different_secret=True
+        )
+        before, receipt = copy.deepcopy(clients), ledger.read_bytes()
+        with self.assertRaises(dec.ManagedIntegrationConflict):
+            apply()
+        self.assertEqual(clients, before)
+        self.assertEqual(ledger.read_bytes(), receipt)
+        self.assertFalse(any(method in {"PUT", "POST"} for method, *_ in requests))
+
+    def test_legacy_masked_record_cannot_guess_an_old_secret_after_rotation(self):
+        clients, requests, desired, apply = self._download_client_fixture(
+            mask_secrets=True
+        )
+        self._seed_legacy_download_client(clients, desired)
+        desired["fields"][2]["value"] = "new-unprovable-desired-secret"
+        with self.assertRaises(dec.ManagedIntegrationConflict):
+            apply()
+        self.assertFalse(any(method == "PUT" for method, *_ in requests))
+
+    def test_pr_aggregate_receipt_upgrades_or_rotates_without_manual_adoption(self):
+        for rotate in (False, True):
+            with self.subTest(rotate=rotate):
+                clients, requests, desired, apply = self._download_client_fixture(
+                    mask_secrets=True
+                )
+                apply()
+                ledger = self.root / ".dumb-integrations.json"
+                records = read_ownership(ledger)
+                records["decypharr.torrent"].pop("secret_fingerprints")
+                write_ownership(ledger, records)
+                if rotate:
+                    desired["fields"][2]["value"] = "aggregate-record-rotation"
+                self.assertEqual(apply(), (rotate, 1))
+                self.assertEqual(
+                    sum(method == "PUT" for method, *_ in requests), int(rotate)
+                )
+                self.assertIn(
+                    "secret_fingerprints", read_ownership(ledger)["decypharr.torrent"]
+                )
+
+    def test_aggregate_only_record_rejects_visible_secret_drift_without_writes(self):
+        for name in ("password", "apiKey"):
+            with self.subTest(name=name):
+                clients, requests, desired, apply = self._download_client_fixture(
+                    secret_names=(name,)
+                )
+                apply()
+                ledger = self.root / ".dumb-integrations.json"
+                records = read_ownership(ledger)
+                records["decypharr.torrent"].pop("secret_fingerprints")
+                write_ownership(ledger, records)
+                clients[0]["fields"][2]["value"] = "external-aggregate-edit"
+                desired["fields"][1]["value"] = 8283
+                before, receipt = copy.deepcopy(clients), ledger.read_bytes()
+                with self.assertRaises(dec.ManagedIntegrationConflict):
+                    apply()
+                self.assertEqual(clients, before)
+                self.assertEqual(ledger.read_bytes(), receipt)
+                self.assertFalse(any(method == "PUT" for method, *_ in requests))
+
+    def test_mixed_aggregate_legacy_upgrade_requires_exact_old_secret_proof(self):
+        for rotate_hidden in (False, True):
+            with self.subTest(rotate_hidden=rotate_hidden):
+                clients, requests, desired, apply = self._download_client_fixture(
+                    mask_secrets={"password"}, secret_names=("password", "apiKey")
+                )
+                apply()
+                ledger = self.root / ".dumb-integrations.json"
+                records = read_ownership(ledger)
+                records["decypharr.torrent"].pop("secret_fingerprints")
+                write_ownership(ledger, records)
+                if rotate_hidden:
+                    desired["fields"][2]["value"] = "unproven-new-hidden-value"
+                    desired["fields"][3]["value"] = "new-visible-value"
+                    receipt, before = ledger.read_bytes(), copy.deepcopy(clients)
+                    with self.assertRaises(dec.ManagedIntegrationConflict):
+                        apply()
+                    self.assertEqual(ledger.read_bytes(), receipt)
+                    self.assertEqual(clients, before)
+                else:
+                    self.assertEqual(apply(), (False, 1))
+                    self.assertIn(
+                        "secret_fingerprints",
+                        read_ownership(ledger)["decypharr.torrent"],
+                    )
+                self.assertFalse(any(method == "PUT" for method, *_ in requests))
+
+    def test_exact_client_id_is_required_even_for_matching_legacy_fingerprint(self):
+        clients, requests, desired, apply = self._download_client_fixture()
+        ledger, _ = self._seed_legacy_download_client(clients, desired)
+        records = read_ownership(ledger)
+        records["decypharr.torrent"]["id"] = True
+        write_ownership(ledger, records)
+        with self.assertRaises(dec.ManagedIntegrationConflict):
+            apply()
+        self.assertFalse(any(method in {"PUT", "POST"} for method, *_ in requests))
+
+    def test_malformed_owner_entry_cannot_orphan_a_new_client(self):
+        for malformed in ("invalid-record", [], None, 0):
+            with self.subTest(malformed=malformed):
+                clients, requests, _desired, apply = self._download_client_fixture()
+                ledger = self.root / ".dumb-integrations.json"
+                write_ownership(
+                    ledger,
+                    {
+                        "decypharr.torrent": malformed,
+                        "unrelated.provider": {"note": "retain"},
+                    },
+                )
+                receipt = ledger.read_bytes()
+                observed = []
+                with results.integration_results(observed):
+                    with self.assertRaises(dec.ManagedIntegrationConflict):
+                        apply()
+                self.assertEqual(observed[-1].execution, "waiting_input")
+                self.assertEqual(clients, [])
+                self.assertEqual(ledger.read_bytes(), receipt)
+                self.assertFalse(
+                    any(method in {"PUT", "POST"} for method, *_ in requests)
+                )
+
+    def test_reserved_desired_mask_never_mutates_arr_or_ownership(self):
+        for name in ("password", "apiKey"):
+            for existing in (False, True):
+                with self.subTest(name=name, existing=existing):
+                    clients, requests, desired, apply = self._download_client_fixture(
+                        mask_secrets=True, secret_names=(name,)
+                    )
+                    ledger = self.root / ".dumb-integrations.json"
+                    if existing:
+                        apply()
+                    else:
+                        ledger.unlink(missing_ok=True)
+                    before = copy.deepcopy(clients)
+                    receipt = ledger.read_bytes() if ledger.exists() else None
+                    requests.clear()
+                    desired["fields"][2]["value"] = dec._ARR_MASKED_SECRET
+                    observed = []
+                    with results.integration_results(observed):
+                        with self.assertRaises(dec.ManagedIntegrationConflict):
+                            apply()
+                    self.assertEqual(observed[-1].execution, "waiting_input")
+                    self.assertEqual(clients, before)
+                    self.assertEqual(
+                        ledger.read_bytes() if ledger.exists() else None, receipt
+                    )
+                    self.assertEqual(requests, [])
 
     def test_download_client_preserves_deliberate_disable(self):
         clients, requests, desired, apply = self._download_client_fixture()

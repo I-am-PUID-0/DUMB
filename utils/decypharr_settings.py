@@ -826,6 +826,167 @@ _ARR_MASKED_SECRET = "********"
 _ARR_SECRET_FIELDS = frozenset({"password", "apikey"})
 
 
+def _download_client_fields(client):
+    return {
+        str(field.get("name") or "").lower(): field.get("value")
+        for field in client.get("fields") or []
+        if isinstance(field, dict)
+    }
+
+
+def _download_client_secret_names(managed_fields):
+    return {str(name).lower() for name in managed_fields} & _ARR_SECRET_FIELDS
+
+
+def download_client_owned_snapshot(client, managed_fields, *, masked=True):
+    """The existing managed projection; opaque values never prove a credential."""
+    values = _download_client_fields(client)
+    secrets = _download_client_secret_names(managed_fields)
+    return {
+        "name": client.get("name"),
+        "implementation": client.get("implementation"),
+        "fields": {
+            str(name).lower(): (
+                _ARR_MASKED_SECRET
+                if masked
+                and str(name).lower() in secrets
+                and values.get(str(name).lower())
+                else values.get(str(name).lower())
+            )
+            for name in managed_fields
+        },
+    }
+
+
+def _download_client_secret_fingerprints(values, names):
+    return {name: fingerprint({name: values.get(name)}) for name in names}
+
+
+def _download_client_ownership_proof(record, client, managed_fields, desired=None):
+    if (
+        not isinstance(record, dict)
+        or not isinstance(client, dict)
+        or client.get("id") is None
+        or isinstance(client.get("id"), bool)
+        or type(record.get("id")) is not type(client.get("id"))
+        or record.get("id") != client.get("id")
+    ):
+        return None
+    names = _download_client_secret_names(managed_fields)
+    values = _download_client_fields(client)
+    raw = download_client_owned_snapshot(client, managed_fields, masked=False)
+    opaque = download_client_owned_snapshot(client, managed_fields)
+    stored = record.get("fingerprint")
+    per_field = record.get("secret_fingerprints")
+    if per_field is not None:
+        if (
+            not isinstance(per_field, dict)
+            or set(per_field) != names
+            or any(
+                not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+                for value in per_field.values()
+            )
+            or stored != fingerprint(opaque)
+        ):
+            return None
+        return (
+            dict(per_field)
+            if all(
+                values.get(name) == _ARR_MASKED_SECRET
+                or per_field[name] == fingerprint({name: values.get(name)})
+                for name in names
+            )
+            else None
+        )
+    # An exact old raw snapshot proves visible credentials, including clears.
+    if stored == fingerprint(raw) and all(
+        values.get(name) != _ARR_MASKED_SECRET for name in names
+    ):
+        return _download_client_secret_fingerprints(values, names)
+    desired_values = (
+        _download_client_fields(desired) if isinstance(desired, dict) else {}
+    )
+    # Recover the original failed masked readback only by reproducing the exact
+    # old raw digest. Never substitute a DIFFERENT visible current credential.
+    reconstructed = dict(values)
+    reconstructable = desired is not None
+    if desired is not None:
+        for name in names:
+            if values.get(name) == _ARR_MASKED_SECRET:
+                if (
+                    name not in desired_values
+                    or desired_values[name] == _ARR_MASKED_SECRET
+                ):
+                    reconstructable = False
+                    break
+                reconstructed[name] = desired_values[name]
+        rebuilt = {
+            **raw,
+            "fields": {name: reconstructed.get(name) for name in raw["fields"]},
+        }
+        if reconstructable and stored == fingerprint(rebuilt):
+            return _download_client_secret_fingerprints(reconstructed, names)
+    if stored != fingerprint(opaque):
+        return None
+    aggregate = record.get("secret")
+    if not isinstance(aggregate, str) or not re.fullmatch(r"[0-9a-f]{64}", aggregate):
+        return None
+    active = {name: value for name, value in values.items() if name in names}
+    if (
+        all(value != _ARR_MASKED_SECRET for value in active.values())
+        and fingerprint(active) == aggregate
+    ):
+        return _download_client_secret_fingerprints(values, names)
+    # The PR's single-secret aggregate is already that field's digest.
+    if len(active) == 1:
+        name = next(iter(active))
+        proof = _download_client_secret_fingerprints(values, names)
+        proof[name] = aggregate
+        return (
+            proof
+            if values[name] == _ARR_MASKED_SECRET
+            or proof[name] == fingerprint({name: values[name]})
+            else None
+        )
+    if (
+        reconstructable
+        and fingerprint({name: reconstructed.get(name) for name in active}) == aggregate
+    ):
+        return _download_client_secret_fingerprints(reconstructed, names)
+    desired_secrets = {
+        name: value for name, value in desired_values.items() if name in names
+    }
+    if desired is not None and fingerprint(desired_secrets) == aggregate:
+        proof = _download_client_secret_fingerprints(desired_values, names)
+        return (
+            proof
+            if all(
+                values.get(name) == _ARR_MASKED_SECRET
+                or proof[name] == fingerprint({name: values.get(name)})
+                for name in names
+            )
+            else None
+        )
+    if all(not value or value == _ARR_MASKED_SECRET for value in active.values()):
+        return {
+            name: (
+                None
+                if values.get(name) == _ARR_MASKED_SECRET
+                else fingerprint({name: values.get(name)})
+            )
+            for name in names
+        }
+    return None
+
+
+def download_client_ownership_matches(record, client, managed_fields, *, desired=None):
+    """Read-only proof for generic/native readers; never adopt or write state."""
+    return (
+        _download_client_ownership_proof(record, client, managed_fields, desired)
+        is not None
+    )
+
+
 def _upsert_managed_download_client(
     arr_host,
     arr_api_key,
@@ -854,33 +1015,8 @@ def _upsert_managed_download_client(
             arr_action_result(provider, action, arr_host, manager, **kwargs)
         )
 
-    def fields_map(item):
-        return {
-            str(field.get("name") or "").lower(): field.get("value")
-            for field in item.get("fields") or []
-            if isinstance(field, dict)
-        }
-
-    # Arr applications never return a saved secret; they answer "********".
-    # Compare and fingerprint secrets as that placeholder, and track the value
-    # DUMB sent through a separate digest so a rotated key is still pushed.
-    managed_secrets = {
-        str(name).lower() for name in managed_fields
-    } & _ARR_SECRET_FIELDS
-
-    def masked(client):
-        client = dict(client)
-        fields = []
-        for field in client.get("fields") or []:
-            field = dict(field)
-            if str(field.get("name") or "").lower() in managed_secrets and field.get(
-                "value"
-            ):
-                field["value"] = _ARR_MASKED_SECRET
-            fields.append(field)
-        client["fields"] = fields
-        return client
-
+    fields_map = _download_client_fields
+    managed_secrets = _download_client_secret_names(managed_fields)
     desired_secret = fingerprint(
         {
             name: value
@@ -891,6 +1027,18 @@ def _upsert_managed_download_client(
 
     url = _arr_url(arr_host, api_version, "downloadclient")
     try:
+        if any(
+            value == _ARR_MASKED_SECRET
+            for name, value in fields_map(desired).items()
+            if name in managed_secrets
+        ):
+            outcome(
+                execution="waiting_input",
+                detail="Replace the Arr masked placeholder with the actual configured credential before retrying.",
+            )
+            raise ManagedIntegrationConflict(
+                "A masked placeholder cannot be used as the desired credential"
+            )
         existing = request(url, arr_api_key, "GET")
         if not isinstance(existing, list):
             raise ValueError("Unexpected download client response")
@@ -925,24 +1073,26 @@ def _upsert_managed_download_client(
         ledger_path = arr_ownership_path(arr_host, manager)
         records = read_ownership(ledger_path)
         owner_key = f"{provider}.{desired.get('protocol')}"
-        owned = records.get(owner_key) or {}
+        owned = records.get(owner_key, {})
+        if not isinstance(owned, dict):
+            outcome(
+                execution="waiting_input",
+                detail="Saved download client ownership metadata requires review; existing settings and records were preserved.",
+            )
+            raise ManagedIntegrationConflict(
+                "Download client ownership metadata needs confirmation"
+            )
         match = matches[0] if matches else None
 
         def owned_fields_snapshot(client):
-            values = fields_map(masked(client))
-            return {
-                "name": client.get("name"),
-                "implementation": client.get("implementation"),
-                "fields": {
-                    str(name).lower(): values.get(str(name).lower())
-                    for name in managed_fields
-                },
-            }
+            return download_client_owned_snapshot(client, managed_fields)
 
-        if match and (
-            owned.get("id") != match.get("id")
-            or owned.get("fingerprint") != fingerprint(owned_fields_snapshot(match))
-        ):
+        proof = (
+            _download_client_ownership_proof(owned, match, managed_fields, desired)
+            if match
+            else {}
+        )
+        if match and (proof is None or any(value is None for value in proof.values())):
             outcome(
                 execution="waiting_input",
                 detail="An existing download client is unowned or was edited outside DUMB. Preserve it or explicitly adopt it before retrying.",
@@ -959,13 +1109,25 @@ def _upsert_managed_download_client(
         payload = dict(desired) if match is None else dict(match)
         managed = {str(name).lower() for name in managed_fields}
         desired_fields = fields_map(desired)
+        secret_changes = {
+            name
+            for name in managed_secrets & desired_fields.keys()
+            if proof.get(name) != fingerprint({name: desired_fields[name]})
+        }
         if match:
             fields = [dict(field) for field in match.get("fields") or []]
             found = set()
             for field in fields:
                 name = str(field.get("name") or "").lower()
                 if name in managed and name in desired_fields:
-                    field["value"] = desired_fields[name]
+                    # Preserve Arr's opaque unchanged value on unrelated writes.
+                    # Only a proven DUMB credential rotation sends a new secret.
+                    if not (
+                        name in managed_secrets
+                        and field.get("value") == _ARR_MASKED_SECRET
+                        and name not in secret_changes
+                    ):
+                        field["value"] = desired_fields[name]
                     found.add(name)
             fields.extend(
                 dict(field)
@@ -973,11 +1135,15 @@ def _upsert_managed_download_client(
                 if str(field.get("name") or "").lower() in managed - found
             )
             payload["fields"] = fields
-        changed = (
-            match is None
-            or masked(payload) != masked(match)
-            or owned.get("secret") != desired_secret
-        )
+        changed = match is None or payload != match or bool(secret_changes)
+        secret_fingerprints = {
+            name: (
+                fingerprint({name: desired_fields[name]})
+                if name in desired_fields
+                else proof.get(name, fingerprint({name: fields_map(payload).get(name)}))
+            )
+            for name in managed_secrets
+        }
         client_id = match.get("id") if match else None
         if changed:
             saved = request(
@@ -993,9 +1159,11 @@ def _upsert_managed_download_client(
         # Reserve the exact expected state before readback. A temporary GET
         # failure after successful POST/PUT must not orphan our own connection.
         records[owner_key] = {
+            **owned,
             "id": client_id,
             "fingerprint": fingerprint(owned_fields_snapshot(payload)),
             "secret": desired_secret,
+            "secret_fingerprints": secret_fingerprints,
         }
         write_ownership(ledger_path, records)
         saved = request(f"{url}/{client_id}", arr_api_key, "GET")
@@ -1018,9 +1186,11 @@ def _upsert_managed_download_client(
             )
             raise ManagedIntegrationReadbackError("Download client readback failed")
         records[owner_key] = {
+            **owned,
             "id": client_id,
             "fingerprint": fingerprint(owned_fields_snapshot(saved)),
             "secret": desired_secret,
+            "secret_fingerprints": secret_fingerprints,
         }
         write_ownership(ledger_path, records)
         outcome(

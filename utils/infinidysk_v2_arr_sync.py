@@ -2,6 +2,7 @@
 
 import copy
 from pathlib import Path
+import re
 import threading
 
 from utils.core_services import has_core_service
@@ -108,16 +109,20 @@ def _all_scopes(config):
 
 def _generic_owned(records, client):
     """Honor the existing managed helper's exact ID and field projection."""
+    from utils.decypharr_settings import download_client_ownership_matches
+
     owner = records.get("infinidysk.usenet") or {}
-    values = _fields(client)
-    snapshot = {
-        "name": client.get("name"),
-        "implementation": client.get("implementation"),
-        "fields": {name: values.get(name) for name in _MANAGED_FIELDS},
-    }
-    return owner.get("id") == client.get("id") and owner.get(
-        "fingerprint"
-    ) == _fingerprint(snapshot)
+    return download_client_ownership_matches(owner, client, _MANAGED_FIELDS)
+
+
+def _native_credential_owned(record, client):
+    from utils.decypharr_settings import _ARR_MASKED_SECRET
+
+    previous = record.get("credential_fingerprint")
+    if not isinstance(previous, str) or re.fullmatch(r"[a-f0-9]{64}", previous) is None:
+        return False
+    current = _fields(client).get("apikey")
+    return current == _ARR_MASKED_SECRET or previous == _fingerprint(current)
 
 
 def _record(scope, connection, client):
@@ -259,6 +264,8 @@ def _sync_arr_clients(
                 "ownership_unverified", scope["process_name"]
             ) from None
         record = records.get(_OWNER)
+        native_record = record
+        generic_proven = False
         if record:
             if (
                 not isinstance(record, dict)
@@ -337,9 +344,8 @@ def _sync_arr_clients(
                     "client_ambiguous", scope["process_name"]
                 )
             client = matches[0]
-            if not _generic_owned(records, client) and not _passes(
-                request, connection, scope, client
-            ):
+            generic_proven = _generic_owned(records, client)
+            if not generic_proven and not _passes(request, connection, scope, client):
                 raise ArrClientReconciliationError(
                     "proof_missing", scope["process_name"]
                 )
@@ -351,8 +357,31 @@ def _sync_arr_clients(
                     "scope_changed", scope["process_name"]
                 )
             record = _record(scope, connection, current)
+
+        def check_client_ownership():
+            check_current()
+            current_client = _call(
+                request, connection, scope, f"downloadclient/{record['client_id']}"
+            )
+            if native_record and not _native_credential_owned(
+                native_record, current_client
+            ):
+                raise ArrClientReconciliationError(
+                    "scope_changed", scope["process_name"]
+                )
+            if generic_proven and not _generic_owned(records, current_client):
+                raise ArrClientReconciliationError(
+                    "scope_changed", scope["process_name"]
+                )
+
+        if (
+            native_record
+            and type(record.get("client_id")) is int
+            and record["client_id"] > 0
+        ):
+            check_client_ownership()
         result = reconcile_saved_client(
-            request, connection, scope, service, record, key, check_current
+            request, connection, scope, service, record, key, check_client_ownership
         )
         check_current()
         record_managed_binding(scope, connection, record, key)
