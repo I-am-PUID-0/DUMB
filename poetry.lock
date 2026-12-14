@@ -847,14 +847,14 @@ files = [
 
 [[package]]
 name = "fastapi"
-version = "0.165.1"
+version = "0.167.0"
 description = "FastAPI framework, high performance, easy to learn, fast to code, ready for production"
 optional = false
 python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "fastapi-0.165.1-py3-none-any.whl", hash = "sha256:67064692e45839910709f7d39e1ebaafcc7af022e3b2e1d3a80eea6baceb3c8b"},
-    {file = "fastapi-0.165.1.tar.gz", hash = "sha256:d8c10e536963d61a40379cc9e7e3dc677b4be27061aa4c8b5332dea7ec30c4a8"},
+    {file = "fastapi-0.167.0-py3-none-any.whl", hash = "sha256:22199e232db1f211319e78da9a3eaea1ed18e1060d9c712d194f430a86cf68da"},
+    {file = "fastapi-0.167.0.tar.gz", hash = "sha256:824ab1a0aaed21e2bfea98c9e4b77e673d5d75a26e7e2d61c599319b822cd432"},
 ]
 
 [package.dependencies]
@@ -863,7 +863,7 @@ anyio = ">=4.1.0"
 opentelemetry-api = ">=1.44.0"
 pydantic = ">=2.9.0"
 starlette = ">=1.6.0"
-typing-extensions = ">=4.8.0"
+typing-extensions = ">=4.13.0"
 typing-inspection = ">=0.4.2"
 
 [package.extras]
@@ -2693,4 +2693,4 @@ test = ["pytest", "pytest-cov"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.11,<4.0"
-content-hash = "1b7053edf2a15103402cf3aec0a9e3b565a36e5603e8a1a4d26c584acbe447c6"
+content-hash = "5330f0091aa61dda30d74ea551c72c0c5a022d9b24f546d50d7e1e458e85024e"
