@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.27.0",
-  "source": "e871059fb563a12edea06aab9a26759dead83111",
+  "source": "82d963bb3b1e8a45a31a3a3d0bbec673771f365e",
   "frontend_source": "9ddbab0cc3bba2acc628fa8903a28e65d6598502",
   "prose": {
     "version": "2.27.0",
-    "source": "e871059fb563a12edea06aab9a26759dead83111",
+    "source": "82d963bb3b1e8a45a31a3a3d0bbec673771f365e",
     "frontend_source": "9ddbab0cc3bba2acc628fa8903a28e65d6598502",
-    "docs_ref": "a3042ab2fdb29be0562988ad86a55d1906784064"
+    "docs_ref": "1ed1b5b66ce48da322a6990f8ba8075603867ec5"
   },
   "documentation": {
-    "version": "1.26.17",
+    "version": "1.26.19",
     "kind": "release",
-    "commit": "1ed1b5b66ce48da322a6990f8ba8075603867ec5",
-    "tag": "1.26.17",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.17",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/1ed1b5b66ce48da322a6990f8ba8075603867ec5",
+    "commit": "04a145259b4d918ca94b6c512ea0e065777d14d2",
+    "tag": "1.26.19",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.19",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/04a145259b4d918ca94b6c512ea0e065777d14d2",
     "dirty": false
   },
   "pages": [
