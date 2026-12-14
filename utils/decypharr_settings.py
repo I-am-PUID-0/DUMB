@@ -822,6 +822,10 @@ class ManagedIntegrationReadbackError(ManagedIntegrationConflict):
     retryable = True
 
 
+_ARR_MASKED_SECRET = "********"
+_ARR_SECRET_FIELDS = frozenset({"password", "apikey"})
+
+
 def _upsert_managed_download_client(
     arr_host,
     arr_api_key,
@@ -856,6 +860,34 @@ def _upsert_managed_download_client(
             for field in item.get("fields") or []
             if isinstance(field, dict)
         }
+
+    # Arr applications never return a saved secret; they answer "********".
+    # Compare and fingerprint secrets as that placeholder, and track the value
+    # DUMB sent through a separate digest so a rotated key is still pushed.
+    managed_secrets = {
+        str(name).lower() for name in managed_fields
+    } & _ARR_SECRET_FIELDS
+
+    def masked(client):
+        client = dict(client)
+        fields = []
+        for field in client.get("fields") or []:
+            field = dict(field)
+            if str(field.get("name") or "").lower() in managed_secrets and field.get(
+                "value"
+            ):
+                field["value"] = _ARR_MASKED_SECRET
+            fields.append(field)
+        client["fields"] = fields
+        return client
+
+    desired_secret = fingerprint(
+        {
+            name: value
+            for name, value in fields_map(desired).items()
+            if name in managed_secrets
+        }
+    )
 
     url = _arr_url(arr_host, api_version, "downloadclient")
     try:
@@ -897,7 +929,7 @@ def _upsert_managed_download_client(
         match = matches[0] if matches else None
 
         def owned_fields_snapshot(client):
-            values = fields_map(client)
+            values = fields_map(masked(client))
             return {
                 "name": client.get("name"),
                 "implementation": client.get("implementation"),
@@ -941,7 +973,11 @@ def _upsert_managed_download_client(
                 if str(field.get("name") or "").lower() in managed - found
             )
             payload["fields"] = fields
-        changed = payload != match
+        changed = (
+            match is None
+            or masked(payload) != masked(match)
+            or owned.get("secret") != desired_secret
+        )
         client_id = match.get("id") if match else None
         if changed:
             saved = request(
@@ -959,6 +995,7 @@ def _upsert_managed_download_client(
         records[owner_key] = {
             "id": client_id,
             "fingerprint": fingerprint(owned_fields_snapshot(payload)),
+            "secret": desired_secret,
         }
         write_ownership(ledger_path, records)
         saved = request(f"{url}/{client_id}", arr_api_key, "GET")
@@ -967,6 +1004,11 @@ def _upsert_managed_download_client(
             saved_fields.get(name) != value
             for name, value in desired_fields.items()
             if name in managed
+            and not (
+                name in managed_secrets
+                and value
+                and saved_fields.get(name) == _ARR_MASKED_SECRET
+            )
         ):
             outcome(
                 execution="failed",
@@ -978,6 +1020,7 @@ def _upsert_managed_download_client(
         records[owner_key] = {
             "id": client_id,
             "fingerprint": fingerprint(owned_fields_snapshot(saved)),
+            "secret": desired_secret,
         }
         write_ownership(ledger_path, records)
         outcome(
