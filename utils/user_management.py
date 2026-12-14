@@ -34,7 +34,13 @@ NETWORK_FILESYSTEM_TYPES = {
 }
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
 PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
-    {".dumb-setup", "installation-backups", "backup-storage", "silo-updates"}
+    {
+        ".dumb-setup",
+        "installation-backups",
+        "backup-storage",
+        "silo-updates",
+        "notice-preferences",
+    }
 )
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
     frozenset({"arr-postgres-migration", "migrations"})

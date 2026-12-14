@@ -41,6 +41,7 @@ from api.routers.notifications import notifications_router
 from api.routers.authelia import authelia_router
 from api.routers.rclone_optimizer import rclone_optimizer_router
 from api.routers.media_protection import media_protection_router
+from api.routers.preferences import preferences_router
 from utils.config_loader import CONFIG_MANAGER
 from utils.project_metadata import get_project_version
 from utils.runtime_paths import pyproject_file
@@ -285,6 +286,7 @@ def create_app() -> FastAPI:
         tags=["Media Protection"],
     )
     app.include_router(config_router, prefix="/config", tags=["Configuration"])
+    app.include_router(preferences_router, prefix="/preferences", tags=["Preferences"])
     app.include_router(health_router, prefix="/health", tags=["Health"])
     app.include_router(logs_router, prefix="/logs", tags=["Logs"])
     app.include_router(metrics_router, prefix="/metrics", tags=["Metrics"])

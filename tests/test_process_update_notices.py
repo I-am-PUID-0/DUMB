@@ -126,6 +126,24 @@ class FakeUpdater:
 
 
 class ProcessUpdateNoticeHelperTests(unittest.TestCase):
+    def test_preferences_use_stable_keys_without_changing_public_notice_ids(self):
+        status = {
+            "process_name": "DUMB API",
+            "status": "update_available",
+            "available_version": "2.27.0",
+            "checked_at": 10,
+        }
+        first = process_router._build_update_notice_entry(status)
+        later = process_router._build_update_notice_entry({**status, "checked_at": 20})
+        self.assertEqual(first["id"], "DUMB API:update_available:2.27.0")
+        self.assertEqual(first["id"], later["id"])
+        self.assertRegex(first["preference_key"], r"^update:v1:[a-f0-9]{64}$")
+        self.assertEqual(first["preference_key"], later["preference_key"])
+        unknown = process_router._build_update_notice_entry(
+            {"process_name": "DUMB API", "status": "update_available", "checked_at": 10}
+        )
+        self.assertNotIn("preference_key", unknown)
+
     def test_notice_preserves_explicit_source_target_evidence(self):
         for installed in (True, False):
             with self.subTest(installed=installed):

@@ -31,6 +31,7 @@ from utils.cli_debrid_runtime import (
 from utils.cli_source_capabilities import cli_mount_backend, cli_source_capability
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
+from utils.notice_identity import update_notice_preference_key
 from utils.runtime_paths import pyproject_file
 from utils.arrangement_catalog import service_metadata
 from utils.dependency_map import (
@@ -2971,6 +2972,7 @@ def _build_update_notice_entry(status: dict, process_entry: dict | None = None) 
     entry = {
         "id": status.get("id")
         or f"{process_name}:{status.get('status')}:{available_version or status.get('checked_at')}",
+        "preference_key": update_notice_preference_key(status, process_entry),
         "type": status.get("type")
         or (
             "available"
@@ -6589,6 +6591,8 @@ async def cleanup_install_cache(
 async def get_capabilities(current_user: str = Depends(get_optional_current_user)):
     return {
         **versioned_capabilities(get_project_version(pyproject_file())),
+        "notice_preferences": True,
+        "notice_preferences_protocol": 1,
         "setup_arrangements": True,
         "setup_library_path_browser": True,
         "setup_infinidysk_runtime_choices": True,

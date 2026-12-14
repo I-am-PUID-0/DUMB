@@ -1,3 +1,4 @@
+import importlib
 import json
 import sys
 import tempfile
@@ -106,14 +107,57 @@ def _install_process_router_stubs():
     sys.modules.setdefault("psutil", psutil)
 
 
-_install_process_router_stubs()
-sys.modules.pop("api.routers.process", None)
+def _load_process_router_with_scoped_stubs():
+    from api import routers
+
+    missing = object()
+    previous = getattr(routers, "process", missing)
+    # Discovery must not leave router-only stand-ins in the shared import table.
+    # Preserve the captured module for these tests, then restore both import
+    # mechanisms so later tests get the actual cache and controller modules.
+    with patch.dict(sys.modules):
+        _install_process_router_stubs()
+        sys.modules.pop("api.routers.process", None)
+        try:
+            return importlib.import_module("api.routers.process")
+        finally:
+            if previous is missing:
+                vars(routers).pop("process", None)
+            else:
+                routers.process = previous
 
 
-from api.routers import process as process_router
+process_router = _load_process_router_with_scoped_stubs()
 
 
 class ProcessResponseSanitizerTests(unittest.TestCase):
+    def test_fixture_restores_shared_modules_and_parent_package_binding(self):
+        from api import routers
+
+        before = dict(sys.modules)
+        missing = object()
+        previous = getattr(routers, "process", missing)
+        loaded = _load_process_router_with_scoped_stubs()
+        self.assertIsNot(loaded, process_router)
+        for name in (
+            "fastapi",
+            "fastapi.concurrency",
+            "pydantic",
+            "utils.dependencies",
+            "utils.config_loader",
+            "utils.setup",
+            "utils.core_services",
+            "utils.dependency_map",
+            "utils.versions",
+            "utils.install_cache",
+            "api.routers.process",
+            "psutil",
+        ):
+            self.assertIs(
+                before.get(name, missing), sys.modules.get(name, missing), name
+            )
+        self.assertIs(previous, getattr(routers, "process", missing))
+
     def test_nzbdav_project_links_include_maintained_fork_sponsor(self):
         repo_url, sponsorship_url = process_router._service_project_urls(
             "infinidysk",
