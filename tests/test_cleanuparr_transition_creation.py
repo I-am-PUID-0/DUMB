@@ -584,6 +584,15 @@ class TargetCreationTests(unittest.TestCase):
         self.assertEqual(progress["status"], "prepared")
         self.assertEqual(progress["target_instance"], self.source_name)
         self.assertTrue(self.handler.running)
+        # The terminal snapshot may precede the worker's final receipt cleanup.
+        # Reap this task-owned thread before removing its disposable directory.
+        from utils import cleanuparr_transition_jobs as preparation_jobs
+
+        with preparation_jobs._LOCK:
+            worker = preparation_jobs._WORKERS.get(queued["prepared_id"])
+        if worker is not None:
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
 
     def test_unrelated_session_override_blocks_creation_before_any_target_mutation(
         self,

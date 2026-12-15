@@ -97,13 +97,6 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Tautulli](https://tautulli.com/)                                | [Tautulli](https://github.com/Tautulli)                             | [Docs](https://github.com/Tautulli/Tautulli/wiki) • [Issues](https://github.com/Tautulli/Tautulli/issues)                                       | [Donate](https://tautulli.com/#donate)                                                            |
 | [Whisparr](https://github.com/Whisparr/Whisparr)                  | [Whisparr Team](https://github.com/Whisparr)                         | [Docs](https://wiki.servarr.com/) • [Discord](https://whisparr.com/discord)                                                                       | [Sponsor](https://opencollective.com/whisparr)                                                   |
 
-Development onboarding offers Cleanuparr for missing-media and quality-upgrade
-searches, with download cleanup enabled separately. Existing NeutArr instances
-remain supported. Its optional migration creates a paused Cleanuparr replacement
-with the same instance name and linked-service assignments; separate Cleanuparr
-onboarding is not required. NeutArr keeps running until the reviewed switch.
-See the [setup and migration guide](https://dumbarr.com/dev/services/core/cleanuparr/).
-
 ### Requests and watchlists
 
 | Project | Author | Community / Docs / Support | 🍻 Support Dev |
@@ -171,8 +164,6 @@ stacks, including:
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
-- Cleanuparr backlog and upgrade searches, optional download cleanup, and a
-  reviewed migration path for existing NeutArr users in development builds
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
 - Optional DUMB-managed Authelia identity provider with DUMB and Traefik Proxy
   Admin OIDC linking plus reusable Traefik ForwardAuth protection

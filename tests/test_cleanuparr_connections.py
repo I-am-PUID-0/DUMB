@@ -518,6 +518,7 @@ class CleanuparrTransitionTests(CleanuparrFixture):
             config=self.config, file_path=str(self.disk), save_config=save
         )
         self.transitions = str(self.root / "transitions")
+        patch.object(transition, "_DIRECTORY", self.transitions).start()
 
     def prepare(self):
         plan = transition.preview_transition(self.config, "fixture", "fixture")

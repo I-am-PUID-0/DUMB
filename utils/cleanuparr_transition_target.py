@@ -14,7 +14,11 @@ import time
 from utils.arrangement_http import ApiClient, ApiError
 from utils.cleanuparr_settings import CleanuparrSetupError, _state_path, instance_url
 from utils.core_services import get_core_services
-from utils.integration_ownership import fingerprint, read_ownership, write_ownership
+from utils.integration_ownership import fingerprint
+from utils.cleanuparr_transition_io import (
+    read_receipt as read_ownership,
+    write_receipt as write_ownership,
+)
 from utils.runtime_paths import default_config_file
 
 

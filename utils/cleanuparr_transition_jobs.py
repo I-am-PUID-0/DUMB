@@ -9,7 +9,10 @@ import threading
 import time
 import uuid
 
-from utils.integration_ownership import read_ownership, write_ownership
+from utils.cleanuparr_transition_io import (
+    read_receipt as read_ownership,
+    write_receipt as write_ownership,
+)
 
 _LOCK = threading.RLock()
 _JOBS = {}
@@ -75,7 +78,7 @@ def _admit(key):
         )
 
 
-def status_snapshot(record):
+def status_snapshot(record, *, directory=None):
     """Return an interruption-aware copy, without changing retained evidence."""
     snapshot = copy.deepcopy(record)
     if snapshot.get("background_job") is True and snapshot.get("status") in _PENDING:
@@ -83,6 +86,23 @@ def status_snapshot(record):
             worker = _WORKERS.get(snapshot.get("prepared_id"))
             active = worker is not None and worker.is_alive()
         if not active:
+            if directory is not None:
+                # The writer can publish its terminal receipt after our first
+                # read and unregister before this check. Reload outside _LOCK:
+                # enqueue holds jobs -> I/O, never the reverse lock order.
+                fresh = read_ownership(
+                    _transition()._path(snapshot["prepared_id"], directory=directory)
+                )
+                if any(
+                    fresh.get(key) != snapshot.get(key)
+                    for key in ("prepared_id", "source_instance", "target_instance")
+                ):
+                    raise _transition().TransitionConflict(
+                        "The retained preparation identity changed while inspecting status."
+                    )
+                if fresh.get("status") not in _PENDING:
+                    return status_snapshot(fresh)
+                snapshot = fresh
             snapshot.update(
                 status="interrupted",
                 phase="interrupted",

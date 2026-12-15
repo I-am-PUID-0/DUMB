@@ -32,7 +32,14 @@ from utils.cleanuparr_settings import (
     initialize_safe_policy,
     reconcile_connection,
 )
-from utils.integration_ownership import fingerprint, read_ownership, write_ownership
+from utils.integration_ownership import (
+    fingerprint,
+    write_ownership as write_native_ownership,
+)
+from utils.cleanuparr_transition_io import (
+    read_receipt as read_ownership,
+    write_receipt as write_ownership,
+)
 from utils.core_services import get_core_services
 from utils.cleanuparr_transition_target import (
     notice_subject,
@@ -814,7 +821,7 @@ def prepare_transition(
                             item["body"],
                         )
                     )
-                write_ownership(ownership_path, ownership)
+                write_native_ownership(ownership_path, ownership)
                 _request(
                     client,
                     "POST",
@@ -860,10 +867,11 @@ def _status_view(record, directory, configuration=None, manager=None):
     if record.get("background_job"):
         from utils.cleanuparr_transition_jobs import status_snapshot
 
-        record = status_snapshot(record)
+        record = status_snapshot(record, directory=directory or _DIRECTORY)
     if record.get("status") == "preparing":
         provisioning = provision_status(
-            record.get("source_instance"), directory or _DIRECTORY
+            record.get("source_instance"),
+            directory or _DIRECTORY,
         )
         if provisioning and provisioning.get("target_instance") == record.get(
             "target_instance"
@@ -1171,7 +1179,7 @@ def cutover_transition(
                         "Native per-instance search activation drifted; source stays stopped until explicit rollback."
                     )
             ownership["search_initialized"] = True
-            write_ownership(ownership_path, ownership)
+            write_native_ownership(ownership_path, ownership)
             if record.get("target_provision_receipt"):
                 target["auto_setup"] = bool(
                     record.get("target_intended_auto_setup", True)
