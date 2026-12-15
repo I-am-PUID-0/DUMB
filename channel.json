@@ -10,12 +10,12 @@
     "docs_ref": "61b24ec8cdc38be7caa9120d8f058f7dce365a60"
   },
   "documentation": {
-    "version": "1.26.32",
+    "version": "1.26.33",
     "kind": "release",
-    "commit": "201cdef104176e9b5fbb3a79877df08855955f9f",
-    "tag": "1.26.32",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.32",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/201cdef104176e9b5fbb3a79877df08855955f9f",
+    "commit": "fdd698bac183bb757569682f205ffc68aa96d70e",
+    "tag": "1.26.33",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.33",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/fdd698bac183bb757569682f205ffc68aa96d70e",
     "dirty": false
   },
   "pages": [
