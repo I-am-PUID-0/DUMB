@@ -421,6 +421,7 @@ RUN if [ -n "$DUMB_API_VERSION" ]; then \
 ARG DUMB_IMAGE_BUILD_ID
 RUN find /dumb/frontend /cli_debrid /zilean -type d -exec chmod go-w '{}' + && \
     find /dumb/frontend /cli_debrid /zilean -type f -exec chmod go-w '{}' + && \
+    python3 /utils/zilean_runtime_layout.py /zilean && \
     python3 /utils/runtime_origins.py --root / --build-id "${DUMB_IMAGE_BUILD_ID}"
 
 

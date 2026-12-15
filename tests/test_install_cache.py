@@ -1,12 +1,14 @@
 import json
 import errno
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from utils import install_cache as install_cache_module
+from utils import zilean_runtime_layout
 from utils.install_cache import InstallCache
 from utils.transactional_install import (
     DeferredClearTransaction,
@@ -221,6 +223,229 @@ class InstallCacheTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 cache.store_artifact("example", "b" * 64, source)
+
+    @staticmethod
+    def _zilean_static_artifact(root):
+        source = root / "zilean-source"
+        webroot = source / "app/wwwroot"
+        webroot.mkdir(parents=True)
+        (webroot / "index.html").write_text("fixture static frontend")
+        (source / "app/zilean-api.dll").write_bytes(b"fixture DLL")
+        (source / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        return source
+
+    def test_zilean_artifact_round_trip_preserves_closed_relocatable_static_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            manifest = cache.store_artifact("zilean", "c" * 64, source)
+            self.assertEqual(manifest["service_key"], "zilean")
+            self.assertIn(
+                {"path": "wwwroot", "type": "symlink", "target": "app/wwwroot"},
+                manifest["entries"],
+            )
+            self.assertEqual(
+                1,
+                sum(
+                    entry["path"] == "app/wwwroot/index.html"
+                    for entry in manifest["entries"]
+                ),
+            )
+            self.assertFalse(
+                any(
+                    entry["path"].startswith("wwwroot/")
+                    for entry in manifest["entries"]
+                )
+            )
+            source.rename(root / "original-source-moved")
+            destination = root / "restored-program"
+            restored, error = cache.restore_artifact("zilean", "c" * 64, destination)
+            self.assertTrue(restored, error)
+            self.assertTrue((destination / "wwwroot").is_symlink())
+            self.assertEqual(os.readlink(destination / "wwwroot"), "app/wwwroot")
+            self.assertEqual(
+                (destination / "wwwroot").resolve(), destination / "app/wwwroot"
+            )
+            self.assertEqual(
+                (destination / "wwwroot/index.html").read_text(),
+                "fixture static frontend",
+            )
+            self.assertEqual(
+                manifest["entries"],
+                cache._manifest_for_tree(destination, service_key="zilean"),
+            )
+
+    def test_zilean_static_directory_alias_is_not_a_generic_artifact_exemption(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            with self.assertRaisesRegex(ValueError, "directory symlink"):
+                cache._manifest_for_tree(source)
+            for service in ("example", "silo", "audiobookshelf", "cli_debrid"):
+                with (
+                    self.subTest(service=service),
+                    self.assertRaisesRegex(ValueError, "directory symlink"),
+                ):
+                    cache.store_artifact(service, "d" * 64, source)
+            self.assertTrue((source / "wwwroot").is_symlink())
+
+    def test_zilean_absolute_legacy_alias_is_not_admitted_to_new_artifacts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            alias = source / "wwwroot"
+            alias.unlink()
+            alias.symlink_to(source / "app/wwwroot", target_is_directory=True)
+            cache = InstallCache(root / "cache")
+            with self.assertRaisesRegex(ValueError, "directory symlink"):
+                cache.store_artifact("zilean", "e" * 64, source)
+            self.assertTrue(alias.is_symlink())
+
+    def test_zilean_unqualified_source_alias_is_refused_before_copying_payload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            with (
+                patch.object(
+                    install_cache_module, "is_zilean_webroot_alias", return_value=False
+                ) as validate_alias,
+                patch.object(install_cache_module.shutil, "copytree") as copy_payload,
+                self.assertRaisesRegex(ValueError, "directory symlink"),
+            ):
+                cache.store_artifact("zilean", "3" * 64, source)
+            validate_alias.assert_called_once_with(source)
+            copy_payload.assert_not_called()
+            self.assertTrue((source / "wwwroot").is_symlink())
+
+    def test_zilean_mounted_static_target_is_rejected_before_copy_or_hash(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            for mounted in (
+                source,
+                source / "app",
+                source / "app/wwwroot",
+                source / "app/wwwroot/nested-mount",
+                source / "wwwroot",
+            ):
+                with (
+                    self.subTest(mounted=mounted),
+                    patch.object(
+                        zilean_runtime_layout,
+                        "_webroot_mounts",
+                        return_value=(Path("/"), mounted),
+                    ),
+                    patch.object(
+                        install_cache_module.shutil, "copytree"
+                    ) as copy_payload,
+                    patch.object(install_cache_module, "sha256_file") as hash_payload,
+                ):
+                    with self.assertRaises(ValueError):
+                        cache.store_artifact("zilean", "5" * 64, source)
+                    with self.assertRaises(ValueError):
+                        cache._manifest_for_tree(source, service_key="zilean")
+                    copy_payload.assert_not_called()
+                    hash_payload.assert_not_called()
+
+    def test_zilean_artifact_corruption_is_quarantined_without_restoring_any_bytes(
+        self,
+    ):
+        for mutation in ("asset", "dll", "mode", "alias"):
+            with (
+                self.subTest(mutation=mutation),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                source = self._zilean_static_artifact(root)
+                cache = InstallCache(root / "cache")
+                cache.store_artifact("zilean", "f" * 64, source)
+                artifact = cache.artifacts / "zilean" / ("f" * 64)
+                files = artifact / "files"
+                if mutation == "asset":
+                    (files / "app/wwwroot/index.html").write_text("changed asset")
+                elif mutation == "dll":
+                    (files / "app/zilean-api.dll").write_bytes(b"changed DLL")
+                elif mutation == "mode":
+                    (files / "app/zilean-api.dll").chmod(0o755)
+                else:
+                    (files / "app/other-wwwroot").mkdir()
+                    (files / "wwwroot").unlink()
+                    (files / "wwwroot").symlink_to(
+                        "app/other-wwwroot", target_is_directory=True
+                    )
+                destination = root / "restored-program"
+                restored, error = cache.restore_artifact(
+                    "zilean", "f" * 64, destination
+                )
+                self.assertFalse(restored)
+                self.assertTrue(error)
+                self.assertFalse(destination.exists())
+                self.assertFalse(artifact.exists())
+                self.assertTrue(any(cache.quarantine.iterdir()))
+
+    def test_zilean_artifact_manifest_is_bound_to_requested_service(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            cache.store_artifact("zilean", "1" * 64, source)
+            artifact = cache.artifacts / "zilean" / ("1" * 64)
+            path = artifact / "manifest.json"
+            manifest = json.loads(path.read_text())
+            manifest["service_key"] = "example"
+            path.write_text(json.dumps(manifest))
+            destination = root / "restored-program"
+            restored, error = cache.restore_artifact("zilean", "1" * 64, destination)
+            self.assertFalse(restored)
+            self.assertIn("service", error)
+            self.assertFalse(destination.exists())
+            self.assertFalse(artifact.exists())
+            self.assertTrue(any(cache.quarantine.iterdir()))
+
+    def test_zilean_empty_static_target_deletion_quarantines_the_artifact(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            (source / "app/wwwroot/index.html").unlink()
+            cache = InstallCache(root / "cache")
+            cache.store_artifact("zilean", "4" * 64, source)
+            artifact = cache.artifacts / "zilean" / ("4" * 64)
+            (artifact / "files/app/wwwroot").rmdir()
+            self.assertTrue((artifact / "files/wwwroot").is_symlink())
+            self.assertFalse((artifact / "files/wwwroot").exists())
+            destination = root / "restored-program"
+            restored, error = cache.restore_artifact("zilean", "4" * 64, destination)
+            self.assertFalse(restored)
+            self.assertTrue(error)
+            self.assertFalse(destination.exists())
+            self.assertFalse(artifact.exists())
+            self.assertTrue(any(cache.quarantine.iterdir()))
+
+    def test_zilean_directory_alias_cannot_be_relabelled_as_another_service(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = self._zilean_static_artifact(root)
+            cache = InstallCache(root / "cache")
+            cache.store_artifact("zilean", "2" * 64, source)
+            original = cache.artifacts / "zilean" / ("2" * 64)
+            wrong_service = cache.artifacts / "example" / ("2" * 64)
+            shutil.copytree(original, wrong_service, symlinks=True)
+            path = wrong_service / "manifest.json"
+            manifest = json.loads(path.read_text())
+            manifest["service_key"] = "example"
+            path.write_text(json.dumps(manifest))
+            destination = root / "restored-program"
+            restored, error = cache.restore_artifact("example", "2" * 64, destination)
+            self.assertFalse(restored)
+            self.assertIn("directory symlink", error)
+            self.assertFalse(destination.exists())
+            self.assertFalse(wrong_service.exists())
+            self.assertTrue(original.exists())
+            self.assertTrue(any(cache.quarantine.iterdir()))
 
     def test_operation_status_is_persisted(self):
         with tempfile.TemporaryDirectory() as temp_dir:

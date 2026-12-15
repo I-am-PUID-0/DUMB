@@ -63,6 +63,7 @@ from utils.service_postgres import (
     validate_infinidysk_postgres_source_selection,
 )
 from utils.zilean_dotnet import prepare_zilean_for_net10
+from utils.zilean_runtime_layout import prepare_zilean_webroot
 from utils.zurg_config import read_zurg_port, update_zurg_config
 from utils.mediastorm_installer import (
     MEDIASTORM_OCI_REFERENCE,
@@ -3315,12 +3316,7 @@ def _setup_project_inner(
             success, error = _prepare_zilean_runtime_data(config)
             if not success:
                 return False, error
-            config_app_wwwroot_dir = os.path.join(
-                config["config_dir"], "app", "wwwroot"
-            )
-            config_wwwroot_dir = os.path.join(config["config_dir"], "wwwroot")
-            if not os.path.exists(config_wwwroot_dir):
-                os.symlink(config_app_wwwroot_dir, config_wwwroot_dir)
+            prepare_zilean_webroot(config["config_dir"])
             try:
                 from utils.prowlarr_settings import ensure_custom_indexers
 

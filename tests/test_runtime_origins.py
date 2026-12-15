@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -202,6 +203,240 @@ class RuntimeOriginTests(unittest.TestCase):
         (cli / "foreign").symlink_to(self.root, target_is_directory=True)
         with self.assertRaises(origins.RuntimeOriginError):
             origins.program_manifest_sha256("cli_debrid", cli)
+
+    def _legacy_zilean_program(self):
+        program = self.program("zilean")
+        webroot = program / "app/wwwroot"
+        webroot.mkdir()
+        (webroot / "main.js").write_text("fixture frontend A")
+        (webroot / "other.js").write_text("fixture frontend B")
+        (program / "app/zilean-api.dll").write_bytes(b"fixture DLL")
+        return program, webroot
+
+    def _assert_legacy_zilean_alias_reproduces_original_projection(self, absolute):
+        program, webroot = self._legacy_zilean_program()
+        record = self.stamp()["zilean"]
+        original = origins.program_manifest_sha256("zilean", program)
+        self.assertEqual(record["baked_manifest_sha256"], original)
+        (program / "wwwroot").symlink_to(
+            webroot if absolute else "app/wwwroot", target_is_directory=True
+        )
+
+        self.assertFalse(origins.baked_payload_matches("zilean", program, record))
+        self.assertNotEqual(
+            original, origins.program_manifest_sha256("zilean", program)
+        )
+        self.assertEqual(
+            original, origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        )
+
+    def test_legacy_zilean_relative_alias_reproduces_pre_alias_projection(self):
+        self._assert_legacy_zilean_alias_reproduces_original_projection(False)
+
+    def test_legacy_zilean_absolute_alias_reproduces_pre_alias_projection(self):
+        self._assert_legacy_zilean_alias_reproduces_original_projection(True)
+
+    def test_legacy_zilean_projection_keeps_asset_dll_mode_and_other_link_changes(self):
+        program, webroot = self._legacy_zilean_program()
+        other_link = webroot / "current.js"
+        other_link.symlink_to("main.js")
+        original = origins.program_manifest_sha256("zilean", program)
+        (program / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        self.assertEqual(
+            original, origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        )
+        normal_with_alias = origins.program_manifest_sha256("zilean", program)
+
+        for path, replacement in (
+            (webroot / "main.js", b"changed frontend bytes"),
+            (program / "app/zilean-api.dll", b"changed DLL bytes"),
+        ):
+            with self.subTest(path=path.name):
+                previous = path.read_bytes()
+                path.write_bytes(replacement)
+                self.assertNotEqual(
+                    original, origins.legacy_zilean_wwwroot_manifest_sha256(program)
+                )
+                self.assertNotEqual(
+                    normal_with_alias,
+                    origins.program_manifest_sha256("zilean", program),
+                )
+                path.write_bytes(previous)
+        for path in (program / "app/zilean-api.dll", webroot):
+            with self.subTest(mode=path.name):
+                previous_mode = path.stat().st_mode & 0o777
+                path.chmod(0o750)
+                self.assertNotEqual(
+                    original, origins.legacy_zilean_wwwroot_manifest_sha256(program)
+                )
+                self.assertNotEqual(
+                    normal_with_alias,
+                    origins.program_manifest_sha256("zilean", program),
+                )
+                path.chmod(previous_mode)
+        other_link.unlink()
+        other_link.symlink_to("other.js")
+        self.assertNotEqual(
+            original, origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        )
+        self.assertNotEqual(
+            normal_with_alias, origins.program_manifest_sha256("zilean", program)
+        )
+
+    def test_legacy_zilean_projection_requires_the_alias_and_not_a_real_directory(self):
+        program, _webroot = self._legacy_zilean_program()
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        alias = program / "wwwroot"
+        alias.mkdir()
+        (alias / "index.html").write_text("independent root web content")
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        self.assertEqual(
+            (alias / "index.html").read_text(), "independent root web content"
+        )
+
+    def test_legacy_zilean_alias_accepts_no_alternate_spelling_or_private_target(self):
+        program, webroot = self._legacy_zilean_program()
+        private = program / "app/data"
+        private.mkdir()
+        (private / "settings.json").write_text("private fixture")
+        external = self.root / "outside-wwwroot"
+        external.mkdir()
+        alias = program / "wwwroot"
+        for target in (
+            "./app/wwwroot",
+            "app//wwwroot",
+            "app/wwwroot/",
+            "app/../app/wwwroot",
+            str(program) + "/app/./wwwroot",
+            "app/data",
+            str(external),
+        ):
+            with self.subTest(target=target):
+                alias.symlink_to(target, target_is_directory=True)
+                try:
+                    with self.assertRaises(origins.RuntimeOriginError):
+                        origins.legacy_zilean_wwwroot_manifest_sha256(program)
+                finally:
+                    alias.unlink()
+        self.assertTrue(webroot.is_dir())
+        self.assertEqual((private / "settings.json").read_text(), "private fixture")
+
+    def test_legacy_zilean_alias_target_must_be_a_real_directory_not_a_link(self):
+        program, webroot = self._legacy_zilean_program()
+        assets = program / "assets"
+        webroot.rename(assets)
+        webroot.symlink_to("../assets", target_is_directory=True)
+        (program / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        self.assertEqual((assets / "main.js").read_text(), "fixture frontend A")
+
+    def test_legacy_zilean_alias_target_cannot_be_missing_or_a_regular_file(self):
+        program, webroot = self._legacy_zilean_program()
+        shutil.rmtree(webroot)
+        (program / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        webroot.write_text("not a directory")
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+
+    def test_legacy_zilean_alias_target_must_remain_controller_owned(self):
+        program, webroot = self._legacy_zilean_program()
+        (program / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        original_fstat = origins.os.fstat
+
+        def foreign_target(descriptor):
+            info = original_fstat(descriptor)
+            if Path(os.readlink(f"/proc/self/fd/{descriptor}")) == webroot:
+                fields = {
+                    name: getattr(info, name)
+                    for name in dir(info)
+                    if name.startswith("st_")
+                }
+                fields["st_uid"] = os.geteuid() + 1
+                return SimpleNamespace(**fields)
+            return info
+
+        with (
+            patch.object(origins.os, "fstat", side_effect=foreign_target),
+            self.assertRaises(origins.RuntimeOriginError),
+        ):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+
+    def test_legacy_zilean_alias_requires_controller_ownership_and_one_link(self):
+        program, _webroot = self._legacy_zilean_program()
+        alias = program / "wwwroot"
+        alias.symlink_to("app/wwwroot", target_is_directory=True)
+        original_stat, original_lstat = origins.os.stat, origins.os.lstat
+
+        def foreign(info):
+            fields = {
+                name: getattr(info, name)
+                for name in dir(info)
+                if name.startswith("st_")
+            }
+            fields["st_uid"] = os.geteuid() + 1
+            return SimpleNamespace(**fields)
+
+        def stat_alias(path, *args, **kwargs):
+            info = original_stat(path, *args, **kwargs)
+            if kwargs.get("follow_symlinks") is False and (
+                Path(path) == alias
+                or path == "wwwroot"
+                and kwargs.get("dir_fd") is not None
+            ):
+                return foreign(info)
+            return info
+
+        def lstat_alias(path, *args, **kwargs):
+            info = original_lstat(path, *args, **kwargs)
+            return foreign(info) if Path(path) == alias else info
+
+        with (
+            patch.object(origins.os, "stat", side_effect=stat_alias),
+            patch.object(origins.os, "lstat", side_effect=lstat_alias),
+            self.assertRaises(origins.RuntimeOriginError),
+        ):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+        os.link(alias, self.root / "another-alias-inode", follow_symlinks=False)
+        self.assertEqual(alias.lstat().st_nlink, 2)
+        with self.assertRaises(origins.RuntimeOriginError):
+            origins.legacy_zilean_wwwroot_manifest_sha256(program)
+
+    def test_legacy_zilean_alias_and_asset_mounts_fail_before_payload_read(self):
+        program, webroot = self._legacy_zilean_program()
+        alias = program / "wwwroot"
+        alias.symlink_to("app/wwwroot", target_is_directory=True)
+        for mounted in (program, program / "app", webroot, alias):
+            with (
+                self.subTest(mounted=mounted),
+                patch.object(origins, "_mounts", return_value=[mounted]),
+                patch.object(
+                    origins,
+                    "_hash_at",
+                    side_effect=AssertionError("must not read mount"),
+                ),
+                self.assertRaises(origins.RuntimeOriginError),
+            ):
+                origins.legacy_zilean_wwwroot_manifest_sha256(program)
+
+    def test_legacy_zilean_trusted_uid_override_is_per_call(self):
+        program, _webroot = self._legacy_zilean_program()
+        original = origins.program_manifest_sha256("zilean", program)
+        (program / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        with patch.object(origins, "TRUSTED_UID", os.geteuid() + 1):
+            self.assertEqual(
+                original,
+                origins.legacy_zilean_wwwroot_manifest_sha256(
+                    program, trusted_uid=os.geteuid()
+                ),
+            )
+            with self.assertRaises(origins.RuntimeOriginError):
+                origins.legacy_zilean_wwwroot_manifest_sha256(program)
+            self.assertEqual(os.geteuid() + 1, origins.TRUSTED_UID)
 
     def test_projection_uid_override_is_per_call_and_baked_default_remains_strict(self):
         cli = self.program("cli_debrid")

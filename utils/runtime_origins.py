@@ -273,8 +273,40 @@ def _hash_at(parent, name, *, trusted_uid=None):
         os.close(fd)
 
 
-def _program_digest(service_key, runtime_dir, *, trusted_uid=None):
+def _validate_legacy_zilean_webroot(root, root_fd, info, trusted_uid):
+    """Recognize only setup's historical alias; its public target stays hashed."""
+    if not stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+        raise RuntimeOriginError("Legacy Zilean webroot is not a single alias.")
+    target = os.readlink("wwwroot", dir_fd=root_fd)
+    if target not in {"app/wwwroot", str(root / "app" / "wwwroot")}:
+        raise RuntimeOriginError("Legacy Zilean webroot has an unexpected target.")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    app_fd = os.open("app", flags, dir_fd=root_fd)
+    try:
+        if not _immutable(os.fstat(app_fd), directory=True, trusted_uid=trusted_uid):
+            raise RuntimeOriginError("Legacy Zilean webroot parent is unsafe.")
+        target_fd = os.open("wwwroot", flags, dir_fd=app_fd)
+        try:
+            if not _immutable(
+                os.fstat(target_fd), directory=True, trusted_uid=trusted_uid
+            ):
+                raise RuntimeOriginError("Legacy Zilean webroot target is unsafe.")
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(app_fd)
+    if _stat_key(info) != _stat_key(
+        os.stat("wwwroot", dir_fd=root_fd, follow_symlinks=False)
+    ):
+        raise RuntimeOriginError("Legacy Zilean webroot changed while reading.")
+
+
+def _program_digest(
+    service_key, runtime_dir, *, trusted_uid=None, legacy_zilean_webroot=False
+):
     service = _service(service_key)
+    if legacy_zilean_webroot and service != "zilean":
+        raise RuntimeOriginError("Legacy webroot projection is only for Zilean.")
     trusted_uid = TRUSTED_UID if trusted_uid is None else trusted_uid
     root = Path(os.path.abspath(runtime_dir))
     excludes = runtime_exclusions(service)
@@ -285,9 +317,10 @@ def _program_digest(service_key, runtime_dir, *, trusted_uid=None):
                 raise RuntimeOriginError("Baked program contains a runtime mount.")
     root_fd = _directory(root, trusted_uid=trusted_uid)
     entries, total = [], 0
+    legacy_alias_seen = False
 
     def walk(fd, prefix, depth):
-        nonlocal total
+        nonlocal total, legacy_alias_seen
         if depth > 96:
             raise RuntimeOriginError("Baked program exceeds its depth bound.")
         before = os.fstat(fd)
@@ -306,6 +339,10 @@ def _program_digest(service_key, runtime_dir, *, trusted_uid=None):
             info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if info.st_uid != trusted_uid:
                 raise RuntimeOriginError("Baked runtime entry is not controller-owned.")
+            if legacy_zilean_webroot and not prefix.parts and name == "wwwroot":
+                _validate_legacy_zilean_webroot(root, fd, info, trusted_uid)
+                legacy_alias_seen = True
+                continue
             mode = stat.S_IMODE(info.st_mode)
             if stat.S_ISDIR(info.st_mode):
                 child = os.open(
@@ -363,6 +400,8 @@ def _program_digest(service_key, runtime_dir, *, trusted_uid=None):
 
     try:
         walk(root_fd, Path(), 0)
+        if legacy_zilean_webroot and not legacy_alias_seen:
+            raise RuntimeOriginError("Legacy Zilean webroot alias is absent.")
         names = {entry[0] for entry in entries if entry[1] == "file"}
         if not all(name in names for name in _REQUIRED[service]):
             raise RuntimeOriginError("Baked runtime is missing a required entry point.")
@@ -502,6 +541,29 @@ def program_manifest_sha256(service_key, runtime_dir, *, trusted_uid=None):
     except (OSError, ValueError):
         raise RuntimeOriginError(
             "The immutable program projection is unavailable or unsafe."
+        ) from None
+
+
+def legacy_zilean_wwwroot_manifest_sha256(runtime_dir, *, trusted_uid=None):
+    """Prove a setup-added alias against an old receipt, never adopt other drift.
+
+    Only the validated root alias is omitted. Its app/wwwroot assets, every other
+    program entry and their modes retain the ordinary immutable manifest rules.
+    Callers may use a match to reconstruct a qualified candidate, not to rebaseline
+    changed live bytes or rewrite the protected accepted receipt in place.
+    """
+    try:
+        return _program_digest(
+            "zilean",
+            runtime_dir,
+            trusted_uid=trusted_uid,
+            legacy_zilean_webroot=True,
+        )
+    except RuntimeOriginError:
+        raise
+    except (OSError, ValueError):
+        raise RuntimeOriginError(
+            "The legacy Zilean webroot projection is unavailable or unsafe."
         ) from None
 
 

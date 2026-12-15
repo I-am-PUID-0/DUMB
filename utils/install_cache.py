@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Iterable
 
 from utils.global_logger import logger
+from utils.zilean_runtime_layout import is_zilean_webroot_alias
 
 DEFAULT_CACHE_ROOT = "/config/.cache/dumb"
 CHUNK_SIZE = 1024 * 1024
@@ -551,18 +552,34 @@ class InstallCache:
         return digest.hexdigest()
 
     def _manifest_for_tree(
-        self, root: Path, excluded: Iterable[str] = ()
+        self,
+        root: Path,
+        excluded: Iterable[str] = (),
+        *,
+        service_key: str | None = None,
     ) -> list[dict]:
         excluded_names = {str(item).strip("/") for item in excluded if str(item)}
         entries = []
+        if (
+            service_key == "zilean"
+            and (root / "wwwroot").is_symlink()
+            and not is_zilean_webroot_alias(root)
+        ):
+            raise ValueError("artifact contains an unsafe Zilean webroot alias")
         for current_root, directories, filenames in os.walk(root, followlinks=False):
             relative_root = Path(current_root).relative_to(root)
-            for directory in directories:
+            for directory in tuple(directories):
                 if Path(current_root, directory).is_symlink():
-                    raise ValueError(
-                        "artifact contains an unsupported directory symlink: "
-                        f"{relative_root / directory}"
-                    )
+                    relative = str(relative_root / directory)
+                    if service_key != "zilean" or not is_zilean_webroot_alias(
+                        root, relative
+                    ):
+                        raise ValueError(
+                            "artifact contains an unsupported directory symlink: "
+                            f"{relative}"
+                        )
+                    directories.remove(directory)
+                    filenames.append(directory)
             directories[:] = sorted(
                 directory
                 for directory in directories
@@ -579,6 +596,15 @@ class InstallCache:
                 info = path.lstat()
                 if stat.S_ISLNK(info.st_mode):
                     target = os.readlink(path)
+                    if (
+                        service_key == "zilean"
+                        and str(relative) == "wwwroot"
+                        and (
+                            target != "app/wwwroot"
+                            or not is_zilean_webroot_alias(root, str(relative))
+                        )
+                    ):
+                        raise ValueError("Zilean artifact webroot alias changed.")
                     resolved_target = os.path.normpath(
                         os.path.join(str(relative.parent), target)
                     )
@@ -629,6 +655,15 @@ class InstallCache:
         source = Path(source_dir).resolve()
         if not source.is_dir():
             raise OSError(f"artifact source does not exist: {source}")
+        webroot = source / "wwwroot"
+        if (
+            service_key == "zilean"
+            and webroot.is_symlink()
+            and not is_zilean_webroot_alias(source)
+        ):
+            raise ValueError(
+                "artifact contains an unsupported directory symlink: wwwroot"
+            )
         destination = self.artifacts / service_key / build_key
         temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
         if temporary.exists():
@@ -653,7 +688,7 @@ class InstallCache:
                 "service_key": service_key,
                 "build_key": build_key,
                 "created_at": int(time.time()),
-                "entries": self._manifest_for_tree(files_dir),
+                "entries": self._manifest_for_tree(files_dir, service_key=service_key),
             }
             _atomic_json(temporary / "manifest.json", manifest)
         except (OSError, ValueError):
@@ -700,9 +735,14 @@ class InstallCache:
             return False, "artifact not found"
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("service_key") != service_key
+            ):
+                raise ValueError("artifact manifest service mismatch")
             if manifest.get("build_key") != build_key:
                 raise ValueError("artifact manifest key mismatch")
-            actual_entries = self._manifest_for_tree(files_dir)
+            actual_entries = self._manifest_for_tree(files_dir, service_key=service_key)
             if actual_entries != manifest.get("entries", []):
                 raise ValueError("artifact file set does not match its manifest")
             for entry in manifest.get("entries", []):
