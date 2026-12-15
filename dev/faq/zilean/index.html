@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.25">
+    <meta name="dumb-docs-package-version" content="1.26.26">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="1116a5b917f5676cd3656289dc822406ceeecf8f">
-    <meta name="dumb-docs-release-tag" content="1.26.25">
+    <meta name="dumb-docs-build-commit" content="208729687a88121945ac5c3177d0ef10a4f2748a">
+    <meta name="dumb-docs-release-tag" content="1.26.26">
   
 
     
@@ -4461,6 +4461,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#why-does-startup-say-the-installed-override-differs-from-its-accepted-bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why does startup say the installed override differs from its accepted bytes?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-does-a-zilean-fork-warn-that-the-postgresql-password-is-empty-or-postgres" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why does a Zilean fork warn that the PostgreSQL password is empty or <code>postgres</code>?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6040,6 +6062,28 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#why-does-startup-say-the-installed-override-differs-from-its-accepted-bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why does startup say the installed override differs from its accepted bytes?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-does-a-zilean-fork-warn-that-the-postgresql-password-is-empty-or-postgres" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why does a Zilean fork warn that the PostgreSQL password is empty or <code>postgres</code>?
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6167,17 +6211,57 @@
 <p>Import time depends on the source lists, database performance, and host. Check that progress continues rather than treating every long run as healthy.</p>
 <h2 id="why-does-dotnet-restore-say-that-no-net-sdks-were-found">Why does <code>dotnet restore</code> say that no .NET SDKs were found?<a class="headerlink" href="#why-does-dotnet-restore-say-that-no-net-sdks-were-found" title="Permanent link">&para;</a></h2>
 <p>The production DUMB image intentionally contains the .NET runtime without the
-full build SDK. The prebuilt Zilean service does not need an SDK to run. DUMB
-downloads a managed local .NET 10 SDK under <code>/zilean/.dotnet-sdk</code> only when a
-release, branch, or fork must be rebuilt inside the running container.</p>
+full build SDK. The prebuilt Zilean service does not need an SDK to run. A
+release, branch, or fork rebuilt inside the running container needs a managed
+local .NET 10 SDK.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>Development image-runtime override builds keep their verified SDK under
+<code>&lt;install-cache&gt;/dependencies/image-runtime-dotnet/.dotnet-sdk</code>. With the default
+<a href="../../features/install-cache/">install-cache location</a>, that is
+<code>/config/.cache/dumb/dependencies/image-runtime-dotnet/.dotnet-sdk</code>.
+Legacy or custom source-installer paths can still use a local <code>.dotnet-sdk</code>
+directory such as <code>/zilean/.dotnet-sdk</code>; use the executable path in the logs to
+identify the path actually selected.</p>
+</div>
 <p>Current DUMB startup verifies that the selected <code>dotnet</code> executable exposes the
 required SDK immediately before restore and logs both the SDK major and binary
 path. If restore still returns the runtime-only error (normally exit code 145),
-DUMB resets the managed local SDK and retries once. A persistent failure remains
-visible in DUMB logs while the DUMB API and Frontend stay available.</p>
+DUMB prepares a verified replacement for the managed local SDK and retries once.
+A persistent failure remains visible in DUMB logs while the DUMB API and Frontend
+stay available.</p>
 <p>When reporting this issue, include the lines before <code>dotnet_env_restore</code> that
-contain <code>Using .NET SDK</code> or <code>Retrying zilean restore</code>. A container recreated from
-an older cached <code>dev</code> image should be pulled again before retesting.</p>
+contain <code>Using .NET SDK</code> or <code>Retrying zilean restore</code>. When retesting a fix, confirm
+that the published image includes its controller commit before pulling and
+recreating the container.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="why-does-startup-say-the-installed-override-differs-from-its-accepted-bytes">Why does startup say the installed override differs from its accepted bytes?<a class="headerlink" href="#why-does-startup-say-the-installed-override-differs-from-its-accepted-bytes" title="Permanent link">&para;</a></h2>
+<p>This is DUMB's accepted-program integrity check, separate from SDK provisioning.
+It checks program entries, contents, permission modes and supported links, not
+just a version label. In affected older development builds, DUMB's configure
+phase could add the public <code>wwwroot</code> → <code>app/wwwroot</code> alias after the override was
+accepted, causing a mismatch on the next restart.</p>
+<p>Development builds containing the layout repair qualify that alias before
+recording the program. Recovery of known alias-only drift must reconstruct a
+candidate from authenticated accepted cache bytes or the same accepted source;
+it does not approve changed live files. Different assemblies, assets, permissions
+or unexpected aliases remain blocked. Publishing a source fix does not update
+an already-built dev image.</p>
+<p>Preserve the program tree, application data, PostgreSQL data and accepted-target
+records while diagnosing this error. Do not delete receipts or integrity markers
+to bypass it. See <a href="../../features/install-cache/#container-recreation-and-accepted-install-targets">accepted install targets</a>.</p>
+</div>
+<h2 id="why-does-a-zilean-fork-warn-that-the-postgresql-password-is-empty-or-postgres">Why does a Zilean fork warn that the PostgreSQL password is empty or <code>postgres</code>?<a class="headerlink" href="#why-does-a-zilean-fork-warn-that-the-postgresql-password-is-empty-or-postgres" title="Permanent link">&para;</a></h2>
+<p>Some forks emit this security warning when the configured database password is
+empty or is the default <code>postgres</code>. The warning is not fatal by itself and does
+not explain an SDK activation or accepted-program integrity failure.</p>
+<p>For DUMB's managed PostgreSQL connection, review the central PostgreSQL settings
+and Zilean's connection settings together. Changing a configuration value alone
+does not necessarily change an existing database role's password. Coordinate any
+credential change with the existing role and every client using it; do not rotate
+credentials or remove database data as a blind repair for an override error.
+Do not include passwords or connection strings in support reports.</p>
 
 
 
@@ -6259,11 +6343,11 @@ an older cached <code>dev</code> image should be pulled again before retesting.<
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.25</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.25">Release notes</a>
+              <span>Documentation release 1.26.26</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.26">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;1116a5b917f5676cd3656289dc822406ceeecf8f" title="Documentation source commit 1116a5b917f5676cd3656289dc822406ceeecf8f">Source 1116a5b9</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;208729687a88121945ac5c3177d0ef10a4f2748a" title="Documentation source commit 208729687a88121945ac5c3177d0ef10a4f2748a">Source 20872968</a>
             
             
           </div>
