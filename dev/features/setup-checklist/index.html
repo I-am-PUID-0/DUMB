@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.19">
+    <meta name="dumb-docs-package-version" content="1.26.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="04a145259b4d918ca94b6c512ea0e065777d14d2">
-    <meta name="dumb-docs-release-tag" content="1.26.19">
+    <meta name="dumb-docs-build-commit" content="9b5587612226cf3a2fb9a98805453ab12e8ccaf3">
+    <meta name="dumb-docs-release-tag" content="1.26.20">
   
 
     
@@ -6550,6 +6550,10 @@ task succeeded. <strong>Pause walkthrough</strong> closes the guide; it does not
 already accepted by DUMB. Choose <strong>Resume guided setup</strong> from the dashboard or a
 matching service page to continue the saved run. Skipping this optional guide
 does not complete required connection tasks.</p>
+<p>On supporting builds, your walkthrough position follows your signed-in DUMB
+account on this installation. Authentication-disabled access uses a shared
+profile; older unsupported backends label browser-only persistence explicitly.
+This saves where to resume, not proof that the current task succeeded.</p>
 <p>Supported Jellyfin and Emby library forms offer <strong>Scan this new library after creation</strong>, off by default. Review the paths before enabling it. The choice authorizes the initial scan only when DUMB creates that library; it does not rescan an existing library. An empty newly created library may need this initialization before native file-change notifications can discover its first item.</p>
 <p><strong>No media server</strong> and <strong>External server</strong> are different guided decisions. DUMB carries the chosen default into the advertised connection fields for selected request and maintenance services; you can review or change each connection. External URLs must be reachable from DUMB; a hostname or path that works in your browser or on the Docker host may not work inside the container. Keep TLS certificate verification enabled unless you have reviewed the specific connection. An external private network address also requires explicit endpoint authorization.</p>
 <h2 id="share-provider-accounts-without-entering-credentials-twice">Share provider accounts without entering credentials twice<a class="headerlink" href="#share-provider-accounts-without-entering-credentials-twice" title="Permanent link">&para;</a></h2>
@@ -6563,16 +6567,20 @@ summary. It shows unfinished required and optional work, checked tasks and
 separate manual confirmations. Select <strong>Setup checklist</strong> or <strong>Show</strong> to expand
 the panel. Errors and
 backup/recovery holds remain visible while it is collapsed.</p>
-<p>Choose <strong>Don't show again on this browser</strong> to hide the automatic dashboard and
-service-page panels for the current saved setup. The choice has no expiry in
-this browser. A new setup may appear; another browser or site address has its own
-choice, and clearing this site's browser data resets it. Active operations,
-recovery holds and loading errors remain visible, and status refreshes continue.
-Hiding the checklist does not complete or defer tasks, abandon the saved setup,
-or cancel accepted work.</p>
+<p>Use <strong>Don't show this checklist again</strong> to dismiss its automatic dashboard and
+service-page panels for the current saved setup, or <strong>Remind me tomorrow</strong> to
+snooze them for one day. Dismissal lasts until restored. On supporting
+builds, these choices follow your DUMB account across browsers and site
+addresses. Authentication-disabled access uses a shared profile; older
+unsupported backends clearly label browser-only choices. A new setup may appear
+normally. Active operations, errors, recovery, required cleanup and required
+restarts override hiding, and status refreshes continue. Hiding the checklist
+does not complete or defer tasks, abandon the saved setup, or cancel accepted work.</p>
 <p>Use <strong>Settings → Onboarding → Open setup checklist</strong> to return to the saved tasks
 without restarting the wizard. <strong>Show checklist on dashboard again</strong> restores
-the automatic panels for this saved setup in this browser. Deliberately opened
+the automatic panels for this saved setup and notice-preference profile. The
+central <a href="../../frontend/settings/#in-app-notices">In-app notices</a> controls also
+restore hidden reminders. Deliberately opened
 onboarding, walkthrough and full-checklist pages remain accessible while the
 automatic panels are hidden.</p>
 <p>The expanded checklist starts with <strong>Task status → Needs attention</strong>, focusing
@@ -6620,8 +6628,16 @@ collapsed.</p>
 <td>Opens the retained checklist directly, grouped by app and focused on unfinished work.</td>
 </tr>
 <tr>
+<td><strong>Don't show this checklist again</strong></td>
+<td>Hides automatic panels for this saved setup and current profile; unfinished tasks remain recorded.</td>
+</tr>
+<tr>
+<td><strong>Remind me tomorrow</strong></td>
+<td>Hides the same automatic panels for one day on supporting backends.</td>
+</tr>
+<tr>
 <td><strong>Don't show again on this browser</strong></td>
-<td>Hides automatic panels for this saved setup in this browser; unfinished tasks remain recorded.</td>
+<td>Legacy browser-only dismissal when the backend does not support shared preferences.</td>
 </tr>
 <tr>
 <td><strong>Open setup checklist</strong></td>
@@ -6629,7 +6645,7 @@ collapsed.</p>
 </tr>
 <tr>
 <td><strong>Show checklist on dashboard again</strong></td>
-<td>Restores automatic panels for the current saved setup in this browser.</td>
+<td>Restores automatic panels for the current saved setup and current profile.</td>
 </tr>
 <tr>
 <td><strong>Task status</strong></td>
@@ -6753,12 +6769,17 @@ See <a href="../startup-lifecycle/">Startup lifecycle</a> for phases and readine
 <p>Process health does not complete an action. Manual confirmation is distinguished from machine verification. Optional work you did not choose does not inflate the denominator.</p>
 <p>These are unweighted action counts for the plan version. They do not measure time saved, playback quality, feature completeness, or the proportion of an entire media workflow tested.</p>
 <h2 id="infinidysk-generation-and-mount-choices">InfiniDysk generation and mount choices<a class="headerlink" href="#infinidysk-generation-and-mount-choices" title="Permanent link">&para;</a></h2>
-<p>InfiniDysk 1 remains the default and uses rclone. With the advertised setup
-runtime capability, selecting InfiniDysk 2 offers historical rclone or native
-FUSE and a required handoff to the existing guarded native wizard. Setup cannot
+<p><strong>InfiniDysk 1 (legacy)</strong> remains the default and uses rclone. With the advertised
+setup runtime capability, <strong>InfiniDysk 2</strong> is available directly in Installation
+choices for a new empty installation; installing 1.x first is not required.
+It offers historical rclone or native FUSE and a required handoff to the guarded
+native wizard. Stable 2.x does not imply full 1.x feature parity; review
+<a href="../infinidysk-v2-migration/#choosing-1x-or-2x">Choosing 1.x or 2.x</a>.
+Setup cannot
 start while that transition is pending. Complete the wizard's preview and
 acknowledgements, then refresh the plan. Existing v1 data still requires its
-major migration; changing a setup field does not authorize it.</p>
+major migration with the separately pinned importer; changing a setup field
+does not authorize it.</p>
 <p>An existing generation 2 installation retains its actual mount choice and
 consumer-visible path. A FUSE plan excludes the associated rclone dependency;
 it still needs FUSE access and consumer namespace checks. Generation 2 native
@@ -6898,13 +6919,16 @@ choice alone does not rewrite them or prove external playback. See the
 <h2 id="preserve-existing-installations">Preserve existing installations<a class="headerlink" href="#preserve-existing-installations" title="Permanent link">&para;</a></h2>
 <p>Existing applications are not fresh merely because you selected them. Accounts, libraries and unowned connections must be reused, preserved or explicitly adopted. Library creation does not authorize deletion or replacement of existing paths.</p>
 <p>For supported existing connections, choose <strong>Preview changes</strong> to inspect current and proposed field values. The table identifies DUMB-managed fields and settings needing your approval; credentials are hidden. Approve the specific proposal before applying an adoption. Changing a choice invalidates that approval. If the native configuration changes after inspection, refresh the preview and review the new proposal. Approval does not authorize unrelated fields, target instances or policy changes.</p>
+<p>Hidden saved credentials do not force a rewrite of a verified DUMB-managed Arr connection; planned credential changes still apply. Matching older ownership can be carried forward, but visible external edits and ownership DUMB cannot verify remain untouched for review.</p>
 <p>Setup is not a database migration. Use separate <a href="../arr-postgres-migration/">SQLite-to-PostgreSQL migration</a>, namespace migration or <a href="../service-reset/">reset/removal</a> tools where required.</p>
 <p>Setup previews can send entered credentials to protected backend inputs before
 you choose <strong>Start services</strong>. Setup records and protected inputs live under
 <code>/config/.dumb-setup</code>; include them in private configuration backups and protect
-them as credential-bearing data. Browser persistence retains only the run
-identifier and walkthrough position/preferences, not passwords or unfinished
-credential drafts.</p>
+them as credential-bearing data. Supporting builds keep walkthrough position
+and display preferences in protected server-side notice state, separate from
+credential drafts. Browser recovery references contain only opaque run/job
+identities; older unsupported backends also keep explicitly labeled browser-only
+display state. Neither form stores passwords or unfinished credential drafts.</p>
 <h2 id="related-pages">Related pages<a class="headerlink" href="#related-pages" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="../../frontend/onboarding/">Onboarding wizard</a></li>
@@ -6993,11 +7017,11 @@ credential drafts.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.19">Release notes</a>
+              <span>Documentation release 1.26.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;04a145259b4d918ca94b6c512ea0e065777d14d2" title="Documentation source commit 04a145259b4d918ca94b6c512ea0e065777d14d2">Source 04a14525</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9b5587612226cf3a2fb9a98805453ab12e8ccaf3" title="Documentation source commit 9b5587612226cf3a2fb9a98805453ab12e8ccaf3">Source 9b558761</a>
             
             
           </div>

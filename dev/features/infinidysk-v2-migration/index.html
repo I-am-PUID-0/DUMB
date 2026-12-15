@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.19">
+    <meta name="dumb-docs-package-version" content="1.26.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="04a145259b4d918ca94b6c512ea0e065777d14d2">
-    <meta name="dumb-docs-release-tag" content="1.26.19">
+    <meta name="dumb-docs-build-commit" content="9b5587612226cf3a2fb9a98805453ab12e8ccaf3">
+    <meta name="dumb-docs-release-tag" content="1.26.20">
   
 
     
@@ -1864,6 +1864,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#choosing-1x-or-2x" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing 1.x or 2.x
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#choose-your-path" class="md-nav__link">
@@ -6142,6 +6153,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choosing-1x-or-2x" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Choosing 1.x or 2.x
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#choose-your-path" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6451,18 +6473,25 @@
 
 
 <h1 id="infinidysk-2-installation-and-upgrade">InfiniDysk 2 installation and upgrade<a class="headerlink" href="#infinidysk-2-installation-and-upgrade" title="Permanent link">&para;</a></h1>
-<p>DUMB keeps InfiniDysk 1.x as the default. InfiniDysk 2 uses a different native
-runtime, configuration and data layout. Install it or move existing data through
-<strong>Tools → InfiniDysk 2 migration</strong> on the InfiniDysk service page.
-For an eligible empty installation, the wizard uses fresh-install mode. To choose
-2.x during setup, use the runtime choice in
-<a href="../../frontend/onboarding/#step-5-service-specific-options">service options</a>.
+<p>DUMB keeps <strong>InfiniDysk 1 (legacy)</strong> as the default. <strong>InfiniDysk 2</strong> has stable
+upstream releases, but a different native runtime, data layout and feature set.
+<a href="#choosing-1x-or-2x">Review the differences</a> before choosing it.</p>
+<p>For a new empty installation, select <strong>InfiniDysk 2</strong> directly in onboarding's
+<a href="../../frontend/onboarding/#installation-choices">Installation choices</a>. This
+opens the guarded wizard in fresh-install mode: preview, prepare the selected
+official 2.x runtime, then explicitly activate it. <strong>Installing 1.x first is not
+required.</strong> Existing 1.x installations remain on 1.x until you deliberately use
+<strong>Tools → InfiniDysk 2 migration</strong> and complete its separate migration workflow.
 Fresh installations and services already running 2.x do not receive upgrade
 invitations. An enabled, eligible 1.x service with existing data can show an
 optional invitation: <strong>Review upgrade</strong> opens the wizard, <strong>Remind me tomorrow</strong>
 or <strong>Remind me in a week</strong> hides it for that period, and <strong>Don't show again</strong>
-hides it permanently in this browser. The service's <strong>Tools</strong> menu remains
-available.</p>
+hides that invitation until you restore it. Supporting builds save these choices
+for your signed-in DUMB account across browsers; authentication-disabled access
+uses a shared profile. Older unsupported backends label their choices as
+browser-only. Manage them in
+<a href="../../frontend/settings/#in-app-notices">Settings → Notifications → In-app notices</a>.
+The service's <strong>Tools</strong> menu remains available.</p>
 <p>These preferences do not hide progress or required recovery for previews and jobs
 you have started. During onboarding, those status notices appear below the
 controls.</p>
@@ -6471,12 +6500,67 @@ and migration protocol <strong>1</strong>. An older, unknown or temporarily unav
 backend cannot start a migration. Previously discovered job identities and
 recovery information remain visible. Migration of existing 1.x data uses the
 verified <strong><code>v2.0.0-beta.6</code></strong> importer. An eligible fresh installation uses the
-saved official <strong>2.x</strong> release selection, which defaults to <strong>latest</strong> and
-includes v2 beta releases.
+saved official <strong>2.x</strong> release selection, which defaults to <strong>latest</strong>.
+Review the exact selected tag: a selected prerelease is still a prerelease,
+even though stable 2.x releases are available. The pinned importer is not a
+claim that all 2.x runtimes are beta.
 After a fully completed activation, normal runtime updates can follow official
 <strong>2.x</strong> releases; see
 <a href="#update-infinidysk-2-after-activation">updating after activation</a>.
 Selecting 2.x through a 1.x release or source field is refused.</p>
+<h2 id="choosing-1x-or-2x">Choosing 1.x or 2.x<a class="headerlink" href="#choosing-1x-or-2x" title="Permanent link">&para;</a></h2>
+<p>Stable does not mean full 1.x feature parity. Both generations provide the core
+SAB-compatible Arr download API and WebDAV workflow. Generation 2 adds a native
+Rust runtime and built-in FUSE, while retaining WebDAV as an alternative.
+Choose against the features your installation actually uses, not the release
+label alone.</p>
+<p>Keep 1.x if you depend on its currently missing 2.x built-ins:</p>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>Current choice boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Integrated search, indexers and Prowlarr</td>
+<td>These built-ins are currently absent from 2.x. This does <strong>not</strong> prevent using DUMB's separate Prowlarr-to-Arr integration.</td>
+</tr>
+<tr>
+<td>Addon routes, Watchtower, Preflight and Warden</td>
+<td>Currently absent from 2.x; retain 1.x if they are part of your workflow.</td>
+</tr>
+<tr>
+<td>Native sub-path hosting (<code>URL_BASE</code>)</td>
+<td>1.x supports it; native 2.x expects its own host/root URL. DUMB's capability-gated <strong>Embedded UI</strong> proxy is a separate adapter, not native sub-path support or a rewrite of signed playback origins.</td>
+</tr>
+<tr>
+<td>OIDC read-only users</td>
+<td>Native 2.x OIDC is admin-only; it does not provide 1.x's read-only role. DUMB also retains its separate OIDC-source migration blocker.</td>
+</tr>
+<tr>
+<td>Global provider connection cap</td>
+<td>Do not assume 1.x's global cap exists in 2.x; review each provider's allocation and other apps sharing the account.</td>
+</tr>
+<tr>
+<td>PAR2 repair</td>
+<td>Available in 2.x as an <strong>experiment</strong>, not equivalent to a fully qualified 1.x repair workflow.</td>
+</tr>
+</tbody>
+</table>
+<p>AltMount import is <strong>not</strong> a missing 2.x feature: upstream added it in
+<a href="https://github.com/infinidysk/infinidysk/releases/tag/v2.2.0">v2.2.0</a>, including
+SQLite/PostgreSQL sources and preserved links. Use the
+<a href="https://www.infinidysk.com/v2/upgrade/altmount/">upstream AltMount procedure</a>
+for that source. DUMB's guarded v1-to-v2 importer described here is a different
+workflow; it does not become an AltMount importer automatically.</p>
+<p>Before deciding, check the selected version's
+<a href="https://github.com/infinidysk/infinidysk/releases">official release notes</a>,
+<a href="https://github.com/infinidysk/infinidysk/blob/v2.2.0/README.md#status">version-pinned project status</a>
+and <a href="https://www.infinidysk.com/v2/whats-new/#feature-comparison">upstream comparison</a>.
+Comparison pages can lag releases; the older AltMount “not yet” entry is
+superseded by its release notes. These limits can change in later versions.</p>
 <h2 id="choose-your-path">Choose your path<a class="headerlink" href="#choose-your-path" title="Permanent link">&para;</a></h2>
 <p>Keep major installation, recovery and the optional database conversion as separate decisions:</p>
 <pre class="mermaid"><code>flowchart TD
@@ -6553,12 +6637,15 @@ generation 2 format while DUMB retains a recoverable original source. You can
 keep generation 2 SQLite or later use InfiniDysk's native SQLite-to-PostgreSQL
 engine. DUMB coordinates the backups, checks, service lifecycle and recovery
 around those native engines.</p>
-<p>The original 1.x runtime, configuration and data remain the rollback source,
+<p>For existing-data migration, the original 1.x runtime, configuration and data remain the rollback source,
 locally by default or in the verified archive when local storage is reused.
 Generation 2 program files and data use separate directories. The native runtime
 uses its verified artifact; active 1.x branch/commit selectors are cleared in
 the prepared 2.x configuration while the original selection stays in recovery.
 Do not toggle the generation or provider fields to bypass the wizard.</p>
+<p>A fresh installation has no v1 database to import and no original v1 runtime to
+restore. Review its own retained job and recovery actions; do not install v1 or
+invent a v1 rollback source to satisfy a migration-only instruction.</p>
 <h2 id="before-starting">Before starting<a class="headerlink" href="#before-starting" title="Permanent link">&para;</a></h2>
 <p>Keep independent backups of the source database, configuration, identity and
 signing keys, symlink trees and existing STRM files. DUMB's retained migration
@@ -6833,7 +6920,9 @@ installation and its files intact. Do not bypass the check, truncate the
 inventory or delete blobs or build files to get past it. Review the configured
 source locations and available space, and resolve the blocker before retrying.</p>
 <ol>
-<li>Open the migration tool and review the detected source, target directories,
+<li>Open the guarded tool from onboarding's <strong>Installation choices</strong> for a new
+   empty installation, or the service's <strong>Tools</strong> menu for an existing one.
+   Review the detected fresh/migration mode, any source, target directories,
    database and exact mount path.</li>
 <li>Keep <strong>historical rclone over WebDAV</strong>, or explicitly choose <strong>native FUSE</strong>.
    The backend must verify ownership, prerequisites and consumer visibility.</li>
@@ -6841,8 +6930,14 @@ source locations and available space, and resolve the blocker before retrying.</
    including the queued-download policy and any observed count.
    Existing migrations preserve the exact mount path; they do not rename the
    virtual library namespace or change import strategy.</li>
-<li>Confirm the independent backup, downtime, beta, login/OIDC policy and
-   downstream-path acknowledgements, then type the displayed confirmation.
+<li>Review and accept the acknowledgements displayed for this mode, including
+   the selected release/features, downtime, login/OIDC policy and downstream
+   paths, then type the displayed confirmation. Existing-data migration also
+   requires the independent source backup; fresh mode has no v1 source to restore.
+   Review the selected 2.x release and its differences from v1; this is not a
+   blanket acknowledgement that stable 2.x is beta. <strong>Existing-source migration
+   still uses the beta.6-pinned importer</strong> and retains its importer-specific risk
+   warning. Fresh mode does not use that importer.
    The downstream review confirms existing Arr/media mount paths, remote path
    mappings, symlinks and STRM origins, and that external writers/scanners are
    stopped. It is an operator review, not an automatic audit of external players.</li>
@@ -6853,10 +6948,12 @@ source locations and available space, and resolve the blocker before retrying.</
    accepting the request does not mean preparation has finished.</li>
 <li>When the job is ready for activation, review the import report for existing
    data, any omitted items, the mount choice and recovery information. The candidate is kept
-   for this job. <strong>v1 and its affected managed applications remain paused during
-   this review.</strong> Keep external writers stopped and required storage connected.</li>
+   for this job. <strong>For existing-data migration, v1 and its affected managed
+   applications remain paused during this review.</strong> In fresh mode, follow the
+   displayed target/consumer status instead. Keep external writers stopped and
+   required storage connected.</li>
 <li>Select <strong>Activate prepared InfiniDysk 2</strong> and type its exact confirmation.
-   DUMB activates <strong>the same converted candidate</strong>, checks live delivery and
+   DUMB activates <strong>the same prepared candidate</strong>, checks live delivery and
    resumes the previously running managed consumers. It does not repeat the
    native conversion. Complete the playback and downstream checks below before
    resuming external imports and scans.</li>
@@ -6905,6 +7002,20 @@ DUMB check does not ask the native importer to repair missing items.</p>
 this failed-step checkpoint:</strong> the old worker is gone, so the job instead offers
 its retained recovery path. This differs from a fully prepared installation
 waiting for activation, which has its own restart-safe verification record.</p>
+<h3 id="fresh-preparation-reports-a-changed-runtime">Fresh preparation reports a changed runtime<a class="headerlink" href="#fresh-preparation-reports-a-changed-runtime" title="Permanent link">&para;</a></h3>
+<p>An eligible empty installation uses the selected official 2.x release; the
+fixed <code>v2.0.0-beta.6</code> importer is for converting existing 1.x data. Supporting
+builds verify a fresh candidate against its selected runtime and retain the
+exact prepared runtime and database fingerprints for activation.</p>
+<p>If fresh preparation reports <strong>The pinned native runtime changed</strong>, first
+check the installed DUMB and InfiniDysk versions. An older DUMB build can reject
+a newer official fresh-install release because it applies the importer's
+fixed-version check. The message alone does not establish that someone changed
+the installed files. Update DUMB to a build with fresh-runtime validation, keep
+the job and recovery evidence, and follow its offered recovery action before
+starting another preview. Do not force the importer version, edit fingerprints
+or delete the retained job to bypass the check. A genuinely changed prepared
+runtime or database still blocks activation.</p>
 <h3 id="older-backend-separate-test-and-migration">Older backend: separate test and migration<a class="headerlink" href="#older-backend-separate-test-and-migration" title="Permanent link">&para;</a></h3>
 <p>A backend without prepared-activation support keeps the earlier
 <strong>Test migration → Start migration</strong> workflow. For existing data, a successful
@@ -6923,12 +7034,14 @@ Only opaque job and pending database-request identities are saved for browser
 recovery; preview authorizations and database passwords are not. A transport
 error does not prove that a job stopped.
 Refresh status before retrying, and retain an unconfirmed job's recovery evidence.</p>
-<p>After a confirmed successful completion, <strong>Dismiss</strong> hides that completion notice
-in this browser. The migration and database-conversion tools still retain the
-job, its results and any available rollback action. This choice is separate from
-upgrade-invitation reminders. Active or unconfirmed work, required restarts,
-unfinished service recovery and required cleanup cannot be dismissed; a new
-recovery or cleanup requirement makes the notice visible again.</p>
+<p>After a confirmed successful completion, <strong>Dismiss</strong> hides that job's completion
+notice. Supporting builds retain the choice in your account's in-app preferences,
+separately from upgrade-invitation reminders. The migration and database-conversion
+tools still retain the job, its results and any available rollback action.
+Active or unconfirmed work, errors, required restarts, unfinished service recovery
+and required cleanup cannot be dismissed; a new recovery or cleanup requirement
+makes the notice visible again. Restore visibility through
+<a href="../../frontend/settings/#in-app-notices">In-app notices</a>, not by deleting job state.</p>
 <p>The migration view refreshes status automatically while visible and rechecks it
 when you return. These checks do not repeat preview, preparation, activation or legacy test
 request. Use <strong>Refresh status</strong> if a connection is interrupted. Supporting builds
@@ -7102,6 +7215,24 @@ If DUMB cannot confirm that its owned helper stopped, recovery remains held.
 Rollback becomes available only after helper termination is confirmed; retain
 the private recovery files while reviewing that state.
 Deleting a database or job file to clear a lock can destroy the recovery path.</p>
+<h3 id="migration-state-ownership-after-an-upgrade">Migration-state ownership after an upgrade<a class="headerlink" href="#migration-state-ownership-after-an-upgrade" title="Permanent link">&para;</a></h3>
+<p>Retained migration records belong to the DUMB controller, not the InfiniDysk
+service account. On supporting builds, startup validates eligible records left
+with the currently configured service UID/GID and restores controller ownership
+before inspecting recovery. This does not rerun a migration, change job contents
+or clear a recovery hold. Retained databases, backup archives and migration
+candidates are not part of this ownership repair.</p>
+<p>Unknown owners, invalid records, unsafe links or shared payload permissions still
+need review. DUMB keeps normal applications paused when recovery state cannot be
+trusted; its configured API and already-installed dashboard can serve the
+recovery-only control plane. A disabled or missing dashboard does not get
+installed automatically during recovery.</p>
+<p>If startup reports unsafe migration-state identity or permissions, preserve the
+logs and the complete retained migration directory before making changes.
+Do not delete records, loosen permissions or recursively change ownership of
+the migration tree to clear the error. An older build without this repair may
+need an updated DUMB image or native controller; review any remaining ownership
+problem against the actual controller and configured service identities.</p>
 <h3 id="recover-v2-activation-or-pending-consumers">Recover v2 activation or pending consumers<a class="headerlink" href="#recover-v2-activation-or-pending-consumers" title="Permanent link">&para;</a></h3>
 <p>Starting the live v2 target establishes a different recovery boundary from the
 isolated prepared candidate. It may already contain new writes. DUMB retains that target
@@ -7658,16 +7789,21 @@ not copied back. A failed rollback or unavailable recovery action needs
 investigation before restarting imports, scans or services. Do not delete
 retained state to clear a banner.</p>
 <h2 id="update-infinidysk-2-after-activation">Update InfiniDysk 2 after activation<a class="headerlink" href="#update-infinidysk-2-after-activation" title="Permanent link">&para;</a></h2>
-<p>Preparation, testing and recovery keep their fixed migration version. Once
-activation has completed and all required service recovery and restart work is
-finished, DUMB releases that internal migration pin. The active service uses
+<p>Converting existing 1.x data keeps the fixed importer version through
+preparation, testing and recovery. A fresh installation uses its selected
+official 2.x runtime instead; a prepared candidate stays bound to the exact
+runtime accepted during preparation. Once activation has completed and all
+required service recovery and restart work is finished, DUMB releases any
+internal migration pin. The active service uses
 the same <code>release_version</code> and <code>release_version_enabled</code> controls as other DUMB
 services; <code>runtime_generation</code> selects the appropriate installer.</p>
 <p>Use the service's normal update controls to check for and install newer
-official 2.x releases. While upstream 2.x is in beta, <strong>latest includes v2 beta
-releases</strong>. It never selects a 1.x or 3.x release. Leave
+official 2.x releases. Stable 2.x releases are available; review the resolved tag
+and any prerelease warning rather than treating the entire generation as beta.
+The installer can also accept supported official 2.x prereleases. It never
+selects a 1.x or 3.x release. Leave
 <code>release_version_enabled: false</code> to follow latest. To pin an exact tag, enable
-that setting and set <code>release_version</code>, for example to <code>v2.0.0-beta.10</code>.
+that setting and set <code>release_version</code> to the exact official tag you reviewed.
 An enabled value of <code>latest</code> or a blank value also follows latest. Disabled
 release selection ignores any retained value. Native v2 does not use branch or
 commit selection.</p>
@@ -7834,11 +7970,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.19">Release notes</a>
+              <span>Documentation release 1.26.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;04a145259b4d918ca94b6c512ea0e065777d14d2" title="Documentation source commit 04a145259b4d918ca94b6c512ea0e065777d14d2">Source 04a14525</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9b5587612226cf3a2fb9a98805453ab12e8ccaf3" title="Documentation source commit 9b5587612226cf3a2fb9a98805453ab12e8ccaf3">Source 9b558761</a>
             
             
           </div>

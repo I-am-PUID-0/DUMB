@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.19">
+    <meta name="dumb-docs-package-version" content="1.26.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="04a145259b4d918ca94b6c512ea0e065777d14d2">
-    <meta name="dumb-docs-release-tag" content="1.26.19">
+    <meta name="dumb-docs-build-commit" content="9b5587612226cf3a2fb9a98805453ab12e8ccaf3">
+    <meta name="dumb-docs-release-tag" content="1.26.20">
   
 
     
@@ -3746,6 +3746,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#program-reuse-after-container-recreation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Program reuse after container recreation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setup-checklist-and-remaining-work" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6151,6 +6162,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#program-reuse-after-container-recreation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Program reuse after container recreation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setup-checklist-and-remaining-work" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6420,9 +6442,20 @@
 </ol>
 <p>If your Arr instances use non-default ports, use the actual ports shown on their DUMB service pages.</p>
 <p>DUMB treats <code>bazarr.port</code> as authoritative. If DUMB assigns a different port to avoid a conflict, Bazarr's persisted <strong>Settings -&gt; General -&gt; Port</strong> value is synchronized to the same port during setup. Restart Bazarr after manually changing <code>bazarr.port</code> so both the managed launch command and Bazarr's saved setting are updated.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="program-reuse-after-container-recreation">Program reuse after container recreation<a class="headerlink" href="#program-reuse-after-container-recreation" title="Permanent link">&para;</a></h2>
+<p>Supporting controller builds can restore the accepted Bazarr program and its
+image/path-bound Python dependencies from a verified cache. The writable <code>bin</code>
+helper directory stays in place and outside artifacts, including during a
+program-only update or rollback. Native configuration, subtitle history and
+database-provider settings remain application state, not cache entries.
+Compatibility and native checks still precede activation. See
+<a href="../../../features/install-cache/#container-recreation-and-accepted-install-targets">install-cache behavior</a>.</p>
 <h2 id="setup-checklist-and-remaining-work">Setup checklist and remaining work<a class="headerlink" href="#setup-checklist-and-remaining-work" title="Permanent link">&para;</a></h2>
 <p>Compatible checklists populate selected Sonarr/Radarr connections, guide discovered languages/profiles, and expose supported subtitle-provider credential fields. Preview the exact settings, then explicitly approve saving credentials or activating a provider. Existing providers remain preserved. Configuration readback does not verify a third-party provider login or subtitle search; test those with your account in Bazarr. Activating integrations can activate existing schedules: enable them deliberately after review. Manual instructions below remain useful for older backends or unsupported interfaces.</p>
 <p>Requires the backend setup-arrangement capability. See <a href="../../../features/setup-checklist/">Setup checklist and automation</a> for retained tasks, coverage and safe retries.</p>
+</div>
 <h2 id="how-dumb-runs-bazarr">How DUMB runs Bazarr<a class="headerlink" href="#how-dumb-runs-bazarr" title="Permanent link">&para;</a></h2>
 <p>DUMB installs the official Bazarr release inside the DUMB container and runs it as a managed service:</p>
 <ul>
@@ -6600,11 +6633,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.19">Release notes</a>
+              <span>Documentation release 1.26.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;04a145259b4d918ca94b6c512ea0e065777d14d2" title="Documentation source commit 04a145259b4d918ca94b6c512ea0e065777d14d2">Source 04a14525</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9b5587612226cf3a2fb9a98805453ab12e8ccaf3" title="Documentation source commit 9b5587612226cf3a2fb9a98805453ab12e8ccaf3">Source 9b558761</a>
             
             
           </div>

@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.19">
+    <meta name="dumb-docs-package-version" content="1.26.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="04a145259b4d918ca94b6c512ea0e065777d14d2">
-    <meta name="dumb-docs-release-tag" content="1.26.19">
+    <meta name="dumb-docs-build-commit" content="9b5587612226cf3a2fb9a98805453ab12e8ccaf3">
+    <meta name="dumb-docs-release-tag" content="1.26.20">
   
 
     
@@ -6519,6 +6519,9 @@ guard errors visible rather than treating saved configuration as verified runtim
 <div class="admonition note">
 <p class="admonition-title">Development controller corrections</p>
 <p>Updated <code>dev</code> controller source gives Silo's web-interface build a Node.js heap limit of half the memory currently available, capped at <strong>4096 MiB</strong>. It preserves any explicit heap limit in <code>NODE_OPTIONS</code> and applies only to the web build.</p>
+<p>Supporting memory estimates discount kernel-reported reclaimable inactive
+file cache when evaluating the container's working set. This affects the RAM
+budget, not disk cleanup or application-data persistence.</p>
 <p>It also preserves the existing managed PostgreSQL port when starting Silo and pgAdmin together, recognizing the database process that DUMB has already started.</p>
 <p>Use a controller build containing these corrections. Stable installations need a release that includes them.</p>
 </div>
@@ -6531,7 +6534,33 @@ guard errors visible rather than treating saved configuration as verified runtim
 <p>A controller containing the legacy-ownership repair can automatically restore this directory and its receipts from the configured service UID/GID to the controller account. It first validates the whole tree, including its owners, private modes, mount identity and supported native receipt filenames, format and status. It repairs only recognized managed state and preserves the receipt contents and recorded phase.</p>
 <p>If that validation rejects an unrelated owner, a link, a separate mount or a malformed receipt, DUMB preserves the state for operator review. Do not recursively change permissions or delete receipts to bypass the refusal. Review the exact directory, ownership, mount and receipt provenance before any manual metadata repair.</p>
 <p>Correcting ownership does not clear a <code>starting</code> or <code>recovery_required</code> hold. Those states still require the database, original key and program-revision review described above.</p>
-<p>Container recreation can also remove the program under <code>/opt/silo</code> while persistent configuration, PostgreSQL and the original key remain. If that runtime is absent, DUMB may rebuild Silo from source on the next start before its listener appears. A receipt ownership repair does not reinstall that program; keep the persistent state intact while installation runs.</p>
+<p>Container recreation can also remove the program under <code>/opt/silo</code> while
+persistent configuration, PostgreSQL and the original key remain. A receipt
+ownership repair does not reinstall that program; keep the persistent state
+intact while installation or <a href="#program-reuse-after-container-recreation">program reuse</a>
+runs.</p>
+<h3 id="program-reuse-after-container-recreation">Program reuse after container recreation<a class="headerlink" href="#program-reuse-after-container-recreation" title="Permanent link">&para;</a></h3>
+<p>On supporting controller builds, DUMB retains Silo's exact accepted source
+revision separately from its replaceable program directory. If that directory
+is missing, a compatible verified compiled program and web client can be restored
+from the persistent install cache without repeating their source builds.</p>
+<p>DUMB checks the copied candidate against its retained digest, build/platform
+identity and native smoke test before activation. It then performs normal
+startup and readiness checks. A cache miss, corrupt payload or incompatible
+image/build environment triggers a rebuild of the same accepted revision, not
+an implicit move to a newer branch head. If the required source cannot be
+retrieved and verified, installation stops with existing data preserved.</p>
+<p>An older installed runtime can remain usable without being eligible for this
+compiled cache. Its exact source is retained, but the first recreation may
+still require a source build. DUMB does not recursively change that historical
+tree's permissions merely to make it cacheable; a later fresh candidate is
+prepared separately.</p>
+<p>Keep <code>/config</code> and the normal Silo data/PostgreSQL mounts. The controller-owned
+accepted-target records under <code>/config/runtime-installations</code> are separate from
+the recovery receipts under <code>/config/silo-updates</code> and from pruneable cache
+bytes. Neither cache reuse nor an accepted-target record clears a recovery hold,
+restores a database or proves client playback. See
+<a href="../../../features/install-cache/#container-recreation-and-accepted-install-targets">install-cache behavior</a>.</p>
 <table>
 <thead>
 <tr>
@@ -6665,11 +6694,11 @@ guard errors visible rather than treating saved configuration as verified runtim
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.19">Release notes</a>
+              <span>Documentation release 1.26.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;04a145259b4d918ca94b6c512ea0e065777d14d2" title="Documentation source commit 04a145259b4d918ca94b6c512ea0e065777d14d2">Source 04a14525</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9b5587612226cf3a2fb9a98805453ab12e8ccaf3" title="Documentation source commit 9b5587612226cf3a2fb9a98805453ab12e8ccaf3">Source 9b558761</a>
             
             
           </div>

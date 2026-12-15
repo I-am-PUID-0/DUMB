@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.19">
+    <meta name="dumb-docs-package-version" content="1.26.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="04a145259b4d918ca94b6c512ea0e065777d14d2">
-    <meta name="dumb-docs-release-tag" content="1.26.19">
+    <meta name="dumb-docs-build-commit" content="9b5587612226cf3a2fb9a98805453ab12e8ccaf3">
+    <meta name="dumb-docs-release-tag" content="1.26.20">
   
 
     
@@ -1777,6 +1777,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#container-recreation-and-accepted-install-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Container recreation and accepted install targets
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#use-the-cache-controls" class="md-nav__link">
@@ -6098,6 +6109,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#container-recreation-and-accepted-install-targets" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Container recreation and accepted install targets
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#use-the-cache-controls" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6367,8 +6389,138 @@
 service artifacts under <code>/config/.cache/dumb</code>. The cache accelerates container
 startup, updates, and exact-source reinstalls without treating a cached file as
 trusted merely because it already exists.</p>
-<p>Service configuration, databases, media, symlinks, credentials, and active
+<p>Service configuration, databases, media, persistent-data aliases, credentials, and active
 runtime directories are not cache entries.</p>
+<h2 id="container-recreation-and-accepted-install-targets">Container recreation and accepted install targets<a class="headerlink" href="#container-recreation-and-accepted-install-targets" title="Permanent link">&para;</a></h2>
+<p>Restarting an existing container keeps its installed program files. Recreating
+the container replaces its writable layer, so a program installed there may
+need to be installed again even though persistent configuration and databases
+remain available.</p>
+<p>Supporting controller builds offer service-specific reuse:</p>
+<table>
+<thead>
+<tr>
+<th>Service</th>
+<th>Reused payload</th>
+<th>Work that still runs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../services/optional/audiobookshelf/#program-reuse-after-container-recreation">Audiobookshelf</a></td>
+<td>Verified server, web client and production native modules</td>
+<td>Matching Node/native ABI, copied-payload integrity and native SQLite checks, followed by normal startup/readiness</td>
+</tr>
+<tr>
+<td>Arr programs: Sonarr, Radarr, Lidarr, Prowlarr, Whisparr and legacy Readarr</td>
+<td>Exact accepted native program bundle</td>
+<td>Candidate verification before stopping the prior process; existing instance, database-family and readiness checks</td>
+</tr>
+<tr>
+<td><a href="../../services/optional/bazarr/">Bazarr</a></td>
+<td>Verified program and image/path-bound Python environment</td>
+<td>Python/native compatibility and program checks; the writable <code>bin</code> helper directory stays in place and outside artifacts</td>
+</tr>
+<tr>
+<td><a href="../../services/optional/chaptarr/#program-reuse-after-container-recreation">Chaptarr</a></td>
+<td>Verified program, web client and private .NET runtime</td>
+<td>Copied-payload integrity, native runtime/application checks and normal startup/readiness</td>
+</tr>
+<tr>
+<td>Source overrides for <a href="../../services/dumb/dumb-frontend/">DUMB Frontend</a>, <a href="../../services/core/cli-debrid/">CLI Debrid / Clyde</a> and <a href="../../services/optional/zilean/">Zilean</a></td>
+<td>Controller-qualified program closure for an accepted exact source</td>
+<td>Image/source identity and runtime compatibility checks; defaults still use the new image's bundled program</td>
+</tr>
+<tr>
+<td><a href="../../services/core/emby/">Emby</a></td>
+<td>Exact accepted <code>.deb</code> and complete bundled runtime</td>
+<td>Verified extraction and bundle/native checks, preserving Emby's existing non-dpkg-registered layout</td>
+</tr>
+<tr>
+<td>InfiniDysk 2</td>
+<td>Official native release archive bound by its existing verified release digest</td>
+<td>Existing release provenance, API, migration, recovery and readiness checks; no second migration authority is created</td>
+</tr>
+<tr>
+<td><a href="../../services/core/jellyfin/">Jellyfin</a></td>
+<td>Authenticated exact-version server, web, FFmpeg and required dependency packages</td>
+<td>Local package registration in dependency order and full package/native checks; newer shared dependencies are not downgraded</td>
+</tr>
+<tr>
+<td><a href="../../services/core/plex-media-server/#program-reuse-after-container-recreation">Plex</a></td>
+<td>Verified exact-version <code>.deb</code> package</td>
+<td>Normal package installation, installed native-version verification and application readiness</td>
+</tr>
+<tr>
+<td>Phalanx DB and Riven Frontend</td>
+<td>Verified source-selected program, built frontend where applicable, and Node dependencies</td>
+<td>Exact Node/native/build compatibility, copied-payload and native checks, followed by normal startup/connection readiness</td>
+</tr>
+<tr>
+<td><a href="../../services/core/riven-backend/">Riven Backend</a></td>
+<td>Verified source and image/path-bound Python environment</td>
+<td>Exact Python/native compatibility and dependency/import checks; normal configuration supplies private environment files afterward</td>
+</tr>
+<tr>
+<td><a href="../../services/optional/sabnzbd/">SABnzbd</a></td>
+<td>Verified source, translations and image/path-bound Python environment</td>
+<td>Native SABCTools/version and image prerequisites, followed by normal service readiness</td>
+</tr>
+<tr>
+<td><a href="../../services/core/silo/#program-reuse-after-container-recreation">Silo</a></td>
+<td>Compatible verified compiled program and web client</td>
+<td>Candidate integrity, compatibility and native smoke checks, followed by normal startup/readiness</td>
+</tr>
+<tr>
+<td>Standalone release executables: Authelia, AltMount, cloudflared, Traefik, Decypharr and Zurg</td>
+<td>The accepted executable only</td>
+<td>Private-copy integrity/native checks; containing configuration, credentials and application state are never cached or replaced</td>
+</tr>
+</tbody>
+</table>
+<p>Other services retain their own documented installation behavior; do not assume
+this support applies to every managed service. Reuse requires a qualified payload
+already in the cache. An existing installation may first need an exact-source
+build or package download before that reusable payload is available.
+An older service-owned installation is not silently promoted into trusted cache
+authority. It can continue using its existing program. If that program is already
+missing and no trusted accepted target exists, the configured first-install pin
+or moving selector still applies; DUMB cannot recover an unknown version from
+application data. A controlled install records the target for later recreation.</p>
+<p>Services whose program already lives in a persistent directory keep that layout;
+they do not need another program-volume migration. The executable-only adapters
+also cover lost-file repair without moving the surrounding state. Custom source
+builds and credential-bearing download overrides retain their own explicit
+behavior rather than caching private inputs.</p>
+<p>For these three image-bundled services, program reuse applies to a managed source
+override, not to keeping an old default over a newer image. On supporting images,
+a new bundled program wins when it matches the configured repository and source
+selector. A custom selection that does not match is rebuilt for the new image
+from its already accepted exact source, without advancing a moving branch or
+using the prior image's incompatible artifact. The first override still needs
+source qualification and its normal runtime checks. Images or native installs
+without bundled-source identity retain their existing installation behavior.</p>
+<p>These override artifacts exclude frontend environment files, caches and logs;
+CLI data aliases, poster previews and private environment inputs; and Zilean
+application data, environment inputs and build SDKs. Program rollback leaves
+those private and mutable paths in place. A reusable program is not an account,
+settings or database backup.</p>
+<p>Direct bind-mounted files or data nested inside a replaceable program directory
+are refused before builds or cleanup, preserving the existing data; use the
+supported external persistent-data layout and its service-managed symlink aliases
+instead.</p>
+<p>Accepted-target records live under <code>/config/runtime-installations</code>, separately
+from the rebuildable cache. InfiniDysk 2 retains its existing native release and
+recovery authority instead. These records identify the selected source/package, not a
+healthy installation or a database backup. Pruning cached bytes does not erase
+that target or authorize moving to a newer version. Missing or corrupt bytes
+must be reacquired for the same accepted target and verified again; compiled
+programs may need rebuilding. If that cannot be done, the installation stops
+without replacing application data. A changed platform or build recipe can also
+require a same-source rebuild rather than accepting an incompatible artifact.
+Compiled cache identity includes the qualified payload's actual digest as well
+as its source/build profile; rebuilding the same source need not produce
+byte-identical output.</p>
 <details class="geek-details">
 <summary>Technical details: persistent-path exclusions during updates</summary>
 <p>Destructive update clears are built from guarded exclusions rather than trusting
@@ -6719,11 +6871,11 @@ while an update is active.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.19">Release notes</a>
+              <span>Documentation release 1.26.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;04a145259b4d918ca94b6c512ea0e065777d14d2" title="Documentation source commit 04a145259b4d918ca94b6c512ea0e065777d14d2">Source 04a14525</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9b5587612226cf3a2fb9a98805453ab12e8ccaf3" title="Documentation source commit 9b5587612226cf3a2fb9a98805453ab12e8ccaf3">Source 9b558761</a>
             
             
           </div>
