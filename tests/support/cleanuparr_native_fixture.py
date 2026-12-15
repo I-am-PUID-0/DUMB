@@ -193,7 +193,13 @@ def qualify(runtime, root):
         start_new_session=True,
     )
     handler = SyntheticSource()
-    manager = types.SimpleNamespace(config=config, save_config=lambda **_kwargs: None)
+    controller_file = root / "controller.json"
+    controller_file.write_text(json.dumps(config))
+    manager = types.SimpleNamespace(
+        config=config,
+        file_path=str(controller_file),
+        save_config=lambda **_kwargs: controller_file.write_text(json.dumps(config)),
+    )
     try:
         client = ApiClient(f"http://127.0.0.1:{port}/cleanuparr", managed=True)
         deadline = time.monotonic() + 45

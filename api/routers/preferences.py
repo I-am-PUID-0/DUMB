@@ -18,6 +18,7 @@ from utils.startup_history_preferences import (
     require_dismissible_startup_history,
     validate_startup_history_updates,
 )
+from utils.cleanuparr_preferences import CleanuparrNoticePreferencesStore
 
 
 class NoticePreferenceRoute(APIRoute):
@@ -113,6 +114,17 @@ def get_startup_history_preferences_store():
         ) from None
 
 
+def get_cleanuparr_notice_preferences_store():
+    from utils.config_loader import CONFIG_MANAGER
+
+    try:
+        return CleanuparrNoticePreferencesStore(CONFIG_MANAGER.file_path)
+    except (NoticePreferencesError, TypeError, ValueError):
+        raise HTTPException(
+            503, "Migration notice preferences are unavailable."
+        ) from None
+
+
 def get_startup_history_status():
     from utils.dependencies import get_process_handler
 
@@ -160,6 +172,34 @@ def get_startup_history_preferences(
 ):
     try:
         return store.get(principal)
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.get("/cleanuparr-migration")
+def get_cleanuparr_notice_preferences(
+    principal=Depends(get_notice_principal),
+    store=Depends(get_cleanuparr_notice_preferences_store),
+):
+    try:
+        return store.get(principal)
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.patch("/cleanuparr-migration")
+def patch_cleanuparr_notice_preferences(
+    request: NoticePreferencePatch,
+    principal=Depends(get_notice_principal),
+    store=Depends(get_cleanuparr_notice_preferences_store),
+):
+    try:
+        return store.patch(
+            principal,
+            request.updates,
+            expected_installation_id=request.expected_installation_id,
+            expected_principal_id=request.expected_principal_id,
+        )
     except NoticePreferencesError as error:
         raise _preference_error(error) from None
 

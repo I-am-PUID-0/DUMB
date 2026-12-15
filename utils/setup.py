@@ -8985,7 +8985,9 @@ def setup_cleanuparr(
         return False, "Cleanuparr instance was not found."
     try:
         if not install_only:
-            configure_cleanuparr_postgres_runtime(CONFIG_MANAGER)
+            configure_cleanuparr_postgres_runtime(
+                CONFIG_MANAGER, target_instance_name=target_instance_name
+            )
         for name, instance in instances.items():
             if target_instance_name is not None and name != target_instance_name:
                 continue

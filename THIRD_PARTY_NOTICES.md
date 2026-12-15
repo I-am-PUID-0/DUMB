@@ -174,6 +174,21 @@ THE SOFTWARE.
 
 ---
 
+## Cleanuparr
+
+- Project: <https://github.com/Cleanuparr/Cleanuparr>
+- License: GNU General Public License version 3; see the retained upstream license.
+- Qualified upstream license:
+  <https://github.com/Cleanuparr/Cleanuparr/blob/v2.11.3/LICENSE>
+- Note: the optional managed installer retains the exact selected upstream
+  sources and `LICENSE` under each instance's controller-owned runtime, normally
+  `/opt/cleanuparr/<instance>/source/`. Official release assets retain their web
+  assets and bundled notices. Branch and commit builds retain their immutable
+  preferred-form source alongside the executable. Cleanuparr is installed only
+  when selected.
+
+---
+
 ## SABnzbd and download-processing tools
 
 - Project: <https://github.com/sabnzbd/sabnzbd>

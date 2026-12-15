@@ -5,11 +5,61 @@ from __future__ import annotations
 from copy import deepcopy
 import os
 from pathlib import Path
+import re
 import stat
 
 
 class CleanuparrConfigurationError(ValueError):
     pass
+
+
+def scope_fresh_cleanuparr_instance(template: dict, instance_name: str) -> dict:
+    """Scope a fresh default template, never an existing operator instance.
+
+    Display identity stays exact. Callers must reject another display name
+    resolving to the same canonical paths, including case/space aliases.
+    This pure helper neither checks nor changes any filesystem location.
+    """
+    if (
+        not isinstance(template, dict)
+        or not isinstance(instance_name, str)
+        or instance_name != instance_name.strip()
+        or not re.fullmatch(r"[A-Za-z0-9 _-]{1,80}", instance_name)
+    ):
+        raise CleanuparrConfigurationError(
+            "Choose a Cleanuparr instance name containing 1–80 letters, digits, spaces, underscores or hyphens without surrounding whitespace."
+        )
+    scoped = deepcopy(template)
+    slug = instance_name.lower().replace(" ", "_")
+    state = f"/cleanuparr/{slug}"
+    runtime = f"/opt/cleanuparr/{slug}"
+    env = scoped.get("env") or {}
+    if not isinstance(env, dict):
+        raise CleanuparrConfigurationError("Cleanuparr environment must be an object.")
+    env.update(
+        {
+            "DOTNET_RUNNING_IN_CONTAINER": "false",
+            "CLEANUPARR_CONFIG_PATH": state,
+            "CLEANUPARR_LOGS_PATH": state + "/logs",
+            "HOME": state,
+            "TMPDIR": state + "/tmp",
+            "DOTNET_BUNDLE_EXTRACT_BASE_DIR": state + "/.net",
+        }
+    )
+    scoped.update(
+        runtime_dir=runtime,
+        config_dir=state,
+        config_file=state + "/cleanuparr.json",
+        log_file=f"/log/cleanuparr-{slug}.log",
+        command=[runtime + "/Cleanuparr"],
+        process_name=(
+            "Cleanuparr"
+            if instance_name == "Default"
+            else f"Cleanuparr {instance_name}"
+        ),
+        env=env,
+    )
+    return scoped
 
 
 def cleanuparr_paths(config):

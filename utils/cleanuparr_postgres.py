@@ -380,7 +380,7 @@ def write_cleanuparr_native_config(instance, document):
         os.close(parent_fd)
 
 
-def configure_cleanuparr_postgres_runtime(config_manager):
+def configure_cleanuparr_postgres_runtime(config_manager, *, target_instance_name=None):
     """Prepare explicit managed targets; never activate or migrate a service."""
     configuration = config_manager.config
     postgres = configuration.get("postgres") or {}
@@ -388,6 +388,8 @@ def configure_cleanuparr_postgres_runtime(config_manager):
     for name, source in (
         (configuration.get("cleanuparr") or {}).get("instances") or {}
     ).items():
+        if target_instance_name is not None and name != target_instance_name:
+            continue
         if (
             not isinstance(source, dict)
             or not source.get("enabled")

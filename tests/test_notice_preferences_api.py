@@ -121,6 +121,70 @@ def isolated(method):
 
 
 class NoticePreferenceApiTests(unittest.TestCase):
+    @isolated
+    def test_migration_visibility_has_its_own_authenticated_private_namespace(self):
+        from api.routers.preferences import get_cleanuparr_notice_preferences_store
+        from utils.cleanuparr_preferences import CleanuparrNoticePreferencesStore
+
+        _manager, token = self.enable_accounts()
+        migration_store = CleanuparrNoticePreferencesStore(
+            self.config, persistence_work=lambda: nullcontext()
+        )
+        with self.client() as client:
+            client.app.dependency_overrides[get_cleanuparr_notice_preferences_store] = (
+                lambda: migration_store
+            )
+            url = "/preferences/cleanuparr-migration"
+            rejected = client.get(url)
+            self.assertEqual(rejected.status_code, 401)
+            self.assertEqual(rejected.headers["cache-control"], "no-store, private")
+            headers = {"Authorization": "Bearer " + token("example-account")}
+            snapshot = client.get(url, headers=headers).json()
+            subject = "cleanuparr:" + "a" * 64
+            response = client.patch(
+                url,
+                headers=headers,
+                json=self.body(
+                    snapshot,
+                    updates=[
+                        {
+                            "kind": "cleanuparr_migration",
+                            "subject": subject,
+                            "action": "snooze",
+                            "duration_seconds": 7 * 86400,
+                        }
+                    ],
+                ),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store, private")
+            self.assertIn("Authorization", response.headers["vary"])
+            self.assertEqual(response.json()["records"][0]["subject"], subject)
+            self.assertEqual(
+                client.get("/preferences/notices", headers=headers).json()["records"],
+                [],
+            )
+            other = {"Authorization": "Bearer " + token("second-account")}
+            self.assertEqual(client.get(url, headers=other).json()["records"], [])
+            cross_account = client.patch(
+                url,
+                headers=other,
+                json=self.body(
+                    response.json(),
+                    updates=[
+                        {
+                            "kind": "cleanuparr_migration",
+                            "subject": subject,
+                            "action": "dismiss",
+                        }
+                    ],
+                ),
+            )
+            self.assertEqual(cross_account.status_code, 409)
+            self.assertEqual(
+                cross_account.headers["cache-control"], "no-store, private"
+            )
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

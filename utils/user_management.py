@@ -42,6 +42,7 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
         "silo-updates",
         "notice-preferences",
         "startup-notice-preferences",
+        "cleanuparr-notice-preferences",
     }
 )
 STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})

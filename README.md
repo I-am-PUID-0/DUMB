@@ -87,6 +87,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | --- | --- | --- | --- |
 | [Bazarr](https://www.bazarr.media/)                              | [Bazarr Team](https://github.com/morpheus65535)                      | [Docs](https://wiki.bazarr.media/) • [Issues](https://github.com/morpheus65535/bazarr/issues)                                                   | [Donate](https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XHHRWXT9YB7WE&source=url) |
 | [Chaptarr](https://github.com/Chaptarr/chaptarr) | [Chaptarr contributors](https://github.com/Chaptarr) | [Docs](https://dumbarr.com/dev/services/optional/chaptarr/) • [Issues](https://github.com/Chaptarr/chaptarr/issues) | — |
+| [Cleanuparr](https://github.com/Cleanuparr/Cleanuparr) | [Flaminel](https://github.com/Flaminel) and [contributors](https://github.com/Cleanuparr/Cleanuparr/graphs/contributors) | [DUMB setup and migration guide](https://dumbarr.com/dev/services/core/cleanuparr/) • [Upstream docs](https://cleanuparr.github.io/Cleanuparr/) • [Issues](https://github.com/Cleanuparr/Cleanuparr/issues) | [Support](https://buymeacoffee.com/flaminel) |
 | [Lidarr](https://lidarr.audio/)                                   | [Lidarr Team](https://github.com/Lidarr/Lidarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://lidarr.audio/discord)                                                                       | [Sponsor](https://github.com/sponsors/Lidarr)                                                     |
 | [Maintainerr](https://github.com/Maintainerr/Maintainerr)        | [Maintainerr Team](https://github.com/Maintainerr)                   | [Docs](https://docs.maintainerr.info/) • [Issues](https://github.com/Maintainerr/Maintainerr/issues)                                              | [Support](https://opencollective.com/maintainerr)                                                |
 | [NeutArr](https://github.com/I-am-PUID-0/NeutArr)                | [I-am-PUID-0](https://github.com/I-am-PUID-0)                            | [Issues](https://github.com/I-am-PUID-0/NeutArr/issues)                                     | [Donate](https://github.com/sponsors/I-am-PUID-0)                                      |
@@ -95,6 +96,13 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Sonarr](https://sonarr.tv/)                                      | [Sonarr Team](https://github.com/Sonarr/Sonarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://discord.gg/M6BvZn5)                                                                       | [Sponsor](https://opencollective.com/sonarr)                                                     |
 | [Tautulli](https://tautulli.com/)                                | [Tautulli](https://github.com/Tautulli)                             | [Docs](https://github.com/Tautulli/Tautulli/wiki) • [Issues](https://github.com/Tautulli/Tautulli/issues)                                       | [Donate](https://tautulli.com/#donate)                                                            |
 | [Whisparr](https://github.com/Whisparr/Whisparr)                  | [Whisparr Team](https://github.com/Whisparr)                         | [Docs](https://wiki.servarr.com/) • [Discord](https://whisparr.com/discord)                                                                       | [Sponsor](https://opencollective.com/whisparr)                                                   |
+
+Development onboarding offers Cleanuparr for missing-media and quality-upgrade
+searches, with download cleanup enabled separately. Existing NeutArr instances
+remain supported. Its optional migration creates a paused Cleanuparr replacement
+with the same instance name and linked-service assignments; separate Cleanuparr
+onboarding is not required. NeutArr keeps running until the reviewed switch.
+See the [setup and migration guide](https://dumbarr.com/dev/services/core/cleanuparr/).
 
 ### Requests and watchlists
 
@@ -163,6 +171,8 @@ stacks, including:
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
+- Cleanuparr backlog and upgrade searches, optional download cleanup, and a
+  reviewed migration path for existing NeutArr users in development builds
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
 - Optional DUMB-managed Authelia identity provider with DUMB and Traefik Proxy
   Admin OIDC linking plus reusable Traefik ForwardAuth protection
@@ -249,6 +259,7 @@ The following table describes the ports used by the container. The mappings are 
 | `8088`         | TCP      | AltMount - Web UI/API accessible at the assigned port                                |
 | `13378`        | TCP      | Audiobookshelf - Web UI/API accessible at the assigned port                          |
 | `8789`         | TCP      | Chaptarr - Optional audiobook/ebook automation, native UI at `/chaptarr/`               |
+| `11011`        | TCP      | Cleanuparr - Internal loopback UI/API; access through DUMB's embedded interface       |
 | `8085`         | TCP      | SABnzbd - Optional local downloader; server, storage and Arr setup are manual         |
 | `9091`         | TCP      | Authelia - Identity portal/API accessible at the assigned port                       |
 | `6767`         | TCP      | Bazarr - Web UI accessible at the assigned port                                      |

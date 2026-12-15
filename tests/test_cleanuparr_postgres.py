@@ -9,6 +9,36 @@ from utils import cleanuparr_postgres as provider
 
 
 class CleanuparrPostgresTests(unittest.TestCase):
+    def test_targeted_sqlite_preparation_never_reconciles_postgres_siblings(self):
+        from copy import deepcopy
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        configuration = {
+            "postgres": {"enabled": False},
+            "cleanuparr": {
+                "instances": {
+                    "Replacement": {"enabled": True, "postgres_enabled": False},
+                    "Retained": {
+                        "enabled": True,
+                        "postgres_enabled": True,
+                        "env": {"POSTGRES_DB": "custom-retained"},
+                    },
+                }
+            },
+        }
+        before = deepcopy(configuration)
+        manager = SimpleNamespace(config=configuration, save_config=Mock())
+        with patch.object(provider, "prepare_cleanuparr_database_config") as prepare:
+            self.assertFalse(
+                provider.configure_cleanuparr_postgres_runtime(
+                    manager, target_instance_name="Replacement"
+                )
+            )
+        prepare.assert_not_called()
+        manager.save_config.assert_not_called()
+        self.assertEqual(configuration, before)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

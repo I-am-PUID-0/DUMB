@@ -113,6 +113,32 @@ def _core_list(payload):
     return [cores] if isinstance(cores, dict) else cores
 
 
+def _fresh_cleanuparr_layout_overlaps(target, existing):
+    def canonical(value):
+        return (
+            os.path.realpath(value)
+            if isinstance(value, str) and os.path.isabs(value)
+            else None
+        )
+
+    def overlaps(left, right):
+        return bool(
+            left and right and os.path.commonpath((left, right)) in {left, right}
+        )
+
+    new_dirs = [canonical(target.get(key)) for key in ("runtime_dir", "config_dir")]
+    old_dirs = [canonical(existing.get(key)) for key in ("runtime_dir", "config_dir")]
+    new_log, old_log = canonical(target.get("log_file")), canonical(
+        existing.get("log_file")
+    )
+    return (
+        any(overlaps(new, old) for new in new_dirs for old in old_dirs)
+        or bool(new_log and new_log == old_log)
+        or any(overlaps(new_log, old) for old in old_dirs)
+        or any(overlaps(old_log, new) for new in new_dirs)
+    )
+
+
 def project_configuration(
     payload: dict, current: dict, defaults: dict
 ) -> tuple[dict, list[dict]]:
@@ -138,6 +164,7 @@ def project_configuration(
     if len(entries) > MAX_RESOURCES:
         raise ValueError("Too many selected services.")
     for entry, selection in entries:
+        fresh_cleanuparr = False
         key = str(entry.get("name") or "").strip().lower()
         if key == "nzbdav":
             key = "infinidysk"
@@ -166,13 +193,21 @@ def project_configuration(
                 instance = active[0] if active else next(iter(templates))
             if instance not in instances:
                 candidate = copy.deepcopy(next(iter(templates.values())))
-                slug = instance.lower().replace(" ", "_")
-                for field in ("config_dir", "config_file", "log_file"):
-                    if isinstance(candidate.get(field), str):
-                        candidate[field] = candidate[field].replace(
-                            f"/{key}/default", f"/{key}/{slug}"
-                        )
-                candidate["process_name"] = f"{SERVICE_NAMES.get(key, key)} {instance}"
+                if key == "cleanuparr":
+                    from utils.cleanuparr_runtime import scope_fresh_cleanuparr_instance
+
+                    candidate = scope_fresh_cleanuparr_instance(candidate, instance)
+                    fresh_cleanuparr = True
+                else:
+                    slug = instance.lower().replace(" ", "_")
+                    for field in ("config_dir", "config_file", "log_file"):
+                        if isinstance(candidate.get(field), str):
+                            candidate[field] = candidate[field].replace(
+                                f"/{key}/default", f"/{key}/{slug}"
+                            )
+                    candidate["process_name"] = (
+                        f"{SERVICE_NAMES.get(key, key)} {instance}"
+                    )
                 instances[instance] = candidate
             target = instances[instance]
             options = {
@@ -186,6 +221,14 @@ def project_configuration(
         target.update(
             {k: copy.deepcopy(v) for k, v in options.items() if v is not None}
         )
+        if fresh_cleanuparr:
+            for existing_name, existing in instances.items():
+                if existing_name == instance or not isinstance(existing, dict):
+                    continue
+                if _fresh_cleanuparr_layout_overlaps(target, existing):
+                    raise ValueError(
+                        "The Cleanuparr name resolves to another instance's runtime, state or log path; choose a distinct name."
+                    )
         if key == "infinidysk":
             from utils.arrangement_infinidysk import project_choice
 

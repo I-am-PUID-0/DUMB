@@ -132,6 +132,113 @@ process_router = _load_process_router_with_scoped_stubs()
 
 
 class ProcessResponseSanitizerTests(unittest.TestCase):
+    def test_disabled_default_migration_source_is_not_pruned_as_a_placeholder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "default"
+            template = {
+                "process_name": "NeutArr",
+                "enabled": False,
+                "config_dir": str(root),
+            }
+            instances = {"Default": dict(template)}
+            manager = types.SimpleNamespace(save_config=MagicMock())
+            root.mkdir()
+            source = root / "sonarr.json"
+            source.write_text('{"instances":[]}')
+            with patch.object(process_router, "CONFIG_MANAGER", manager):
+                self.assertFalse(
+                    process_router._purge_template_placeholders(
+                        instances, {"Default": template}
+                    )
+                )
+            self.assertIn("Default", instances)
+            self.assertEqual(source.read_text(), '{"instances":[]}')
+            manager.save_config.assert_not_called()
+
+    def test_only_absent_unchanged_default_template_is_pruned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            template = {
+                "process_name": "NeutArr",
+                "enabled": False,
+                "config_dir": str(Path(temporary) / "absent"),
+            }
+            customized = {**template, "core_service": ["infinidysk"]}
+            manager = types.SimpleNamespace(save_config=MagicMock())
+            retained = {"Default": customized}
+            with patch.object(process_router, "CONFIG_MANAGER", manager):
+                self.assertFalse(
+                    process_router._purge_template_placeholders(
+                        retained, {"Default": template}
+                    )
+                )
+                untouched = {"Default": dict(template)}
+                self.assertTrue(
+                    process_router._purge_template_placeholders(
+                        untouched, {"Default": template}
+                    )
+                )
+            self.assertEqual(untouched, {})
+            self.assertEqual(retained["Default"], customized)
+            manager.save_config.assert_called_once()
+
+    def test_process_inventory_exposes_exact_instance_key_for_renamed_service(self):
+        configuration = {
+            "neutarr": {
+                "instances": {
+                    "InfiniDysk": {
+                        "process_name": "Custom search helper",
+                        "enabled": True,
+                    }
+                }
+            }
+        }
+        manager = types.SimpleNamespace(
+            config=configuration,
+            find_key_for_process=lambda name: ("neutarr", "InfiniDysk"),
+        )
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router.versions,
+                "version_check",
+                return_value=("1.12.0", None),
+                create=True,
+            ),
+        ):
+            rows = process_router._collect_process_entries()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["instance_name"], "InfiniDysk")
+        self.assertEqual(rows[0]["process_name"], "Custom search helper")
+        self.assertNotIn("instance_name", rows[0]["config"])
+
+    def test_single_process_exposes_instance_key_without_parsing_display_name(self):
+        configuration = {"process_name": "Custom search helper", "enabled": True}
+        manager = types.SimpleNamespace(
+            config={"neutarr": {"instances": {"InfiniDysk": configuration}}},
+            find_key_for_process=lambda name: ("neutarr", "InfiniDysk"),
+        )
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router, "find_service_config", return_value=configuration
+            ),
+            patch.object(
+                process_router.versions,
+                "version_check",
+                return_value=("1.12.0", None),
+                create=True,
+            ),
+        ):
+            result = process_router.fetch_process(
+                "Custom search helper",
+                logger=MagicMock(),
+                api_state=None,
+                updater=None,
+                current_user="operator",
+            )
+        self.assertEqual(result["instance_name"], "InfiniDysk")
+        self.assertEqual(result["process_name"], "Custom search helper")
+
     def test_fixture_restores_shared_modules_and_parent_package_binding(self):
         from api import routers
 

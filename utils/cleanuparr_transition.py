@@ -33,6 +33,17 @@ from utils.cleanuparr_settings import (
     reconcile_connection,
 )
 from utils.integration_ownership import fingerprint, read_ownership, write_ownership
+from utils.core_services import get_core_services
+from utils.cleanuparr_transition_target import (
+    notice_subject,
+    provision_target,
+    target_proposal,
+    provision_status,
+    update_provision_receipt,
+    mark_rollback_links,
+    assert_saved_configuration,
+    save_owned_configuration,
+)
 
 _DIRECTORY = "/config/.dumb-setup/transitions/cleanuparr"
 _LOCK = threading.RLock()
@@ -283,11 +294,99 @@ def _source(configuration, source_name):
     )
 
 
-def preview_transition(configuration, source_instance, target_instance):
+def transition_options(
+    configuration,
+    source_instance=None,
+    source_process_name=None,
+    *,
+    directory=None,
+    manager=None,
+):
+    entries = (configuration.get("neutarr") or {}).get("instances") or {}
+    sources = [
+        {
+            "instance": name,
+            "process_name": entry["process_name"],
+            "enabled": bool(entry.get("enabled")),
+            "core_services": get_core_services(entry),
+            "arr_instance_name": entry.get("arr_instance_name") or "",
+            "notice_subject": notice_subject(name),
+        }
+        for name, entry in entries.items()
+        if isinstance(entry, dict) and entry.get("process_name")
+    ]
+    sources.sort(key=lambda item: item["instance"].casefold())
+    if source_process_name is not None:
+        matches = [
+            row["instance"]
+            for row in sources
+            if row["process_name"] == source_process_name
+        ]
+        if len(matches) != 1 or (
+            source_instance is not None and source_instance != matches[0]
+        ):
+            raise TransitionConflict(
+                "The current service does not identify one exact NeutArr instance. Select its source explicitly."
+            )
+        source_instance = matches[0]
+    if source_instance is None and len(sources) == 1:
+        source_instance = sources[0]["instance"]
+    if source_instance is not None and source_instance not in {
+        row["instance"] for row in sources
+    }:
+        raise TransitionConflict("The selected NeutArr source instance does not exist.")
+    suggested = None
+    if source_instance is not None:
+        _name, _settings, suggested, _receipt = target_proposal(
+            configuration,
+            source_instance,
+            source_instance,
+            directory or _DIRECTORY,
+            manager=manager,
+        )
+        suggested["collision"] = bool(suggested["requires_review"])
+    return {
+        "protocol_version": 2,
+        "auto_create_target": True,
+        "sources": sources,
+        "source_instance": source_instance,
+        "suggested_target": suggested,
+        "existing_targets": [
+            {
+                "instance": name,
+                "process_name": entry.get("process_name"),
+                "enabled": bool(entry.get("enabled")),
+                "core_services": get_core_services(entry),
+                "arr_instance_name": entry.get("arr_instance_name") or "",
+            }
+            for name, entry in (
+                (configuration.get("cleanuparr") or {}).get("instances") or {}
+            ).items()
+            if isinstance(entry, dict) and entry.get("process_name")
+        ],
+    }
+
+
+def preview_transition(
+    configuration,
+    source_instance,
+    target_instance=None,
+    *,
+    target_mode=None,
+    directory=None,
+    manager=None,
+):
     source, _documents, _connections, mappings, identity = _source(
         configuration, source_instance
     )
-    target = _instance(configuration, "cleanuparr", target_instance)
+    target_instance, target, creation, _receipt = target_proposal(
+        configuration,
+        source_instance,
+        target_instance,
+        directory or _DIRECTORY,
+        manager=manager,
+        target_mode=target_mode,
+    )
     if source.get("process_name") == target.get("process_name"):
         raise TransitionConflict(
             "Source and target process identities must be different."
@@ -298,6 +397,9 @@ def preview_transition(configuration, source_instance, target_instance):
         "source_instance": source_instance,
         "target_instance": target_instance,
         "target_process_name": target["process_name"],
+        "target_creation": creation,
+        "target_fingerprint": creation["fingerprint"],
+        "target_mode": target_mode,
         "source_fingerprint": identity,
         "source_preserved": True,
         "policy_review_required": True,
@@ -343,6 +445,9 @@ def _public(record):
             "source_instance",
             "target_instance",
             "target_process_name",
+            "target_creation",
+            "target_fingerprint",
+            "target_mode",
             "source_fingerprint",
             "source_preserved",
             "policy_review_required",
@@ -351,17 +456,147 @@ def _public(record):
             "checks",
             "prepared_id",
             "updated_at",
+            "phase",
+            "background_job",
+            "retry_of",
+            "error",
+            "retryable",
+            "can_retry",
+            "fresh_preview_required",
+            "retry_payload",
+            "source_stopped",
+            "source_stop_attempted",
         )
         if key in record
     }
 
 
 def _running(handler, name):
+    process = _managed_process(handler, name)
+    return process is not None and process.poll() is None
+
+
+def _managed_process(handler, name):
     values = getattr(handler, "process_names", {})
     process = values.get(name)
     if process is None and hasattr(handler, "_prefixed_name"):
         process = values.get(handler._prefixed_name(name))
-    return process is not None and process.poll() is None
+    return process
+
+
+def _source_group_id(process):
+    try:
+        group = os.getpgid(process.pid)
+    except ProcessLookupError:
+        if process.poll() is None:
+            raise TransitionConflict(
+                "The managed source process identity could not be verified before shutdown."
+            ) from None
+        group = process.pid
+    except (OSError, AttributeError, TypeError):
+        raise TransitionConflict(
+            "The managed source process group could not be verified before shutdown."
+        ) from None
+    if (
+        not isinstance(group, int)
+        or group <= 0
+        or group != process.pid
+        or group == os.getpgrp()
+    ):
+        raise TransitionConflict(
+            "The source does not have a verified isolated managed process group; target automation remains paused."
+        )
+    return group
+
+
+def _source_group_closed(handler, group):
+    if not isinstance(group, int) or group <= 0 or group == os.getpgrp():
+        return False
+    try:
+        probe = getattr(handler, "_process_group_alive", None)
+        if callable(probe):
+            return probe(group) is False
+        try:
+            os.killpg(group, 0)
+        except ProcessLookupError:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _observe_source_stop(handler, process, group, source):
+    evidence = {
+        "pid": getattr(process, "pid", None),
+        "process_group": group,
+        "leader_exited": False,
+        "group_closed": _source_group_closed(handler, group),
+        "listener_closed": False,
+    }
+    try:
+        evidence["leader_exited"] = process.poll() is not None
+    except Exception:
+        pass
+    try:
+        evidence["listener_closed"] = _source_listener_closed(source)
+    except (OSError, ValueError, TypeError):
+        pass
+    current = _managed_process(handler, source["process_name"])
+    evidence["registry_replaced"] = current is not None and current is not process
+    evidence["stopped"] = (
+        all(
+            evidence[key] is True
+            for key in ("leader_exited", "group_closed", "listener_closed")
+        )
+        and not evidence["registry_replaced"]
+    )
+    return evidence
+
+
+def _accepted_stop(result):
+    # The real ProcessHandler is void on success; explicit refusals are tuples.
+    return (
+        result is None
+        or result is True
+        or (
+            isinstance(result, tuple)
+            and len(result) == 2
+            and result[0] is True
+            and not result[1]
+        )
+    )
+
+
+def _rollback_restart_needed(record, handler, source):
+    current = _managed_process(handler, source["process_name"])
+    previous = record.get("source_stop_identity") or {}
+    previous_group = previous.get("process_group")
+    if current is not None and current.poll() is None:
+        current_group = _source_group_id(current)
+        if (
+            previous_group is not None
+            and previous_group != current_group
+            and not _source_group_closed(handler, previous_group)
+        ):
+            raise TransitionConflict(
+                "An earlier source process group remains active. The replacement is paused; source recovery needs review before restoring automation."
+            )
+        return False
+    if not record.get("source_running"):
+        return False
+    group = previous_group
+    if current is not None:
+        current_group = _source_group_id(current)
+        if not _source_group_closed(handler, current_group):
+            raise TransitionConflict(
+                "The current source process group remains active. Source restart was withheld."
+            )
+        group = group or current_group
+    if not _source_group_closed(handler, group) or not _source_listener_closed(source):
+        raise TransitionConflict(
+            "Source process-group or listener closure cannot be verified. The replacement is paused; source restart was withheld to avoid duplicate automation."
+        )
+    return True
 
 
 def _source_listener_closed(settings):
@@ -376,6 +611,19 @@ def _source_listener_closed(settings):
     return False
 
 
+def _persistence_paths(record):
+    paths = [
+        ("neutarr", "instances", record["source_instance"], "enabled"),
+        ("cleanuparr", "instances", record["target_instance"], "arr_instances"),
+        ("cleanuparr", "instances", record["target_instance"], "auto_setup"),
+    ]
+    for identity in record.get("source_attachments", {}):
+        family, separator, name = identity.partition(".")
+        base = (family, "instances", name) if separator else (family,)
+        paths.extend([(*base, "use_neutarr"), (*base, "use_cleanuparr")])
+    return paths
+
+
 def prepare_transition(
     manager,
     handler,
@@ -385,16 +633,72 @@ def prepare_transition(
     *,
     directory=None,
     client_factory=None,
+    updater=None,
+    target_fingerprint=None,
+    target_mode=None,
+    prepared_id=None,
 ):
     with _LOCK:
-        plan = preview_transition(manager.config, source_instance, target_instance)
+        if target_mode is not None and not target_fingerprint:
+            raise TransitionConflict(
+                "Preview and accept the target fingerprint before managed creation or explicit reuse."
+            )
+        plan = preview_transition(
+            manager.config,
+            source_instance,
+            target_instance,
+            target_mode=target_mode,
+            directory=directory,
+            manager=manager,
+        )
         if plan["source_fingerprint"] != source_fingerprint:
             raise TransitionConflict(
                 "NeutArr changed since preview; review a fresh preview."
             )
+        assert_saved_configuration(
+            manager,
+            (
+                [("cleanuparr", "instances", plan["target_instance"])]
+                if plan["target_creation"].get("owned_preparation")
+                else ()
+            ),
+        )
+        queued = {}
+        if prepared_id is not None:
+            queued = read_ownership(_path(prepared_id, directory=directory))
+            if (
+                queued.get("source_instance") != source_instance
+                or queued.get("target_instance") != plan["target_instance"]
+                or queued.get("source_fingerprint") != source_fingerprint
+            ):
+                raise TransitionConflict(
+                    "The retained queued preparation does not match this source and target."
+                )
+            queued["phase"] = "installing_target"
+            write_ownership(_path(prepared_id, directory=directory), queued)
         source, documents, connections, _, _ = _source(manager.config, source_instance)
-        target = _instance(manager.config, "cleanuparr", target_instance)
         kwargs = {"client_factory": client_factory} if client_factory else {}
+        target_instance, target, creation, target_receipt = provision_target(
+            manager,
+            handler,
+            updater,
+            source_instance,
+            plan["target_instance"],
+            target_fingerprint,
+            directory or _DIRECTORY,
+            target_mode=target_mode,
+            **kwargs,
+        )
+        plan.update(
+            target_instance=target_instance,
+            target_process_name=target["process_name"],
+            target_creation=creation,
+            target_fingerprint=creation["fingerprint"],
+        )
+        if _source(manager.config, source_instance)[4] != source_fingerprint:
+            raise TransitionConflict(
+                "NeutArr settings changed while the target was installing. The source remains untouched; preview again before configuring its replacement."
+            )
         client, ownership_path, ownership = authenticated_client(
             target_instance, target, bootstrap=True, **kwargs
         )
@@ -411,6 +715,19 @@ def prepare_transition(
             raise TransitionConflict(
                 "The target already runs automation. Choose a separate paused Cleanuparr instance."
             )
+        retained = transition_status(
+            source_instance=source_instance, directory=directory
+        )
+        if (
+            retained.get("status") == "prepared"
+            and retained.get("target_instance") == target_instance
+            and retained.get("source_fingerprint") == source_fingerprint
+        ):
+            saved = read_ownership(_path(retained["prepared_id"], directory=directory))
+            if saved.get("target_identity") == fingerprint(target) and fingerprint(
+                policies
+            ) == fingerprint(saved.get("native_prepared")):
+                return retained
         owned_ids = {
             row.get("id") for row in (ownership.get("connections") or {}).values()
         }
@@ -436,11 +753,17 @@ def prepare_transition(
             for item in connections
             if item["mapping"]["managed_identity"]
         }
-        identifier = uuid.uuid4().hex
+        identifier = prepared_id or uuid.uuid4().hex
         record = {
             **plan,
+            **{
+                key: queued[key]
+                for key in ("background_job", "retry_of", "worker_owner", "queued_at")
+                if key in queued
+            },
             "prepared_id": identifier,
             "status": "preparing",
+            "phase": "native_connections",
             "updated_at": time.time(),
             "native_before": policies,
             "source_documents": documents,
@@ -449,6 +772,12 @@ def prepare_transition(
             "source_running": _running(handler, source["process_name"]),
             "target_identity": fingerprint(target),
             "target_settings": copy.deepcopy(target),
+            "target_provision_receipt": str(target_receipt) if target_receipt else None,
+            "target_intended_auto_setup": (
+                read_ownership(target_receipt).get("auto_setup_after_cutover", True)
+                if target_receipt
+                else None
+            ),
             "source_attachments": {
                 identity: {
                     key: entry.get(key) for key in ("use_neutarr", "use_cleanuparr")
@@ -467,6 +796,24 @@ def prepare_transition(
                 native, _changed = reconcile_connection(
                     client, ownership, item["identity"], item["app"], item["body"]
                 )
+                rollback_disabled = (
+                    read_ownership(target_receipt).get("rollback_disabled_ids", [])
+                    if target_receipt
+                    else []
+                )
+                if (
+                    native.get("id") in rollback_disabled
+                    and item["body"].get("enabled")
+                    and not native.get("enabled")
+                ):
+                    native = _object(
+                        _request(
+                            client,
+                            "PUT",
+                            f"/api/configuration/{item['app']}/instances/{native['id']}",
+                            item["body"],
+                        )
+                    )
                 write_ownership(ownership_path, ownership)
                 _request(
                     client,
@@ -485,25 +832,118 @@ def prepare_transition(
                 write_ownership(record_path, record)
             record["native_prepared"] = _assert_paused(client)
             record["status"] = "prepared"
+            record["phase"] = "prepared"
             record["checks"].append(
                 {"key": "native_connection_tests", "status": "passed"}
             )
         except Exception:
             record["status"] = "prepare_failed"
+            record["phase"] = "native_connections_failed"
             record["updated_at"] = time.time()
             write_ownership(record_path, record)
             raise
         record["updated_at"] = time.time()
         write_ownership(record_path, record)
+        if target_receipt:
+            update_provision_receipt(
+                source_instance,
+                target_instance,
+                directory or _DIRECTORY,
+                target,
+                "prepared",
+                identifier,
+            )
         return _public(record)
 
 
-def transition_status(prepared_id=None, *, source_instance=None, directory=None):
+def _status_view(record, directory, configuration=None, manager=None):
+    if record.get("background_job"):
+        from utils.cleanuparr_transition_jobs import status_snapshot
+
+        record = status_snapshot(record)
+    if record.get("status") == "preparing":
+        provisioning = provision_status(
+            record.get("source_instance"), directory or _DIRECTORY
+        )
+        if provisioning and provisioning.get("target_instance") == record.get(
+            "target_instance"
+        ):
+            record = {
+                **record,
+                "phase": provisioning["target_creation"].get(
+                    "stage", record.get("phase")
+                ),
+            }
+    if record.get("status") in {"prepare_failed", "interrupted"}:
+        record = {**record, "can_retry": False, "retryable": False}
+        if configuration is not None:
+            try:
+                if (
+                    _source(configuration, record["source_instance"])[4]
+                    != record["source_fingerprint"]
+                ):
+                    raise TransitionConflict("The source changed after this attempt.")
+                _name, _settings, proposal, receipt = target_proposal(
+                    configuration,
+                    record["source_instance"],
+                    record["target_instance"],
+                    directory or _DIRECTORY,
+                    manager=manager,
+                    target_mode=record.get("target_mode"),
+                )
+                if manager is not None:
+                    assert_saved_configuration(
+                        manager,
+                        (
+                            [("cleanuparr", "instances", record["target_instance"])]
+                            if receipt
+                            else ()
+                        ),
+                    )
+                if proposal["fingerprint"] != record.get("target_fingerprint") and (
+                    not receipt
+                    or receipt.get("proposal_identity")
+                    != record.get("target_fingerprint")
+                ):
+                    raise TransitionConflict("The accepted target proposal changed.")
+                record.update(
+                    can_retry=True,
+                    retryable=True,
+                    fresh_preview_required=False,
+                    retry_payload={
+                        key: record.get(key)
+                        for key in (
+                            "source_instance",
+                            "target_instance",
+                            "target_mode",
+                            "source_fingerprint",
+                            "target_fingerprint",
+                        )
+                    },
+                )
+            except CleanuparrSetupError as error:
+                record.update(fresh_preview_required=True, error=str(error))
+            except (OSError, ValueError, TypeError, KeyError):
+                record.update(
+                    fresh_preview_required=True,
+                    error="Source or target identity changed after this attempt. Obtain a fresh preview; retained source and target state were not changed.",
+                )
+    return _public(record)
+
+
+def transition_status(
+    prepared_id=None,
+    *,
+    source_instance=None,
+    directory=None,
+    configuration=None,
+    manager=None,
+):
     if prepared_id:
         record = read_ownership(_path(prepared_id, directory=directory))
         if not record:
             raise TransitionConflict("The retained transition was not found.")
-        return _public(record)
+        return _status_view(record, directory, configuration, manager)
     if not source_instance:
         raise TransitionConflict(
             "Choose a transition identity or exact source instance."
@@ -516,13 +956,21 @@ def transition_status(prepared_id=None, *, source_instance=None, directory=None)
             if record.get("source_instance") == source_instance:
                 records.append(record)
     if not records:
+        provisioning = provision_status(source_instance, directory or _DIRECTORY)
+        if provisioning is not None:
+            return provisioning
         return {
             "protocol_version": 1,
             "status": "not_started",
             "source_instance": source_instance,
             "source_preserved": True,
         }
-    return _public(max(records, key=lambda item: item.get("updated_at", 0)))
+    return _status_view(
+        max(records, key=lambda item: item.get("updated_at", 0)),
+        directory,
+        configuration,
+        manager,
+    )
 
 
 def cutover_transition(
@@ -544,6 +992,7 @@ def cutover_transition(
             raise TransitionConflict(
                 "Prepare the target and explicitly acknowledge the reviewed policy differences before cutover."
             )
+        assert_saved_configuration(manager, _persistence_paths(record))
         source, _, _, _, identity = _source(manager.config, record["source_instance"])
         if (
             source_fingerprint != record["source_fingerprint"]
@@ -556,7 +1005,7 @@ def cutover_transition(
         if fingerprint(target) != record["target_identity"]:
             raise TransitionConflict("The target identity changed after preparation.")
         kwargs = {"client_factory": client_factory} if client_factory else {}
-        client, _, _ownership = authenticated_client(
+        client, ownership_path, ownership = authenticated_client(
             record["target_instance"], target, **kwargs
         )
         current = _assert_paused(client)
@@ -592,17 +1041,41 @@ def cutover_transition(
                     "instanceId": item["id"],
                 },
             )
+        source_process = _managed_process(handler, source["process_name"])
+        if source_process is None:
+            raise TransitionConflict(
+                "The exact managed NeutArr process is unavailable for physical shutdown verification. Target searches remain paused; review source recovery before cutover."
+            )
+        source_group = _source_group_id(source_process)
         record["status"] = "cutting_over"
+        record["source_stop_identity"] = {
+            "pid": source_process.pid,
+            "process_group": source_group,
+        }
+        record["source_stop_attempted"] = False
         write_ownership(path, record)
         stopped = False
         try:
-            if _running(handler, source["process_name"]):
-                ok, _error = handler.stop_process(source["process_name"])
-                if not ok or _running(handler, source["process_name"]):
-                    raise TransitionConflict(
-                        "NeutArr did not stop cleanly; target searches remain paused."
-                    )
-                stopped = True
+            if _managed_process(handler, source["process_name"]) is not source_process:
+                raise TransitionConflict(
+                    "The managed NeutArr process changed before shutdown. Target searches remain paused."
+                )
+            record["source_stop_attempted"] = True
+            write_ownership(path, record)
+            try:
+                result = handler.stop_process(source["process_name"])
+            except Exception:
+                raise TransitionConflict(
+                    "NeutArr shutdown reported an error. Physical shutdown evidence is retained and target searches remain paused; inspect status before explicit recovery."
+                ) from None
+            proof = _observe_source_stop(handler, source_process, source_group, source)
+            stopped = proof["stopped"]
+            record["source_stop_evidence"] = proof
+            record["source_stopped"] = stopped
+            if not _accepted_stop(result) or not stopped:
+                raise TransitionConflict(
+                    "NeutArr shutdown or complete process-group closure could not be verified; target searches remain paused."
+                )
             if (
                 _source(manager.config, record["source_instance"])[4]
                 != source_fingerprint
@@ -629,7 +1102,16 @@ def cutover_transition(
             )
             record["target_cutover_identity"] = fingerprint(target)
             write_ownership(path, record)
-            manager.save_config()
+            save_owned_configuration(manager, _persistence_paths(record))
+            if record.get("target_provision_receipt"):
+                update_provision_receipt(
+                    record["source_instance"],
+                    record["target_instance"],
+                    directory or _DIRECTORY,
+                    target,
+                    "cutting_over",
+                    prepared_id,
+                )
             seeker = copy.deepcopy(current["seeker"])
             by_id = {
                 item["arrInstanceId"]: item for item in seeker.get("instances", [])
@@ -688,11 +1170,30 @@ def cutover_transition(
                     raise TransitionConflict(
                         "Native per-instance search activation drifted; source stays stopped until explicit rollback."
                     )
+            ownership["search_initialized"] = True
+            write_ownership(ownership_path, ownership)
+            if record.get("target_provision_receipt"):
+                target["auto_setup"] = bool(
+                    record.get("target_intended_auto_setup", True)
+                )
+                record["target_cutover_identity"] = fingerprint(target)
+                write_ownership(path, record)
+                save_owned_configuration(manager, _persistence_paths(record))
+                update_provision_receipt(
+                    record["source_instance"],
+                    record["target_instance"],
+                    directory or _DIRECTORY,
+                    target,
+                    "cutover_complete",
+                    prepared_id,
+                )
         except Exception:
             # Once activation was attempted, a network error does not prove it
             # failed. Keep source stopped until explicit rollback pauses target.
             record["status"] = "cutover_failed"
-            record["source_stopped"] = stopped
+            proof = _observe_source_stop(handler, source_process, source_group, source)
+            record["source_stop_evidence"] = proof
+            record["source_stopped"] = proof["stopped"]
             record["updated_at"] = time.time()
             write_ownership(path, record)
             raise
@@ -718,6 +1219,11 @@ def rollback_transition(
             "preparing",
         }:
             raise TransitionConflict("No retained transition can be rolled back.")
+        if not record.get("target_identity"):
+            raise TransitionConflict(
+                "Target preparation has not reached a reversible handover yet. NeutArr remains unchanged; inspect preparation status and explicitly retry if needed."
+            )
+        assert_saved_configuration(manager, _persistence_paths(record))
         source = _instance(manager.config, "neutarr", record["source_instance"])
         target = _instance(manager.config, "cleanuparr", record["target_instance"])
         if fingerprint(target) not in {
@@ -742,6 +1248,34 @@ def rollback_transition(
         # Explicit native pause and readback must succeed before source restart.
         initialize_safe_policy(client)
         _assert_paused(client)
+        disabled = []
+        for item in record["native_connections"]:
+            route = f"/api/configuration/{item['app']}"
+            rows = _rows(_object(_request(client, "GET", route)).get("instances"))
+            native = next((row for row in rows if row.get("id") == item["id"]), None)
+            if native is not None and native.get("enabled"):
+                _request(
+                    client,
+                    "PUT",
+                    f"{route}/instances/{item['id']}",
+                    {**native, "enabled": False},
+                )
+                disabled.append(item["id"])
+            readback = _rows(_object(_request(client, "GET", route)).get("instances"))
+            if any(
+                row.get("id") == item["id"] and row.get("enabled") for row in readback
+            ):
+                raise TransitionConflict(
+                    "A replacement connection remains active; source restart was withheld until rollback can be verified."
+                )
+        if record.get("target_provision_receipt"):
+            mark_rollback_links(
+                record["source_instance"],
+                record["target_instance"],
+                directory or _DIRECTORY,
+                disabled,
+            )
+        restart_needed = _rollback_restart_needed(record, handler, source)
         source["enabled"] = record["source_enabled"]
         for identity, _family, _name, entry in _arr_instances(manager.config):
             if identity in record["source_attachments"]:
@@ -754,14 +1288,25 @@ def rollback_transition(
             target["arr_instances"] = record["target_settings"]["arr_instances"]
         else:
             target.pop("arr_instances", None)
-        manager.save_config()
-        if record["source_running"] and not _running(handler, source["process_name"]):
+        if record.get("target_provision_receipt"):
+            target["auto_setup"] = record["target_settings"].get("auto_setup", False)
+        save_owned_configuration(manager, _persistence_paths(record))
+        if restart_needed:
             ok, _error = handler.start_process(source["process_name"])
             if not ok:
                 raise TransitionConflict(
                     "Target is paused and source enablement is restored, but NeutArr restart needs operator attention."
                 )
         record["status"] = "rolled_back"
+        if record.get("target_provision_receipt"):
+            update_provision_receipt(
+                record["source_instance"],
+                record["target_instance"],
+                directory or _DIRECTORY,
+                target,
+                "rolled_back",
+                prepared_id,
+            )
         record["updated_at"] = time.time()
         write_ownership(path, record)
         return _public(record)

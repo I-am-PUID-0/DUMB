@@ -1210,6 +1210,7 @@ def fetch_process(
                     else None
                 ),
                 "config_key": config_key,
+                "instance_name": instance_name,
                 "update_status": update_status,
                 "symlink_backup_status": symlink_backup_status,
                 "supports_manual_update": supports_manual_update,
@@ -4128,7 +4129,16 @@ def ensure_arr_postgres_dependency_running(
             )
             if not selected["managed"]:
                 return
-            config_changed = configure_cleanuparr_postgres_runtime(CONFIG_MANAGER)
+            _, target_name = CONFIG_MANAGER.find_key_for_process(
+                service_config.get("process_name")
+            )
+            if target_name is None:
+                raise CleanuparrPostgresError(
+                    "Choose an exact Cleanuparr instance before preparing its database dependency."
+                )
+            config_changed = configure_cleanuparr_postgres_runtime(
+                CONFIG_MANAGER, target_instance_name=target_name
+            )
         except CleanuparrPostgresError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
     elif service_key == "chaptarr":
@@ -4490,14 +4500,30 @@ def _purge_template_placeholders(
     changed = False
     template_names = set(tmpl_instances.keys())
     for name in list(instances.keys()):
-        # Template-shaped names may belong to established live instances.
+        # A disabled Default can be a retained migration source or rollback
+        # target. Its name/enablement alone never authorize removing its row.
+        candidate = instances[name]
         if (
-            name in template_names
-            and name != keep
-            and not instances[name].get("enabled")
+            name not in template_names
+            or name == keep
+            or not isinstance(candidate, dict)
         ):
-            del instances[name]
-            changed = True
+            continue
+        if candidate.get("enabled") or candidate != tmpl_instances[name]:
+            continue
+        if any(
+            isinstance(candidate.get(field), str) and os.path.lexists(candidate[field])
+            for field in (
+                "config_dir",
+                "config_file",
+                "runtime_dir",
+                "log_file",
+                "metadata_dir",
+            )
+        ):
+            continue
+        del instances[name]
+        changed = True
     if changed:
         CONFIG_MANAGER.save_config()
     return changed
@@ -4540,6 +4566,7 @@ def _rewrite_paths_for_instance(cfg: dict, service_key: str, path_segment: str) 
             key: _rewrite(value) if isinstance(value, str) else value
             for key, value in (cfg.get("env") or {}).items()
         }
+        cfg["log_file"] = f"/log/cleanuparr-{path_segment}.log"
 
 
 def _clone_from_template(
@@ -4835,6 +4862,7 @@ def _collect_process_entries() -> list[dict]:
                         ),
                         "key": key,
                         "config_key": config_key,
+                        "instance_name": instance_name,
                         "repo_url": repo_url,
                         "sponsorship_url": sponsorship_url,
                     }
@@ -6853,6 +6881,11 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "postgres_migration_service_keys": sorted(POSTGRES_MIGRATION_SERVICES),
         "chaptarr_postgres_migration_scope_review": True,
         "cleanuparr_managed_service": True,
+        "cleanuparr_transition_options": True,
+        "cleanuparr_transition_options_protocol": 2,
+        "cleanuparr_transition_auto_target": True,
+        "cleanuparr_transition_preferences": True,
+        "cleanuparr_transition_preferences_protocol": 1,
         "cleanuparr_native_credentials": True,
         "neutarr_cleanuparr_migration": True,
         "cleanuparr_neutarr_transition_v1": True,

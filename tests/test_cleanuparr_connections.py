@@ -68,6 +68,8 @@ class NativeApi:
         return Client()
 
     def request(self, method, path, body):
+        if path == "/health/ready":
+            return 200, {"status": "Healthy"}
         if path == "/api/auth/status":
             return 200, {"setupCompleted": self.complete}
         if path == "/api/auth/setup/account":
@@ -132,15 +134,21 @@ class NativeApi:
 class ProcessFixture:
     def __init__(self):
         self.running = True
+        self.group_survives = False
         self.process_names = {
-            "NeutArr Fixture": SimpleNamespace(poll=lambda: None if self.running else 0)
+            "NeutArr Fixture": SimpleNamespace(
+                pid=424242, poll=lambda: None if self.running else 0
+            )
         }
         self.calls = []
 
     def stop_process(self, name):
         self.calls.append(("stop", name))
         self.running = False
-        return True, None
+        return None
+
+    def _process_group_alive(self, _group):
+        return self.running or self.group_survives
 
     def start_process(self, name):
         self.calls.append(("start", name))
@@ -459,6 +467,9 @@ class CleanuparrTransitionTests(CleanuparrFixture):
     def setUp(self):
         super().setUp()
         patch.object(transition, "_source_listener_closed", return_value=True).start()
+        patch.object(
+            transition, "_source_group_id", side_effect=lambda process: process.pid
+        ).start()
         self.source_root = self.root / "source"
         self.source_root.mkdir()
         self.source_file = self.source_root / "sonarr.json"
@@ -496,8 +507,15 @@ class CleanuparrTransitionTests(CleanuparrFixture):
         self.target["arr_instances"] = None
         self.handler = ProcessFixture()
         self.saves = []
+        self.disk = self.root / "controller.json"
+        self.disk.write_text(json.dumps(self.config))
+
+        def save(**kwargs):
+            self.saves.append(kwargs)
+            self.disk.write_text(json.dumps(self.config))
+
         self.manager = SimpleNamespace(
-            config=self.config, save_config=lambda **kwargs: self.saves.append(kwargs)
+            config=self.config, file_path=str(self.disk), save_config=save
         )
         self.transitions = str(self.root / "transitions")
 
@@ -640,6 +658,154 @@ class CleanuparrTransitionTests(CleanuparrFixture):
                 client_factory=self.api.factory,
             )
         self.assertTrue(self.handler.running)
+
+    def test_real_void_stop_success_has_physical_closure_proof(self):
+        prepared = self.prepare()
+        result = transition.cutover_transition(
+            self.manager,
+            self.handler,
+            prepared["prepared_id"],
+            prepared["source_fingerprint"],
+            True,
+            directory=self.transitions,
+            client_factory=self.api.factory,
+        )
+        self.assertTrue(result["source_stopped"])
+        self.assertTrue(result["source_stop_attempted"])
+        record = settings.read_ownership(
+            transition._path(prepared["prepared_id"], directory=self.transitions)
+        )
+        self.assertTrue(record["source_stop_evidence"]["leader_exited"])
+        self.assertTrue(record["source_stop_evidence"]["group_closed"])
+        self.assertTrue(record["source_stop_evidence"]["listener_closed"])
+
+    def test_stop_refusal_leaves_source_and_target_searches_unchanged(self):
+        prepared = self.prepare()
+        with patch.object(
+            self.handler, "stop_process", return_value=(False, "fixture refusal")
+        ):
+            with self.assertRaisesRegex(
+                transition.TransitionConflict, "could not be verified"
+            ):
+                transition.cutover_transition(
+                    self.manager,
+                    self.handler,
+                    prepared["prepared_id"],
+                    prepared["source_fingerprint"],
+                    True,
+                    directory=self.transitions,
+                    client_factory=self.api.factory,
+                )
+        status = transition.transition_status(
+            prepared["prepared_id"], directory=self.transitions
+        )
+        self.assertTrue(self.handler.running)
+        self.assertFalse(status["source_stopped"])
+        self.assertFalse(self.api.policy["seeker"]["proactiveSearchEnabled"])
+        transition.rollback_transition(
+            self.manager,
+            self.handler,
+            prepared["prepared_id"],
+            directory=self.transitions,
+            client_factory=self.api.factory,
+        )
+        self.assertNotIn(("start", "NeutArr Fixture"), self.handler.calls)
+
+    def test_removed_registry_with_surviving_group_blocks_activation_and_second_source(
+        self,
+    ):
+        prepared = self.prepare()
+
+        def incomplete_stop(_name):
+            self.handler.running = False
+            self.handler.group_survives = True
+            self.handler.process_names.clear()
+            return None
+
+        with patch.object(self.handler, "stop_process", side_effect=incomplete_stop):
+            with self.assertRaises(transition.TransitionConflict):
+                transition.cutover_transition(
+                    self.manager,
+                    self.handler,
+                    prepared["prepared_id"],
+                    prepared["source_fingerprint"],
+                    True,
+                    directory=self.transitions,
+                    client_factory=self.api.factory,
+                )
+        record = settings.read_ownership(
+            transition._path(prepared["prepared_id"], directory=self.transitions)
+        )
+        self.assertTrue(record["source_stop_evidence"]["leader_exited"])
+        self.assertFalse(record["source_stop_evidence"]["group_closed"])
+        self.assertFalse(record["source_stopped"])
+        self.assertFalse(self.api.policy["seeker"]["proactiveSearchEnabled"])
+        with self.assertRaisesRegex(
+            transition.TransitionConflict, "restart was withheld"
+        ):
+            transition.rollback_transition(
+                self.manager,
+                self.handler,
+                prepared["prepared_id"],
+                directory=self.transitions,
+                client_factory=self.api.factory,
+            )
+        self.assertNotIn(("start", "NeutArr Fixture"), self.handler.calls)
+
+    def test_stop_error_after_kill_retains_observed_physical_shutdown(self):
+        prepared = self.prepare()
+
+        def failed_after_kill(_name):
+            self.handler.running = False
+            self.handler.process_names.clear()
+            raise RuntimeError("fixture exception after physical shutdown")
+
+        with patch.object(self.handler, "stop_process", side_effect=failed_after_kill):
+            with self.assertRaisesRegex(
+                transition.TransitionConflict, "shutdown reported an error"
+            ):
+                transition.cutover_transition(
+                    self.manager,
+                    self.handler,
+                    prepared["prepared_id"],
+                    prepared["source_fingerprint"],
+                    True,
+                    directory=self.transitions,
+                    client_factory=self.api.factory,
+                )
+        status = transition.transition_status(
+            prepared["prepared_id"], directory=self.transitions
+        )
+        self.assertEqual(status["status"], "cutover_failed")
+        self.assertTrue(status["source_stopped"])
+        self.assertTrue(status["source_stop_attempted"])
+        self.assertFalse(self.api.policy["seeker"]["proactiveSearchEnabled"])
+
+    def test_open_listener_after_registry_removal_blocks_source_restart(self):
+        prepared = self.prepare()
+        transition.cutover_transition(
+            self.manager,
+            self.handler,
+            prepared["prepared_id"],
+            prepared["source_fingerprint"],
+            True,
+            directory=self.transitions,
+            client_factory=self.api.factory,
+        )
+        self.handler.process_names.clear()
+        with patch.object(transition, "_source_listener_closed", return_value=False):
+            with self.assertRaisesRegex(
+                transition.TransitionConflict, "restart was withheld"
+            ):
+                transition.rollback_transition(
+                    self.manager,
+                    self.handler,
+                    prepared["prepared_id"],
+                    directory=self.transitions,
+                    client_factory=self.api.factory,
+                )
+        self.assertNotIn(("start", "NeutArr Fixture"), self.handler.calls)
+        self.assertFalse(self.api.policy["seeker"]["proactiveSearchEnabled"])
 
 
 if __name__ == "__main__":
