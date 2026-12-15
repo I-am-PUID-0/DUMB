@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.27">
+    <meta name="dumb-docs-package-version" content="1.26.28">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="85859fc7b0093fb12dab1f3624bc54a7a9caf879">
-    <meta name="dumb-docs-release-tag" content="1.26.27">
+    <meta name="dumb-docs-build-commit" content="d5e76116ecd02ca04d4ee7292327606813f0c9f9">
+    <meta name="dumb-docs-release-tag" content="1.26.28">
   
 
     
@@ -6448,6 +6448,31 @@ or real tasks work. Neither a later green result nor an old startup banner
 identifies the original launch failure's cause; use logs from that attempt.
 Installation or migration <strong>recovery required</strong> is a separate hold and is not
 cleared merely because application readiness checks turn green.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="recheck-readiness-without-restarting-services">Recheck readiness without restarting services<a class="headerlink" href="#recheck-readiness-without-restarting-services" title="Permanent link">&para;</a></h3>
+<p>On supporting builds, sign in if authentication is enabled and choose
+<strong>Recheck readiness</strong> in the startup banner. DUMB checks current readiness in
+the background and reports the result without blocking the dashboard. This
+does <strong>not</strong> start, restart or install services, rerun startup, or erase the
+original boot failures. Correct a service's reported problem separately before
+rechecking it.</p>
+<p>Docker container health reflects the current readiness checks, not just the
+retained boot outcome. Docker updates its displayed health on the next scheduled
+health probe; finishing a dashboard recheck does not immediately change that
+indicator. A recovery hold or an active readiness failure still needs attention.</p>
+<h3 id="dismiss-recovered-startup-history">Dismiss recovered startup history<a class="headerlink" href="#dismiss-recovered-startup-history" title="Permanent link">&para;</a></h3>
+<p>When every expected service has a fresh, confirmed ready result, <strong>Dismiss
+recovered notice</strong> can collapse that recovered boot event's details. The choice
+is saved on the server for your DUMB account across browsers; with authentication
+disabled, it belongs to the shared operator profile. It does not delete failure
+history, resolve recovery or change container health.</p>
+<p>Choose <strong>Show startup history</strong> in the banner, or open <strong>Settings → Notifications
+→ In-app notices → Recovered startup history</strong>, to show it again. Active errors,
+installation or migration recovery, and stale or unconfirmed readiness cannot
+be hidden by a saved dismissal. A different boot event needs its own review.
+Older builds without these capabilities retain their existing startup display.</p>
+</div>
 <h2 id="startup-safe-monitoring">Startup-safe monitoring<a class="headerlink" href="#startup-safe-monitoring" title="Permanent link">&para;</a></h2>
 <p>Until startup reaches <code>ready</code> or <code>degraded</code>:</p>
 <ul>
@@ -6606,11 +6631,11 @@ per-service <code>pending</code>/<code>starting</code>/<code>ready</code> state,
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.27</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.27">Release notes</a>
+              <span>Documentation release 1.26.28</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.28">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;85859fc7b0093fb12dab1f3624bc54a7a9caf879" title="Documentation source commit 85859fc7b0093fb12dab1f3624bc54a7a9caf879">Source 85859fc7</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;d5e76116ecd02ca04d4ee7292327606813f0c9f9" title="Documentation source commit d5e76116ecd02ca04d4ee7292327606813f0c9f9">Source d5e76116</a>
             
             
           </div>
