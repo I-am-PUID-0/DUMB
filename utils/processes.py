@@ -2473,6 +2473,7 @@ class ProcessHandler:
                     self.shutting_down
                     or self._is_restart_disabled(process_name)
                     or self._migration_blocks_auto_restart(process_name)
+                    or not self._get_service_restart_policy(process_name)
                 ):
                     self._clear_pending_restart(process_name)
                     return

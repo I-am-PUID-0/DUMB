@@ -6616,6 +6616,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "seerr_sync": True,
         "auto_update_start_time": True,
         "auto_update_mode": True,
+        "service_policies": True,
+        "service_policies_protocol": 1,
         "symlink_repair": True,
         "symlink_repair_async": True,
         "symlink_manifest_backup": True,

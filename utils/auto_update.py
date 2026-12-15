@@ -3456,6 +3456,19 @@ class Update:
         config = CONFIG_MANAGER.get_instance(instance_name, key)
         if not config:
             return False, "Configuration not found"
+        if config.get("enabled") is False:
+            self._cancel_auto_update_job(process_name)
+            self._safe_record_update_status(
+                process_name,
+                {
+                    "status": "disabled",
+                    "reason": "service_disabled",
+                    "message": "The saved policy applies when this service is enabled.",
+                    "auto_update_enabled": False,
+                    "next_check_at": None,
+                },
+            )
+            return True, "Policy saved for the next service start"
         block_reason = self._get_update_block_reason(config, key)
         if not config.get("auto_update") or block_reason:
             self._cancel_auto_update_job(process_name)
