@@ -13,6 +13,11 @@ import stat
 import subprocess
 import tempfile
 
+from utils.audiobookshelf_build_ownership import (
+    AudiobookshelfBuildOwnershipError,
+    normalize_sqlite_prebuild,
+    snapshot_candidate,
+)
 from utils.download import Downloader
 from utils.install_cache import (
     InstallCache,
@@ -548,6 +553,10 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
         raise AudiobookshelfInstallError(
             "Audiobookshelf server and client versions do not match."
         )
+    try:
+        candidate_identity = snapshot_candidate(root)
+    except AudiobookshelfBuildOwnershipError as exc:
+        raise AudiobookshelfInstallError(str(exc)) from exc
     _run(["npm", "ci", "--include=dev", "--no-audit", "--no-fund"], root, env)
     _run(["npm", "run", "build:server"], root, env)
     _run(
@@ -557,6 +566,13 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
     )
     _run(["npm", "run", "generate"], root / "client", env)
     _run(["npm", "prune", "--omit=dev", "--no-audit", "--no-fund"], root, env)
+    # Root-run prebuild-install preserves SQLite archive UID/GID and modes.
+    # Adopt only this fresh candidate's pinned build output before native code
+    # executes; restored/live runtimes still face the unchanged strict guard.
+    try:
+        normalize_sqlite_prebuild(root, expected_root=candidate_identity)
+    except AudiobookshelfBuildOwnershipError as exc:
+        raise AudiobookshelfInstallError(str(exc)) from exc
     validation = (
         "const sqlite=require('sqlite3');"
         "const db=new sqlite.Database(':memory:');"
