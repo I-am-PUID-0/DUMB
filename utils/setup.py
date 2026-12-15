@@ -13006,6 +13006,7 @@ def _provision_local_dotnet_sdk(config_dir, env, required_major, force_reinstall
     trust_root = stage_name = None
     config_fd = stage_fd = candidate_fd = None
     retain_backup = False
+    stage_trusted = False
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         if install_root.is_symlink() or (
@@ -13073,8 +13074,33 @@ def _provision_local_dotnet_sdk(config_dir, env, required_major, force_reinstall
         )
         stage_fd = os.open(stage_name, directory_flags)
         stage_stat = os.fstat(stage_fd)
-        if stage_stat.st_uid != os.geteuid() or stage_stat.st_mode & 0o077:
-            raise ArtifactVerificationError("SDK activation directory is not private.")
+        if not stat.S_ISDIR(stage_stat.st_mode) or stage_stat.st_uid != os.geteuid():
+            raise ArtifactVerificationError(
+                "SDK activation directory is not controller-owned "
+                f"(owner UID {stage_stat.st_uid}, expected {os.geteuid()})."
+            )
+        if os.listdir(stage_fd):
+            raise ArtifactVerificationError(
+                "SDK activation directory is not empty; existing contents preserved."
+            )
+        # NAS ACL inheritance may override mkdir's requested mode. Harden only
+        # this new, empty, controller-owned directory through its held descriptor.
+        os.fchmod(stage_fd, 0o700)
+        stage_stat = os.fstat(stage_fd)
+        if (
+            stage_stat.st_uid != os.geteuid()
+            or stat.S_IMODE(stage_stat.st_mode) != 0o700
+        ):
+            raise ArtifactVerificationError(
+                "SDK activation directory is not private "
+                f"(owner UID {stage_stat.st_uid}, expected {os.geteuid()}, "
+                f"mode {stat.S_IMODE(stage_stat.st_mode):04o}, expected 0700)."
+            )
+        if os.listdir(stage_fd):
+            raise ArtifactVerificationError(
+                "SDK activation directory changed during hardening; contents preserved."
+            )
+        stage_trusted = True
         stage_root = Path(f"/proc/{os.getpid()}/fd/{stage_fd}")
         # copytree preserves these supplied FD paths; it does not resolve them
         # back through the mutable service directory.
@@ -13129,7 +13155,7 @@ def _provision_local_dotnet_sdk(config_dir, env, required_major, force_reinstall
     finally:
         if trust_root is not None:
             shutil.rmtree(trust_root, ignore_errors=True)
-        if stage_fd is not None and not retain_backup:
+        if stage_fd is not None and stage_trusted and not retain_backup:
             with os.scandir(stage_fd) as entries:
                 for entry in entries:
                     if entry.is_dir(follow_symlinks=False):
