@@ -115,6 +115,93 @@ class RuntimeArtifactTests(unittest.TestCase):
                 self.cache, self.root, service_key="audiobookshelf"
             )
 
+    def _zilean_runtime_with_static_alias(self):
+        webroot = self.root / "app/wwwroot"
+        webroot.mkdir(parents=True)
+        (webroot / "index.html").write_text("fixture static frontend")
+        (self.root / "app/zilean-api.dll").write_bytes(b"fixture DLL")
+        (self.root / "wwwroot").symlink_to("app/wwwroot", target_is_directory=True)
+        return webroot
+
+    def test_zilean_static_alias_is_recorded_once_and_assets_remain_hashed(self):
+        webroot = self._zilean_runtime_with_static_alias()
+        manifest = self.cache._manifest_for_tree(self.root, service_key="zilean")
+        self.assertIn(
+            {"path": "wwwroot", "type": "symlink", "target": "app/wwwroot"},
+            manifest,
+        )
+        self.assertEqual(
+            1, sum(entry["path"] == "app/wwwroot/index.html" for entry in manifest)
+        )
+        self.assertFalse(
+            any(entry["path"].startswith("wwwroot/") for entry in manifest)
+        )
+        before = artifacts.payload_digest(self.cache, self.root, service_key="zilean")
+        self.assertEqual(
+            artifacts.canonical_digest(
+                {"format": 1, "service": "zilean", "entries": manifest}
+            ),
+            before,
+        )
+        (webroot / "index.html").write_text("modified static bytes")
+        self.assertNotEqual(
+            before,
+            artifacts.payload_digest(self.cache, self.root, service_key="zilean"),
+        )
+
+    def test_zilean_alias_admission_does_not_qualify_writable_asset_bytes(self):
+        webroot = self._zilean_runtime_with_static_alias()
+        asset = webroot / "index.html"
+        asset.chmod(0o664)
+        self.assertEqual(
+            64,
+            len(
+                artifacts.observation_digest(
+                    self.cache, self.root, service_key="zilean"
+                )
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "write permissions"):
+            artifacts.payload_digest(self.cache, self.root, service_key="zilean")
+
+    def test_zilean_static_alias_is_not_admitted_for_other_runtime_services(self):
+        self._zilean_runtime_with_static_alias()
+        for service in ("silo", "audiobookshelf", "cli_debrid"):
+            with (
+                self.subTest(service=service),
+                self.assertRaisesRegex(ValueError, "directory symlink"),
+            ):
+                artifacts.payload_digest(self.cache, self.root, service_key=service)
+
+    def test_zilean_static_admission_does_not_admit_nested_directory_aliases(self):
+        self._zilean_runtime_with_static_alias()
+        (self.root / "nested").mkdir()
+        (self.root / "nested/wwwroot").symlink_to(
+            "../app/wwwroot", target_is_directory=True
+        )
+        with self.assertRaisesRegex(ValueError, "directory symlink"):
+            artifacts.payload_digest(self.cache, self.root, service_key="zilean")
+
+    def test_candidate_normalization_still_rejects_zilean_directory_aliases(self):
+        webroot = self._zilean_runtime_with_static_alias()
+        with self.assertRaisesRegex(ValueError, "directory symlink"):
+            artifacts.normalize_candidate(self.root, service_key="zilean")
+        self.assertEqual(0o700, stat.S_IMODE(self.root.stat().st_mode))
+        self.assertEqual(
+            (webroot / "index.html").read_text(), "fixture static frontend"
+        )
+
+    def test_zilean_alias_target_deletion_is_not_a_file_symlink_fallback(self):
+        webroot = self._zilean_runtime_with_static_alias()
+        (webroot / "index.html").unlink()
+        self.assertEqual(
+            64,
+            len(artifacts.payload_digest(self.cache, self.root, service_key="zilean")),
+        )
+        webroot.rmdir()
+        with self.assertRaises(ValueError):
+            artifacts.payload_digest(self.cache, self.root, service_key="zilean")
+
     def test_content_key_is_distinct_without_changing_profile(self):
         profile = artifacts.artifact_key("chaptarr", "latest", {}, {})
         first = artifacts.qualified_artifact_key(profile, "a" * 64)

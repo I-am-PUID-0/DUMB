@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 
 from utils.runtime_install_state import RuntimeInstallState, SERVICES
+from utils.zilean_runtime_layout import is_zilean_webroot_alias
 
 
 def canonical_digest(value):
@@ -87,6 +88,7 @@ def validate_program_boundary(root, *, service_key):
 def _tree_digest(cache, root, *, immutable, service_key):
     root = _checked_root(root, service_key, immutable=immutable)
     excluded = ("bin",) if service_key == "bazarr" else ()
+    zilean_alias = False
     count = 0
     for directory, directories, files in os.walk(root, followlinks=False):
         if Path(directory) == root and excluded:
@@ -108,7 +110,16 @@ def _tree_digest(cache, root, *, immutable, service_key):
                     f"Runtime artifact owner is unsafe: {path.relative_to(root)}"
                 )
             if stat.S_ISLNK(info.st_mode):
-                if path.is_dir():
+                if (
+                    service_key == "zilean"
+                    and path.relative_to(root).as_posix() == "wwwroot"
+                ):
+                    if not is_zilean_webroot_alias(root):
+                        raise ValueError(
+                            "Runtime artifact contains an unsafe Zilean alias."
+                        )
+                    zilean_alias = True
+                elif path.is_dir():
                     raise ValueError("Runtime artifact contains a directory symlink.")
             elif not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
                 raise ValueError(
@@ -122,15 +133,16 @@ def _tree_digest(cache, root, *, immutable, service_key):
                 raise ValueError(
                     f"Runtime artifact is hard-linked: {path.relative_to(root)}"
                 )
+    manifest_options = {}
+    if excluded:
+        manifest_options["excluded"] = excluded
+    if zilean_alias:
+        manifest_options["service_key"] = "zilean"
     return canonical_digest(
         {
             "format": 1,
             "service": service_key,
-            "entries": (
-                cache._manifest_for_tree(root, excluded=excluded)
-                if excluded
-                else cache._manifest_for_tree(root)
-            ),
+            "entries": cache._manifest_for_tree(root, **manifest_options),
         }
     )
 

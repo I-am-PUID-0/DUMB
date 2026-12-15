@@ -35,12 +35,14 @@ from utils.runtime_install_state import RuntimeInstallState
 from utils.runtime_origins import (
     RuntimeOriginError,
     baked_payload_matches,
+    legacy_zilean_wwwroot_manifest_sha256,
     origin_compatibility,
     program_manifest_sha256,
     read_runtime_origin,
     runtime_excluded,
     runtime_exclusions,
 )
+from utils.zilean_runtime_layout import prepare_zilean_webroot
 from utils.transactional_install import (
     DirectoryReleaseTransaction,
     RuntimeRollbackSnapshot,
@@ -683,9 +685,22 @@ def ensure_image_runtime_override(
             and initial != receipt.get("artifact_manifest_sha256")
             and not baked
         ):
-            raise ImageRuntimeOverrideError(
-                "The installed override differs from both its accepted bytes and the baked image; existing files were preserved."
-            )
+            # Older configuration added this one public alias after qualification.
+            # Prove all other bytes/modes against the protected receipt before
+            # reconstructing a candidate from its accepted artifact/source. Never
+            # rebaseline changed live bytes or allow arbitrary webroot exclusions.
+            legacy_alias_only = False
+            if service == "zilean":
+                try:
+                    legacy_alias_only = legacy_zilean_wwwroot_manifest_sha256(
+                        runtime, trusted_uid=os.geteuid()
+                    ) == receipt.get("artifact_manifest_sha256")
+                except RuntimeOriginError:
+                    pass
+            if not legacy_alias_only:
+                raise ImageRuntimeOverrideError(
+                    "The installed override differs from both its accepted bytes and the baked image; existing files were preserved."
+                )
         transaction = _ProgramTransaction(service, runtime)
         candidate = Path(transaction.prepare())
         candidate.chmod(0o700)
@@ -799,6 +814,8 @@ def ensure_image_runtime_override(
                 (candidate / MARKER).chmod(0o644)
             # No copied interpreter/server program is invoked before ROOT's
             # exact accepted payload hash has been checked above.
+            if service == "zilean":
+                prepare_zilean_webroot(candidate)
             (probe or _probe)(service, candidate, identity, cache)
             if _opaque(service, candidate):
                 raise ImageRuntimeOverrideError(
@@ -810,6 +827,10 @@ def ensure_image_runtime_override(
                 before_activate()
             guard()
             transaction.activate()
+            if transaction.installed != digest:
+                raise ImageRuntimeOverrideError(
+                    "The activated program does not match its verified candidate; restoring the previous program."
+                )
             saved = state.write(
                 service,
                 runtime,

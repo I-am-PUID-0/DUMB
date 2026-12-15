@@ -1,6 +1,7 @@
 """A fresh image wins by default; explicit accepted source pins remain exact."""
 
 from contextlib import nullcontext
+import ast
 import hashlib
 import io
 import json
@@ -184,6 +185,7 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
                 "app/zilean-api.runtimeconfig.json": '{"runtimeOptions":{"tfm":"net10.0"}}',
                 "app/scraper.runtimeconfig.json": '{"runtimeOptions":{"tfm":"net10.0"}}',
                 "app/zilean-api.dll": "qualified override " + identity["commit_sha"],
+                "app/wwwroot/index.html": "qualified Zilean public assets",
                 "venv/pyvenv.cfg": "fixed runtime " + str(runtime),
                 "venv/bin/python": "qualified interpreter",
             }
@@ -248,6 +250,338 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
             data.mkdir(parents=True, exist_ok=True)
             (data / "settings.json").write_text("private settings")
         return env, env.stat().st_ino
+
+    def _configure_zilean_public_layout(self):
+        """Run the real configure-phase producer without unrelated services."""
+        from utils import setup
+
+        tree = ast.parse(Path(setup.__file__).read_text())
+        function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_setup_project_inner"
+        )
+        blocks = [
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "configure_phase and key == 'zilean'"
+        ]
+        self.assertEqual(len(blocks), 1)
+        wrapper = ast.FunctionDef(
+            name="configure_fixture",
+            args=ast.arguments(
+                posonlyargs=[],
+                args=[],
+                vararg=None,
+                kwonlyargs=[],
+                kw_defaults=[],
+                kwarg=None,
+                defaults=[],
+            ),
+            body=[*blocks[0].body, ast.Return(value=ast.Constant(value=None))],
+            decorator_list=[],
+        )
+        module = ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[]))
+        namespace = dict(vars(setup))
+        namespace.update(
+            config=self.configs["zilean"],
+            CONFIG_MANAGER=SimpleNamespace(get=lambda *_args, **_kwargs: {}),
+            logger=Mock(),
+        )
+        with patch.object(setup, "chown_recursive", return_value=(True, None)):
+            # Execute only this repository's AST-selected configure branch.
+            exec(compile(module, setup.__file__, "exec"), namespace)  # noqa: S102
+            self.assertIsNone(namespace["configure_fixture"]())
+
+    def _legacy_zilean_with_configured_alias(self, *, cached=False):
+        """Construct the protected pre-fix receipt, then its late public alias."""
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        self.install(service)
+        runtime = Path(self.paths[service])
+        alias = runtime / "wwwroot"
+        if alias.is_symlink():
+            alias.unlink()
+        self.assertFalse(alias.exists())
+        accepted = self.state.read(service, runtime)
+        legacy_digest = origins.program_manifest_sha256(service, runtime)
+        cache_key = None
+        if cached:
+            candidate = self.root / "legacy-zilean-cache-candidate"
+            overrides._project(service, runtime, candidate)
+            overrides.normalize_candidate(candidate, service_key=service)
+            self.assertEqual(
+                legacy_digest, origins.program_manifest_sha256(service, candidate)
+            )
+            cache_key, stored = overrides._store(
+                service,
+                self.cache,
+                candidate,
+                accepted["selector"],
+                accepted["identity"],
+                accepted["compatibility"],
+            )
+            self.assertIsNotNone(cache_key)
+            self.assertEqual(legacy_digest, stored)
+        legacy = self.state.write(
+            service,
+            runtime,
+            selector=accepted["selector"],
+            identity=accepted["identity"],
+            compatibility=accepted["compatibility"],
+            cache_key=cache_key,
+            artifact_manifest_sha256=legacy_digest,
+            package_sha256=accepted["package_sha256"],
+        )
+        alias.symlink_to(runtime / "app/wwwroot", target_is_directory=True)
+        return legacy, secret, inode
+
+    def test_zilean_fork_configuration_and_warm_restart_keep_the_accepted_manifest(
+        self,
+    ):
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        settings = Path(self.paths[service]) / "app/data/settings.json"
+        settings_inode = settings.stat().st_ino
+        self.assertEqual("built", self.install(service)["runtime_cache_status"])
+        accepted = self.state.read(service, self.paths[service])
+        self._configure_zilean_public_layout()
+        with (
+            patch.object(
+                self.client, "fetch_with_retries", side_effect=AssertionError("offline")
+            ),
+            patch.object(
+                self.client,
+                "get_ref_commit_sha",
+                side_effect=AssertionError("no source resolution"),
+            ),
+        ):
+            result = self.install(
+                service, builder=Mock(side_effect=AssertionError("no rebuild"))
+            )
+        self.assertEqual("reused", result["runtime_cache_status"])
+        alias = Path(self.paths[service]) / "wwwroot"
+        self.assertTrue(alias.is_symlink())
+        self.assertEqual("app/wwwroot", os.readlink(alias))
+        self.assertEqual(accepted, self.state.read(service, self.paths[service]))
+        self.assertEqual(
+            accepted["artifact_manifest_sha256"],
+            origins.program_manifest_sha256(service, self.paths[service]),
+        )
+        self.assertEqual(inode, secret.stat().st_ino)
+        self.assertEqual(settings_inode, settings.stat().st_ino)
+
+    def test_zilean_without_public_assets_never_gains_a_dangling_configure_alias(self):
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+
+        def build_without_assets(*arguments):
+            self.build(*arguments)
+            shutil.rmtree(arguments[1] / "app/wwwroot")
+
+        self.install(service, builder=build_without_assets)
+        accepted = self.state.read(service, self.paths[service])
+        self._configure_zilean_public_layout()
+        self.assertFalse(os.path.lexists(Path(self.paths[service]) / "wwwroot"))
+        self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+        self.assertEqual(accepted, self.state.read(service, self.paths[service]))
+
+    def test_known_legacy_zilean_alias_restores_only_verified_cached_bytes_offline(
+        self,
+    ):
+        service = "zilean"
+        accepted, secret, inode = self._legacy_zilean_with_configured_alias(cached=True)
+        runtime = Path(self.paths[service])
+        old_artifact = self.cache.artifacts / service / accepted["cache_key"]
+        old_manifest = (old_artifact / "manifest.json").read_bytes()
+        self.assertFalse(os.path.lexists(old_artifact / "files/wwwroot"))
+        builder = Mock(side_effect=AssertionError("do not rebuild offline"))
+        with (
+            patch.object(
+                self.client,
+                "fetch_with_retries",
+                side_effect=AssertionError("no source download"),
+            ),
+            patch.object(
+                self.client,
+                "get_ref_commit_sha",
+                side_effect=AssertionError("do not move accepted source"),
+            ),
+        ):
+            repaired = self.install(service, builder=builder)
+        builder.assert_not_called()
+        self.assertEqual("restored", repaired["runtime_cache_status"])
+        self.assertEqual(accepted["identity"], repaired["identity"])
+        self.assertEqual("app/wwwroot", os.readlink(runtime / "wwwroot"))
+        self.assertEqual(
+            repaired["artifact_manifest_sha256"],
+            origins.program_manifest_sha256(service, runtime),
+        )
+        self.assertNotEqual(accepted["cache_key"], repaired["cache_key"])
+        self.assertEqual(old_manifest, (old_artifact / "manifest.json").read_bytes())
+        self.assertFalse(os.path.lexists(old_artifact / "files/wwwroot"))
+        self.assertEqual(inode, secret.stat().st_ino)
+        current = self.state.read(service, runtime)
+        self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+        self.assertEqual(current, self.state.read(service, runtime))
+
+    def test_known_legacy_zilean_alias_rebuilds_only_the_accepted_identity(self):
+        service = "zilean"
+        accepted, secret, inode = self._legacy_zilean_with_configured_alias()
+        runtime = Path(self.paths[service])
+        settings = runtime / "app/data/settings.json"
+        settings.write_text("private settings changed after the original acceptance")
+        settings_inode = settings.stat().st_ino
+        before_builds = len(self.built)
+        with (
+            patch.object(
+                self.client,
+                "get_latest_release",
+                side_effect=AssertionError("do not move the accepted target"),
+            ),
+            patch.object(
+                self.client,
+                "get_ref_commit_sha",
+                side_effect=AssertionError("do not resolve a new target"),
+            ),
+        ):
+            repaired = self.install(service)
+        self.assertEqual("built", repaired["runtime_cache_status"])
+        self.assertEqual(before_builds + 1, len(self.built))
+        self.assertEqual(accepted["identity"], repaired["identity"])
+        self.assertEqual("a" * 40, self.built[-1][1])
+        self.assertEqual("app/wwwroot", os.readlink(runtime / "wwwroot"))
+        self.assertNotEqual(
+            accepted["artifact_manifest_sha256"], repaired["artifact_manifest_sha256"]
+        )
+        self.assertEqual(
+            repaired["artifact_manifest_sha256"],
+            origins.program_manifest_sha256(service, runtime),
+        )
+        self.assertEqual(inode, secret.stat().st_ino)
+        self.assertEqual(settings_inode, settings.stat().st_ino)
+        self.assertEqual(
+            "private settings changed after the original acceptance",
+            settings.read_text(),
+        )
+        self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+
+    def _assert_legacy_zilean_program_change_stays_blocked(self, change):
+        service = "zilean"
+        accepted, secret, inode = self._legacy_zilean_with_configured_alias()
+        runtime = Path(self.paths[service])
+        change(runtime)
+        changed = origins.program_manifest_sha256(service, runtime)
+        builder = Mock(side_effect=AssertionError("do not rebuild changed bytes"))
+        with self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "differs"):
+            self.install(service, builder=builder)
+        builder.assert_not_called()
+        self.assertEqual(changed, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(accepted, self.state.read(service, runtime))
+        self.assertEqual(inode, secret.stat().st_ino)
+
+    def test_legacy_alias_does_not_authorize_a_changed_zilean_assembly(self):
+        self._assert_legacy_zilean_program_change_stays_blocked(
+            lambda root: (root / "app/zilean-api.dll").write_text("unaccepted assembly")
+        )
+
+    def test_legacy_alias_does_not_authorize_changed_public_assets(self):
+        self._assert_legacy_zilean_program_change_stays_blocked(
+            lambda root: (root / "app/wwwroot/index.html").write_text(
+                "unaccepted assets"
+            )
+        )
+
+    def test_legacy_alias_does_not_authorize_read_permission_drift(self):
+        self._assert_legacy_zilean_program_change_stays_blocked(
+            lambda root: (root / "app/wwwroot/index.html").chmod(0o600)
+        )
+
+    def _assert_legacy_zilean_alias_is_not_adopted(self, replacement):
+        service = "zilean"
+        accepted, secret, inode = self._legacy_zilean_with_configured_alias()
+        runtime = Path(self.paths[service])
+        alias = runtime / "wwwroot"
+        alias.unlink()
+        replacement(alias, runtime)
+        alias_inode = alias.lstat().st_ino
+        builder = Mock(side_effect=AssertionError("do not adopt another root entry"))
+        with self.assertRaises(overrides.ImageRuntimeOverrideError):
+            self.install(service, builder=builder)
+        builder.assert_not_called()
+        self.assertEqual(alias_inode, alias.lstat().st_ino)
+        self.assertEqual(accepted, self.state.read(service, runtime))
+        self.assertEqual(inode, secret.stat().st_ino)
+
+    def test_legacy_external_webroot_alias_is_not_adopted(self):
+        external = self.root / "unrelated-public-tree"
+        external.mkdir()
+        sentinel = external / "keep.txt"
+        sentinel.write_text("unrelated bytes")
+        self._assert_legacy_zilean_alias_is_not_adopted(
+            lambda alias, _runtime: alias.symlink_to(external, target_is_directory=True)
+        )
+        self.assertEqual("unrelated bytes", sentinel.read_text())
+
+    def test_legacy_private_webroot_alias_is_not_adopted(self):
+        self._assert_legacy_zilean_alias_is_not_adopted(
+            lambda alias, runtime: alias.symlink_to(
+                runtime / "app/data", target_is_directory=True
+            )
+        )
+
+    def test_legacy_real_webroot_directory_is_not_adopted(self):
+        def replacement(alias, _runtime):
+            alias.mkdir()
+            (alias / "keep.txt").write_text("unrelated public directory")
+
+        self._assert_legacy_zilean_alias_is_not_adopted(replacement)
+        self.assertEqual(
+            "unrelated public directory",
+            (Path(self.paths["zilean"]) / "wwwroot/keep.txt").read_text(),
+        )
+
+    def test_legacy_regular_webroot_file_is_not_adopted(self):
+        self._assert_legacy_zilean_alias_is_not_adopted(
+            lambda alias, _runtime: alias.write_text("unrelated file")
+        )
+        self.assertEqual(
+            "unrelated file", (Path(self.paths["zilean"]) / "wwwroot").read_text()
+        )
+
+    def test_installed_zilean_manifest_must_match_before_receipt_is_saved(self):
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        self.install(service)
+        runtime = Path(self.paths[service])
+        accepted = self.state.read(service, runtime)
+        before = origins.program_manifest_sha256(service, runtime)
+        self.configs[service]["commit_sha"] = "c" * 40
+        install_program = overrides._ProgramTransaction._install
+
+        def change_during_activation(transaction, source, target, relative=Path()):
+            install_program(transaction, source, target, relative)
+            if relative == Path():
+                (target / "app/zilean-api.dll").write_text("unexpected activated bytes")
+
+        with (
+            patch.object(
+                overrides._ProgramTransaction,
+                "_install",
+                new=change_during_activation,
+            ),
+            patch.object(self.state, "write", wraps=self.state.write) as save_receipt,
+            self.assertRaises(overrides.ImageRuntimeOverrideError),
+        ):
+            self.install(service)
+        save_receipt.assert_not_called()
+        self.assertEqual(accepted, self.state.read(service, runtime))
+        self.assertEqual(before, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(inode, secret.stat().st_ino)
 
     def test_default_image_without_override_never_creates_authority_or_downloads(self):
         for service in overrides.SERVICES:

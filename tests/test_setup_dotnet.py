@@ -381,11 +381,237 @@ class VerifiedDotnetSdkTests(unittest.TestCase):
             str(self.root), self.env, 10, force_reinstall=force_reinstall
         )
 
-    def _assert_preserved(self):
+    def _assert_preserved(self, *, retained_stage=False):
         self.assertEqual(self.original_dotnet.read_text(), "previous SDK")
         self.assertEqual(self.original_marker.read_text(), "preserve")
         self.assertEqual(self.env, {"PATH": "/bin:/usr/bin"})
-        self.assertEqual(list(self.root.glob(".dumb-dotnet-sdk-*")), [])
+        self.assertEqual(
+            len(list(self.root.glob(".dumb-dotnet-sdk-*"))), int(retained_stage)
+        )
+
+    def _observe_activation_stage(self, prepare=lambda _stage: None):
+        original_mkdtemp = setup.tempfile.mkdtemp
+        stages = []
+
+        def create_stage(*args, **kwargs):
+            result = original_mkdtemp(*args, **kwargs)
+            if kwargs.get("prefix") == ".dumb-dotnet-sdk-":
+                stage = Path(result).resolve()
+                stages.append(stage)
+                prepare(stage)
+            return result
+
+        self._patch(setup.tempfile, "mkdtemp", side_effect=create_stage)
+        return stages
+
+    @staticmethod
+    def _is_activation_fd(descriptor):
+        try:
+            target = setup.os.readlink(f"/proc/self/fd/{descriptor}")
+        except OSError:
+            return False
+        return Path(target).name.startswith(".dumb-dotnet-sdk-")
+
+    @staticmethod
+    def _foreign_owner(info):
+        values = {
+            name: getattr(info, name) for name in dir(info) if name.startswith("st_")
+        }
+        values["st_uid"] = setup.os.geteuid() + 1
+        return SimpleNamespace(**values)
+
+    def _assert_inherited_activation_mode_is_hardened(self, inherited_mode):
+        stages = self._observe_activation_stage(
+            lambda stage: stage.chmod(inherited_mode)
+        )
+        original_fchmod = setup.os.fchmod
+        original_copytree = setup.shutil.copytree
+        hardened = []
+        copied = []
+
+        def harden(descriptor, mode):
+            if self._is_activation_fd(descriptor):
+                hardened.append((setup.os.fstat(descriptor).st_mode & 0o777, mode))
+            return original_fchmod(descriptor, mode)
+
+        def copy_private_candidate(source, destination, **kwargs):
+            stage_info = Path(destination).parent.stat()
+            self.assertEqual(stage_info.st_uid, setup.os.geteuid())
+            self.assertEqual(stage_info.st_mode & 0o777, 0o700)
+            copied.append(destination)
+            return original_copytree(source, destination, **kwargs)
+
+        with (
+            patch.object(setup.os, "fchmod", side_effect=harden),
+            patch.object(setup.shutil, "copytree", side_effect=copy_private_candidate),
+        ):
+            success, error, dotnet_cmd = self._ensure()
+
+        self.assertTrue(success, error)
+        self.assertEqual(hardened, [(inherited_mode, 0o700)])
+        self.assertEqual(len(copied), 1)
+        self.assertEqual(len(stages), 1)
+        self.assertFalse(stages[0].exists())
+        self.assertEqual(self.original_dotnet.read_bytes(), b"verified SDK")
+        self.assertEqual(dotnet_cmd, str(self.install_root / "dotnet"))
+        self.assertEqual(self.verify.call_count, 1)
+        self.assertEqual(self.run.call_count, 2)
+        self.ownership.assert_called_once()
+
+    def test_inherited_0755_activation_mode_is_hardened_before_payload_copy(self):
+        self._assert_inherited_activation_mode_is_hardened(0o755)
+
+    def test_inherited_0777_activation_mode_is_hardened_before_payload_copy(self):
+        self._assert_inherited_activation_mode_is_hardened(0o777)
+
+    def _assert_activation_hardening_fails_closed(self, *, denied):
+        self._observe_activation_stage(lambda stage: stage.chmod(0o777))
+        original_fchmod = setup.os.fchmod
+        attempted = []
+
+        def harden(descriptor, mode):
+            if self._is_activation_fd(descriptor):
+                attempted.append(mode)
+                if denied:
+                    raise PermissionError("SDK stage hardening denied")
+                return None
+            return original_fchmod(descriptor, mode)
+
+        with (
+            patch.object(setup.os, "fchmod", side_effect=harden),
+            patch.object(setup.shutil, "copytree") as copy_candidate,
+        ):
+            success, error, _ = self._ensure()
+
+        self.assertFalse(success)
+        self.assertIn("SDK", error)
+        self.assertEqual(attempted, [0o700])
+        copy_candidate.assert_not_called()
+        self.ownership.assert_not_called()
+        self._assert_preserved(retained_stage=True)
+
+    def test_activation_hardening_error_preserves_previous_sdk_and_stage(self):
+        self._assert_activation_hardening_fails_closed(denied=True)
+
+    def test_ignored_activation_hardening_preserves_previous_sdk_and_stage(self):
+        self._assert_activation_hardening_fails_closed(denied=False)
+
+    def test_foreign_owned_activation_stage_is_not_hardened_or_removed(self):
+        self._observe_activation_stage()
+        original_fstat = setup.os.fstat
+
+        def foreign_stage(descriptor):
+            info = original_fstat(descriptor)
+            if self._is_activation_fd(descriptor):
+                return self._foreign_owner(info)
+            return info
+
+        with (
+            patch.object(setup.os, "fstat", side_effect=foreign_stage),
+            patch.object(setup.os, "fchmod") as harden,
+            patch.object(setup.os, "fchown") as change_owner,
+            patch.object(setup.os, "chown") as change_named_owner,
+            patch.object(setup.shutil, "copytree") as copy_candidate,
+        ):
+            success, error, _ = self._ensure()
+
+        self.assertFalse(success)
+        self.assertIn("SDK", error)
+        harden.assert_not_called()
+        change_owner.assert_not_called()
+        change_named_owner.assert_not_called()
+        copy_candidate.assert_not_called()
+        self.ownership.assert_not_called()
+        self._assert_preserved(retained_stage=True)
+
+    def test_nonempty_activation_stage_is_preserved_without_hardening(self):
+        stages = self._observe_activation_stage(
+            lambda stage: (stage / "caller-marker").write_text("leave alone")
+        )
+        with (
+            patch.object(setup.os, "fchmod") as harden,
+            patch.object(setup.shutil, "copytree") as copy_candidate,
+        ):
+            success, error, _ = self._ensure()
+
+        self.assertFalse(success)
+        self.assertIn("SDK", error)
+        harden.assert_not_called()
+        copy_candidate.assert_not_called()
+        self.ownership.assert_not_called()
+        self.assertEqual((stages[0] / "caller-marker").read_text(), "leave alone")
+        self._assert_preserved(retained_stage=True)
+
+    def test_substituted_nonempty_activation_stage_is_not_adopted_or_removed(self):
+        displaced = self.root / "displaced-activation-stage"
+
+        def substitute(stage):
+            stage.rename(displaced)
+            stage.mkdir(mode=0o700)
+            (stage / "replacement-marker").write_text("leave replacement alone")
+
+        stages = self._observe_activation_stage(substitute)
+        with (
+            patch.object(setup.os, "fchmod") as harden,
+            patch.object(setup.shutil, "copytree") as copy_candidate,
+        ):
+            success, error, _ = self._ensure()
+
+        self.assertFalse(success)
+        self.assertIn("SDK", error)
+        harden.assert_not_called()
+        copy_candidate.assert_not_called()
+        self.ownership.assert_not_called()
+        self.assertTrue(displaced.is_dir())
+        self.assertEqual(list(displaced.iterdir()), [])
+        self.assertEqual(
+            (stages[0] / "replacement-marker").read_text(), "leave replacement alone"
+        )
+        self._assert_preserved(retained_stage=True)
+
+    def _assert_activation_change_during_hardening_is_rejected(self, *, owner_changed):
+        stages = self._observe_activation_stage(lambda stage: stage.chmod(0o755))
+        original_fchmod = setup.os.fchmod
+        original_fstat = setup.os.fstat
+        hardened = []
+
+        def harden(descriptor, mode):
+            result = original_fchmod(descriptor, mode)
+            if self._is_activation_fd(descriptor):
+                hardened.append(mode)
+                if not owner_changed:
+                    (stages[0] / "late-marker").write_text("retain late entry")
+            return result
+
+        def changed_stage(descriptor):
+            info = original_fstat(descriptor)
+            if owner_changed and hardened and self._is_activation_fd(descriptor):
+                return self._foreign_owner(info)
+            return info
+
+        with (
+            patch.object(setup.os, "fchmod", side_effect=harden),
+            patch.object(setup.os, "fstat", side_effect=changed_stage),
+            patch.object(setup.shutil, "copytree") as copy_candidate,
+        ):
+            success, error, _ = self._ensure()
+
+        self.assertFalse(success)
+        self.assertIn("SDK", error)
+        self.assertEqual(hardened, [0o700])
+        copy_candidate.assert_not_called()
+        self.ownership.assert_not_called()
+        if not owner_changed:
+            self.assertEqual(
+                (stages[0] / "late-marker").read_text(), "retain late entry"
+            )
+        self._assert_preserved(retained_stage=True)
+
+    def test_activation_owner_change_during_hardening_is_rejected(self):
+        self._assert_activation_change_during_hardening_is_rejected(owner_changed=True)
+
+    def test_activation_content_change_during_hardening_is_preserved(self):
+        self._assert_activation_change_during_hardening_is_rejected(owner_changed=False)
 
     def test_verified_candidate_replaces_stale_sdk_after_exact_version_probe(self):
         def check_signature(script, signature, publisher):

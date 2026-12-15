@@ -97,6 +97,16 @@ jobs:
       - name: Unit tests
         run: poetry run python -m unittest discover -s tests
 
+      - name: Root Audiobookshelf build ownership regressions
+        run: |
+          root_test_python="$(poetry env info --executable)"
+          sudo env PYTHONDONTWRITEBYTECODE=1 \
+            DUMB_AUTH_CONFIG_PATH=/tmp/dumb-ci-root/users.json \
+            "$root_test_python" -c 'import os; assert os.geteuid() == 0, "Ownership regressions must execute as root"'
+          sudo env PYTHONDONTWRITEBYTECODE=1 \
+            DUMB_AUTH_CONFIG_PATH=/tmp/dumb-ci-root/users.json \
+            "$root_test_python" -m unittest -v tests.test_audiobookshelf_build_ownership
+
       - name: Security checks
         run: make security
 

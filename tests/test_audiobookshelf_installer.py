@@ -746,6 +746,7 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
         source = self.root / "source"
         self._source(source)
         self._compiled(source)
+        source.chmod(0o700)
         (source / "client/node_modules").mkdir()
         (source / "client/.nuxt").mkdir()
         commands = []
@@ -766,6 +767,49 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
         self.assertIn("require('sqlite3')", commands[5][2])
         self.assertFalse((source / "client/node_modules").exists())
         self.assertFalse((source / "client/.nuxt").exists())
+
+    def test_build_normalizes_only_after_npm_and_before_native_execution(self):
+        source = self.root / "source"
+        self._compiled(source)
+        source.chmod(0o700)
+        binding = source / "node_modules/sqlite3/build/Release/node_sqlite3.node"
+        original = binding.read_bytes()
+        commands = []
+
+        def run(command, *_args, **_kwargs):
+            commands.append(command)
+            if command[:2] == ["npm", "prune"]:
+                binding.chmod(0o777)
+            elif command[0] == "node":
+                self.assertEqual(0o755, binding.stat().st_mode & 0o777)
+                self.assertEqual(original, binding.read_bytes())
+
+        with patch.object(installer, "_run", side_effect=run):
+            installer._build_candidate(source, {}, "2.37.1")
+        self.assertIn("require('sqlite3')", commands[5][2])
+
+    def test_build_rejects_unsafe_prebuild_before_native_execution(self):
+        source = self.root / "source"
+        self._compiled(source)
+        source.chmod(0o700)
+        binding = source / "node_modules/sqlite3/build/Release/node_sqlite3.node"
+        outside = self.root / "outside-native"
+        outside.write_bytes(b"preserve unrelated file")
+        outside.chmod(0o600)
+
+        def run(command, *_args, **_kwargs):
+            self.assertEqual("npm", command[0])
+            if command[:2] == ["npm", "prune"]:
+                binding.unlink()
+                binding.symlink_to(outside)
+
+        with (
+            patch.object(installer, "_run", side_effect=run),
+            self.assertRaises(installer.AudiobookshelfInstallError),
+        ):
+            installer._build_candidate(source, {}, "2.37.1")
+        self.assertEqual(b"preserve unrelated file", outside.read_bytes())
+        self.assertEqual(0o600, outside.stat().st_mode & 0o777)
 
     def test_source_version_mismatch_is_rejected_before_any_install_script(self):
         source = self.root / "source"
