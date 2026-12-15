@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.31">
+    <meta name="dumb-docs-package-version" content="1.26.32">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9586941b94675b1f479ac64e860aa0198feb7400">
-    <meta name="dumb-docs-release-tag" content="1.26.31">
+    <meta name="dumb-docs-build-commit" content="201cdef104176e9b5fbb3a79877df08855955f9f">
+    <meta name="dumb-docs-release-tag" content="1.26.32">
   
 
     
@@ -6482,8 +6482,9 @@ cleared merely because application readiness checks turn green.</p>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <h3 id="recheck-readiness-without-restarting-services">Recheck readiness without restarting services<a class="headerlink" href="#recheck-readiness-without-restarting-services" title="Permanent link">&para;</a></h3>
-<p>On supporting builds, sign in if authentication is enabled and choose
-<strong>Recheck readiness</strong> in the startup banner. DUMB checks current readiness in
+<p>After a clean, successful startup, the progress banner disappears automatically.
+On supporting builds, sign in if authentication is enabled and choose
+<strong>Recheck readiness</strong> in the dashboard toolbar. DUMB checks current readiness in
 the background and reports the result without blocking the dashboard. This
 does <strong>not</strong> start, restart or install services, rerun startup, or erase the
 original boot failures. Correct a service's reported problem separately before
@@ -6494,14 +6495,14 @@ health probe; finishing a dashboard recheck does not immediately change that
 indicator. A recovery hold or an active readiness failure still needs attention.</p>
 <h3 id="dismiss-recovered-startup-history">Dismiss recovered startup history<a class="headerlink" href="#dismiss-recovered-startup-history" title="Permanent link">&para;</a></h3>
 <p>When every expected service has a fresh, confirmed ready result, <strong>Dismiss
-recovered notice</strong> can collapse that recovered boot event's details. The choice
+recovered notice</strong> hides the entire recovered startup banner. The choice
 is saved on the server for your DUMB account across browsers; with authentication
 disabled, it belongs to the shared operator profile. It does not delete failure
 history, resolve recovery or change container health.</p>
-<p>Choose <strong>Show startup history</strong> in the banner, or open <strong>Settings → Notifications
-→ In-app notices → Recovered startup history</strong>, to show it again. Active errors,
-installation or migration recovery, and stale or unconfirmed readiness cannot
-be hidden by a saved dismissal. A different boot event needs its own review.
+<p>Open <strong>Settings → Notifications → In-app notices → Recovered startup history</strong>
+and choose <strong>Show recovered startup history again</strong> to restore the banner.
+Active errors, installation or migration recovery, and stale or unconfirmed
+readiness cannot be hidden by a saved dismissal. A different boot event needs its own review.
 Older builds without these capabilities retain their existing startup display.</p>
 </div>
 <h2 id="startup-safe-monitoring">Startup-safe monitoring<a class="headerlink" href="#startup-safe-monitoring" title="Permanent link">&para;</a></h2>
@@ -6662,11 +6663,11 @@ per-service <code>pending</code>/<code>starting</code>/<code>ready</code> state,
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.31</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.31">Release notes</a>
+              <span>Documentation release 1.26.32</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.32">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9586941b94675b1f479ac64e860aa0198feb7400" title="Documentation source commit 9586941b94675b1f479ac64e860aa0198feb7400">Source 9586941b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;201cdef104176e9b5fbb3a79877df08855955f9f" title="Documentation source commit 201cdef104176e9b5fbb3a79877df08855955f9f">Source 201cdef1</a>
             
             
           </div>
