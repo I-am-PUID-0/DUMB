@@ -213,6 +213,53 @@ def build_conditional_dependency_map(
     if neutarr_deps:
         deps["neutarr"] = neutarr_deps
 
+    # Cleanuparr explicitly assigned Arr/download clients must be ready before setup.
+    cleanuparr = config_getter("cleanuparr") or {}
+    cleanuparr_deps = set()
+    for instance in (cleanuparr.get("instances") or {}).values():
+        if not isinstance(instance, dict) or not instance.get("enabled"):
+            continue
+        if instance.get("postgres_enabled") is True:
+            cleanuparr_deps.add("postgres")
+        selected = instance.get("arr_instances")
+        if isinstance(selected, list):
+            cleanuparr_deps.update(
+                value.split(".", 1)[0] for value in selected if isinstance(value, str)
+            )
+        else:
+            for arr_key in (
+                "sonarr",
+                "radarr",
+                "lidarr",
+                "readarr",
+                "whisparr",
+                "chaptarr",
+            ):
+                arr = config_getter(arr_key) or {}
+                candidates = (
+                    (arr.get("instances") or {}).values()
+                    if "instances" in arr
+                    else [arr]
+                )
+                if any(
+                    isinstance(value, dict)
+                    and value.get("enabled")
+                    and value.get("use_cleanuparr")
+                    for value in candidates
+                ):
+                    cleanuparr_deps.add(arr_key)
+        selected_clients = instance.get("downloader_instances")
+        if isinstance(selected_clients, list):
+            cleanuparr_deps.update(
+                value.split(".", 1)[0]
+                for value in selected_clients
+                if isinstance(value, str)
+            )
+        elif (config_getter("sabnzbd") or {}).get("enabled"):
+            cleanuparr_deps.add("sabnzbd")
+    if cleanuparr_deps:
+        deps["cleanuparr"] = cleanuparr_deps
+
     # -- Rclone -> provider services based on instance flags --
     rclone_deps: set[str] = set()
     rclone_config = config_getter("rclone")

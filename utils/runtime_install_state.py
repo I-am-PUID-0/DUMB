@@ -26,6 +26,7 @@ MAX_FILE_BYTES = 131072
 MAX_ENTRIES = 64
 SOURCE_SERVICES = frozenset(
     {
+        "cleanuparr",
         "silo",
         "chaptarr",
         "audiobookshelf",

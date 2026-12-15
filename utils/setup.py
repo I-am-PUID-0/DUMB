@@ -224,6 +224,7 @@ _NZBDAV_SERVICE_PROVIDER = json.dumps(
 # Shared setup and explicit manual installs must agree on this ownership boundary.
 SERVICE_MANAGED_SOURCE_KEYS = frozenset(
     {
+        "cleanuparr",
         "bazarr",
         "emby",
         "profilarr",
@@ -242,6 +243,7 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
 )
 COMMIT_PIN_SERVICE_KEYS = frozenset(
     {
+        "cleanuparr",
         "dumb_frontend",
         "traefik_proxy_admin",
         "cli_debrid",
@@ -1766,6 +1768,16 @@ def setup_release_version(process_handler, config, process_name, key):
         if not success:
             return False, error
         return additional_setup(process_handler, process_name, config, key)
+
+    if key == "cleanuparr":
+        from utils.cleanuparr_installer import install_cleanuparr_runtime
+
+        try:
+            with _get_install_lock(f"cleanuparr:{config.get('runtime_dir')}"):
+                install_cleanuparr_runtime(config, force=True)
+        except (OSError, ValueError, RuntimeError) as error:
+            return False, str(error)
+        return True, None
 
     if key == "silo":
         try:
@@ -3359,6 +3371,16 @@ def _setup_project_inner(
                 process_handler,
                 install_only=install_phase and not configure_phase,
                 configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+
+        if key == "cleanuparr":
+            success, error = setup_cleanuparr(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+                target_instance_name=instance_name,
             )
             if not success:
                 return False, error
@@ -8937,6 +8959,78 @@ def setup_audiobookshelf(
     ) as error:
         return False, str(error)
     logger.info("Audiobookshelf setup complete.")
+    return True, None
+
+
+def setup_cleanuparr(
+    process_handler,
+    install_only: bool = False,
+    configure_only: bool = False,
+    target_instance_name: str | None = None,
+):
+    """Install each native instance without touching sibling state or processes."""
+    del process_handler
+    from utils.cleanuparr_installer import (
+        install_cleanuparr_runtime,
+        remember_cleanuparr_runtime,
+    )
+    from utils.cleanuparr_runtime import prepare_cleanuparr_configuration
+    from utils.cleanuparr_postgres import configure_cleanuparr_postgres_runtime
+    from utils.cleanuparr_postgres import cleanuparr_database_selection
+
+    instances = (CONFIG_MANAGER.get("cleanuparr") or {}).get("instances") or {}
+    if install_only and configure_only:
+        return False, "Invalid Cleanuparr setup phase."
+    if target_instance_name is not None and target_instance_name not in instances:
+        return False, "Cleanuparr instance was not found."
+    try:
+        if not install_only:
+            configure_cleanuparr_postgres_runtime(CONFIG_MANAGER)
+        for name, instance in instances.items():
+            if target_instance_name is not None and name != target_instance_name:
+                continue
+            if not isinstance(instance, dict) or not instance.get("enabled"):
+                continue
+            with _get_install_lock(f"cleanuparr:{instance.get('runtime_dir')}"):
+                if not remember_cleanuparr_runtime(instance):
+                    if configure_only:
+                        return (
+                            False,
+                            "Cleanuparr runtime is missing or does not match its selected source; run installation first.",
+                        )
+                    install_cleanuparr_runtime(instance)
+            if install_only:
+                continue
+            selection = cleanuparr_database_selection(
+                {**instance, "instance_name": name},
+                CONFIG_MANAGER.get("postgres") or {},
+            )
+            if selection["managed"]:
+                ensure_managed_postgres_database(selection["database"])
+                initialized, error = _initialize_postgres_databases_if_running()
+                if not initialized:
+                    return (
+                        False,
+                        error
+                        or "Cleanuparr PostgreSQL database initialization failed.",
+                    )
+            launch = prepare_cleanuparr_configuration(
+                {**instance, "instance_name": name}, CONFIG_MANAGER.config
+            )
+            previous = copy.deepcopy(instance)
+            instance.update(launch)
+            if instance != previous:
+                try:
+                    CONFIG_MANAGER.save_config(
+                        instance.get("process_name") or "Cleanuparr"
+                    )
+                except Exception:
+                    instance.clear()
+                    instance.update(previous)
+                    raise
+    except (OSError, ValueError, RuntimeError) as error:
+        return False, str(error)
+    logger.info("Cleanuparr native instances are ready.")
     return True, None
 
 

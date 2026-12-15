@@ -196,6 +196,7 @@ class PostgresMigrationStartRequest(BaseModel):
     acknowledge_backup: bool = False
     acknowledge_target_reset: bool = False
     acknowledge_chaptarr_scope: bool = False
+    acknowledge_cleanuparr_scope: bool = False
     model_config = ConfigDict(extra="forbid")
 
 
@@ -415,6 +416,7 @@ STATIC_URLS_BY_KEY = {
     "authelia": "https://github.com/authelia/authelia",
     "cloudflared": "https://github.com/cloudflare/cloudflared",
     "neutarr": "https://github.com/I-am-PUID-0/NeutArr",
+    "cleanuparr": "https://github.com/Cleanuparr/Cleanuparr",
 }
 
 SPONSORSHIP_URLS_BY_KEY = {
@@ -483,6 +485,7 @@ DEFAULT_SERVICE_PORTS = {
     "tautulli": 8181,
     "seerr": 5055,
     "neutarr": 9705,
+    "cleanuparr": 11011,
     "profilarr": 6868,
     "pulsarr": 3003,
     "maintainerr": 6246,
@@ -518,6 +521,7 @@ CORE_SERVICE_DEPENDENCIES = {
     "whisparr": [],
     "seerr": [],
     "neutarr": [],
+    "cleanuparr": [],
     "profilarr": [],
     "pulsarr": [],
     "altmount": [],
@@ -634,7 +638,7 @@ ONBOARDING_CORE_SERVICE_KEYS = {
     "prowlarr",
     "whisparr",
     "seerr",
-    "neutarr",
+    "cleanuparr",
     "profilarr",
 }
 # Temporarily hide not-ready services from onboarding core selection.
@@ -657,6 +661,7 @@ CORE_SERVICE_NAMES = {
     "whisparr": "Whisparr",
     "seerr": "Seerr",
     "neutarr": "NeutArr",
+    "cleanuparr": "Cleanuparr",
     "profilarr": "Profilarr",
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
@@ -828,6 +833,14 @@ NeutArr
 - Supports multiple instances and per-arr configuration.
 
 Documentation: https://dumbarr.com/services/core/neutarr/""",
+    "cleanuparr": """\
+Cleanuparr
+- Searches linked Arr libraries for missing media and quality upgrades.
+- Provides opt-in failed-import and stalled-download cleanup for supported clients.
+- Supports Chaptarr, multiple isolated instances and optional PostgreSQL.
+- Existing NeutArr users can review and explicitly migrate without deleting their source state.
+
+Documentation: https://dumbarr.com/dev/services/core/cleanuparr/""",
 }
 
 OPTIONAL_POST_CORE = [
@@ -1035,6 +1048,7 @@ SERVICE_OPTION_DESCRIPTIONS = {
     "mount_type": "Mount type for services that expose files: dfs, rclone, external_rclone, or none. AltMount maps dfs to its native FUSE mode.",
     "mount_path": "Mount path used by services that expose or manage a filesystem mount.",
     "use_neutarr": "If true, auto-configures NeutArr for this Arr instance.",
+    "use_cleanuparr": "If true, auto-configures a selected Cleanuparr connection for this Arr instance; cleanup policies remain explicit.",
     "use_profilarr": "If true, auto-configures Profilarr for this Arr instance.",
     "postgres_enabled": (
         "Use DUMB PostgreSQL for this service. Existing SQLite data must use the "
@@ -2388,6 +2402,7 @@ async def start_service(
             )
 
             key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
+            _reconcile_cleanuparr_connections(key, logger)
             if key in [
                 "prowlarr",
                 "sonarr",
@@ -2620,6 +2635,7 @@ async def restart_service(
             logger.info(f"{process_name} started successfully.")
 
             key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
+            _reconcile_cleanuparr_connections(key, logger)
             if key in [
                 "prowlarr",
                 "sonarr",
@@ -3416,6 +3432,15 @@ async def postgres_migration_start(
         if (
             isinstance(resolved, tuple)
             and resolved
+            and resolved[0] == "cleanuparr"
+            and request.acknowledge_cleanuparr_scope is not True
+        ):
+            raise PostgresMigrationError(
+                "Cleanuparr migration includes data, events and users, native configuration and encryption keys. Update the dashboard or explicitly acknowledge_cleanuparr_scope through the documented API."
+            )
+        if (
+            isinstance(resolved, tuple)
+            and resolved
             and resolved[0] == "chaptarr"
             and request.acknowledge_chaptarr_scope is not True
         ):
@@ -4056,11 +4081,57 @@ def wait_for_process_running(
     return False
 
 
+def _reconcile_cleanuparr_connections(service_key, logger):
+    if service_key not in {
+        "cleanuparr",
+        "sonarr",
+        "radarr",
+        "lidarr",
+        "readarr",
+        "whisparr",
+        "chaptarr",
+        "sabnzbd",
+    }:
+        return
+    try:
+        from utils.cleanuparr_settings import (
+            any_arr_uses_cleanuparr,
+            patch_cleanuparr_config,
+        )
+
+        if service_key == "cleanuparr" or any_arr_uses_cleanuparr():
+            ok, _ = patch_cleanuparr_config()
+            if not ok:
+                logger.warning(
+                    "Cleanuparr connection setup remains incomplete; use the setup checklist."
+                )
+    except Exception:
+        logger.warning(
+            "Cleanuparr connection reconciliation is pending; existing connections were retained."
+        )
+
+
 def ensure_arr_postgres_dependency_running(
     service_key: str, service_config: dict, updater, api_state, logger
 ) -> None:
     arr_keys = {"sonarr", "radarr", "lidarr", "prowlarr", "whisparr"}
-    if service_key == "chaptarr":
+    if service_key == "cleanuparr":
+        from utils.cleanuparr_postgres import (
+            CleanuparrPostgresError,
+            cleanuparr_database_selection,
+            configure_cleanuparr_postgres_runtime,
+        )
+
+        try:
+            selected = cleanuparr_database_selection(
+                service_config, CONFIG_MANAGER.get("postgres") or {}
+            )
+            if not selected["managed"]:
+                return
+            config_changed = configure_cleanuparr_postgres_runtime(CONFIG_MANAGER)
+        except CleanuparrPostgresError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+    elif service_key == "chaptarr":
         try:
             selected = chaptarr_database_selection(
                 service_config, CONFIG_MANAGER.get("postgres") or {}
@@ -4452,6 +4523,23 @@ def _rewrite_paths_for_instance(cfg: dict, service_key: str, path_segment: str) 
     for k in ("config_dir", "config_file", "log_file"):
         if k in cfg:
             cfg[k] = _rewrite(cfg[k])
+    if service_key == "cleanuparr":
+        old_runtime = "/opt/cleanuparr/default"
+        new_runtime = f"/opt/cleanuparr/{path_segment}"
+        if isinstance(cfg.get("runtime_dir"), str):
+            cfg["runtime_dir"] = cfg["runtime_dir"].replace(old_runtime, new_runtime)
+        cfg["command"] = [
+            (
+                _rewrite(value).replace(old_runtime, new_runtime)
+                if isinstance(value, str)
+                else value
+            )
+            for value in cfg.get("command", [])
+        ]
+        cfg["env"] = {
+            key: _rewrite(value) if isinstance(value, str) else value
+            for key, value in (cfg.get("env") or {}).items()
+        }
 
 
 def _clone_from_template(
@@ -6167,6 +6255,44 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
         logger.warning("Failed to run AltMount Arr automation: %s", e)
 
     try:
+        from utils.cleanuparr_settings import (
+            any_arr_uses_cleanuparr,
+            patch_cleanuparr_config,
+        )
+
+        if any_arr_uses_cleanuparr():
+            cleanuparr_cfg = config.get("cleanuparr", {})
+            instances = cleanuparr_cfg.get("instances", {}) or {}
+            if instances and not any(
+                isinstance(instance, dict) and instance.get("enabled")
+                for instance in instances.values()
+            ):
+                # An explicit Arr opt-in selects the fresh helper template.
+                first = next(iter(instances.values()))
+                if isinstance(first, dict):
+                    first["enabled"] = True
+                    CONFIG_MANAGER.save_config()
+            _start_optional_service(
+                opt_key="cleanuparr",
+                opt_cfg=cleanuparr_cfg,
+                merged_options=optional_service_options.get("cleanuparr", {}),
+                used_ports=used_ports,
+                updater=updater,
+                api_state=api_state,
+                logger=logger,
+                template_config=template_config,
+            )
+            ok, _ = patch_cleanuparr_config(result_collector=integration_outcomes)
+            if not ok:
+                logger.warning(
+                    "Cleanuparr automatic setup remains incomplete; use the setup checklist."
+                )
+    except Exception:
+        logger.warning(
+            "Cleanuparr automatic setup is pending; existing settings are preserved."
+        )
+
+    try:
         from utils.neutarr_settings import any_arr_uses_neutarr, patch_neutarr_config
 
         if any_arr_uses_neutarr():
@@ -6726,6 +6852,12 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "postgres_migration_rollback": True,
         "postgres_migration_service_keys": sorted(POSTGRES_MIGRATION_SERVICES),
         "chaptarr_postgres_migration_scope_review": True,
+        "cleanuparr_managed_service": True,
+        "cleanuparr_native_credentials": True,
+        "neutarr_cleanuparr_migration": True,
+        "cleanuparr_neutarr_transition_v1": True,
+        "neutarr_cleanuparr_migration_protocol": 1,
+        "cleanuparr_postgres_migration_scope_review": True,
         "database_health_metrics": True,
         "metrics_history_storage": True,
         "metrics_history_hot_activation": True,

@@ -38,6 +38,12 @@ def apply_external_link(
 ):
     target_id = action.get("target", "")
     source, family, _ = _scope(action)
+    if family == "cleanuparr" and action.get("action") == "arr_connection":
+        from utils.arrangement_cleanuparr import apply_cleanuparr_action
+
+        return apply_cleanuparr_action(
+            action, config, payload, operation, client_factory=client_factory
+        )
     if action.get("action") != "arr_connection" or family not in {
         "prowlarr",
         "neutarr",

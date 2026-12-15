@@ -48,6 +48,7 @@ UI_SERVICE_DEFS = [
     {"name": "tautulli", "config_key": "tautulli"},
     {"name": "bazarr", "config_key": "bazarr"},
     {"name": "neutarr", "config_key": "neutarr"},
+    {"name": "cleanuparr", "config_key": "cleanuparr", "path": "/cleanuparr/"},
     {"name": "seerr", "config_key": "seerr"},
     {"name": "profilarr", "config_key": "profilarr"},
     {"name": "pulsarr", "config_key": "pulsarr"},

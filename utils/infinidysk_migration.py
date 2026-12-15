@@ -57,6 +57,7 @@ ATTACHED_SERVICE_KEYS = {
     "whisparr",
     "seerr",
     "neutarr",
+    "cleanuparr",
     "profilarr",
     "prowlarr",
     "rclone",
@@ -99,6 +100,7 @@ INFINIDYSK_CORE_CONSUMER_KEYS = (
     "lidarr",
     "whisparr",
     "neutarr",
+    "cleanuparr",
     "profilarr",
     "seerr",
 )
@@ -4377,7 +4379,7 @@ class InfiniDyskMigrationManager:
         names = [
             item["process_name"]
             for item in InfiniDyskMigrationManager._linked_instances(
-                config, {"neutarr", "profilarr", "seerr"}
+                config, {"neutarr", "cleanuparr", "profilarr", "seerr"}
             )
         ]
         names.extend(

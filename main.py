@@ -26,6 +26,7 @@ from utils.chaptarr_postgres import (
     ChaptarrPostgresError,
     configure_chaptarr_postgres_runtime,
 )
+from utils.cleanuparr_postgres import configure_cleanuparr_postgres_runtime
 from utils.service_postgres import configure_service_postgres_runtime
 from utils.postgres import stop_existing_postgres_for_data_directory
 from utils.metrics_postgres import ensure_metrics_postgres_config
@@ -1349,6 +1350,10 @@ def main():
             config.save_config()
     except ChaptarrPostgresError as error:
         logger.error("Chaptarr managed PostgreSQL preparation refused: %s", error)
+    try:
+        configure_cleanuparr_postgres_runtime(config)
+    except (ValueError, OSError) as error:
+        logger.error("Cleanuparr managed PostgreSQL preparation refused: %s", error)
     postgres_config = config.get("postgres", {}) or {}
     if postgres_config.get("enabled"):
         success, error = stop_existing_postgres_for_data_directory(
@@ -1424,6 +1429,7 @@ def main():
             "whisparr",
             "prowlarr",
             "neutarr",
+            "cleanuparr",
             "profilarr",
             "decypharr",
             "infinidysk",

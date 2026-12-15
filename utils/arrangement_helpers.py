@@ -19,7 +19,7 @@ from utils.arrangement_connections import (
     UnsupportedContract,
 )
 
-HELPERS = {"prowlarr", "neutarr", "profilarr"}
+HELPERS = {"prowlarr", "neutarr", "profilarr", "cleanuparr"}
 
 
 def schema_fields(resource, config, payload):
@@ -38,6 +38,8 @@ def schema_fields(resource, config, payload):
         if isinstance(entry, dict) and entry.get("enabled")
     ]
     options.extend(target_options(payload, allowed))
+    if family == "cleanuparr" and (config.get("chaptarr") or {}).get("enabled"):
+        options.append({"value": "chaptarr", "label": "Chaptarr"})
     policy_fields = []
     if family == "prowlarr":
         policy_fields.append(
@@ -57,15 +59,15 @@ def schema_fields(resource, config, payload):
                 "description": "An explicit policy choice can write indexer settings into selected Arr servers. Leaving it unset preserves existing policy; new external links start disabled.",
             }
         )
-    if family == "neutarr":
+    if family in {"neutarr", "cleanuparr"}:
         policy_fields.append(
             {
                 "key": source + "::enable_integrations",
                 "resource_id": source,
                 "type": "boolean",
                 "default": False,
-                "label": "Authorize NeutArr searches using these connections' native schedules and limits",
-                "description": "Existing disabled connections stay disabled unless you explicitly choose this activation. Search schedules and limits remain as configured in NeutArr.",
+                "label": "Authorize this companion's native connection using its reviewed schedules and limits",
+                "description": "Existing disabled connections and all native schedules remain unchanged. This authorizes new external connections; it does not enable global cleanup/search jobs.",
             }
         )
     return [
@@ -144,6 +146,17 @@ def _target(config, identifier):
 
 
 def _inspect(action, config, payload, operation, client_factory, target_ids=None):
+    if action.get("service_key") == "cleanuparr":
+        from utils.arrangement_cleanuparr import apply_cleanuparr_action
+
+        return apply_cleanuparr_action(
+            action,
+            config,
+            payload,
+            operation,
+            client_factory=client_factory,
+            target_ids=target_ids,
+        )
     source, family, instance, selected = _selected(action, config, payload)
     if target_ids is not None:
         selected = [identifier for identifier in selected if identifier in target_ids]
@@ -373,6 +386,18 @@ def apply_helper(
     source, family, instance = _scope(action)
     if family not in HELPERS or action.get("action") != "arr_connections":
         return None
+    if family == "cleanuparr":
+        from utils.arrangement_cleanuparr import apply_cleanuparr_action
+
+        return apply_cleanuparr_action(
+            action,
+            config,
+            payload,
+            operation,
+            client_factory=client_factory,
+            target_ids=target_ids,
+            manager=manager,
+        )
     if operation in {"inspect", "preview", "recheck", "verify"}:
         return inspect_helper(
             action,

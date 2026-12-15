@@ -31,6 +31,12 @@ def _unselected(reason):
 
 def _inspect_retirement(action, config, payload, factory):
     source, target, family = action["source"], action["target"], action["service_key"]
+    if family == "cleanuparr":
+        from utils.arrangement_cleanuparr import apply_cleanuparr_action
+
+        return apply_cleanuparr_action(
+            action, config, payload, "inspect", client_factory=factory
+        )
     cfg = _resource(config, source)
     try:
         if family == "neutarr":

@@ -247,6 +247,12 @@ SEERR_INVALID_MEDIA_ADDED_DATES = frozenset(
 MAX_MIGRATION_JOB_BYTES = 2 * 1024 * 1024
 
 SUPPORTED_SERVICES = {
+    "cleanuparr": {
+        "main_file": "cleanuparr.db",
+        "minimum_version": None,
+        "key_tables": (),
+        "rehearsal_required": True,
+    },
     "chaptarr": {
         "main_file": "chaptarr.db",
         "minimum_version": (0, 9, 1000),
@@ -368,7 +374,7 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _preflight_binding(preflight: dict[str, Any]) -> dict[str, Any]:
-    if preflight.get("service_key") == "chaptarr":
+    if preflight.get("service_key") in {"chaptarr", "cleanuparr"}:
         binding = preflight.get("binding")
         if not isinstance(binding, dict) or not binding:
             raise ArrPostgresMigrationError(
@@ -1472,6 +1478,10 @@ def _resolve_instance(config_manager, process_name: str):
 
 
 def _source_paths(key: str, instance: dict[str, Any]) -> dict[str, Any]:
+    if key == "cleanuparr":
+        from utils.cleanuparr_postgres_migration import _paths
+
+        return _paths(instance)
     if key == "chaptarr":
         from utils.chaptarr_postgres import chaptarr_sqlite_paths
 
@@ -1581,6 +1591,10 @@ def _source_paths(key: str, instance: dict[str, Any]) -> dict[str, Any]:
 def _database_names(
     key: str, instance_name: str | None, instance: dict[str, Any]
 ) -> dict[str, str]:
+    if key == "cleanuparr":
+        from utils.cleanuparr_postgres import cleanuparr_postgres_database
+
+        return {"main": cleanuparr_postgres_database(instance)}
     if key == "chaptarr":
         from utils.chaptarr_postgres import chaptarr_postgres_databases
 
@@ -1687,6 +1701,10 @@ def build_arr_postgres_preflight(
 ) -> dict[str, Any]:
     """Return a non-mutating migration readiness report."""
     key, instance_name, instance = _resolve_instance(config_manager, process_name)
+    if key == "cleanuparr":
+        from utils.cleanuparr_postgres_migration import build_cleanuparr_preflight
+
+        return build_cleanuparr_preflight(config_manager, process_name, api_state, root)
     if key == "chaptarr":
         from utils.chaptarr_postgres_migration import build_chaptarr_preflight
 
@@ -4750,9 +4768,9 @@ class ArrPostgresMigrationManager:
             if rehearsal is None:
                 raise ArrPostgresMigrationError(
                     (
-                        "Chaptarr"
-                        if preflight["service_key"] == "chaptarr"
-                        else "InfiniDysk"
+                        {"chaptarr": "Chaptarr", "cleanuparr": "Cleanuparr"}.get(
+                            preflight["service_key"], "InfiniDysk"
+                        )
                     )
                     + " cutover requires a successful rehearsal for the "
                     "same installed version, SQLite schema, and target database."
@@ -4834,6 +4852,27 @@ class ArrPostgresMigrationManager:
         original_postgres_config: dict[str, Any] | None = None,
         rollback_state: dict[str, bool] | None = None,
     ) -> dict[str, Any]:
+        if key == "cleanuparr":
+            from utils.cleanuparr_postgres_migration import restore_cleanuparr_sqlite
+
+            return restore_cleanuparr_sqlite(
+                self,
+                payload,
+                config_manager,
+                process_handler,
+                key,
+                instance_name,
+                instance,
+                paths,
+                config_backup,
+                postgres_config,
+                was_running,
+                sqlite_backups=sqlite_backups,
+                binding=binding,
+                api_state=api_state,
+                original_postgres_config=original_postgres_config,
+                rollback_state=rollback_state,
+            )
         if key == "chaptarr":
             from utils.chaptarr_postgres_migration import restore_chaptarr_sqlite
 
@@ -4942,6 +4981,12 @@ class ArrPostgresMigrationManager:
     ) -> None:
         process_name = payload["process_name"]
         key, instance_name, instance = _resolve_instance(config_manager, process_name)
+        if key == "cleanuparr":
+            from utils.cleanuparr_postgres_migration import run_cleanuparr_job
+
+            return run_cleanuparr_job(
+                self, payload, config_manager, process_handler, api_state, logger
+            )
         if key == "chaptarr":
             from utils.chaptarr_postgres_migration import run_chaptarr_job
 
@@ -5850,6 +5895,14 @@ class ArrPostgresMigrationManager:
             ):
                 raise ArrPostgresMigrationError(
                     "The current service identity does not match this migration job."
+                )
+            if key == "cleanuparr":
+                from utils.cleanuparr_postgres_migration import (
+                    reserve_cleanuparr_rollback,
+                )
+
+                return reserve_cleanuparr_rollback(
+                    self, payload, config_manager, api_state
                 )
             if key == "chaptarr":
                 from utils.chaptarr_postgres_migration import reserve_chaptarr_rollback

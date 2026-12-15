@@ -110,6 +110,7 @@ HTTP_PROBES = {
     "mediastorm": HttpProbe("mediastorm health", "/health"),
     "audiobookshelf": HttpProbe("Audiobookshelf health", "/healthcheck"),
     "chaptarr": HttpProbe("Chaptarr application ping", "/chaptarr/ping"),
+    "cleanuparr": HttpProbe("Cleanuparr native readiness", "/cleanuparr/health/ready"),
     "sabnzbd": HttpProbe(
         "SABnzbd API readiness",
         "/sabnzbd/api?mode=version&output=json",

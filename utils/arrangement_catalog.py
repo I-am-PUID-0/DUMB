@@ -63,6 +63,7 @@ ROLES = {
             "chaptarr",
             "whisparr",
             "neutarr",
+            "cleanuparr",
             "profilarr",
             "bazarr",
             "maintainerr",
@@ -108,6 +109,7 @@ CORE_KEYS = frozenset(
         "whisparr",
         "seerr",
         "neutarr",
+        "cleanuparr",
         "profilarr",
     )
 )
@@ -154,6 +156,7 @@ SERVICE_NAMES = {
     "maintainerr": "Maintainerr",
     "mediastorm": "mediastorm",
     "neutarr": "NeutArr",
+    "cleanuparr": "Cleanuparr",
     "pgadmin": "pgAdmin",
     "phalanx_db": "PhalanxDB",
     "plex": "Plex",
@@ -370,6 +373,14 @@ MANUAL_TASKS = {
             "Review NeutArr searches",
             "Choose backlog-search schedules, limits and upgrade policy before enabling unattended searches.",
             True,
+        ),
+    ),
+    "cleanuparr": (
+        (
+            "policy",
+            "Review Cleanuparr cleanup and search policies",
+            "Managed connections are tested automatically. Fresh opt-in setup enables conservative Seeker searches only; all cleanup jobs remain disabled. Review native cleanup rules before enabling deletion. Existing native policy is preserved, and NeutArr transitions use a separate explicit preview and cutover.",
+            False,
         ),
     ),
     "bazarr": (

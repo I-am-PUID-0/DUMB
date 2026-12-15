@@ -23,6 +23,10 @@ import psycopg2
 from psycopg2 import sql
 
 from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_database_selection
+from utils.cleanuparr_postgres import (
+    CleanuparrPostgresError,
+    cleanuparr_database_selection,
+)
 from utils.arr_postgres import (
     ARR_POSTGRES_KEYS,
     arr_postgres_config_file_enabled,
@@ -163,6 +167,27 @@ def _connection_target(connection, managed):
 
 
 def _specifications(config, key, instance_name, service):
+    if key == "cleanuparr":
+        try:
+            selection = cleanuparr_database_selection(
+                service, config.get("postgres") or {}
+            )
+        except CleanuparrPostgresError as error:
+            raise ServicePostgresError(
+                "Cleanuparr database selection must be resolved before backup."
+            ) from error
+        if selection["provider"] == "sqlite":
+            return []
+        if not selection["managed"]:
+            raise ServicePostgresError(
+                "External Cleanuparr PostgreSQL is not copied; use its database operator's backup."
+            )
+        return [
+            {
+                "database": _database_name(selection["database"]),
+                "role": "data / events / users",
+            }
+        ]
     if key == "silo":
         raise ServicePostgresError(
             "Silo requires pgvector, whose privileged extension restore is outside "
@@ -297,6 +322,21 @@ def _specifications(config, key, instance_name, service):
 
 def _unqualified_local_names(config, key, instance_name, service):
     """Retain competing ownership even when that service's credentials differ."""
+    if key == "cleanuparr":
+        try:
+            selected = cleanuparr_database_selection(
+                service, config.get("postgres") or {}
+            )
+        except CleanuparrPostgresError as error:
+            raise ServicePostgresError(
+                "Cleanuparr competing PostgreSQL ownership is unresolved."
+            ) from error
+        return (
+            [selected["database"]]
+            if selected["provider"] == "postgres"
+            and str(selected["host"]).lower() in _LOOPBACK
+            else []
+        )
     if key == "chaptarr":
         try:
             selected = chaptarr_database_selection(

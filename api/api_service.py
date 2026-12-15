@@ -23,6 +23,7 @@ from utils.dependencies import (
     get_media_protection_manager,
 )
 from api.routers.process import process_router
+from api.routers.cleanuparr import cleanuparr_router
 from api.routers.infinidysk_v2 import infinidysk_v2_router
 from api.routers.backup_storage import backup_storage_router
 from api.routers.installation_backup import installation_backup_router
@@ -266,6 +267,9 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])
+    app.include_router(
+        cleanuparr_router, prefix="/process", tags=["Cleanuparr Migration"]
+    )
     app.include_router(infinidysk_v2_router, prefix="/process", tags=["InfiniDysk 2.x"])
     app.include_router(
         backup_storage_router, prefix="/process", tags=["Backup storage"]

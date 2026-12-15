@@ -26,6 +26,11 @@ from utils.chaptarr_postgres import (
     chaptarr_sqlite_paths,
 )
 from utils.infinidysk_v2_runtime import is_v2, native_database_url, resolve_v2_data_dir
+from utils.cleanuparr_postgres import (
+    CleanuparrPostgresError,
+    cleanuparr_database_selection,
+    cleanuparr_sqlite_paths,
+)
 
 ARR_DATABASE_FILES = {
     "sonarr": "sonarr.db",
@@ -38,6 +43,7 @@ SQLITE_SERVICE_KEYS = {
     "altmount",
     "audiobookshelf",
     "chaptarr",
+    "cleanuparr",
     "bazarr",
     "cli_battery",
     "cli_debrid",
@@ -353,6 +359,27 @@ class DatabaseHealthCollector:
             "log_signals": log_signals,
             "databases": [],
         }
+        if candidate["config_key"] == "cleanuparr":
+            try:
+                selection = cleanuparr_database_selection(
+                    service, config.get("postgres") or {}
+                )
+                external = (
+                    selection["provider"] == "postgres" and not selection["managed"]
+                )
+            except CleanuparrPostgresError:
+                selection, external = None, True
+            if external:
+                notice = "Cleanuparr database selection is external or unresolved; DUMB has not queried or changed it."
+                result.update(
+                    provider="unknown",
+                    score=None,
+                    pressure="unknown",
+                    reasons=[notice],
+                    probe_notice=notice,
+                    recommendation=notice,
+                )
+                return result
         if candidate["config_key"] == "chaptarr":
             try:
                 selected = chaptarr_database_selection(
@@ -461,6 +488,8 @@ class DatabaseHealthCollector:
                 ("logs" if role == "log" else role, path)
                 for role, path in paths.items()
             ]
+        if key == "cleanuparr":
+            return list(cleanuparr_sqlite_paths(service).items())
         if key == "audiobookshelf":
             # CONFIG_PATH is controller-managed from config_dir at launch.
             base = config_dir or "/audiobookshelf/config"
@@ -744,6 +773,17 @@ class DatabaseHealthCollector:
     def _postgres_specs(candidate, config):
         key = candidate["config_key"]
         service = candidate["service_config"]
+        if key == "cleanuparr":
+            selected = cleanuparr_database_selection(
+                service, config.get("postgres") or {}
+            )
+            return [
+                {
+                    "role": "data / events / users",
+                    "name": selected["database"],
+                    "connection": None,
+                }
+            ]
         if key == "chaptarr":
             selected = candidate.get(
                 "_chaptarr_pg_selection"
@@ -1228,6 +1268,14 @@ class DatabaseHealthCollector:
 
 
 def _provider_for_service(key: str, service: dict[str, Any]) -> str:
+    if key == "cleanuparr":
+        if service.get("postgres_enabled") is True:
+            return "postgresql"
+        try:
+            selected = cleanuparr_database_selection(service)
+            return "postgresql" if selected["provider"] == "postgres" else "sqlite"
+        except CleanuparrPostgresError:
+            return "unknown"
     if key == "chaptarr":
         if service.get("postgres_enabled") is True:
             return "postgresql"

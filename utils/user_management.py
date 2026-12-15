@@ -858,6 +858,7 @@ def migrate_symlinks():
                 ),
                 ("/cloudflared", os.path.join(data_root, "cloudflared")),
                 ("/neutarr", os.path.join(data_root, "neutarr")),
+                ("/cleanuparr", os.path.join(data_root, "cleanuparr")),
                 ("/profilarr", os.path.join(data_root, "profilarr")),
                 ("/pulsarr", os.path.join(data_root, "pulsarr")),
                 ("/maintainerr", os.path.join(data_root, "maintainerr")),

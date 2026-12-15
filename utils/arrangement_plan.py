@@ -203,6 +203,7 @@ def project_configuration(
             if field == "arr_instances" and key not in {
                 "prowlarr",
                 "neutarr",
+                "cleanuparr",
                 "profilarr",
             }:
                 continue
@@ -278,6 +279,8 @@ def _dependencies(key, cfg):
     if key in ARR_KEYS:
         if cfg.get("use_neutarr"):
             dependencies.append("neutarr")
+        if cfg.get("use_cleanuparr"):
+            dependencies.append("cleanuparr")
         if cfg.get("use_profilarr"):
             dependencies.append("profilarr")
     return list(dict.fromkeys(dependencies))
@@ -1471,6 +1474,7 @@ def build_plan(
             "bazarr",
             "maintainerr",
             "neutarr",
+            "cleanuparr",
             "profilarr",
         }:
             options = [

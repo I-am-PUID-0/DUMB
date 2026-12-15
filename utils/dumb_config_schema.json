@@ -2061,6 +2061,9 @@
                 },
                 "env": {
                   "type": "object"
+                },
+                "use_cleanuparr": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -3519,6 +3522,9 @@
                 },
                 "env": {
                   "type": "object"
+                },
+                "use_cleanuparr": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -4097,6 +4103,9 @@
                 },
                 "env": {
                   "type": "object"
+                },
+                "use_cleanuparr": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -4378,6 +4387,9 @@
                 },
                 "env": {
                   "type": "object"
+                },
+                "use_cleanuparr": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -5935,6 +5947,9 @@
           "maxLength": 63,
           "pattern": "^(?:|[A-Za-z_][A-Za-z0-9_-]{0,62})$",
           "description": "Optional distinct Chaptarr PostgreSQL cache database name; empty uses its native/default name."
+        },
+        "use_cleanuparr": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -6253,6 +6268,146 @@
         "env",
         "config_file"
       ]
+    },
+    "cleanuparr": {
+      "type": "object",
+      "properties": {
+        "instances": {
+          "type": "object",
+          "patternProperties": {
+            "^[A-Za-z0-9 _-]{1,80}$": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "core_service": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "process_name": {
+                  "type": "string"
+                },
+                "repo_owner": {
+                  "type": "string"
+                },
+                "repo_name": {
+                  "type": "string"
+                },
+                "release_version_enabled": {
+                  "type": "boolean"
+                },
+                "release_version": {
+                  "type": "string"
+                },
+                "commit_sha": {
+                  "type": "string"
+                },
+                "branch_enabled": {
+                  "type": "boolean"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "suppress_logging": {
+                  "type": "boolean"
+                },
+                "log_level": {
+                  "type": "string"
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535
+                },
+                "auto_update": {
+                  "type": "boolean"
+                },
+                "auto_update_mode": {
+                  "type": "string"
+                },
+                "auto_update_interval": {
+                  "type": "integer"
+                },
+                "auto_update_start_time": {
+                  "type": "string"
+                },
+                "runtime_dir": {
+                  "type": "string"
+                },
+                "config_dir": {
+                  "type": "string"
+                },
+                "config_file": {
+                  "type": "string"
+                },
+                "log_file": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "env": {
+                  "type": "object"
+                },
+                "postgres_enabled": {
+                  "type": "boolean"
+                },
+                "postgres_database": {
+                  "type": "string"
+                },
+                "api_key": {
+                  "type": "string"
+                },
+                "auto_setup": {
+                  "type": "boolean"
+                },
+                "setup_safe_mode": {
+                  "type": "boolean"
+                },
+                "arr_instance_name": {
+                  "type": "string"
+                },
+                "arr_instances": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "downloader_instances": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "url_base": {
+                  "type": "string",
+                  "const": "/cleanuparr"
+                }
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
     }
   },
   "required": [
@@ -6301,6 +6456,7 @@
     "chaptarr",
     "installation_backup",
     "silo",
-    "sabnzbd"
+    "sabnzbd",
+    "cleanuparr"
   ]
 }

@@ -6,7 +6,7 @@ import copy
 
 from utils.arrangement_external import target_family
 
-HELPER_FAMILIES = frozenset({"prowlarr", "neutarr", "profilarr"})
+HELPER_FAMILIES = frozenset({"prowlarr", "neutarr", "profilarr", "cleanuparr"})
 SUPPORTED_FAMILIES = HELPER_FAMILIES | {"seerr", "pulsarr", "bazarr", "maintainerr"}
 ARR_FAMILIES = frozenset({"radarr", "sonarr", "lidarr", "whisparr"})
 
@@ -59,6 +59,8 @@ def refresh_link_actions(record, payload, config):
         allowed = (
             ARR_FAMILIES if family in {"prowlarr", "neutarr"} else {"radarr", "sonarr"}
         )
+        if family == "cleanuparr":
+            allowed = ARR_FAMILIES | {"chaptarr", "readarr", "whisparr-v3"}
         candidates = {
             resource_id
             for resource_id, resource in resources.items()

@@ -90,6 +90,7 @@ PERSISTENT_DATA_NAMES = {
     "traefik_proxy_admin": "traefik_proxy_admin",
     "cloudflared": "cloudflared",
     "neutarr": "neutarr",
+    "cleanuparr": "cleanuparr",
     "profilarr": "profilarr",
     "pulsarr": "pulsarr",
     "maintainerr": "maintainerr",
@@ -109,7 +110,7 @@ def _directory_fields(service_key: str) -> tuple[str, ...]:
         return ("runtime_dir",)
     if service_key == "audiobookshelf":
         return (*DIRECTORY_FIELDS, "runtime_dir", "metadata_dir")
-    if service_key == "chaptarr":
+    if service_key in {"chaptarr", "cleanuparr"}:
         return (*DIRECTORY_FIELDS, "runtime_dir")
     if service_key == "silo":
         return (*DIRECTORY_FIELDS, "runtime_dir")
@@ -480,6 +481,12 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key == "cleanuparr" and source == "runtime_dir":
+            from utils.cleanuparr_installer import cleanuparr_runtime_owned
+
+            if not cleanuparr_runtime_owned(path):
+                warnings.append("Cleanuparr runtime is unrecognized; it was retained.")
+                continue
         if service_key == "chaptarr":
             warning = _chaptarr_cleanup_warning(path, source)
             if warning:
@@ -499,7 +506,7 @@ def _candidate_targets(
             path,
             other_roots,
             protect_ancestor_roots=service_key
-            in {"audiobookshelf", "chaptarr", "silo", "sabnzbd"},
+            in {"audiobookshelf", "chaptarr", "silo", "sabnzbd", "cleanuparr"},
         )
         if shared_with:
             warnings.append(

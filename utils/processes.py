@@ -1438,6 +1438,7 @@ class ProcessHandler:
                 "maintainerr",
                 "aiostreams",
                 "audiobookshelf",
+                "cleanuparr",
                 "silo",
                 "mediastorm",
                 "altmount",
@@ -1497,6 +1498,9 @@ class ProcessHandler:
                 **({} if skip_preexec else _process_identity(user_id, group_id)),
                 "env": process_env,
             }
+            if key == "cleanuparr":
+                # Native ASP.NET content is immutable; mutable state uses its env path.
+                popen_options["cwd"] = config_for_wait.get("runtime_dir")
             if clyde_supervised:
                 from utils.clyde_pipes import clyde_popen
 
@@ -1605,6 +1609,9 @@ class ProcessHandler:
             from utils.infinidysk_v2_arr_sync import schedule_arr_sync
 
             schedule_arr_sync(self, key, config_for_wait)
+            from utils.cleanuparr_startup import schedule_cleanuparr_setup
+
+            schedule_cleanuparr_setup(self, key, CONFIG_MANAGER)
             from utils.infinidysk_v2_fuse_tuning import schedule_fuse_tuning
 
             schedule_fuse_tuning(
@@ -2226,6 +2233,7 @@ class ProcessHandler:
                     "whisparr",
                     "whisparr-v3",
                     "neutarr",
+                    "cleanuparr",
                     "riven_frontend",
                     "riven_backend",
                     "zilean",

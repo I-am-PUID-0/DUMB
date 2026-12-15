@@ -1,0 +1,257 @@
+"""Native Cleanuparr launch and isolated, persistent per-instance state."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+import os
+from pathlib import Path
+import stat
+
+
+class CleanuparrConfigurationError(ValueError):
+    pass
+
+
+def cleanuparr_paths(config):
+    paths = {}
+    protected = {
+        "/",
+        "/opt",
+        "/usr",
+        "/etc",
+        "/var",
+        "/data",
+        "/mnt",
+        "/config",
+        "/log",
+    }
+    for key, fallback in (
+        ("runtime_dir", "/opt/cleanuparr/default"),
+        ("config_dir", "/cleanuparr/default"),
+    ):
+        value = config.get(key) or fallback
+        if (
+            not isinstance(value, str)
+            or not os.path.isabs(value)
+            or "\x00" in value
+            or ".." in Path(value).parts
+        ):
+            raise CleanuparrConfigurationError(
+                f"Cleanuparr {key} must be its own absolute directory."
+            )
+        path = os.path.normpath(value)
+        if os.path.realpath(path) in protected:
+            raise CleanuparrConfigurationError(
+                f"Cleanuparr {key} cannot use a shared system directory."
+            )
+        paths[key] = path
+    runtime, state = (
+        os.path.realpath(paths[key]) for key in ("runtime_dir", "config_dir")
+    )
+    if os.path.commonpath((runtime, state)) in {runtime, state}:
+        raise CleanuparrConfigurationError(
+            "Cleanuparr program and state directories must remain separate."
+        )
+    return paths
+
+
+def cleanuparr_launch_config(config):
+    paths = cleanuparr_paths(config)
+    port = config.get("port", 11011)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise CleanuparrConfigurationError(
+            "Cleanuparr port must be an integer between 1 and 65535."
+        )
+    env = deepcopy(config.get("env") or {})
+    if not isinstance(env, dict):
+        raise CleanuparrConfigurationError("Cleanuparr environment must be an object.")
+    env.update(
+        {
+            # Upstream deliberately ignores custom paths when this variable is true.
+            # This is a native managed process, even when DUMB itself uses Docker.
+            "DOTNET_RUNNING_IN_CONTAINER": "false",
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+            "DOTNET_USE_POLLING_FILE_WATCHER": "true",
+            "ASPNETCORE_ENVIRONMENT": "Production",
+            "DOTNET_ENVIRONMENT": "Production",
+            "HOME": os.path.realpath(paths["config_dir"]),
+            "TMPDIR": os.path.join(os.path.realpath(paths["config_dir"]), "tmp"),
+            "DOTNET_BUNDLE_EXTRACT_BASE_DIR": os.path.join(
+                os.path.realpath(paths["config_dir"]), ".net"
+            ),
+            "CLEANUPARR_CONFIG_PATH": os.path.realpath(paths["config_dir"]),
+            "CLEANUPARR_LOGS_PATH": os.path.join(
+                os.path.realpath(paths["config_dir"]), "logs"
+            ),
+            "PORT": str(port),
+            "BIND_ADDRESS": "127.0.0.1",
+            "BASE_PATH": "/cleanuparr",
+        }
+    )
+    return {
+        **paths,
+        "config_file": os.path.join(paths["config_dir"], "cleanuparr.json"),
+        "command": [os.path.join(paths["runtime_dir"], "Cleanuparr")],
+        "env": env,
+    }
+
+
+def _state_target(state, controller_config):
+    alias = Path("/cleanuparr")
+    if alias in state.parents and alias.is_symlink():
+        data = Path(controller_config.get("data_root") or "/data")
+        declared = Path(os.path.abspath(alias.parent / os.readlink(alias)))
+        if (
+            not data.is_absolute()
+            or ".." in data.parts
+            or declared != data / "cleanuparr"
+        ):
+            raise CleanuparrConfigurationError(
+                "Cleanuparr persistence alias does not match the configured data root."
+            )
+        return declared / state.relative_to(alias)
+    return state
+
+
+def _open_state(path, owner, *, create=False):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open("/", flags)
+    try:
+        for index, part in enumerate(path.parts[1:], 1):
+            parent = os.fstat(descriptor)
+            system_tmp = parent.st_uid == 0 and bool(parent.st_mode & stat.S_ISVTX)
+            if parent.st_uid not in {0, os.geteuid(), owner[0]} or (
+                parent.st_mode & 0o022 and not system_tmp
+            ):
+                raise CleanuparrConfigurationError(
+                    "Cleanuparr state requires owned parents without shared writes."
+                )
+            if create:
+                try:
+                    os.mkdir(
+                        part,
+                        0o700 if index == len(path.parts) - 1 else 0o755,
+                        dir_fd=descriptor,
+                    )
+                except FileExistsError:
+                    pass
+            child = os.open(part, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def prepare_cleanuparr_configuration(config, controller_config):
+    """Prepare one private leaf, without recursively changing existing state."""
+    launch = cleanuparr_launch_config(config)
+    owner = (
+        controller_config.get("puid", os.geteuid()),
+        controller_config.get("pgid", os.getegid()),
+    )
+    if any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in owner
+    ):
+        raise CleanuparrConfigurationError(
+            "Cleanuparr PUID and PGID must be nonnegative integers."
+        )
+    state = _state_target(Path(launch["config_dir"]), controller_config)
+    cleanuparr_paths({**config, "config_dir": str(state)})
+    from utils.user_management import _filesystem_type
+
+    filesystem = str(_filesystem_type(str(state)) or "").lower()
+    if (
+        not filesystem
+        or filesystem
+        in {"nfs", "nfs4", "cifs", "smb3", "9p", "ceph", "fuse", "fuseblk"}
+        or filesystem.startswith("fuse.")
+    ):
+        raise CleanuparrConfigurationError(
+            "Cleanuparr state requires local storage, including when PostgreSQL is selected."
+        )
+    descriptor = None
+    try:
+        descriptor = _open_state(state, owner, create=True)
+        info = os.fstat(descriptor)
+        if info.st_uid not in {os.geteuid(), owner[0]} or info.st_mode & 0o022:
+            raise CleanuparrConfigurationError(
+                "Cleanuparr state must be controller/service-owned without shared writes."
+            )
+        if (info.st_uid, info.st_gid) != owner:
+            with os.scandir(descriptor) as entries:
+                if next(entries, None) is not None:
+                    raise CleanuparrConfigurationError(
+                        "Existing Cleanuparr state has different ownership; preserve it for explicit review."
+                    )
+            os.fchown(descriptor, *owner)
+            os.fchmod(descriptor, 0o700)
+        created_tmp = False
+        try:
+            os.mkdir("tmp", 0o700, dir_fd=descriptor)
+            created_tmp = True
+        except FileExistsError:
+            pass
+        temporary = os.open(
+            "tmp",
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+            dir_fd=descriptor,
+        )
+        try:
+            if created_tmp:
+                os.fchown(temporary, *owner)
+            metadata = os.fstat(temporary)
+            if metadata.st_uid != owner[0] or metadata.st_mode & 0o077:
+                raise CleanuparrConfigurationError(
+                    "Cleanuparr temporary state must be private and owned by its service identity."
+                )
+        finally:
+            os.close(temporary)
+        final = os.fstat(descriptor)
+        check = _open_state(state, owner)
+        try:
+            bound = os.fstat(check)
+            if (bound.st_dev, bound.st_ino) != (final.st_dev, final.st_ino):
+                raise CleanuparrConfigurationError(
+                    "Cleanuparr state changed during preparation."
+                )
+        finally:
+            os.close(check)
+    except OSError as error:
+        raise CleanuparrConfigurationError(
+            "Cannot safely prepare Cleanuparr state; existing files were retained."
+        ) from error
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    from utils.cleanuparr_postgres import (
+        prepare_cleanuparr_database_config,
+        cleanuparr_postgres_environment,
+        read_cleanuparr_native_config,
+    )
+
+    selected = {**config, **launch}
+    native = {
+        str(key).upper(): value
+        for key, value in read_cleanuparr_native_config(selected).items()
+    }
+    for key in ("PORT", "BIND_ADDRESS", "BASE_PATH"):
+        if key not in native:
+            continue
+        value = str(native[key])
+        expected = launch["env"][key]
+        if key == "BASE_PATH":
+            value = value.rstrip("/")
+        if value != expected:
+            raise CleanuparrConfigurationError(
+                "Cleanuparr native PORT, BIND_ADDRESS or BASE_PATH overrides the selected managed listener; align the native file before starting. Existing native settings were retained."
+            )
+    prepare_cleanuparr_database_config(
+        selected, controller_config.get("postgres") or {}
+    )
+    launch["env"] = cleanuparr_postgres_environment(
+        selected, controller_config.get("postgres") or {}
+    )
+    return launch

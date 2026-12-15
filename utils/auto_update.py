@@ -82,6 +82,18 @@ from utils.sabnzbd_installer import (
     sabnzbd_target_status,
     install_sabnzbd_runtime,
 )
+from utils.cleanuparr_installer import (
+    CleanuparrInstallError,
+    cleanuparr_install_selector,
+    cleanuparr_runtime_ready,
+    cleanuparr_runtime_matches_selection,
+    cleanuparr_target_status,
+    install_cleanuparr_runtime,
+)
+from utils.cleanuparr_runtime import (
+    CleanuparrConfigurationError,
+    cleanuparr_launch_config,
+)
 from utils.sabnzbd_settings import (
     SABnzbdConfigurationError,
     sabnzbd_launch_config,
@@ -428,7 +440,14 @@ class Update:
         return f"{release}-{sha[:8]}", None
 
     def supports_manual_update(self, key, config):
-        if key in {"aiostreams", "audiobookshelf", "chaptarr", "sabnzbd", "silo"}:
+        if key in {
+            "aiostreams",
+            "audiobookshelf",
+            "chaptarr",
+            "sabnzbd",
+            "silo",
+            "cleanuparr",
+        }:
             return True
         if key in {
             "plex",
@@ -1045,6 +1064,17 @@ class Update:
                 start_time,
                 next_check_at,
             )
+        if key == "cleanuparr":
+            return self._manual_check_cleanuparr(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
         if key == "aiostreams":
             return self._manual_check_aiostreams(
                 process_name,
@@ -1555,6 +1585,157 @@ class Update:
                         else f" Previous runtime requires recovery: {restart_error}"
                     )
             return False, f"Failed Chaptarr update: {error}.{recovery}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, (
+                f"Failed to configure updated {process_name}: {error}. "
+                "Runtime and database were not automatically rolled back; review service logs and backup recovery."
+            )
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, (
+                f"Failed to start {process_name}: {error}. "
+                "Runtime and database were not automatically rolled back; review service logs and backup recovery."
+            )
+        version = result.get("display_version") or result["version"]
+        return True, f"Updated {process_name} to {version}."
+
+    def _manual_check_cleanuparr(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        del process_name
+        try:
+            target = cleanuparr_target_status(config)
+        except CleanuparrInstallError as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        payload = {
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
+            "reason": block_reason,
+            "message": (
+                "Configured Cleanuparr source is installed"
+                if installed
+                else "Configured Cleanuparr source is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_commit_sha": target.get("current_commit_sha") or "",
+            "available_commit_sha": target["commit_sha"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+        if block_reason:
+            payload.update(
+                configured_target_kind=block_reason,
+                configured_target_installed=installed,
+            )
+        return payload
+
+    def _update_cleanuparr(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        stopped_previous = False
+        try:
+            cleanuparr_launch_config(config)
+            target = cleanuparr_target_status(config)
+            if not force and (
+                target["installed"] or cleanuparr_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                nonlocal stopped_previous
+                if process_name in self.process_handler.process_names:
+                    registered = self.process_handler.process_names
+                    previous = (
+                        registered.get(process_name)
+                        if isinstance(registered, dict)
+                        else None
+                    )
+                    previous_group = None
+                    if previous is not None:
+                        try:
+                            previous_group = os.getpgid(previous.pid)
+                        except ProcessLookupError:
+                            pass
+                    self.stop_process(process_name)
+                    if previous is not None and (
+                        previous.poll() is None
+                        or (
+                            previous_group is not None
+                            and self.process_handler._process_group_alive(
+                                previous_group
+                            )
+                        )
+                    ):
+                        raise CleanuparrInstallError(
+                            "Existing Cleanuparr process did not stop; runtime replacement was refused."
+                        )
+                    stopped_previous = True
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock(f"cleanuparr:{config.get('runtime_dir')}"):
+                result = install_cleanuparr_runtime(
+                    config, before_activate=before_activate, force=True
+                )
+        except (
+            CleanuparrInstallError,
+            CleanuparrConfigurationError,
+            TransactionError,
+            OSError,
+        ) as error:
+            recovery = ""
+            if stopped_previous:
+                # Candidate validation precedes the stop. An activation error
+                # restores the previous runtime transactionally; restart it
+                # without comparing it with the newly requested source pin.
+                process, restart_error = self.start_process(
+                    process_name, config, key, instance_name
+                )
+                if getattr(error, "runtime_activated", False):
+                    recovery = (
+                        " Retained managed runtime restarted; transaction recovery is required."
+                        if process
+                        else f" Retained transaction runtime requires recovery: {restart_error}"
+                    )
+                else:
+                    recovery = (
+                        " Previous runtime restarted."
+                        if process
+                        else f" Previous runtime requires recovery: {restart_error}"
+                    )
+            return False, f"Failed Cleanuparr update: {error}.{recovery}"
         success, error = configure_project(self.process_handler, process_name)
         if not success:
             return False, (
@@ -2930,6 +3111,11 @@ class Update:
                 process_name, config, key, instance_name, force=True
             )
 
+        if key == "cleanuparr":
+            return self._update_cleanuparr(
+                process_name, config, key, instance_name, force=True
+            )
+
         def install_selected_source():
             # Manual fixed-release installs must bypass the scheduled-update
             # guard and same-version skip. Dedicated service installers retain
@@ -3859,6 +4045,16 @@ class Update:
             return not (
                 chaptarr_runtime_ready(runtime)
                 and chaptarr_runtime_matches_selection(runtime, selector)
+            )
+        if key == "cleanuparr":
+            try:
+                selector = cleanuparr_install_selector(config)
+            except CleanuparrInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/cleanuparr/default"
+            return not (
+                cleanuparr_runtime_ready(runtime)
+                and cleanuparr_runtime_matches_selection(runtime, selector)
             )
         try:
             versions = Versions()
@@ -5245,6 +5441,8 @@ class Update:
             return self._update_audiobookshelf(process_name, config, key, instance_name)
         if key == "chaptarr":
             return self._update_chaptarr(process_name, config, key, instance_name)
+        if key == "cleanuparr":
+            return self._update_cleanuparr(process_name, config, key, instance_name)
         if key in {"whisparr", "whisparr-v3"}:
             return self._update_whisparr(process_name, config, key, instance_name)
         commit_sha = str(config.get("commit_sha") or "").strip().lower()
@@ -6269,6 +6467,9 @@ class Update:
                 if audiobookshelf_runtime_ready(runtime)
                 else None
             )
+        if key == "cleanuparr":
+            # Native SQLite/PG migrations require a complete state backup, not a runtime-only rewind.
+            return None
         if key == "chaptarr":
             # Native startup may migrate SQLite. Runtime-only rollback cannot
             # restore that database; use a verified installation/service backup.

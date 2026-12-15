@@ -1,0 +1,137 @@
+"""Authenticated, opt-in NeutArr transition. No transition runs at startup."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from api.routers.setup import PrivateSetupRoute, _mutation_guard
+from utils.config_loader import CONFIG_MANAGER
+from utils.dependencies import get_optional_current_user, get_process_handler
+from utils.cleanuparr_transition import (
+    TransitionConflict,
+    cutover_transition,
+    prepare_transition,
+    preview_transition,
+    rollback_transition,
+    transition_status,
+)
+from utils.arrangement_http import ApiError
+from utils.cleanuparr_settings import CleanuparrSetupError, managed_native_credentials
+
+cleanuparr_router = APIRouter(route_class=PrivateSetupRoute)
+
+
+@cleanuparr_router.get("/cleanuparr-native-credentials")
+def native_credentials(
+    response: Response,
+    instance: str = Query(..., min_length=1, max_length=128),
+    _user=Depends(get_optional_current_user),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    try:
+        return managed_native_credentials(CONFIG_MANAGER.config, instance)
+    except (CleanuparrSetupError, OSError, ValueError):
+        raise HTTPException(
+            409,
+            detail="A DUMB-created native login is not available for this exact instance. Existing native authentication was preserved.",
+            headers={"Cache-Control": "no-store, private", "Pragma": "no-cache"},
+        ) from None
+
+
+class TransitionSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_instance: str = Field(min_length=1, max_length=128)
+    target_instance: str = Field(min_length=1, max_length=128)
+
+
+class TransitionPreparation(TransitionSelection):
+    source_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class TransitionCutover(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prepared_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    source_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirm_policy_review: bool = False
+
+
+class TransitionRollback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prepared_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+
+
+def _call(operation, *args, **kwargs):
+    try:
+        return operation(*args, **kwargs)
+    except TransitionConflict as error:
+        raise HTTPException(409, detail=str(error)) from None
+    except (ApiError, OSError, ValueError, TypeError):
+        raise HTTPException(
+            409,
+            detail="The native transition could not be verified. Source files and retained recovery evidence were preserved; recheck native APIs and transition status before retrying.",
+        ) from None
+
+
+@cleanuparr_router.post("/cleanuparr-transition/preview")
+def preview(payload: TransitionSelection, _user=Depends(get_optional_current_user)):
+    return _call(
+        preview_transition,
+        CONFIG_MANAGER.config,
+        payload.source_instance,
+        payload.target_instance,
+    )
+
+
+@cleanuparr_router.post("/cleanuparr-transition/prepare")
+def prepare(
+    payload: TransitionPreparation,
+    handler=Depends(get_process_handler),
+    _user=Depends(get_optional_current_user),
+):
+    with _mutation_guard():
+        return _call(
+            prepare_transition,
+            CONFIG_MANAGER,
+            handler,
+            payload.source_instance,
+            payload.target_instance,
+            payload.source_fingerprint,
+        )
+
+
+@cleanuparr_router.post("/cleanuparr-transition/cutover")
+def cutover(
+    payload: TransitionCutover,
+    handler=Depends(get_process_handler),
+    _user=Depends(get_optional_current_user),
+):
+    with _mutation_guard():
+        return _call(
+            cutover_transition,
+            CONFIG_MANAGER,
+            handler,
+            payload.prepared_id,
+            payload.source_fingerprint,
+            payload.confirm_policy_review,
+        )
+
+
+@cleanuparr_router.post("/cleanuparr-transition/rollback")
+def rollback(
+    payload: TransitionRollback,
+    handler=Depends(get_process_handler),
+    _user=Depends(get_optional_current_user),
+):
+    with _mutation_guard():
+        return _call(rollback_transition, CONFIG_MANAGER, handler, payload.prepared_id)
+
+
+@cleanuparr_router.get("/cleanuparr-transition/status")
+def status(
+    prepared_id: str | None = Query(None, pattern=r"^[a-f0-9]{32}$"),
+    source_instance: str | None = Query(None, min_length=1, max_length=128),
+    _user=Depends(get_optional_current_user),
+):
+    return _call(transition_status, prepared_id, source_instance=source_instance)

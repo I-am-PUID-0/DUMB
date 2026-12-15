@@ -138,7 +138,7 @@ class ArrangementRuntime:
                 if f"{rid}::{field}" in values
                 and (
                     field != "arr_instances"
-                    or key in {"prowlarr", "neutarr", "profilarr"}
+                    or key in {"prowlarr", "neutarr", "profilarr", "cleanuparr"}
                 )
             }
             if key == "cli_debrid" and not choices.get("battery_mode"):
@@ -699,6 +699,7 @@ class ArrangementRuntime:
         if selected is None and action["service_key"] in {
             "prowlarr",
             "neutarr",
+            "cleanuparr",
             "profilarr",
         }:
             selected = cfg.get("arr_instances")
@@ -710,7 +711,7 @@ class ArrangementRuntime:
                 missing_inputs=[f"{action['source']}::arr_instances"],
             )
         changed = False
-        if action["service_key"] in {"prowlarr", "neutarr", "profilarr"}:
+        if action["service_key"] in {"prowlarr", "neutarr", "profilarr", "cleanuparr"}:
             if cfg.get("arr_instances") != selected:
                 if read_only:
                     return _result(

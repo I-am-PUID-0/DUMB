@@ -888,6 +888,7 @@ class InfiniDyskV2MigrationManager:
             "seerr",
             "pulsarr",
             "neutarr",
+            "cleanuparr",
             "profilarr",
             "riven_backend",
         }
