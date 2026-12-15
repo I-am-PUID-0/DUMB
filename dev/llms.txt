@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: 6e3485b44231453fb50388d7b9a9a38b05a7d565.
+Guide snapshot: DUMB 2.27.0. Application source: 1c1abea20d455d027f55781a155d1cfe1185840c.
 
-Documentation artifact: release 1.26.29. Source commit: bc4a55ae05b2b55637d0501b2b58852fdeab476f. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.29.
+Documentation artifact: release 1.26.30. Source commit: b66bad0aedafeefcf5e6329449e7d121e137fb25. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.30.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -105,6 +105,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Multi-instance configuration](https://dumbarr.com/dev/reference/instances/)
 - [Service ports](https://dumbarr.com/dev/reference/ports/)
 - [AltMount](https://dumbarr.com/dev/services/core/altmount/)
+- [Cleanuparr](https://dumbarr.com/dev/services/core/cleanuparr/)
 - [Clyde (formerly CLI Debrid)](https://dumbarr.com/dev/services/core/cli-debrid/)
 - [Decypharr](https://dumbarr.com/dev/services/core/decypharr/)
 - [Emby](https://dumbarr.com/dev/services/core/emby/)

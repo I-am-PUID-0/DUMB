@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.29">
+    <meta name="dumb-docs-package-version" content="1.26.30">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="bc4a55ae05b2b55637d0501b2b58852fdeab476f">
-    <meta name="dumb-docs-release-tag" content="1.26.29">
+    <meta name="dumb-docs-build-commit" content="b66bad0aedafeefcf5e6329449e7d121e137fb25">
+    <meta name="dumb-docs-release-tag" content="1.26.30">
   
 
     
@@ -1935,6 +1935,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#cleanuparr-three-store-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cleanuparr three-store scope
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2477,6 +2488,8 @@
       
         
           
+        
+      
         
       
         
@@ -3210,6 +3223,35 @@
     
   
   Whisparr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/core/cleanuparr/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-restart" viewBox="0 0 24 24"><path d="M21 5H3M7 12H3M7 19H3M12 18a5 5 0 0 0 9-3 4.5 4.5 0 0 0-4.5-4.5c-1.33 0-2.54.54-3.41 1.41L11 14"/><path d="M11 10v4h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Cleanuparr
 
     
   </span>
@@ -6207,6 +6249,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#cleanuparr-three-store-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Cleanuparr three-store scope
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -6436,6 +6489,12 @@ provider switch when an existing main SQLite database is present.</p>
 <td>Follow the same guarded rehearsal and validation rules</td>
 </tr>
 <tr>
+<td><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Cleanuparr</td>
+<td>Required <code>cleanuparr.db</code>, <code>events.db</code> and <code>users.db</code></td>
+<td>One per-instance database with <code>data</code>, <code>events</code> and <code>users</code> schemas</td>
+<td>Mandatory all-store rehearsal; native migration runs on copies; an existing target is never reset</td>
+</tr>
+<tr>
 <td><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Chaptarr</td>
 <td>Active <code>chaptarr.db</code>/<code>readarr.db</code>/<code>audioarr.db</code>, required existing <code>cache.db</code>, optional <code>logs.db</code></td>
 <td>Separate main/log/cache databases</td>
@@ -6625,10 +6684,10 @@ its complete configuration directory before rehearsal or cutover.</p>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the checks, backup requirements and migration choices for PostgreSQL.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/6e3485b44231-6c27b335fa9e-3293f7f32525/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/1c1abea20d45-6346c9014797-f6f04444b076/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/6e3485b44231-6c27b335fa9e-3293f7f32525/dark/postgres-migration.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/6e3485b44231-6c27b335fa9e-3293f7f32525/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/1c1abea20d45-6346c9014797-f6f04444b076/dark/postgres-migration.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/1c1abea20d45-6346c9014797-f6f04444b076/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6765,6 +6824,12 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
 <li><a href="https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md">InfiniDysk PostgreSQL guide</a></li>
 <li><a href="https://github.com/infinidysk/infinidysk/issues/1012">InfiniDysk native migration tracking issue #1012</a></li>
 </ul>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="cleanuparr-three-store-scope">Cleanuparr three-store scope<a class="headerlink" href="#cleanuparr-three-store-scope" title="Permanent link">&para;</a></h2>
+<p>Cleanuparr moves application settings (<code>cleanuparr.db</code>), event history (<code>events.db</code>) and authentication (<code>users.db</code>) together into one PostgreSQL database with <code>data</code>, <code>events</code> and <code>users</code> schemas. Preflight must identify all three stores and the exact target. Rehearse first; changing the runtime, source or target requires another rehearsal. The guarded adapter runs the native migrator on copies and refuses an existing destination instead of resetting it.</p>
+<p>The dashboard requires an explicit backend scope capability before offering this operation. There is no option to discard events or user accounts. For a fresh installation only, <code>postgres_enabled</code> can select PostgreSQL directly; existing SQLite state requires the migration workflow. See <a href="../../services/core/cleanuparr/#postgresql">the Cleanuparr service guide</a>.</p>
+</div>
 
 
 
@@ -6846,11 +6911,11 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.29</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.29">Release notes</a>
+              <span>Documentation release 1.26.30</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.30">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;bc4a55ae05b2b55637d0501b2b58852fdeab476f" title="Documentation source commit bc4a55ae05b2b55637d0501b2b58852fdeab476f">Source bc4a55ae</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b66bad0aedafeefcf5e6329449e7d121e137fb25" title="Documentation source commit b66bad0aedafeefcf5e6329449e7d121e137fb25">Source b66bad0a</a>
             
             
           </div>

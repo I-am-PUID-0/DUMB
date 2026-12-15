@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.27.0",
-  "source": "6e3485b44231453fb50388d7b9a9a38b05a7d565",
-  "frontend_source": "6c27b335fa9e09ef3ac33d8f6def64377b62a138",
+  "source": "1c1abea20d455d027f55781a155d1cfe1185840c",
+  "frontend_source": "6346c9014797b3e42a1aca60b94cc752c68a8e2c",
   "prose": {
     "version": "2.27.0",
-    "source": "6e3485b44231453fb50388d7b9a9a38b05a7d565",
-    "frontend_source": "6c27b335fa9e09ef3ac33d8f6def64377b62a138",
-    "docs_ref": "5d70c0dcd0287843df0e292bc61b04f1483624bf"
+    "source": "1c1abea20d455d027f55781a155d1cfe1185840c",
+    "frontend_source": "6346c9014797b3e42a1aca60b94cc752c68a8e2c",
+    "docs_ref": "bc4a55ae05b2b55637d0501b2b58852fdeab476f"
   },
   "documentation": {
-    "version": "1.26.29",
+    "version": "1.26.30",
     "kind": "release",
-    "commit": "bc4a55ae05b2b55637d0501b2b58852fdeab476f",
-    "tag": "1.26.29",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.29",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/bc4a55ae05b2b55637d0501b2b58852fdeab476f",
+    "commit": "b66bad0aedafeefcf5e6329449e7d121e137fb25",
+    "tag": "1.26.30",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.30",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/b66bad0aedafeefcf5e6329449e7d121e137fb25",
     "dirty": false
   },
   "pages": [
@@ -114,6 +114,7 @@
     "reference/instances/",
     "reference/ports/",
     "services/core/altmount/",
+    "services/core/cleanuparr/",
     "services/core/cli-debrid/",
     "services/core/decypharr/",
     "services/core/emby/",
@@ -259,6 +260,7 @@
     "reference/instances/",
     "reference/ports/",
     "services/core/altmount/",
+    "services/core/cleanuparr/",
     "services/core/cli-debrid/",
     "services/core/decypharr/",
     "services/core/emby/",

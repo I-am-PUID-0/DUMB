@@ -292,6 +292,9 @@
         <loc>https://dumbarr.com/dev/services/core/altmount/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/dev/services/core/cleanuparr/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/dev/services/core/cli-debrid/</loc>
       </url>
       <url>

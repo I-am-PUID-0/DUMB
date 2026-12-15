@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.29">
+    <meta name="dumb-docs-package-version" content="1.26.30">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="bc4a55ae05b2b55637d0501b2b58852fdeab476f">
-    <meta name="dumb-docs-release-tag" content="1.26.29">
+    <meta name="dumb-docs-build-commit" content="b66bad0aedafeefcf5e6329449e7d121e137fb25">
+    <meta name="dumb-docs-release-tag" content="1.26.30">
   
 
     
@@ -2524,6 +2524,8 @@
       
         
       
+        
+      
     
     
     
@@ -3219,6 +3221,35 @@
     
   
   Whisparr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/core/cleanuparr/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-list-restart" viewBox="0 0 24 24"><path d="M21 5H3M7 12H3M7 19H3M12 18a5 5 0 0 0 9-3 4.5 4.5 0 0 0-4.5-4.5c-1.33 0-2.54.54-3.41 1.41L11 14"/><path d="M11 10v4h4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Cleanuparr
 
     
   </span>
@@ -6465,6 +6496,12 @@ package changes or changes to pgAdmin's separate environment.</p>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <div class="admonition note">
+<p class="admonition-title">Native Cleanuparr</p>
+<p>Cleanuparr runs as a native DUMB-managed process, without Docker inside the LXC. Official release installations are self-contained. Branch and commit selections build immutable source using private Node.js and .NET build tools; they do not replace the Node.js runtime used by the DUMB dashboard. Allow additional download time and disk space for source builds.</p>
+<p>Each instance keeps its program under <code>/opt/cleanuparr/&lt;instance&gt;</code> and its persistent state under <code>/cleanuparr/&lt;instance&gt;</code>. Existing NeutArr instances are retained until an explicit reviewed migration. See the <a href="../../services/core/cleanuparr/">Cleanuparr guide</a> for setup, native sign-in and PostgreSQL migration.</p>
+<p>The existing fresh-install and updater prerequisites cover this integration; no additional native-helper package step is required. Native ARM64 process and source-build checks are separate from full LXC fresh-install, update and restore qualification.</p>
+</div>
+<div class="admonition note">
 <p class="admonition-title">Optional Chaptarr conversion tooling</p>
 <p>The matching development helper prepares Chaptarr's bundled MP3-to-M4B tools and required PHP extensions on fresh installations and updates, including when the selected controller is already current. Selecting a newer controller branch alone does not apply this helper-side dependency change. Use the matching helper revision, then follow the <a href="../../services/optional/chaptarr/#optional-mp3-to-m4b-conversion">Chaptarr conversion guide</a> for deliberate profile opt-in and a small-copy test.</p>
 <p>Installing the tools does not enable conversion profiles, rewrite native settings, or qualify an existing media library. A controller rollback does not remove newly installed operating-system packages, restore an earlier already-activated conversion bundle, or reverse media/database changes.</p>
@@ -6863,11 +6900,11 @@ after <code>update</code> has removed the legacy mask:</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.29</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.29">Release notes</a>
+              <span>Documentation release 1.26.30</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.30">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;bc4a55ae05b2b55637d0501b2b58852fdeab476f" title="Documentation source commit bc4a55ae05b2b55637d0501b2b58852fdeab476f">Source bc4a55ae</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b66bad0aedafeefcf5e6329449e7d121e137fb25" title="Documentation source commit b66bad0aedafeefcf5e6329449e7d121e137fb25">Source b66bad0a</a>
             
             
           </div>
