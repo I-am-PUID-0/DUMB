@@ -41,6 +41,7 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
         "backup-storage",
         "silo-updates",
         "notice-preferences",
+        "startup-notice-preferences",
     }
 )
 STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})

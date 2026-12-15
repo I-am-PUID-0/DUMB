@@ -1533,6 +1533,7 @@ def main():
             metadata={"failed_services": ["DUMB"]},
         )
 
+    process_handler.start_startup_readiness_monitor()
     start_ffprobe_monitor(process_handler, logger)
 
     def healthcheck():

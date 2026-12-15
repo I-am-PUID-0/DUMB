@@ -1,7 +1,14 @@
 import json
+import math
 import psutil
 import socket
 import sys
+import time
+
+from utils.startup_readiness import (
+    CURRENT_READINESS_MAX_AGE_SECONDS,
+    startup_failure_fingerprint,
+)
 
 try:
     from utils.config_loader import CONFIG_MANAGER
@@ -105,6 +112,104 @@ def verify_processes(running_processes):
     return error_messages
 
 
+def _finite_number(value):
+    if type(value) not in (int, float):
+        return None
+    try:
+        return float(value) if math.isfinite(value) else None
+    except (OverflowError, ValueError):
+        return None
+
+
+def verify_recovered_startup(startup_state, running_processes):
+    """Accept retained startup failures only with a fresh, process-bound proof.
+
+    Application-native probes belong to the controller's bounded readiness
+    collector, not this short-lived Docker probe. Its proof never substitutes
+    for the live process and port checks in ``verify_processes``.
+    """
+    expected = startup_state.get("expected_services")
+    if (
+        not isinstance(expected, list)
+        or not expected
+        or any(not isinstance(name, str) or not name.strip() for name in expected)
+        or expected != sorted(set(expected))
+    ):
+        return ["Current startup readiness has no complete expected-service list."]
+
+    failures = startup_state.get("failures")
+    if not isinstance(failures, dict) or any(
+        not isinstance(name, str) or not isinstance(reason, str)
+        for name, reason in failures.items()
+    ):
+        return ["Startup failure history could not be verified."]
+    unresolved = sorted(set(failures) - set(expected))
+    if unresolved:
+        return ["Unresolved startup failure: " + ", ".join(unresolved)]
+
+    missing = set(expected) - set(running_processes)
+    if missing:
+        return [
+            "Expected startup service is not running: " + name
+            for name in sorted(missing)
+        ]
+
+    startup_id = startup_state.get("startup_id")
+    if (
+        not isinstance(startup_id, str)
+        or len(startup_id) != 64
+        or any(character not in "0123456789abcdef" for character in startup_id)
+    ):
+        return ["Current startup readiness has no verified startup identity."]
+    snapshot = startup_state.get("current_readiness")
+    if not isinstance(snapshot, dict):
+        return ["Current startup readiness has not been verified yet."]
+    if (
+        type(snapshot.get("protocol")) is not int
+        or snapshot["protocol"] != 1
+        or snapshot.get("startup_id") != startup_id
+        or snapshot.get("phase") != startup_state.get("phase")
+        or snapshot.get("expected_services") != expected
+        or snapshot.get("history_sha256") != startup_failure_fingerprint(failures)
+    ):
+        return ["Current startup readiness does not match this startup state."]
+
+    checked_at = _finite_number(snapshot.get("checked_at"))
+    if checked_at is None:
+        return ["Current startup readiness has no valid check time."]
+    age = time.time() - checked_at
+    if age < -1 or age > CURRENT_READINESS_MAX_AGE_SECONDS:
+        return ["Current startup readiness is stale or has an invalid check time."]
+
+    services = snapshot.get("services")
+    if not isinstance(services, dict) or set(services) != set(expected):
+        return ["Current startup readiness has incomplete service results."]
+    if snapshot.get("state") != "ready":
+        return ["Current startup readiness has not verified all expected services."]
+    for name in expected:
+        details = services[name]
+        if not isinstance(details, dict) or details.get("state") != "ready":
+            return ["Current startup service is not ready: " + name]
+        pid = details.get("pid")
+        created_at = _finite_number(details.get("process_created_at"))
+        if (
+            type(pid) is not int
+            or pid <= 0
+            or type(running_processes[name]) is not int
+            or pid != running_processes[name]
+            or created_at is None
+            or created_at <= 0
+        ):
+            return ["Current startup process identity is unavailable: " + name]
+        try:
+            actual_created_at = psutil.Process(pid).create_time()
+        except (psutil.Error, OSError):
+            return ["Current startup process identity could not be inspected: " + name]
+        if created_at != actual_created_at:
+            return ["Current startup process identity changed: " + name]
+    return []
+
+
 def main():
     file_path = "/healthcheck/running_processes.json"
     startup_state = load_startup_state()
@@ -143,9 +248,7 @@ def main():
     else:
         errors = verify_processes(running_processes)
     if phase == "degraded":
-        failures = startup_state.get("failures") or {}
-        if failures:
-            errors.append("DUMB startup is degraded: " + ", ".join(sorted(failures)))
+        errors.extend(verify_recovered_startup(startup_state, running_processes))
     elif phase == "shutting_down":
         errors.append("DUMB is shutting down.")
 

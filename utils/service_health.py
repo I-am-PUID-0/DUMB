@@ -253,6 +253,21 @@ class ServiceHealthMonitor:
         self.timeout_seconds = max(0.25, float(timeout_seconds))
         self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
         self._cache_lock = threading.Lock()
+        self._cache_generation = 0
+
+    def invalidate(self, process_names=None):
+        """Force new probes without letting older in-flight results refill them."""
+        names = None if process_names is None else set(process_names)
+        with self._cache_lock:
+            self._cache_generation += 1
+            if names is None:
+                self._cache.clear()
+            else:
+                self._cache = {
+                    key: value
+                    for key, value in self._cache.items()
+                    if key[1] not in names
+                }
 
     def check(
         self,
@@ -275,6 +290,7 @@ class ServiceHealthMonitor:
         )
         now = time.monotonic()
         with self._cache_lock:
+            generation = self._cache_generation
             cached = self._cache.get(cache_key)
             if cached and now - cached[0] < self.cache_ttl_seconds:
                 return cached[1]
@@ -285,7 +301,8 @@ class ServiceHealthMonitor:
             result = self._probe_http(process_name, probe)
 
         with self._cache_lock:
-            self._cache[cache_key] = (now, result)
+            if generation == self._cache_generation:
+                self._cache[cache_key] = (now, result)
             if len(self._cache) > 256:
                 cutoff = now - max(self.cache_ttl_seconds, 1.0)
                 self._cache = {

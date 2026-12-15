@@ -1,4 +1,5 @@
-from fastapi import APIRouter, HTTPException, Depends, Query
+import json
+from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
@@ -32,6 +33,7 @@ from utils.cli_source_capabilities import cli_mount_backend, cli_source_capabili
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
 from utils.notice_identity import update_notice_preference_key
+from utils.startup_readiness import valid_startup_id
 from utils.runtime_paths import pyproject_file
 from utils.arrangement_catalog import service_metadata
 from utils.dependency_map import (
@@ -2851,7 +2853,60 @@ def startup_status(
     process_handler=Depends(get_process_handler),
     current_user: str = Depends(get_optional_current_user),
 ):
-    return process_handler.get_startup_status()
+    return JSONResponse(
+        process_handler.get_startup_status(),
+        headers={"Cache-Control": "no-store, private", "Vary": "Authorization, Cookie"},
+    )
+
+
+@process_router.post("/startup-status/recheck")
+async def recheck_startup_status(
+    request: Request,
+    process_handler=Depends(get_process_handler),
+    current_user: str = Depends(get_optional_current_user),
+):
+    headers = {"Cache-Control": "no-store, private", "Vary": "Authorization, Cookie"}
+    chunks, length = [], 0
+    async for chunk in request.stream():
+        length += len(chunk)
+        if length > 1024:
+            return JSONResponse(
+                {"detail": "The readiness request is too large."},
+                status_code=413,
+                headers=headers,
+            )
+        chunks.append(chunk)
+    try:
+        body = json.loads(b"".join(chunks))
+    except (ValueError, TypeError, RecursionError):
+        return JSONResponse(
+            {"detail": "Refresh startup status before rechecking."},
+            status_code=422,
+            headers=headers,
+        )
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"expected_startup_id"}
+        or not valid_startup_id(body.get("expected_startup_id"))
+    ):
+        return JSONResponse(
+            {"detail": "Refresh startup status before rechecking."},
+            status_code=422,
+            headers=headers,
+        )
+    try:
+        result = await run_in_threadpool(
+            process_handler.recheck_startup_readiness, body["expected_startup_id"]
+        )
+    except ValueError:
+        return JSONResponse(
+            {
+                "detail": "Startup changed or checks are unavailable in this lifecycle state. Refresh before retrying."
+            },
+            status_code=409,
+            headers=headers,
+        )
+    return JSONResponse(result, headers=headers)
 
 
 @process_router.get("/runtime-log-level")
@@ -6684,6 +6739,10 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "database_health_service_keys": sorted(SUPPORTED_SERVICE_KEYS),
         "notifications": True,
         "startup_lifecycle": True,
+        "startup_readiness_recheck": True,
+        "startup_readiness_recheck_protocol": 1,
+        "startup_history_preferences": True,
+        "startup_history_preferences_protocol": 1,
         "infinidysk_migration": True,
         "infinidysk_full_namespace_migration": True,
         "infinidysk_migration_jobs": True,

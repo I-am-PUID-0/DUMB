@@ -95,12 +95,9 @@ def _integer(value, maximum=_MAX_INTEGER):
     return type(value) is int and 0 <= value <= maximum
 
 
-def _subject(kind, value):
-    if (
-        not isinstance(kind, str)
-        or kind not in KIND_LIMITS
-        or not isinstance(value, str)
-    ):
+def _subject(kind, value, kind_limits=None):
+    limits = KIND_LIMITS if kind_limits is None else kind_limits
+    if not isinstance(kind, str) or kind not in limits or not isinstance(value, str):
         raise NoticePreferencesError("Choose a supported notice kind and subject.")
     if kind == "project_update":
         valid = (
@@ -137,7 +134,7 @@ def _position(subject, value):
         raise NoticePreferencesError("The walkthrough position is invalid.")
 
 
-def validate_updates(updates):
+def validate_updates(updates, kind_limits=None):
     if not isinstance(updates, list) or not 1 <= len(updates) <= MAX_UPDATES:
         raise NoticePreferencesError("Submit between 1 and 32 preference updates.")
     try:
@@ -153,7 +150,7 @@ def validate_updates(updates):
             or set(update) - {"kind", "subject", "action", "duration_seconds", "value"}
         ):
             raise NoticePreferencesError("The preference update shape is invalid.")
-        _subject(update["kind"], update["subject"])
+        _subject(update["kind"], update["subject"], kind_limits)
         action = update["action"]
         if not isinstance(action, str) or action not in {
             "dismiss",
@@ -216,7 +213,8 @@ def _unique_object(pairs):
     return value
 
 
-def _validate_state(value):
+def _validate_state(value, kind_limits=None):
+    limits = KIND_LIMITS if kind_limits is None else kind_limits
     if (
         not isinstance(value, dict)
         or set(value) != {"schema_version", "installation_id", "revision", "principals"}
@@ -265,13 +263,13 @@ def _validate_state(value):
                 )
             ):
                 raise ValueError("Invalid preference record.")
-            _subject(record["kind"], record["subject"])
+            _subject(record["kind"], record["subject"], limits)
             identity = (record["kind"], record["subject"])
             if identity in seen:
                 raise ValueError("Duplicate preference record.")
             seen.add(identity)
             counts[record["kind"]] = counts.get(record["kind"], 0) + 1
-            if counts[record["kind"]] > KIND_LIMITS[record["kind"]]:
+            if counts[record["kind"]] > limits[record["kind"]]:
                 raise ValueError("Preference kind exceeds its budget.")
             if "value" in record:
                 if record["kind"] != "setup_walkthrough":
@@ -296,6 +294,11 @@ def _persistence_work():
 
 
 class NoticePreferencesStore:
+    root_name = ROOT_NAME
+    state_name = STATE_NAME
+    kind_limits = KIND_LIMITS
+    namespace = "notice-preferences-v1"
+
     def __init__(
         self, config_path, *, clock=time.time, persistence_work=None, context_nonce=None
     ):
@@ -330,13 +333,13 @@ class NoticePreferencesStore:
         try:
             if create:
                 try:
-                    os.mkdir(ROOT_NAME, 0o700, dir_fd=parent)
+                    os.mkdir(self.root_name, 0o700, dir_fd=parent)
                     created = True
                 except FileExistsError:
                     pass
             try:
                 root = os.open(
-                    ROOT_NAME,
+                    self.root_name,
                     os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
                     dir_fd=parent,
                 )
@@ -390,7 +393,7 @@ class NoticePreferencesStore:
                 or stat.S_IMODE(info.st_mode) != 0o700
             ):
                 raise _unavailable()
-            named = os.stat(ROOT_NAME, dir_fd=parent, follow_symlinks=False)
+            named = os.stat(self.root_name, dir_fd=parent, follow_symlinks=False)
             if _node(named) != _node(os.fstat(root)) or _mount_id(root) != _mount_id(
                 parent
             ):
@@ -448,9 +451,10 @@ class NoticePreferencesStore:
             if len(names) > 16:
                 raise _unavailable()
             for name in names:
-                if name not in {LOCK_NAME, STATE_NAME} and not _TEMPORARY.fullmatch(
-                    name
-                ):
+                if name not in {
+                    LOCK_NAME,
+                    self.state_name,
+                } and not _TEMPORARY.fullmatch(name):
                     raise _unavailable()
                 child = os.open(name, flags | os.O_RDONLY, dir_fd=root)
                 try:
@@ -465,7 +469,7 @@ class NoticePreferencesStore:
     def _read(self, root):
         try:
             descriptor = os.open(
-                STATE_NAME,
+                self.state_name,
                 os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
                 dir_fd=root,
             )
@@ -475,7 +479,7 @@ class NoticePreferencesStore:
             before = self._file(descriptor, root)
             with os.fdopen(os.dup(descriptor), "rb") as handle:
                 raw = handle.read(MAX_FILE_BYTES + 1)
-            named = os.stat(STATE_NAME, dir_fd=root, follow_symlinks=False)
+            named = os.stat(self.state_name, dir_fd=root, follow_symlinks=False)
             if (
                 len(raw) != before.st_size
                 or _stamp(before) != _stamp(os.fstat(descriptor))
@@ -488,7 +492,7 @@ class NoticePreferencesStore:
                     object_pairs_hook=_unique_object,
                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError()),
                 )
-                _validate_state(value)
+                self._validate_state(value)
             except (NoticePreferencesError, ValueError, TypeError, RecursionError):
                 raise _unavailable() from None
             return value, _stamp(before)
@@ -506,9 +510,7 @@ class NoticePreferencesStore:
                 os.fstat(parent).st_ino,
             ]
         )
-        return _digest(
-            ["notice-preferences-v1", context, principal.scope, principal.key]
-        )
+        return _digest([self.namespace, context, principal.scope, principal.key])
 
     def _snapshot(self, principal, state, parent, now):
         if (
@@ -596,7 +598,7 @@ class NoticePreferencesStore:
             self._binding(parent, root, lock)
             try:
                 current = _stamp(
-                    os.stat(STATE_NAME, dir_fd=root, follow_symlinks=False)
+                    os.stat(self.state_name, dir_fd=root, follow_symlinks=False)
                 )
             except FileNotFoundError:
                 current = None
@@ -604,9 +606,9 @@ class NoticePreferencesStore:
                 os.stat(temporary, dir_fd=root, follow_symlinks=False)
             ) != _stamp(self._file(descriptor, root)):
                 raise _conflict()
-            os.replace(temporary, STATE_NAME, src_dir_fd=root, dst_dir_fd=root)
+            os.replace(temporary, self.state_name, src_dir_fd=root, dst_dir_fd=root)
             if _stamp(
-                os.stat(STATE_NAME, dir_fd=root, follow_symlinks=False)
+                os.stat(self.state_name, dir_fd=root, follow_symlinks=False)
             ) != _stamp(os.fstat(descriptor)):
                 raise _conflict()
             self._binding(parent, root, lock)
@@ -623,10 +625,19 @@ class NoticePreferencesStore:
                 pass
             os.close(descriptor)
 
+    def _validate_state(self, value):
+        _validate_state(value, self.kind_limits)
+
+    def _validate_updates(self, updates):
+        return validate_updates(updates, self.kind_limits)
+
+    def _prepare_records(self, records, updates):
+        return records
+
     def patch(
         self, principal, updates, *, expected_installation_id, expected_principal_id
     ):
-        updates = validate_updates(updates)
+        updates = self._validate_updates(updates)
         if expected_installation_id is not None:
             try:
                 valid = (
@@ -682,6 +693,7 @@ class NoticePreferencesStore:
                     records = {
                         (row["kind"], row["subject"]): row for row in entries["records"]
                     }
+                    records = self._prepare_records(records, updates)
                     for update in updates:
                         identity = (update["kind"], update["subject"])
                         if update["action"] in {"restore", "forget"}:
@@ -721,7 +733,7 @@ class NoticePreferencesStore:
                     if not entries["records"]:
                         state["principals"].pop(principal.key, None)
                     try:
-                        _validate_state(state)
+                        self._validate_state(state)
                     except (NoticePreferencesError, ValueError, TypeError):
                         raise NoticePreferencesError(
                             "Notice preference storage is full. Restore obsolete presentation records before adding more.",

@@ -5,14 +5,6 @@ import types
 import unittest
 from unittest.mock import patch
 
-psutil = types.ModuleType("psutil")
-psutil.STATUS_ZOMBIE = "zombie"
-psutil.AccessDenied = type("AccessDenied", (Exception,), {})
-psutil.NoSuchProcess = type("NoSuchProcess", (Exception,), {})
-psutil.pid_exists = lambda pid: False
-psutil.Process = lambda pid: None
-sys.modules.setdefault("psutil", psutil)
-
 config_loader = types.ModuleType("utils.config_loader")
 config_loader.CONFIG_MANAGER = types.SimpleNamespace(
     get=lambda *args, **kwargs: {},

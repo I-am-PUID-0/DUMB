@@ -13,6 +13,11 @@ from utils.notice_preferences import (
     NoticePreferencesStore,
     NoticePrincipal,
 )
+from utils.startup_history_preferences import (
+    StartupHistoryPreferencesStore,
+    require_dismissible_startup_history,
+    validate_startup_history_updates,
+)
 
 
 class NoticePreferenceRoute(APIRoute):
@@ -97,6 +102,23 @@ def get_notice_preferences_store():
         raise HTTPException(503, "Notice preference storage is unavailable.") from None
 
 
+def get_startup_history_preferences_store():
+    from utils.config_loader import CONFIG_MANAGER
+
+    try:
+        return StartupHistoryPreferencesStore(CONFIG_MANAGER.file_path)
+    except (NoticePreferencesError, TypeError, ValueError):
+        raise HTTPException(
+            503, "Startup history preferences are unavailable."
+        ) from None
+
+
+def get_startup_history_status():
+    from utils.dependencies import get_process_handler
+
+    return get_process_handler().get_startup_status()
+
+
 def _preference_error(error):
     return HTTPException(
         error.status_code, detail={"code": error.code, "message": str(error)}
@@ -124,6 +146,37 @@ def patch_notice_preferences(
         return store.patch(
             principal,
             request.updates,
+            expected_installation_id=request.expected_installation_id,
+            expected_principal_id=request.expected_principal_id,
+        )
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.get("/startup-history")
+def get_startup_history_preferences(
+    principal=Depends(get_notice_principal),
+    store=Depends(get_startup_history_preferences_store),
+):
+    try:
+        return store.get(principal)
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.patch("/startup-history")
+def patch_startup_history_preferences(
+    request: NoticePreferencePatch,
+    principal=Depends(get_notice_principal),
+    store=Depends(get_startup_history_preferences_store),
+    startup=Depends(get_startup_history_status),
+):
+    try:
+        updates = validate_startup_history_updates(request.updates)
+        require_dismissible_startup_history(updates, startup)
+        return store.patch(
+            principal,
+            updates,
             expected_installation_id=request.expected_installation_id,
             expected_principal_id=request.expected_principal_id,
         )

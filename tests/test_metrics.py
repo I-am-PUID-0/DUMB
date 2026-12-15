@@ -1,6 +1,6 @@
 import builtins
 import io
-import sys
+import os
 import types
 import unittest
 from unittest.mock import patch
@@ -34,8 +34,6 @@ class FakePsutil(types.ModuleType):
         return types.SimpleNamespace(total=1000, used=250, percent=25.0)
 
 
-sys.modules["psutil"] = FakePsutil()
-
 from utils import metrics
 
 
@@ -45,7 +43,18 @@ class FakeProcessHandler:
 
 class MetricsCollectorHelperTests(unittest.TestCase):
     def setUp(self):
+        # psutil's real Process constructor consults sys.modules['psutil'].
+        # Replacing that global entry breaks unrelated process/identity tests.
+        fixture = patch.object(metrics, "psutil", FakePsutil())
+        fixture.start()
+        self.addCleanup(fixture.stop)
         self.collector = metrics.MetricsCollector(FakeProcessHandler(), logger=None)
+
+    def test_metrics_fixture_keeps_the_real_process_module_available(self):
+        import psutil
+
+        self.assertIsNot(metrics.psutil, psutil)
+        self.assertGreater(psutil.Process(os.getpid()).create_time(), 0)
 
     def test_addr_to_tuple_handles_empty_and_socket_address_like_objects(self):
         self.assertIsNone(metrics._addr_to_tuple(None))

@@ -17,6 +17,15 @@ from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.aiostreams_database import check_managed_aiostreams_database
 from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
+from utils.startup_readiness import (
+    current_readiness_state,
+    new_startup_id,
+    snapshot_is_fresh,
+    startup_failure_fingerprint,
+    startup_history_subject,
+)
+import copy
+import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from urllib.parse import urlsplit
@@ -122,6 +131,21 @@ class ProcessHandler:
         self.startup_completed_at = None
         self.startup_expected_services = set()
         self.startup_failures = {}
+        self.startup_id = new_startup_id()
+        self.startup_revision = 0
+        self.startup_current_readiness = None
+        self.startup_current_services = {}
+        self.startup_recovery_generation = 0
+        self.startup_refresh_lock = threading.Lock()
+        self.startup_monitor_stop = threading.Event()
+        self.startup_monitor_thread = None
+        self.startup_recheck = {
+            "id": None,
+            "state": "idle",
+            "started_at": None,
+            "completed_at": None,
+            "error": None,
+        }
         self.active_startup_attempts = {}
         self.startup_maintenance_kind = None
         self.startup_lock = threading.RLock()
@@ -136,6 +160,8 @@ class ProcessHandler:
         return str(name or "").replace(" ", "").replace("/ ", "/").strip().lower()
 
     def _write_startup_state(self):
+        # Serialize the snapshot and replacement together: a late probe must not
+        # overwrite a newer shutdown/recovery/history transition on disk.
         with self.startup_lock:
             payload = {
                 "phase": self.startup_phase,
@@ -144,26 +170,48 @@ class ProcessHandler:
                 "completed_at": self.startup_completed_at,
                 "expected_services": sorted(self.startup_expected_services),
                 "failures": dict(self.startup_failures),
+                "startup_id": getattr(self, "startup_id", None),
+                "current_readiness": copy.deepcopy(
+                    getattr(self, "startup_current_readiness", None)
+                ),
             }
-        directory = os.path.dirname(self.startup_state_path)
-        temporary_path = f"{self.startup_state_path}.tmp"
-        try:
-            os.makedirs(directory, exist_ok=True)
-            with open(temporary_path, "w", encoding="utf-8") as handle:
-                dump(payload, handle)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary_path, self.startup_state_path)
-        except Exception as error:
-            self.logger.error("Failed to write startup lifecycle state: %s", error)
+            directory = os.path.dirname(self.startup_state_path)
+            revision = getattr(self, "startup_revision", 0)
+            current_ref = getattr(self, "startup_current_readiness", None)
+            temporary_path = None
             try:
-                os.unlink(temporary_path)
-            except OSError:
-                pass
+                os.makedirs(directory, exist_ok=True)
+                fd, temporary_path = tempfile.mkstemp(prefix=".startup-", dir=directory)
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    dump(payload, handle)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                # Signal handlers can re-enter this RLock on the same thread.
+                # Their newer lifecycle snapshot must win, including on disk.
+                if (
+                    getattr(self, "startup_revision", 0) != revision
+                    or self.startup_phase != payload["phase"]
+                    or getattr(self, "startup_current_readiness", None)
+                    is not current_ref
+                ):
+                    return
+                os.replace(temporary_path, self.startup_state_path)
+                temporary_path = None
+            except Exception as error:
+                self.logger.error("Failed to write startup lifecycle state: %s", error)
+            finally:
+                if temporary_path is not None:
+                    try:
+                        os.unlink(temporary_path)
+                    except OSError:
+                        pass
 
     def set_startup_phase(self, phase):
         with self.startup_lock:
             self.startup_phase = str(phase)
+            self.startup_revision = getattr(self, "startup_revision", 0) + 1
+            self.startup_current_readiness = None
+            self.startup_current_services = {}
         self._write_startup_state()
         self.logger.info("DUMB startup phase: %s", phase)
 
@@ -172,6 +220,9 @@ class ProcessHandler:
             self.startup_expected_services = {
                 str(name).strip() for name in process_names if str(name).strip()
             }
+            self.startup_revision = getattr(self, "startup_revision", 0) + 1
+            self.startup_current_readiness = None
+            self.startup_current_services = {}
         self._write_startup_state()
 
     def is_startup_complete(self):
@@ -183,6 +234,9 @@ class ProcessHandler:
     def record_startup_failure(self, process_name, reason):
         with self.startup_lock:
             self.startup_failures[str(process_name)] = str(reason)
+            self.startup_revision = getattr(self, "startup_revision", 0) + 1
+            self.startup_current_readiness = None
+            self.startup_current_services = {}
         self._write_startup_state()
 
     @contextmanager
@@ -266,6 +320,9 @@ class ProcessHandler:
             self.startup_failures = failures
             self.startup_completed_at = time.time()
             self.startup_phase = "degraded" if failures else "ready"
+            self.startup_revision = getattr(self, "startup_revision", 0) + 1
+            self.startup_current_readiness = None
+            self.startup_current_services = {}
             self.startup_maintenance_kind = None
             self.startup_complete_event.set()
         self._write_startup_state()
@@ -277,6 +334,9 @@ class ProcessHandler:
             self.startup_failures = dict(failures or {})
             self.startup_completed_at = time.time()
             self.startup_phase = "recovery_required"
+            self.startup_revision = getattr(self, "startup_revision", 0) + 1
+            self.startup_current_readiness = None
+            self.startup_current_services = {}
             self.startup_maintenance_kind = (
                 "infinidysk_prepared"
                 if maintenance_kind == "infinidysk_prepared"
@@ -287,24 +347,242 @@ class ProcessHandler:
         return self.get_startup_status()
 
     def get_startup_status(self):
+        self._refresh_startup_readiness()
+        return self._startup_status_view()
+
+    def _startup_context(self):
         with self.startup_lock:
-            phase = self.startup_phase
-            maintenance_kind = getattr(self, "startup_maintenance_kind", None)
-            expected = sorted(self.startup_expected_services)
-            failures = dict(self.startup_failures)
-            started_at = self.startup_started_at
-            completed_at = self.startup_completed_at
-        services = {name: self.get_service_readiness(name) for name in expected}
-        return {
-            "phase": phase,
-            "maintenance_kind": maintenance_kind,
-            "terminal": phase in STARTUP_TERMINAL_PHASES,
-            "started_at": started_at,
-            "completed_at": completed_at,
-            "expected_services": expected,
-            "services": services,
-            "failures": failures,
-        }
+            return {
+                "startup_id": self.startup_id,
+                "revision": self.startup_revision,
+                "phase": self.startup_phase,
+                "maintenance_kind": getattr(self, "startup_maintenance_kind", None),
+                "expected_services": sorted(self.startup_expected_services),
+                "failures": dict(self.startup_failures),
+                "started_at": self.startup_started_at,
+                "completed_at": self.startup_completed_at,
+            }
+
+    def _startup_status_view(self):
+        with self.startup_lock:
+            context = self._startup_context()
+            current = copy.deepcopy(self.startup_current_readiness)
+            fresh = snapshot_is_fresh(current, context, time.time())
+            services = copy.deepcopy(self.startup_current_services)
+            if not fresh:
+                services = {
+                    name: {
+                        "state": "pending",
+                        "reason": "Current readiness has not been verified; recheck readiness.",
+                    }
+                    for name in context["expected_services"]
+                }
+                current = {
+                    "protocol": 1,
+                    "startup_id": context["startup_id"],
+                    "phase": context["phase"],
+                    "checked_at": None,
+                    "state": current_readiness_state(
+                        context["phase"], [], context["failures"], {}
+                    ),
+                }
+            current["fresh"] = fresh
+            subject = startup_history_subject(context, self.startup_recovery_generation)
+            recheck = dict(self.startup_recheck)
+            return {
+                **{key: value for key, value in context.items() if key != "revision"},
+                "terminal": context["phase"] in STARTUP_TERMINAL_PHASES,
+                "services": services,
+                "current_readiness": current,
+                "startup_history_subject": subject,
+                "startup_history_dismissible": bool(
+                    context["phase"] == "degraded"
+                    and subject
+                    and fresh
+                    and current.get("state") == "ready"
+                    and recheck["state"] != "running"
+                ),
+                "recheck": recheck,
+            }
+
+    def _refresh_startup_readiness(self, *, force=False, blocking=False):
+        if not self.startup_refresh_lock.acquire(blocking=blocking):
+            return False
+        try:
+            context = self._startup_context()
+            if force and (
+                context["phase"] not in {"ready", "degraded"} or self.shutting_down
+            ):
+                return False
+            checked_at = time.time()
+            if force:
+                self.service_health_monitor.invalidate(context["expected_services"])
+            services, identities = {}, {}
+
+            def probe(name):
+                pid, _process = self._find_process_entry(name)
+                before_created = None
+                try:
+                    if pid:
+                        before_created = psutil.Process(pid).create_time()
+                except (psutil.Error, OSError):
+                    pass
+                try:
+                    details = dict(self.get_service_readiness(name))
+                except Exception as error:
+                    self.logger.warning(
+                        "Readiness probe failed safely for %s: %s",
+                        name,
+                        type(error).__name__,
+                    )
+                    details = {
+                        "state": "failed",
+                        "reason": "Application readiness could not be verified.",
+                    }
+                created = None
+                try:
+                    if pid and self._find_process_entry(name)[0] == pid:
+                        after_created = psutil.Process(pid).create_time()
+                        if (
+                            before_created is not None
+                            and before_created == after_created
+                        ):
+                            created = after_created
+                except (psutil.Error, OSError):
+                    pass
+                return (
+                    name,
+                    details,
+                    {
+                        "state": details.get("state", "unknown"),
+                        "pid": pid,
+                        "process_created_at": created,
+                    },
+                )
+
+            # One bounded, non-overlapping scan. Sequential native timeouts can
+            # otherwise age the first result past the freshness limit before a
+            # large stack finishes. Never move checked_at to the end of a scan.
+            with ThreadPoolExecutor(
+                max_workers=min(32, len(context["expected_services"]) or 1),
+                thread_name_prefix="startup-readiness-probe",
+            ) as executor:
+                for name, details, identity in executor.map(
+                    probe, context["expected_services"]
+                ):
+                    services[name] = details
+                    identities[name] = identity
+            current = {
+                "protocol": 1,
+                "startup_id": context["startup_id"],
+                "phase": context["phase"],
+                "checked_at": checked_at,
+                "expected_services": context["expected_services"],
+                "history_sha256": startup_failure_fingerprint(context["failures"]),
+                "services": identities,
+                "state": current_readiness_state(
+                    context["phase"],
+                    context["expected_services"],
+                    context["failures"],
+                    identities,
+                ),
+            }
+            with self.startup_lock:
+                if self._startup_context() != context or self.shutting_down:
+                    return False
+                previous = self.startup_current_readiness or {}
+                if (previous.get("state") == "ready") != (current["state"] == "ready"):
+                    self.startup_recovery_generation += 1
+                self.startup_current_readiness = current
+                self.startup_current_services = services
+            self._write_startup_state()
+            return True
+        finally:
+            self.startup_refresh_lock.release()
+
+    def start_startup_readiness_monitor(self):
+        """Refresh native recovery evidence even when no browser is open."""
+        with self.startup_lock:
+            if self.startup_monitor_thread is not None:
+                return
+
+            def monitor():
+                while not self.startup_monitor_stop.wait(5):
+                    if self.shutting_down:
+                        return
+                    if self.startup_phase not in {"ready", "degraded"}:
+                        continue
+                    try:
+                        self._refresh_startup_readiness()
+                    except Exception as error:
+                        self.logger.warning(
+                            "Current startup readiness could not be refreshed: %s",
+                            type(error).__name__,
+                        )
+
+            self.startup_monitor_thread = threading.Thread(
+                target=monitor, daemon=True, name="startup-readiness"
+            )
+            self.startup_monitor_thread.start()
+
+    def recheck_startup_readiness(self, expected_startup_id):
+        with self.startup_lock:
+            if expected_startup_id != self.startup_id:
+                raise ValueError("Startup changed; refresh before rechecking.")
+            if self.startup_phase not in {"ready", "degraded"} or self.shutting_down:
+                raise ValueError(
+                    "Readiness rechecks are unavailable in this lifecycle state."
+                )
+            if self.startup_recheck["state"] == "running":
+                return self._startup_status_view()
+            request_id = new_startup_id()
+            self.startup_recheck = {
+                "id": request_id,
+                "state": "running",
+                "started_at": time.time(),
+                "completed_at": None,
+                "error": None,
+            }
+
+        def run():
+            error = None
+            try:
+                if not self._refresh_startup_readiness(force=True, blocking=True):
+                    error = (
+                        "Startup changed during readiness checks. Refresh and recheck."
+                    )
+            except Exception:
+                error = "Readiness checks could not complete. Refresh and retry."
+            with self.startup_lock:
+                if self.startup_recheck["id"] != request_id:
+                    return
+                if (
+                    self.startup_id != expected_startup_id
+                    or self.startup_phase not in {"ready", "degraded"}
+                    or self.shutting_down
+                ):
+                    error = (
+                        "Startup changed during readiness checks. Refresh and recheck."
+                    )
+                self.startup_recheck.update(
+                    state="error" if error else "complete",
+                    completed_at=time.time(),
+                    error=error,
+                )
+
+        try:
+            threading.Thread(
+                target=run, daemon=True, name="startup-readiness-recheck"
+            ).start()
+        except RuntimeError:
+            with self.startup_lock:
+                if self.startup_recheck["id"] == request_id:
+                    self.startup_recheck.update(
+                        state="error",
+                        completed_at=time.time(),
+                        error="Readiness checks could not start. Retry when resources are available.",
+                    )
+        return self._startup_status_view()
 
     def _find_process_entry(self, process_name):
         target = self._normalize_process_name(process_name)
@@ -2583,6 +2861,7 @@ class ProcessHandler:
 
         try:
             proc = psutil.Process(pid)
+            process_identity = (pid, proc.create_time())
             if not proc.is_running() or proc.status() == psutil.STATUS_ZOMBIE:
                 return {
                     "status": "unhealthy",
@@ -2635,7 +2914,7 @@ class ProcessHandler:
                 config_key,
                 process_name,
                 config,
-                process_identity=pid,
+                process_identity=process_identity,
             )
         except Exception as error:
             self.logger.warning(
