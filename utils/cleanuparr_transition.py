@@ -17,6 +17,7 @@ import stat
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from utils.cleanuparr_settings import (
     CleanuparrSetupError,
@@ -1206,6 +1207,52 @@ def transition_status(
     )
 
 
+def _native_root_url_equivalent(actual, expected):
+    if not isinstance(actual, str) or not isinstance(expected, str):
+        return False
+    if actual == expected + "/":
+        root, serialized = expected, actual
+    elif expected == actual + "/":
+        root, serialized = actual, expected
+    else:
+        return False
+    try:
+        plain, slash = urlsplit(root), urlsplit(serialized)
+        port = plain.port
+    except ValueError:
+        return False
+    return (
+        plain.scheme in {"http", "https"}
+        and bool(plain.netloc)
+        and bool(plain.hostname)
+        and plain.username is None
+        and plain.password is None
+        and (port is None or 1 <= port <= 65535)
+        and plain.path == ""
+        and slash.path == "/"
+        and not plain.query
+        and not slash.query
+        and not plain.fragment
+        and not slash.fragment
+    )
+
+
+def _prepared_connection_matches(native, expected):
+    if not native or native.get("enabled") != expected["enabled"]:
+        return False
+    current = _connection_public(
+        native, credential_digests=_credential_digests(expected)
+    )
+    reviewed = _connection_public(expected)
+    if current == reviewed:
+        return True
+    # Native v2.11.3 creates System.Uri and returns Uri.ToString(): an empty
+    # HTTP(S) path becomes '/'. Keep legacy ownership fingerprints untouched;
+    # only this already-prepared comparison admits that exact serialization.
+    actual_url, expected_url = current.pop("url"), reviewed.pop("url")
+    return current == reviewed and _native_root_url_equivalent(actual_url, expected_url)
+
+
 def cutover_transition(
     manager,
     handler,
@@ -1256,14 +1303,7 @@ def cutover_transition(
                 ).get("instances")
             )
             native = next((row for row in rows if row.get("id") == item["id"]), None)
-            if (
-                not native
-                or native.get("enabled") != item["body"]["enabled"]
-                or _connection_public(
-                    native, credential_digests=_credential_digests(item["body"])
-                )
-                != _connection_public(item["body"])
-            ):
+            if not _prepared_connection_matches(native, item["body"]):
                 raise TransitionConflict(
                     "A prepared target connection changed; prepare again."
                 )

@@ -616,6 +616,198 @@ class CleanuparrTransitionTests(CleanuparrFixture):
             )
         self.assertTrue(self.handler.running)
 
+    def test_prepared_root_urls_serialized_by_native_uri_switch_without_reprepare(self):
+        self.xml.write_text(
+            "<Config><ApiKey>fixture-arr-key</ApiKey><UrlBase></UrlBase></Config>"
+        )
+        document = json.loads(self.source_file.read_text())
+        document["instances"][0]["api_url"] = "http://127.0.0.1:8989"
+        self.source_file.write_text(json.dumps(document))
+        radarr_xml = self.root / "radarr.xml"
+        radarr_xml.write_text(
+            "<Config><ApiKey>fixture-radarr-key</ApiKey><UrlBase></UrlBase></Config>"
+        )
+        self.config["radarr"] = {
+            "instances": {
+                "fixture": {
+                    "enabled": True,
+                    "port": 7878,
+                    "config_file": str(radarr_xml),
+                }
+            }
+        }
+        (self.source_root / "radarr.json").write_text(
+            json.dumps(
+                {
+                    "instances": [
+                        {
+                            "name": "Fixture Radarr",
+                            "api_url": "http://127.0.0.1:7878",
+                            "api_key": "fixture-radarr-key",
+                            "enabled": True,
+                        }
+                    ],
+                    "hunt_missing_items": 1,
+                }
+            )
+        )
+        self.disk.write_text(json.dumps(self.config))
+        request = self.api.request
+
+        def native_uri_response(method, path, body):
+            code, result = request(method, path, body)
+            if "/sonarr" in path or "/radarr" in path:
+                rows = result.get("instances", []) if isinstance(result, dict) else []
+                if isinstance(result, dict) and "url" in result:
+                    rows = [result]
+                for row in rows:
+                    if row["url"] in {"http://127.0.0.1:8989", "http://127.0.0.1:7878"}:
+                        row["url"] += "/"
+                    if method == "GET":
+                        row["apiKey"] = settings.NATIVE_SECRET_PLACEHOLDER
+            return code, result
+
+        with patch.object(self.api, "request", side_effect=native_uri_response):
+            prepared = self.prepare()
+            path = transition._path(prepared["prepared_id"], directory=self.transitions)
+            record = transition.read_ownership(path)
+            before_connections = copy.deepcopy(record["native_connections"])
+            owned_path = settings._state_path("fixture")
+            owned_before = settings.read_ownership(owned_path)["connections"]
+            self.assertEqual(len(before_connections), 2)
+            self.assertTrue(
+                all(
+                    not item["body"]["url"].endswith("/") for item in before_connections
+                )
+            )
+            self.api.calls.clear()
+            result = transition.cutover_transition(
+                self.manager,
+                self.handler,
+                prepared["prepared_id"],
+                prepared["source_fingerprint"],
+                True,
+                directory=self.transitions,
+                client_factory=self.api.factory,
+            )
+        self.assertEqual(result["status"], "cutover_complete")
+        self.assertFalse(self.handler.running)
+        self.assertEqual(
+            transition.read_ownership(path)["native_connections"], before_connections
+        )
+        self.assertEqual(
+            settings.read_ownership(owned_path)["connections"], owned_before
+        )
+        self.assertFalse(
+            any(
+                method == "PUT" and "/instances/" in endpoint
+                for method, endpoint, _body in self.api.calls
+            )
+        )
+
+    def test_root_serialization_never_masks_real_connection_drift_before_source_stop(
+        self,
+    ):
+        self.xml.write_text(
+            "<Config><ApiKey>fixture-arr-key</ApiKey><UrlBase></UrlBase></Config>"
+        )
+        document = json.loads(self.source_file.read_text())
+        document["instances"][0]["api_url"] = "http://127.0.0.1:8989"
+        self.source_file.write_text(json.dumps(document))
+        prepared = self.prepare()
+        row = self.api.rows["sonarr"][0]
+        baseline = {
+            **copy.deepcopy(row),
+            "url": row["url"] + "/",
+            "apiKey": settings.NATIVE_SECRET_PLACEHOLDER,
+        }
+        for field, value in (
+            ("url", "https://127.0.0.1:8989/"),
+            ("url", "http://localhost:8989/"),
+            ("url", "http://127.0.0.1:9999/"),
+            ("url", "http://127.0.0.1:8989/sonarr/"),
+            ("url", "http://127.0.0.1:8989/?query=changed"),
+            ("url", "http://127.0.0.1:8989/#changed"),
+            ("url", "http://127.0.0.1:8989//"),
+            ("name", "Operator changed"),
+            ("version", 4),
+            ("externalUrl", "https://example.invalid/"),
+            ("apiKey", "changed-fixture-key"),
+            ("enabled", False),
+        ):
+            with self.subTest(field=field, value=value):
+                row.clear()
+                row.update({**baseline, field: value})
+                with self.assertRaisesRegex(
+                    transition.TransitionConflict, "connection changed"
+                ):
+                    transition.cutover_transition(
+                        self.manager,
+                        self.handler,
+                        prepared["prepared_id"],
+                        prepared["source_fingerprint"],
+                        True,
+                        directory=self.transitions,
+                        client_factory=self.api.factory,
+                    )
+                self.assertTrue(self.handler.running)
+                self.assertFalse(self.api.policy["seeker"]["proactiveSearchEnabled"])
+        self.assertFalse(any(call[0] == "stop" for call in self.handler.calls))
+
+    def test_root_compatibility_is_exact_and_does_not_change_legacy_fingerprints(self):
+        desired = {
+            "name": "Fixture",
+            "enabled": True,
+            "url": "http://127.0.0.1:8989",
+            "version": 3,
+            "externalUrl": None,
+            "apiKey": "fixture-key",
+        }
+        native = {
+            **desired,
+            "url": desired["url"] + "/",
+            "apiKey": settings.NATIVE_SECRET_PLACEHOLDER,
+        }
+        legacy_native = settings._connection_public(
+            native, credential_digests=settings._credential_digests(desired)
+        )
+        legacy_reviewed = settings._connection_public(desired)
+        self.assertNotEqual(
+            settings.fingerprint(legacy_native), settings.fingerprint(legacy_reviewed)
+        )
+        self.assertTrue(transition._prepared_connection_matches(native, desired))
+        self.assertEqual(
+            settings._connection_public(
+                native, credential_digests=settings._credential_digests(desired)
+            ),
+            legacy_native,
+        )
+        self.assertEqual(settings._connection_public(desired), legacy_reviewed)
+        self.assertTrue(
+            transition._native_root_url_equivalent(
+                "https://example.invalid:8443/", "https://example.invalid:8443"
+            )
+        )
+        self.assertTrue(
+            transition._native_root_url_equivalent(
+                "http://[::1]:8989", "http://[::1]:8989/"
+            )
+        )
+        for expected, current in (
+            ("http://example.invalid/sonarr", "http://example.invalid/sonarr/"),
+            ("http://example.invalid?", "http://example.invalid?/"),
+            ("http://example.invalid#", "http://example.invalid#/"),
+            (
+                "http://fixture:credential@example.invalid",
+                "http://fixture:credential@example.invalid/",
+            ),
+            ("ftp://example.invalid", "ftp://example.invalid/"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertFalse(
+                    transition._native_root_url_equivalent(current, expected)
+                )
+
     def test_uncertain_activation_retains_stopped_source_until_explicit_rollback(self):
         prepared = self.prepare()
         self.api.activation_error = True
