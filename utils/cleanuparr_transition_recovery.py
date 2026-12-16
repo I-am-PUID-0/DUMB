@@ -72,6 +72,37 @@ def _workers_absent(directory, source, target, current_attempt=None):
                     _refuse()
 
 
+def _kernel_thread(process_path):
+    """Use the kernel's explicit flag, never a process name or empty argv.
+
+    Linux documents Kthread=1 as a kernel thread in /proc/PID/status. These
+    tasks have no userspace executable and may deny unprivileged exe reads.
+    """
+    descriptor = os.open(
+        process_path + "/status",
+        os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+    )
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return False
+        content = os.read(descriptor, 65537)
+    finally:
+        os.close(descriptor)
+    if len(content) > 65536:
+        return False
+    flags = [
+        line.partition(b":")[2].strip()
+        for line in content.split(b"\n")
+        if line.partition(b":")[0] == b"Kthread"
+    ]
+    identifiers = [
+        line.partition(b":")[2].strip()
+        for line in content.split(b"\n")
+        if line.partition(b":")[0] == b"Pid"
+    ]
+    return flags == [b"1"] and identifiers == [os.fsencode(Path(process_path).name)]
+
+
 def _runtime_process_absent(handler, proposal):
     registry = getattr(handler, "process_names", None)
     if not isinstance(registry, dict):
@@ -96,6 +127,8 @@ def _runtime_process_absent(handler, proposal):
                         " (deleted)"
                     )
                 except PermissionError:
+                    if _kernel_thread(entry.path):
+                        continue
                     descriptor = os.open(
                         entry.path + "/cmdline",
                         os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC,

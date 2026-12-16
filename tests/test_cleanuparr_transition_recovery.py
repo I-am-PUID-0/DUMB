@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import urlencode
@@ -510,6 +512,83 @@ class RemovedTargetRecoveryTests(unittest.TestCase):
         self.assertEqual(final["recovery"]["previous_prepared_ids"], [self.old_id])
         self.assertEqual(self.job_path.read_bytes(), self.original_job)
         self.assertTrue(f.handler.running)
+
+
+class KernelProcessInspectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="dumb-cleanuparr-proc-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.process = self.root / "2"
+        self.process.mkdir()
+        (self.process / "cmdline").write_bytes(b"")
+        self.status = self.process / "status"
+        self.status.write_text("Name:\tkthreadd\nPid:\t2\nKthread:\t1\n")
+        self.proposal = {
+            "process_name": "Cleanuparr Example",
+            "runtime_dir": "/opt/cleanuparr/example",
+            "port": 11012,
+        }
+        self.handler = SimpleNamespace(process_names={})
+        scandir = os.scandir
+        readlink = os.readlink
+        self.enterContext(
+            patch.object(
+                recovery.os,
+                "scandir",
+                side_effect=lambda path: scandir(
+                    self.root if path == "/proc" else path
+                ),
+            )
+        )
+
+        def denied_executable(path, *args, **kwargs):
+            if os.fspath(path) == str(self.process / "exe"):
+                raise PermissionError("fixture unprivileged /proc/2/exe")
+            return readlink(path, *args, **kwargs)
+
+        self.enterContext(
+            patch.object(recovery.os, "readlink", side_effect=denied_executable)
+        )
+        connection = self.enterContext(patch.object(recovery.socket, "socket"))
+        connection.return_value.__enter__.return_value.connect_ex.return_value = 111
+
+    def test_proven_kernel_thread_does_not_block_native_process_absence(self):
+        recovery._runtime_process_absent(self.handler, self.proposal)
+
+    def test_empty_userspace_or_unknown_kernel_metadata_remains_blocked(self):
+        for text in (
+            "Pid:\t2\nKthread:\t0\n",
+            "Name:\tkthreadd\nPid:\t2\n",
+            "Pid:\t2\nKthread:\tunknown\n",
+            "Pid:\t2\nKthread:\t1\nKthread:\t0\n",
+            "Pid:\t3\nKthread:\t1\n",
+            "Pid:\t2\nPid:\t3\nKthread:\t1\n",
+            "Name:\t\rKthread:\t1\nPid:\t2\n",
+        ):
+            with self.subTest(status=text):
+                self.status.write_text(text)
+                with self.assertRaises(CleanuparrSetupError):
+                    recovery._runtime_process_absent(self.handler, self.proposal)
+
+    def test_unreadable_classification_remains_blocked(self):
+        original = os.open
+
+        def denied(path, *args, **kwargs):
+            if os.fspath(path) == str(self.status):
+                raise PermissionError("fixture status inaccessible")
+            return original(path, *args, **kwargs)
+
+        with patch.object(recovery.os, "open", side_effect=denied):
+            with self.assertRaises(CleanuparrSetupError):
+                recovery._runtime_process_absent(self.handler, self.proposal)
+
+    def test_verified_native_executable_is_never_ignored_by_kernel_status(self):
+        with patch.object(
+            recovery.os, "readlink", return_value="/opt/cleanuparr/example/Cleanuparr"
+        ):
+            with self.assertRaises(CleanuparrSetupError):
+                recovery._runtime_process_absent(self.handler, self.proposal)
 
 
 if __name__ == "__main__":
