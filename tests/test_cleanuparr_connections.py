@@ -510,12 +510,12 @@ class CleanuparrTransitionTests(CleanuparrFixture):
         self.disk = self.root / "controller.json"
         self.disk.write_text(json.dumps(self.config))
 
-        def save(**kwargs):
-            self.saves.append(kwargs)
-            self.disk.write_text(json.dumps(self.config))
+        def atomic(data):
+            self.saves.append(copy.deepcopy(data))
+            self.disk.write_text(json.dumps(data))
 
         self.manager = SimpleNamespace(
-            config=self.config, file_path=str(self.disk), save_config=save
+            config=self.config, file_path=str(self.disk), _atomic_write=atomic
         )
         self.transitions = str(self.root / "transitions")
         patch.object(transition, "_DIRECTORY", self.transitions).start()

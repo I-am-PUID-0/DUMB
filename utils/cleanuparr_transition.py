@@ -41,6 +41,14 @@ from utils.cleanuparr_transition_io import (
     write_receipt as write_ownership,
 )
 from utils.core_services import get_core_services
+from utils.cleanuparr_transition_persistence import (
+    capture_configuration,
+    validate_configuration,
+    validate_changes,
+    present,
+    configuration_changes,
+    saved_effective_configuration,
+)
 from utils.cleanuparr_transition_target import (
     notice_subject,
     provision_target,
@@ -48,8 +56,8 @@ from utils.cleanuparr_transition_target import (
     provision_status,
     update_provision_receipt,
     mark_rollback_links,
-    assert_saved_configuration,
     save_owned_configuration,
+    retained_target_guard,
 )
 
 _DIRECTORY = "/config/.dumb-setup/transitions/cleanuparr"
@@ -153,7 +161,7 @@ def _read_document(path):
             os.close(descriptor)
 
 
-def _source(configuration, source_name):
+def _source(configuration, source_name, *, manager=None):
     settings = _instance(configuration, "neutarr", source_name)
     root = Path(
         (settings.get("env") or {}).get("NEUTARR_CONFIG_DIR")
@@ -167,14 +175,21 @@ def _source(configuration, source_name):
     connections = []
     mappings = []
     managed_urls = {}
-    for identity, family, name, entry in _arr_instances(configuration):
+    views = [configuration] + (
+        [saved_effective_configuration(manager)] if manager is not None else []
+    )
+    for identity, family, name, entry in (
+        item for view in views for item in _arr_instances(view)
+    ):
         if not entry.get("enabled"):
             continue
         try:
             _app, native = arr_connection(identity, family, name, entry)
         except CleanuparrSetupError:
             continue
-        managed_urls.setdefault(native["url"].rstrip("/"), []).append(identity)
+        candidates = managed_urls.setdefault(native["url"].rstrip("/"), [])
+        if identity not in candidates:
+            candidates.append(identity)
     for app, (target_app, version) in _APPS.items():
         document = documents.get(app) or {}
         rows = document.get("instances") or []
@@ -384,7 +399,7 @@ def preview_transition(
     manager=None,
 ):
     source, _documents, _connections, mappings, identity = _source(
-        configuration, source_instance
+        configuration, source_instance, manager=manager
     )
     target_instance, target, creation, _receipt = target_proposal(
         configuration,
@@ -622,13 +637,111 @@ def _persistence_paths(record):
     paths = [
         ("neutarr", "instances", record["source_instance"], "enabled"),
         ("cleanuparr", "instances", record["target_instance"], "arr_instances"),
-        ("cleanuparr", "instances", record["target_instance"], "auto_setup"),
     ]
+    if record.get("target_provision_receipt"):
+        paths.append(
+            ("cleanuparr", "instances", record["target_instance"], "auto_setup")
+        )
     for identity in record.get("source_attachments", {}):
         family, separator, name = identity.partition(".")
         base = (family, "instances", name) if separator else (family,)
         paths.extend([(*base, "use_neutarr"), (*base, "use_cleanuparr")])
     return paths
+
+
+def _configuration_identities(source_instance, target_instance, mappings=()):
+    identities = [
+        ("neutarr", "instances", source_instance),
+        ("cleanuparr", "instances", target_instance),
+    ]
+    for mapping in mappings:
+        identity = mapping.get("managed_identity")
+        if not identity:
+            continue
+        family, separator, name = identity.partition(".")
+        identities.append((family, "instances", name) if separator else (family,))
+    return list(dict.fromkeys(identities))
+
+
+def _configuration_guard(manager, record):
+    guard = record.get("configuration_guard")
+    if guard is None:
+        guard = capture_configuration(
+            manager,
+            _persistence_paths(record),
+            identities=_configuration_identities(
+                record["source_instance"],
+                record["target_instance"],
+                record.get("mappings", []),
+            ),
+        )
+        record["configuration_guard"] = guard
+    try:
+        validate_configuration(manager, guard)
+    except CleanuparrSetupError:
+        if not guard.get("pending") or record.get("status") not in {
+            "cutover_failed",
+            "cutting_over",
+        }:
+            raise
+        validate_configuration(manager, guard, owned_ram_changes=True)
+    return guard
+
+
+def _cutover_changes(manager, record):
+    changes = configuration_changes(manager, _persistence_paths(record))
+    changes[("neutarr", "instances", record["source_instance"], "enabled")] = present(
+        False
+    )
+    target = _instance(manager.config, "cleanuparr", record["target_instance"])
+    changes[("cleanuparr", "instances", record["target_instance"], "arr_instances")] = (
+        present(
+            list(
+                dict.fromkeys(
+                    [
+                        *(target.get("arr_instances") or []),
+                        *record.get("source_attachments", {}),
+                    ]
+                )
+            )
+        )
+    )
+    if record.get("target_provision_receipt"):
+        changes[
+            ("cleanuparr", "instances", record["target_instance"], "auto_setup")
+        ] = present(bool(record.get("target_intended_auto_setup", True)))
+    for path in list(changes):
+        if path[-1] == "use_cleanuparr":
+            changes[path] = present(True)
+        elif path[-1] == "use_neutarr":
+            changes[path] = present(False)
+    return changes
+
+
+def _rollback_changes(manager, record):
+    changes = configuration_changes(manager, _persistence_paths(record))
+    changes[("neutarr", "instances", record["source_instance"], "enabled")] = present(
+        record["source_enabled"]
+    )
+    target_base = ("cleanuparr", "instances", record["target_instance"])
+    original = record["target_settings"]
+    changes[(*target_base, "arr_instances")] = (
+        present(original["arr_instances"])
+        if "arr_instances" in original
+        else {"present": False}
+    )
+    if record.get("target_provision_receipt"):
+        changes[(*target_base, "auto_setup")] = present(
+            original.get("auto_setup", False)
+        )
+    for identity, fields in record.get("source_attachments", {}).items():
+        family, separator, name = identity.partition(".")
+        base = (family, "instances", name) if separator else (family,)
+        for field, value in fields.items():
+            changes[(*base, field)] = (
+                present(value) if value is not None else {"present": False}
+            )
+    return changes
 
 
 def prepare_transition(
@@ -662,13 +775,8 @@ def prepare_transition(
             raise TransitionConflict(
                 "NeutArr changed since preview; review a fresh preview."
             )
-        assert_saved_configuration(
-            manager,
-            (
-                [("cleanuparr", "instances", plan["target_instance"])]
-                if plan["target_creation"].get("owned_preparation")
-                else ()
-            ),
+        source, documents, connections, _, _ = _source(
+            manager.config, source_instance, manager=manager
         )
         queued = {}
         if prepared_id is not None:
@@ -683,7 +791,6 @@ def prepare_transition(
                 )
             queued["phase"] = "installing_target"
             write_ownership(_path(prepared_id, directory=directory), queued)
-        source, documents, connections, _, _ = _source(manager.config, source_instance)
         kwargs = {"client_factory": client_factory} if client_factory else {}
         target_instance, target, creation, target_receipt = provision_target(
             manager,
@@ -694,6 +801,11 @@ def prepare_transition(
             target_fingerprint,
             directory or _DIRECTORY,
             target_mode=target_mode,
+            configuration_identities=_configuration_identities(
+                source_instance,
+                plan["target_instance"],
+                [item["mapping"] for item in connections],
+            ),
             **kwargs,
         )
         plan.update(
@@ -702,7 +814,10 @@ def prepare_transition(
             target_creation=creation,
             target_fingerprint=creation["fingerprint"],
         )
-        if _source(manager.config, source_instance)[4] != source_fingerprint:
+        if (
+            _source(manager.config, source_instance, manager=manager)[4]
+            != source_fingerprint
+        ):
             raise TransitionConflict(
                 "NeutArr settings changed while the target was installing. The source remains untouched; preview again before configuring its replacement."
             )
@@ -796,6 +911,13 @@ def prepare_transition(
             "ownership_before": copy.deepcopy(ownership),
         }
         record_path = _path(identifier, directory=directory, create=True)
+        record["configuration_guard"] = capture_configuration(
+            manager,
+            _persistence_paths(record),
+            identities=_configuration_identities(
+                source_instance, target_instance, record["mappings"]
+            ),
+        )
         write_ownership(record_path, record)
         try:
             initialize_safe_policy(client)
@@ -887,7 +1009,9 @@ def _status_view(record, directory, configuration=None, manager=None):
         if configuration is not None:
             try:
                 if (
-                    _source(configuration, record["source_instance"])[4]
+                    _source(configuration, record["source_instance"], manager=manager)[
+                        4
+                    ]
                     != record["source_fingerprint"]
                 ):
                     raise TransitionConflict("The source changed after this attempt.")
@@ -900,14 +1024,22 @@ def _status_view(record, directory, configuration=None, manager=None):
                     target_mode=record.get("target_mode"),
                 )
                 if manager is not None:
-                    assert_saved_configuration(
-                        manager,
-                        (
-                            [("cleanuparr", "instances", record["target_instance"])]
-                            if receipt
-                            else ()
-                        ),
+                    identities = _configuration_identities(
+                        record["source_instance"],
+                        record["target_instance"],
+                        record.get("mappings", []),
                     )
+                    if (
+                        retained_target_guard(
+                            manager,
+                            receipt,
+                            record["source_instance"],
+                            record["target_instance"],
+                            identities,
+                        )
+                        is None
+                    ):
+                        capture_configuration(manager, (), identities=identities)
                 if proposal["fingerprint"] != record.get("target_fingerprint") and (
                     not receipt
                     or receipt.get("proposal_identity")
@@ -1000,8 +1132,9 @@ def cutover_transition(
             raise TransitionConflict(
                 "Prepare the target and explicitly acknowledge the reviewed policy differences before cutover."
             )
-        assert_saved_configuration(manager, _persistence_paths(record))
-        source, _, _, _, identity = _source(manager.config, record["source_instance"])
+        source, _, _, _, identity = _source(
+            manager.config, record["source_instance"], manager=manager
+        )
         if (
             source_fingerprint != record["source_fingerprint"]
             or identity != source_fingerprint
@@ -1012,6 +1145,8 @@ def cutover_transition(
         target = _instance(manager.config, "cleanuparr", record["target_instance"])
         if fingerprint(target) != record["target_identity"]:
             raise TransitionConflict("The target identity changed after preparation.")
+        guard = _configuration_guard(manager, record)
+        validate_changes(manager, guard, _cutover_changes(manager, record))
         kwargs = {"client_factory": client_factory} if client_factory else {}
         client, ownership_path, ownership = authenticated_client(
             record["target_instance"], target, **kwargs
@@ -1085,7 +1220,7 @@ def cutover_transition(
                     "NeutArr shutdown or complete process-group closure could not be verified; target searches remain paused."
                 )
             if (
-                _source(manager.config, record["source_instance"])[4]
+                _source(manager.config, record["source_instance"], manager=manager)[4]
                 != source_fingerprint
             ):
                 raise TransitionConflict(
@@ -1110,7 +1245,12 @@ def cutover_transition(
             )
             record["target_cutover_identity"] = fingerprint(target)
             write_ownership(path, record)
-            save_owned_configuration(manager, _persistence_paths(record))
+            save_owned_configuration(
+                manager,
+                _persistence_paths(record),
+                guard=guard,
+                journal=lambda _guard: write_ownership(path, record),
+            )
             if record.get("target_provision_receipt"):
                 update_provision_receipt(
                     record["source_instance"],
@@ -1186,7 +1326,12 @@ def cutover_transition(
                 )
                 record["target_cutover_identity"] = fingerprint(target)
                 write_ownership(path, record)
-                save_owned_configuration(manager, _persistence_paths(record))
+                save_owned_configuration(
+                    manager,
+                    _persistence_paths(record),
+                    guard=guard,
+                    journal=lambda _guard: write_ownership(path, record),
+                )
                 update_provision_receipt(
                     record["source_instance"],
                     record["target_instance"],
@@ -1231,7 +1376,6 @@ def rollback_transition(
             raise TransitionConflict(
                 "Target preparation has not reached a reversible handover yet. NeutArr remains unchanged; inspect preparation status and explicitly retry if needed."
             )
-        assert_saved_configuration(manager, _persistence_paths(record))
         source = _instance(manager.config, "neutarr", record["source_instance"])
         target = _instance(manager.config, "cleanuparr", record["target_instance"])
         if fingerprint(target) not in {
@@ -1249,6 +1393,7 @@ def rollback_transition(
             raise TransitionConflict(
                 "Source or target identity changed; automatic rollback was refused without stopping unrelated processes."
             )
+        guard = _configuration_guard(manager, record)
         kwargs = {"client_factory": client_factory} if client_factory else {}
         client, _, _state = authenticated_client(
             record["target_instance"], target, **kwargs
@@ -1256,6 +1401,12 @@ def rollback_transition(
         # Explicit native pause and readback must succeed before source restart.
         initialize_safe_policy(client)
         _assert_paused(client)
+        validate_changes(
+            manager,
+            guard,
+            _rollback_changes(manager, record),
+            owned_ram_changes=bool(guard.get("pending")),
+        )
         disabled = []
         for item in record["native_connections"]:
             route = f"/api/configuration/{item['app']}"
@@ -1298,7 +1449,12 @@ def rollback_transition(
             target.pop("arr_instances", None)
         if record.get("target_provision_receipt"):
             target["auto_setup"] = record["target_settings"].get("auto_setup", False)
-        save_owned_configuration(manager, _persistence_paths(record))
+        save_owned_configuration(
+            manager,
+            _persistence_paths(record),
+            guard=guard,
+            journal=lambda _guard: write_ownership(path, record),
+        )
         if restart_needed:
             ok, _error = handler.start_process(source["process_name"])
             if not ok:

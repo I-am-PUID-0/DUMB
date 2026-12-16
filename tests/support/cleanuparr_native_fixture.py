@@ -198,7 +198,7 @@ def qualify(runtime, root):
     manager = types.SimpleNamespace(
         config=config,
         file_path=str(controller_file),
-        save_config=lambda **_kwargs: controller_file.write_text(json.dumps(config)),
+        _atomic_write=lambda data: controller_file.write_text(json.dumps(data)),
     )
     try:
         client = ApiClient(f"http://127.0.0.1:{port}/cleanuparr", managed=True)

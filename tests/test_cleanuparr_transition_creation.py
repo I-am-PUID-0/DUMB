@@ -95,15 +95,15 @@ class TargetCreationTests(unittest.TestCase):
         self.disk = self.root / "controller.json"
         self.disk.write_text(json.dumps(self.config))
 
-        def save(**_kwargs):
-            self.saves.append(copy.deepcopy(self.config))
-            self.disk.write_text(json.dumps(self.config))
+        def atomic(data):
+            self.saves.append(copy.deepcopy(data))
+            self.disk.write_text(json.dumps(data))
 
         self.manager = SimpleNamespace(
             config=self.config,
             file_path=str(self.disk),
             default_config_path=str(self.defaults_path),
-            save_config=save,
+            _atomic_write=atomic,
         )
         self.handler = ProcessFixture()
         self.api = NativeApi()
@@ -594,7 +594,7 @@ class TargetCreationTests(unittest.TestCase):
             worker.join(timeout=5)
             self.assertFalse(worker.is_alive())
 
-    def test_unrelated_session_override_blocks_creation_before_any_target_mutation(
+    def test_unrelated_session_override_is_preserved_without_blocking_creation(
         self,
     ):
         self.config["unrelated"] = {
@@ -603,22 +603,17 @@ class TargetCreationTests(unittest.TestCase):
             "port": 14000,
         }
         self.disk.write_text(json.dumps(self.config))
-        saved = self.disk.read_bytes()
         source = self.native_file.read_bytes()
         self.config["unrelated"]["enabled"] = True
         plan = self.preview()
-        with self.assertRaisesRegex(
-            settings.CleanuparrSetupError, "Unrelated or unsaved"
-        ):
-            self.prepare(plan)
-        self.assertEqual(self.disk.read_bytes(), saved)
+        self.prepare(plan)
+        self.assertFalse(json.loads(self.disk.read_text())["unrelated"]["enabled"])
+        self.assertTrue(self.config["unrelated"]["enabled"])
         self.assertEqual(self.native_file.read_bytes(), source)
-        self.assertNotIn(self.source_name, self.config["cleanuparr"]["instances"])
-        self.assertFalse(self.starts)
-        self.assertFalse(self.api.calls)
+        self.assertIn(self.source_name, self.config["cleanuparr"]["instances"])
         self.assertTrue(self.handler.running)
 
-    def test_unrelated_session_override_blocks_cutover_before_source_stop(self):
+    def test_unrelated_session_override_is_not_persisted_by_cutover(self):
         self.config["unrelated"] = {
             "process_name": "Other service",
             "enabled": False,
@@ -626,24 +621,19 @@ class TargetCreationTests(unittest.TestCase):
         }
         self.disk.write_text(json.dumps(self.config))
         prepared = self.prepare()
-        saved = self.disk.read_bytes()
-        policy = copy.deepcopy(self.api.policy)
         self.config["unrelated"]["enabled"] = True
-        with self.assertRaisesRegex(
-            settings.CleanuparrSetupError, "Unrelated or unsaved"
-        ):
-            transition.cutover_transition(
-                self.manager,
-                self.handler,
-                prepared["prepared_id"],
-                prepared["source_fingerprint"],
-                True,
-                directory=self.directory,
-                client_factory=self.api.factory,
-            )
-        self.assertEqual(self.disk.read_bytes(), saved)
-        self.assertEqual(self.api.policy, policy)
-        self.assertTrue(self.handler.running)
+        transition.cutover_transition(
+            self.manager,
+            self.handler,
+            prepared["prepared_id"],
+            prepared["source_fingerprint"],
+            True,
+            directory=self.directory,
+            client_factory=self.api.factory,
+        )
+        self.assertFalse(json.loads(self.disk.read_text())["unrelated"]["enabled"])
+        self.assertTrue(self.config["unrelated"]["enabled"])
+        self.assertFalse(self.handler.running)
 
     def test_new_target_pins_sqlite_without_rewriting_reused_native_provider(self):
         with patch.dict(

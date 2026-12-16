@@ -4182,7 +4182,9 @@ def ensure_arr_postgres_dependency_running(
                 CONFIG_MANAGER,
                 allow_offline_authorization=True,
             )
-    if config_changed:
+    if config_changed and service_key != "cleanuparr":
+        # Targeted Cleanuparr preparation already persists its exact disk-derived
+        # delta. A second whole-controller save would publish unrelated RAM edits.
         CONFIG_MANAGER.save_config()
 
     postgres_config = CONFIG_MANAGER.config.get("postgres", {}) or {}

@@ -380,16 +380,78 @@ def write_cleanuparr_native_config(instance, document):
         os.close(parent_fd)
 
 
+def _configure_target_postgres_runtime(config_manager, name):
+    from utils.cleanuparr_settings import CleanuparrSetupError
+    from utils.cleanuparr_transition_persistence import (
+        _put,
+        capture_configuration,
+        configuration_changes,
+        persist_configuration,
+        present,
+        validate_changes,
+    )
+
+    configuration = config_manager.config
+    source = ((configuration.get("cleanuparr") or {}).get("instances") or {}).get(name)
+    if (
+        not isinstance(source, dict)
+        or not source.get("enabled")
+        or source.get("postgres_enabled") is not True
+    ):
+        return False
+    postgres = configuration.get("postgres") or {}
+    instance = {**source, "instance_name": name}
+    prepare_cleanuparr_database_config(instance, postgres)
+    env = cleanuparr_postgres_environment(instance, postgres)
+    paths = [("cleanuparr", "instances", name, "env"), ("postgres", "enabled")]
+    retained = getattr(config_manager, "_cleanuparr_postgres_persistence", {})
+    guard = retained.get(name)
+    changed = source.get("env") != env or postgres.get("enabled") is not True
+    if not changed and guard is None:
+        return False
+    previous = configuration_changes(config_manager, paths)
+    mutated = False
+    try:
+        if guard is None:
+            guard = capture_configuration(config_manager, paths)
+        changes = {paths[0]: present(env), paths[1]: present(True)}
+        validate_changes(
+            config_manager, guard, changes, owned_ram_changes=name in retained
+        )
+        # Keep the exact uncertainty proof for an explicit retry if atomic
+        # publication raises after replacement. No other RAM field is restored.
+        retained[name] = guard
+        config_manager._cleanuparr_postgres_persistence = retained
+        for path, state in changes.items():
+            _put(configuration, path, state)
+        mutated = True
+        persist_configuration(config_manager, guard)
+    except (CleanuparrSetupError, OSError, ValueError) as error:
+        if guard is None or not guard.get("write_attempted"):
+            if mutated:
+                for path, state in previous.items():
+                    _put(configuration, path, state)
+            retained.pop(name, None)
+        message = (
+            str(error)
+            if isinstance(error, CleanuparrSetupError)
+            else "The saved controller configuration could not be read safely during scoped PostgreSQL setup; no unrelated settings were saved."
+        )
+        raise CleanuparrPostgresError(message) from None
+    retained.pop(name, None)
+    return True
+
+
 def configure_cleanuparr_postgres_runtime(config_manager, *, target_instance_name=None):
     """Prepare explicit managed targets; never activate or migrate a service."""
+    if target_instance_name is not None:
+        return _configure_target_postgres_runtime(config_manager, target_instance_name)
     configuration = config_manager.config
     postgres = configuration.get("postgres") or {}
     changed = False
     for name, source in (
         (configuration.get("cleanuparr") or {}).get("instances") or {}
     ).items():
-        if target_instance_name is not None and name != target_instance_name:
-            continue
         if (
             not isinstance(source, dict)
             or not source.get("enabled")

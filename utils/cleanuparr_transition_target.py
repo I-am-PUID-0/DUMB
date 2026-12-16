@@ -20,6 +20,14 @@ from utils.cleanuparr_transition_io import (
     write_receipt as write_ownership,
 )
 from utils.runtime_paths import default_config_file
+from utils.cleanuparr_transition_persistence import (
+    capture_configuration,
+    persist_configuration,
+    saved_effective_configuration,
+    validate_configuration,
+    validate_changes,
+    present,
+)
 
 
 def _default_target(manager=None):
@@ -36,40 +44,22 @@ def notice_subject(source_instance):
     return "cleanuparr:" + hashlib.sha256(identity.encode()).hexdigest()
 
 
-def assert_saved_configuration(manager, allowed_paths=()):
-    """Never publish unrelated session-only configuration through a full save."""
-    path = getattr(manager, "file_path", None)
-    if not isinstance(path, (str, os.PathLike)):
+def assert_saved_configuration(
+    manager, allowed_paths=(), *, identities=(), known_identities=None
+):
+    return capture_configuration(
+        manager, allowed_paths, identities=identities, known_identities=known_identities
+    )
+
+
+def save_owned_configuration(manager, allowed_paths, *, guard, journal=None):
+    if {tuple(path) for path in allowed_paths} != {
+        tuple(row["path"]) for row in guard["baseline"]["paths"]
+    }:
         raise CleanuparrSetupError(
-            "Saved controller configuration is unavailable. Review and save configuration before preparing a transition."
+            "The configuration write does not match its owned transition scope."
         )
-    from utils.cleanuparr_transition import _read_document
-
-    disk, _digest = _read_document(Path(path))
-    memory = copy.deepcopy(manager.config)
-    for document in (disk, memory):
-        for selected in allowed_paths:
-            current, parents = document, []
-            for key in selected[:-1]:
-                if not isinstance(current, dict) or key not in current:
-                    break
-                parents.append((current, key))
-                current = current[key]
-            else:
-                if isinstance(current, dict):
-                    current.pop(selected[-1], None)
-                    for parent, key in reversed(parents):
-                        if parent.get(key) == {}:
-                            parent.pop(key)
-    if disk != memory:
-        raise CleanuparrSetupError(
-            "Unrelated or unsaved controller configuration differs from its saved file. Review and explicitly save those changes, then obtain a fresh migration preview; no service was changed."
-        )
-
-
-def save_owned_configuration(manager, allowed_paths):
-    assert_saved_configuration(manager, allowed_paths)
-    manager.save_config()
+    persist_configuration(manager, guard, journal=journal)
 
 
 def _receipt_path(target_instance, directory, *, create=False):
@@ -208,6 +198,19 @@ def _check_identities(configuration, name, candidate, *, replacing=False):
                     )
 
 
+def _verify_unconfirmed_target(receipt, current):
+    if (
+        receipt
+        and not receipt.get("configuration_written")
+        and current is not None
+        and fingerprint(current) != receipt.get("proposal_config_identity")
+        and current != receipt.get("original_placeholder")
+    ):
+        raise CleanuparrSetupError(
+            "The unconfirmed migration-owned target has unsaved configuration changes. Existing settings were preserved; review its retained preparation before retrying."
+        )
+
+
 def target_proposal(
     configuration,
     source_instance,
@@ -230,6 +233,11 @@ def target_proposal(
             "Choose a nonempty target instance name of at most 128 characters."
         )
     template = _default_target(manager)
+    saved_configuration = (
+        saved_effective_configuration(manager)
+        if manager is not None and getattr(manager, "file_path", None)
+        else None
+    )
     if target_mode not in {None, "create", "existing"}:
         raise CleanuparrSetupError("Choose create or explicit existing-target reuse.")
     existing = ((configuration.get("cleanuparr") or {}).get("instances") or {}).get(
@@ -243,6 +251,7 @@ def target_proposal(
         raise CleanuparrSetupError(
             "This target name is reserved by another retained preparation. Choose another target or review its recovery record."
         )
+    _verify_unconfirmed_target(receipt, existing)
     if (
         receipt.get("runtime_identity") is not None
         and isinstance(existing, dict)
@@ -307,9 +316,22 @@ def target_proposal(
             "Cleanuparr" if name == "Default" else "Cleanuparr " + name
         )
         used_ports = set()
-        for family, instance, entry in _configured_services(configuration):
-            if family == "cleanuparr" and instance == name and existing is not None:
-                continue
+        reservations = [configuration] + (
+            [saved_configuration] if saved_configuration is not None else []
+        )
+        for family, instance, entry in (
+            service
+            for values in reservations
+            for service in _configured_services(values)
+        ):
+            if family == "cleanuparr" and instance == name:
+                if existing is not None or (
+                    receipt
+                    and not receipt.get("configuration_written")
+                    and receipt.get("configuration_guard", {}).get("pending")
+                    and fingerprint(entry) == receipt.get("proposal_config_identity")
+                ):
+                    continue
             for key in (key for key in entry if key == "port" or key.endswith("_port")):
                 try:
                     used_ports.add(int(entry.get(key)))
@@ -326,6 +348,30 @@ def target_proposal(
         candidate["port"] = port
         placeholder = isinstance(existing, dict)
         _check_identities(configuration, name, candidate, replacing=placeholder)
+        if saved_configuration is not None:
+            saved_target = (
+                (saved_configuration.get("cleanuparr") or {}).get("instances") or {}
+            ).get(name)
+            owned_saved = bool(
+                receipt
+                and not receipt.get("configuration_written")
+                and saved_target is not None
+                and fingerprint(saved_target)
+                == receipt.get("proposal_config_identity")
+                == fingerprint(candidate)
+                and receipt.get("configuration_guard", {}).get("pending")
+            )
+            if saved_target is not None and existing is None:
+                if not owned_saved:
+                    raise CleanuparrSetupError(
+                        "This target name already exists in the saved configuration but not the current runtime selection. Review that involved service before creating a replacement."
+                    )
+            _check_identities(
+                saved_configuration,
+                name,
+                candidate,
+                replacing=placeholder or owned_saved,
+            )
         if any(
             _present(candidate.get(key))
             for key in ("runtime_dir", "config_dir", "log_file")
@@ -391,6 +437,29 @@ def _port_unclaimed(port):
         return connection.connect_ex(("127.0.0.1", port)) != 0
 
 
+def retained_target_guard(
+    manager, receipt, source_instance, target_instance, identities
+):
+    """Revalidate only an exact receipt-owned uncertain initial publication."""
+    guard = receipt.get("configuration_guard") if receipt else None
+    if receipt.get("configuration_written") or not guard or not guard.get("pending"):
+        return None
+    target_path = ("cleanuparr", "instances", target_instance)
+    current = ((manager.config.get("cleanuparr") or {}).get("instances") or {}).get(
+        target_instance
+    )
+    _verify_unconfirmed_target(receipt, current)
+    expected = {target_path, ("neutarr", "instances", source_instance), *identities}
+    if {tuple(row["path"]) for row in guard["baseline"]["paths"]} != {target_path} or {
+        tuple(row["path"]) for row in guard["baseline"]["identities"]
+    } != expected:
+        raise CleanuparrSetupError(
+            "The retained target write does not match its exact source and Arr scope. Existing settings were preserved for review."
+        )
+    validate_configuration(manager, guard, owned_ram_changes=True)
+    return guard
+
+
 def provision_target(
     manager,
     handler,
@@ -402,6 +471,7 @@ def provision_target(
     *,
     client_factory=ApiClient,
     target_mode=None,
+    configuration_identities=(),
 ):
     name, candidate, manifest, receipt = target_proposal(
         manager.config,
@@ -411,9 +481,52 @@ def provision_target(
         manager=manager,
         target_mode=target_mode,
     )
-    assert_saved_configuration(
-        manager, [("cleanuparr", "instances", name)] if receipt else ()
+    target_path = ("cleanuparr", "instances", name)
+    known = (
+        {
+            target_path: {
+                value
+                for value in (
+                    receipt.get("proposal_config_identity"),
+                    receipt.get("configured_identity"),
+                    receipt.get("expected_launch_identity"),
+                )
+                if value
+            }
+        }
+        if receipt
+        else None
     )
+    retained_guard = retained_target_guard(
+        manager, receipt, source_instance, name, configuration_identities
+    )
+    recovering_write = retained_guard is not None
+    if recovering_write:
+        guard = retained_guard
+    else:
+        guard = assert_saved_configuration(
+            manager,
+            [target_path],
+            identities=[
+                ("neutarr", "instances", source_instance),
+                *configuration_identities,
+            ],
+            known_identities=known,
+        )
+    # A disk/RAM edit between proposal and baseline capture must not turn a
+    # previously absent target into an authorized whole-node replacement.
+    _name, current, current_manifest, _receipt = target_proposal(
+        manager.config,
+        source_instance,
+        target_instance,
+        directory,
+        manager=manager,
+        target_mode=target_mode,
+    )
+    if fingerprint(current) != fingerprint(candidate) or current_manifest != manifest:
+        raise CleanuparrSetupError(
+            "The target changed while its configuration baseline was captured. Review a fresh target proposal; existing settings were preserved."
+        )
     if expected_fingerprint and manifest["fingerprint"] != expected_fingerprint:
         # A retry may have its original proposal fingerprint, while the normal
         # installer has already added owned launch environment to the config.
@@ -430,6 +543,13 @@ def provision_target(
     if updater is None:
         raise CleanuparrSetupError(
             "Managed target installation requires the DUMB lifecycle updater; no target or source was changed."
+        )
+    if not receipt.get("configuration_written"):
+        validate_changes(
+            manager,
+            guard,
+            {target_path: present(candidate)},
+            owned_ram_changes=recovering_write,
         )
     path = _receipt_path(name, directory, create=True)
     instances = manager.config.setdefault("cleanuparr", {}).setdefault("instances", {})
@@ -457,13 +577,21 @@ def provision_target(
             "auto_setup_after_cutover": bool(
                 _default_target(manager).get("auto_setup", True)
             ),
+            "configuration_guard": guard,
         }
         write_ownership(path, receipt)
     if not receipt.get("configuration_written"):
         previous = instances.get(name)
         instances[name] = copy.deepcopy(candidate)
         try:
-            save_owned_configuration(manager, [("cleanuparr", "instances", name)])
+
+            def journal(current):
+                receipt["configuration_guard"] = current
+                write_ownership(path, receipt)
+
+            save_owned_configuration(
+                manager, [target_path], guard=guard, journal=journal
+            )
         except Exception:
             if previous is None:
                 instances.pop(name, None)
