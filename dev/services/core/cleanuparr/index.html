@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.34">
+    <meta name="dumb-docs-package-version" content="1.26.35">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="045a6775823ed9f6527a55b403fcaa4c8f159762">
-    <meta name="dumb-docs-release-tag" content="1.26.34">
+    <meta name="dumb-docs-build-commit" content="ba81d721615e2399c28f32a17d78bb006cbec2ea">
+    <meta name="dumb-docs-release-tag" content="1.26.35">
   
 
     
@@ -6399,15 +6399,23 @@
 <p>SABnzbd and supported torrent clients have different native capabilities. Cleanuparr's queue cleaner supports failed imports and failed SABnzbd jobs; torrent-specific seeding and stall rules are not universal Usenet features. See the upstream <a href="https://github.com/Cleanuparr/Cleanuparr/blob/main/docs/docs/3_supported-apps.mdx">supported applications</a> and <a href="https://github.com/Cleanuparr/Cleanuparr/blob/main/docs/docs/configuration/queue-cleaner/index.mdx">Queue Cleaner settings</a>.</p>
 <p>Failed-import handling uses strikes and the check interval, not an exact file-age timeout. Exclude recoverable errors such as missing paths or insufficient disk space when appropriate. Keep orphan auto-purge disabled during initial evaluation rather than assuming dry run protects every file-cleanup operation.</p>
 <h2 id="move-an-existing-neutarr-instance">Move an existing NeutArr instance<a class="headerlink" href="#move-an-existing-neutarr-instance" title="Permanent link">&para;</a></h2>
-<p>Open the existing NeutArr service page and expand <strong>Move this NeutArr instance to Cleanuparr</strong>. The option appears only when the backend supports the guarded transition.</p>
+<p>Open the existing NeutArr service page, select <strong>Open Cleanuparr migration</strong>, and expand <strong>Move this NeutArr instance to Cleanuparr</strong>. The option appears only when the backend supports the guarded transition.</p>
+<p><strong>You do not need to enable Cleanuparr or complete onboarding first.</strong> The source dropdown defaults to the NeutArr instance whose service page you opened. You can select another existing source if needed. The replacement defaults to the <strong>same instance name</strong>. Expand the optional choices to change its name before preview, or deliberately review reuse of an existing paused Cleanuparr instance.</p>
 <ol>
-<li>Choose the exact source and target instances and select <strong>Preview migration</strong>. Preview is read-only.</li>
-<li>Review selected Arr mappings and unmatched settings. Independent search intervals, custom schedules, processed/search history and Swaparr strike history are not assumed to have identical Cleanuparr meanings.</li>
-<li>Select <strong>Prepare paused Cleanuparr instance</strong>. NeutArr keeps running; the target's jobs remain paused and its cleanup is not activated.</li>
-<li>Compare the displayed source and proposed Seeker settings, and use <strong>Open prepared Cleanuparr in a new tab</strong> to review its native account and policy. Explicitly confirm and select <strong>Switch to Cleanuparr</strong>. DUMB verifies the target before stopping only the selected NeutArr instance and switching its selected automation links. Reviewed Seeker searching can then run; <strong>cleanup jobs stay disabled</strong> until you enable them deliberately in Cleanuparr.</li>
-<li>Inspect the target and retain the source data. Reopening the section resumes its saved transition; <strong>Resume saved migration</strong> can retrieve it explicitly without repeating preparation. <strong>Restore NeutArr automation</strong> uses the saved transition to restore the original selection and pause replacement automation without deleting either application's state.</li>
+<li>Check the selected source and proposed Cleanuparr name, then select <strong>Preview migration</strong>. Preview is read-only: it shows the proposed replacement without creating or starting it.</li>
+<li>Review the selected Arr mappings and unmatched settings. The proposed new replacement inherits the source's core-service assignments, including separate Debrid or Usenet associations. NeutArr history, processed IDs and Swaparr strikes remain with NeutArr. Search counts, independent missing/upgrade intervals and custom schedules are <strong>not</strong> copied as if they had identical Cleanuparr meanings.</li>
+<li>Select <strong>Create and prepare paused Cleanuparr</strong>. DUMB creates and prepares the named replacement with its own runtime, state directory and port; a separate onboarding step is not required. Existing unrelated instances and storage are not overwritten. <strong>The selected NeutArr keeps running</strong>, while the prepared target's jobs remain paused and its cleanup is not activated. Preparation continues in the backend if you close the panel or return later.</li>
+<li>Compare the displayed source and proposed Seeker settings, and use <strong>Open prepared Cleanuparr in a new tab</strong> to review its native account and policy. Preparing the target does not switch your automation.</li>
+<li>Explicitly confirm and select <strong>Switch to Cleanuparr</strong>. DUMB verifies the target before stopping only the selected NeutArr instance and switching its selected automation links. Reviewed Seeker searching can then run; <strong>cleanup jobs stay disabled</strong> until you enable them deliberately in Cleanuparr.</li>
+<li>Inspect the target and retain the source data. Reopening the migration tool retrieves its saved transition; use <strong>Refresh saved migration status</strong> if needed instead of starting another preparation. <strong>Restore NeutArr automation</strong> uses the saved transition to restore the original selection and pause replacement automation without deleting either application's state.</li>
 </ol>
 <p>If settings change after preview, obtain a fresh preview instead of applying a stale plan. Do not run both applications' searches or cleanup rules against the same targets unintentionally. Rollback restores automation configuration; it cannot undo downloads, removals or other actions already performed by external applications.</p>
+<h3 id="prepare-a-fresh-replacement-after-a-failed-attempt">Prepare a fresh replacement after a failed attempt<a class="headerlink" href="#prepare-a-fresh-replacement-after-a-failed-attempt" title="Permanent link">&para;</a></h3>
+<p>If you deliberately removed a failed Cleanuparr replacement, NeutArr remains selectable even when the earlier target is blocked. When offered, select <strong>Prepare a fresh replacement</strong>, then <strong>Preview fresh replacement</strong>. Preview is read-only. Review and check the acknowledgment before selecting <strong>Prepare confirmed fresh replacement</strong>. Earlier failed migration history is preserved, and NeutArr keeps running until you separately switch automation.</p>
+<p>This option is offered only when no replacement configuration, files, native sign-in state or process remains, and the earlier attempt shows no native handover or NeutArr shutdown. Otherwise, keep the target blocked and review its retained record; do not manually remove more state to force recovery.</p>
+<h3 id="hide-the-offer-without-losing-the-migration">Hide the offer without losing the migration<a class="headerlink" href="#hide-the-offer-without-losing-the-migration" title="Permanent link">&para;</a></h3>
+<p>Use <strong>Hide migration tool</strong> to select a temporary duration or permanent dismissal for that NeutArr instance. The saved choice follows your account across browsers. <strong>Dismissal is not cancellation:</strong> it does not stop either service, remove a prepared target or discard a saved transition.</p>
+<p><strong>Open Cleanuparr migration</strong> remains available on the NeutArr service page after either dismissal. Active or interrupted work instead offers <strong>Open migration progress / recovery</strong>. A paused preparation or a transition needing recovery remains accessible so you can resume or restore NeutArr automation; hiding the offer is not a substitute for either action. Use <strong>Show this invitation again</strong>, or <strong>Settings → Notifications → In-app notices</strong>, to restore automatic offers.</p>
 <h2 id="postgresql">PostgreSQL<a class="headerlink" href="#postgresql" title="Permanent link">&para;</a></h2>
 <p>SQLite is the default. Cleanuparr also supports PostgreSQL. For a <strong>fresh</strong> instance, opt into DUMB-managed PostgreSQL using <code>postgres_enabled</code> and optionally choose a distinct <code>postgres_database</code>. DUMB's configured PostgreSQL host, port and credentials supply the managed connection.</p>
 <p>All three stores share <strong>one PostgreSQL database</strong>, in the <strong><code>data</code></strong>, <strong><code>events</code></strong> and <strong><code>users</code></strong> schemas. This is not an Arr-style pair of main/log databases. Account and authentication state must not be omitted.</p>
@@ -6498,11 +6506,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.34</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.34">Release notes</a>
+              <span>Documentation release 1.26.35</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.35">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;045a6775823ed9f6527a55b403fcaa4c8f159762" title="Documentation source commit 045a6775823ed9f6527a55b403fcaa4c8f159762">Source 045a6775</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;ba81d721615e2399c28f32a17d78bb006cbec2ea" title="Documentation source commit ba81d721615e2399c28f32a17d78bb006cbec2ea">Source ba81d721</a>
             
             
           </div>
