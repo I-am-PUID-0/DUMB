@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.40">
+    <meta name="dumb-docs-package-version" content="1.26.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7cfe450303cd824b5127af1ed72b762f5a1d5db6">
-    <meta name="dumb-docs-release-tag" content="1.26.40">
+    <meta name="dumb-docs-build-commit" content="d58430c52fc33d7d4095d5a868d8f1756db6f64d">
+    <meta name="dumb-docs-release-tag" content="1.26.41">
   
 
     
@@ -6355,7 +6355,7 @@
 <li>Select <strong>Cleanuparr</strong> in onboarding, or enable a Cleanuparr instance in DUMB configuration. Guided setup can create separate Debrid and Usenet automation instances.</li>
 <li>Select only the Arr instances to manage. DUMB's <code>use_cleanuparr</code> option opts an Arr into automatic connection setup; existing <code>use_neutarr</code> selections do not silently become Cleanuparr selections.</li>
 <li>Start the chosen services and follow the saved setup checklist. DUMB prepares supported selected Arr and managed download-client connections, preserving unrelated native connections and intentional user disables. Fresh automatic setup enables <strong>Seeker searching only</strong> for the opted-in targets; <strong>cleanup jobs remain off</strong>. A failed or deferred connection remains unfinished rather than being reported as verified.</li>
-<li>Expand <strong>Native Cleanuparr sign-in</strong> on the service page and explicitly <strong>Reveal native sign-in</strong> for the account DUMB created. Sign in in <strong>Embedded UI</strong>, then review connections, Seeker's schedule, monitoring and upgrade choices. Existing native accounts are preserved rather than reset; use their normal sign-in when no DUMB bootstrap account is available.</li>
+<li>Expand <strong>Native Cleanuparr sign-in</strong> on the service page, or choose <strong>Tools → Native Cleanuparr sign-in</strong>, then explicitly <strong>Reveal native sign-in</strong> for the account DUMB created. Sign in in <strong>Embedded UI</strong>, then review connections, Seeker's schedule, monitoring and upgrade choices. Existing native accounts are preserved rather than reset; use their normal sign-in when no DUMB bootstrap account is available.</li>
 <li>Review cleanup rules separately before enabling download removal. The initial safe setup does not authorize deletion or make every cleanup job active.</li>
 </ol>
 <p>Connection setup does not choose your content, indexer subscriptions, retention policy or cleanup destinations. A successful connection test does not prove that a complete download and import will succeed.</p>
@@ -6392,7 +6392,9 @@
 </tbody>
 </table>
 <p>Each instance has its own runtime/source selection and configuration directory. Keep SQLite on suitable local persistent storage and back up the <strong>complete configuration directory</strong>. Download and library files remain separate; removal of an application is not permission to remove those files.</p>
-<p>Use DUMB's <strong>Embedded UI</strong>. The managed listener binds to <strong><code>127.0.0.1</code></strong>, so publishing <code>11011:11011</code> alone does <strong>not</strong> expose it outside the container. The same loopback-only boundary applies to native Proxmox installations. An intentional external route needs a reverse proxy that can reach this loopback listener; keep the application's own authentication. The embedded proxy keeps Cleanuparr's browser authentication state separate for each instance. Bootstrap credentials are fetched only after explicit reveal and are cleared from the panel on close, tab hide or navigation; they are not stored in browser preferences.</p>
+<p>DUMB keeps Cleanuparr's managed state private. It can correct permissions on a recognized, empty DUMB-managed legacy namespace without changing the parent directory's permissions or ACLs. If a repair would involve populated or custom state, a separate mount, different ownership or unsupported ACLs, DUMB leaves that state unchanged for operator review. Healthy existing private state is preserved.</p>
+<p>Use DUMB's <strong>Embedded UI</strong> or <strong>Open in New Tab</strong>. The managed <code>bind_address</code> defaults to <strong><code>0.0.0.0</code></strong>, allowing direct access on the assigned port when your network and port publishing permit it. Set <code>bind_address</code> to <strong><code>127.0.0.1</code></strong> for embedded/proxy-only access; a direct link to that port will not work outside the container. Native Proxmox installations use the same setting. Cleanuparr's own authentication still applies, and the embedded proxy keeps browser authentication separate for each instance.</p>
+<p><strong>Native sign-in is not a one-time notice.</strong> Return to the service page or its <strong>Tools → Native Cleanuparr sign-in</strong> shortcut whenever you need to reveal the saved DUMB-created account again. Closing the section, hiding the tab or leaving the page clears only the displayed credentials, not the protected saved account. Credentials are fetched only after explicit reveal and are not stored in browser preferences. Revealing them does not reset an account or password.</p>
 <h2 id="automatic-connections-and-operator-choices">Automatic connections and operator choices<a class="headerlink" href="#automatic-connections-and-operator-choices" title="Permanent link">&para;</a></h2>
 <p>DUMB can reconcile supported connections using its setup checklist. Inspect per-instance <code>arr_instance_name</code>, <code>core_service</code> and explicit <code>arr_instances</code> choices when running more than one automation instance. A null target list inherits the selected Arr opt-ins; an empty list selects none. A null <code>downloader_instances</code> list selects supported managed defaults; an empty list selects none.</p>
 <p>Automatic setup is controlled by <code>auto_setup</code>. Initial <code>setup_safe_mode</code> applies a <strong>search-only</strong> policy: selected Seeker searches can run, but download-cleanup jobs stay disabled. Review Seeker's cadence and eligible content, and enable any cleanup rule separately in Cleanuparr rather than interpreting a running process as consent to download removal.</p>
@@ -6506,11 +6508,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.40">Release notes</a>
+              <span>Documentation release 1.26.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7cfe450303cd824b5127af1ed72b762f5a1d5db6" title="Documentation source commit 7cfe450303cd824b5127af1ed72b762f5a1d5db6">Source 7cfe4503</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;d58430c52fc33d7d4095d5a868d8f1756db6f64d" title="Documentation source commit d58430c52fc33d7d4095d5a868d8f1756db6f64d">Source d58430c5</a>
             
             
           </div>
