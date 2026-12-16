@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import threading
 
@@ -10,8 +11,12 @@ from jsonschema import ValidationError, validate
 
 from utils.cleanuparr_settings import CleanuparrSetupError
 from utils.integration_ownership import fingerprint
+from utils.runtime_paths import default_config_file
 
 _LOCK = threading.RLock()
+_ARR_GENERATED_INSTALL_DIR = frozenset(
+    {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}
+)
 
 
 def _read(manager):
@@ -106,6 +111,41 @@ def _snapshot(manager, raw, paths, identities):
     }
 
 
+def _generated_arr_cache_matches(manager, path, saved, memory):
+    """Admit only the startup-added, undeclared ordinary-Arr install cache.
+
+    The native Arr resolver derives this field and never consumes it as an
+    operator selection. Keep both complete preimages in the snapshot below:
+    this exception is not a projection for later drift or persistence checks.
+    """
+    if (
+        len(path) != 3
+        or path[0] not in _ARR_GENERATED_INSTALL_DIR
+        or path[1] != "instances"
+        or not saved["present"]
+        or not memory["present"]
+        or not isinstance(saved["value"], dict)
+        or not isinstance(memory["value"], dict)
+        or "install_dir" in saved["value"]
+        or "install_dir" not in memory["value"]
+    ):
+        return False
+    try:
+        defaults = json.loads(
+            Path(
+                getattr(manager, "default_config_path", None) or default_config_file()
+            ).read_text()
+        )
+        template = defaults[path[0]]["instances"]["Default"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(template, dict) or "install_dir" in template:
+        return False
+    return saved["value"] == {
+        key: value for key, value in memory["value"].items() if key != "install_dir"
+    }
+
+
 def capture_configuration(manager, paths, *, identities=(), known_identities=None):
     """Capture only involved disk identities/preimages, before owned RAM edits."""
     paths = list(dict.fromkeys(tuple(path) for path in paths))
@@ -119,7 +159,9 @@ def capture_configuration(manager, paths, *, identities=(), known_identities=Non
         effective = _effective(manager, raw)
         for path in identities:
             saved, memory = _state(effective, path), _state(manager.config, path)
-            if saved == memory:
+            if saved == memory or _generated_arr_cache_matches(
+                manager, path, saved, memory
+            ):
                 continue
             known = (known_identities or {}).get(path, ())
             if (

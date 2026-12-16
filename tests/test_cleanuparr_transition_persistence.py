@@ -210,6 +210,138 @@ class RealConfigurationTests(unittest.TestCase):
         self.assertFalse(self.fixture.starts)
         self.assertEqual(self.disk(), before)
 
+    def test_selected_sonarr_radarr_generated_install_cache_survives_complete_flow(
+        self,
+    ):
+        radarr = copy.deepcopy(self.manager.config["radarr"]["instances"]["Default"])
+        xml = self.root / "radarr.xml"
+        xml.write_text(
+            "<Config><ApiKey>fixture-radarr-key</ApiKey><UrlBase>/radarr</UrlBase></Config>"
+        )
+        radarr.update(enabled=True, config_file=str(xml), use_neutarr=True)
+        self.manager.config["radarr"]["instances"] = {"Library": radarr}
+        native = self.fixture.native_file.parent / "radarr.json"
+        native.write_text(
+            json.dumps(
+                {
+                    "instances": [
+                        {
+                            "name": "Fixture Radarr",
+                            "api_url": "http://127.0.0.1:7878/radarr",
+                            "api_key": "fixture-radarr-key",
+                            "enabled": True,
+                        }
+                    ],
+                    "hunt_missing_items": 1,
+                }
+            )
+        )
+        self.seed()
+        saved = self.disk()
+        nodes = {
+            family: self.manager.config[family]["instances"]["Library"]
+            for family in ("sonarr", "radarr")
+        }
+        for family, node in nodes.items():
+            self.assertNotIn("install_dir", saved[family]["instances"]["Library"])
+            node["install_dir"] = "/opt/" + family
+        self.manager.config["plex"]["auto_update"] = True
+        plan = self.fixture.preview()
+        self.assertEqual(self.disk(), saved)
+        prepared = self.fixture.prepare(plan)
+        record = transition.read_ownership(
+            transition._path(prepared["prepared_id"], directory=self.fixture.directory)
+        )
+        self.assertEqual(
+            set(record["source_attachments"]), {"sonarr.Library", "radarr.Library"}
+        )
+        transition.cutover_transition(
+            self.manager,
+            self.fixture.handler,
+            prepared["prepared_id"],
+            prepared["source_fingerprint"],
+            True,
+            directory=self.fixture.directory,
+            client_factory=self.fixture.api.factory,
+        )
+        transition.rollback_transition(
+            self.manager,
+            self.fixture.handler,
+            prepared["prepared_id"],
+            directory=self.fixture.directory,
+            client_factory=self.fixture.api.factory,
+        )
+        for family, node in nodes.items():
+            self.assertIs(self.manager.config[family]["instances"]["Library"], node)
+            self.assertEqual(node["install_dir"], "/opt/" + family)
+            self.assertEqual(
+                self.disk()[family]["instances"]["Library"],
+                saved[family]["instances"]["Library"],
+            )
+        self.assertTrue(self.manager.config["plex"]["auto_update"])
+        self.assertEqual(self.disk()["plex"], saved["plex"])
+        self.assertTrue(self.fixture.handler.running)
+        self.manager.save_config.assert_not_called()
+
+    def test_generated_install_cache_never_hides_real_arr_identity_edits(self):
+        node = self.manager.config["sonarr"]["instances"]["Library"]
+        node["install_dir"] = "/opt/sonarr"
+        for field, value in {
+            "config_dir": "/fixture/changed-state",
+            "config_file": "/fixture/changed.xml",
+            "command": ["/fixture/changed-binary"],
+            "pinned_version": "changed-pin",
+            "env": {"EXAMPLE_SELECTION": "changed"},
+            "port": 19999,
+            "unowned_metadata": True,
+        }.items():
+            with self.subTest(field=field):
+                before = copy.deepcopy(node)
+                node[field] = value
+                with self.assertRaisesRegex(
+                    settings.CleanuparrSetupError, "involved.*unsaved"
+                ):
+                    persistence.capture_configuration(
+                        self.manager,
+                        [("sonarr", "instances", "Library", "use_neutarr")],
+                    )
+                node.clear()
+                node.update(before)
+
+    def test_declared_install_directory_is_not_runtime_cache(self):
+        defaults = json.loads(self.fixture.defaults_path.read_text())
+        defaults["sonarr"]["instances"]["Default"]["install_dir"] = ""
+        path = self.root / "declared-defaults.json"
+        path.write_text(json.dumps(defaults))
+        self.manager.default_config_path = str(path)
+        self.manager.config["sonarr"]["instances"]["Library"][
+            "install_dir"
+        ] = "/opt/sonarr"
+        with self.assertRaisesRegex(settings.CleanuparrSetupError, "involved.*unsaved"):
+            persistence.capture_configuration(
+                self.manager, [("sonarr", "instances", "Library", "use_neutarr")]
+            )
+        self.manager.config["whisparr"]["instances"]["Default"][
+            "install_dir"
+        ] = "/opt/whisparr/changed"
+        with self.assertRaisesRegex(settings.CleanuparrSetupError, "involved.*unsaved"):
+            persistence.capture_configuration(
+                self.manager, [("whisparr", "instances", "Default", "use_neutarr")]
+            )
+
+    def test_generated_install_cache_remains_in_full_ram_drift_preimage(self):
+        node = self.manager.config["sonarr"]["instances"]["Library"]
+        node["install_dir"] = "/opt/sonarr"
+        guard = persistence.capture_configuration(
+            self.manager, [("sonarr", "instances", "Library", "use_neutarr")]
+        )
+        persistence.validate_configuration(self.manager, guard)
+        node["install_dir"] = "/opt/sonarr/changed"
+        with self.assertRaisesRegex(
+            settings.CleanuparrSetupError, "runtime configuration changed"
+        ):
+            persistence.validate_configuration(self.manager, guard)
+
     def test_external_owned_flag_change_is_not_overwritten(self):
         guard = self.guards()
         changed = self.disk()
