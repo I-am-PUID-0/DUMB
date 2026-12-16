@@ -702,8 +702,16 @@ def _prepare_chaptarr_data_alias(original_path, data_path):
         raise ValueError(str(error).replace("Silo", "Chaptarr")) from error
 
 
-def migrate_and_symlink(original_path, data_path, *, private_silo=False):
+def migrate_and_symlink(
+    original_path, data_path, *, private_silo=False, private_cleanuparr=False
+):
     try:
+        if private_cleanuparr:
+            try:
+                _prepare_silo_data_alias(original_path, data_path)
+            except (OSError, ValueError) as error:
+                raise ValueError(str(error).replace("Silo", "Cleanuparr")) from error
+            return
         if private_silo:
             _prepare_silo_data_alias(original_path, data_path)
             return
@@ -915,6 +923,16 @@ def migrate_symlinks():
                         # Silo may be disabled. Preserve questionable state and let
                         # its selected-service launch guard reject an unsafe alias.
                         logger.warning("Silo state mapping requires review: %s", error)
+                    continue
+                if original_path == "/cleanuparr":
+                    try:
+                        migrate_and_symlink(
+                            original_path, data_path, private_cleanuparr=True
+                        )
+                    except (OSError, ValueError, RuntimeError) as error:
+                        logger.warning(
+                            "Cleanuparr state mapping requires review: %s", error
+                        )
                     continue
                 migrate_and_symlink(original_path, data_path)
         else:

@@ -1044,6 +1044,9 @@ class SiloDataAliasTests(unittest.TestCase):
             if original == "/silo":
                 self.assertEqual(kwargs, {"private_silo": True})
                 raise RuntimeError("Silo requires review")
+            if original == "/cleanuparr":
+                self.assertEqual(kwargs, {"private_cleanuparr": True})
+                return
             self.assertEqual(kwargs, {})
 
         with (

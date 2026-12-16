@@ -105,11 +105,15 @@ class CleanuparrStateBoundaryTests(unittest.TestCase):
 
     def test_group_writable_non_boundary_parent_is_not_authorized(self):
         (self.data / "cleanuparr").chmod(0o770)
+        marker = self.data / "cleanuparr" / "operator-state"
+        marker.write_text("retained")
         with self.assertRaisesRegex(
             runtime.CleanuparrConfigurationError, "owned parents"
         ):
             self.prepare()
         self.assertFalse(self.state.exists())
+        self.assertEqual(marker.read_text(), "retained")
+        self.assertEqual(stat.S_IMODE(marker.parent.stat().st_mode), 0o770)
 
     def test_group_writable_unconfigured_data_root_is_not_authorized(self):
         self.config["config_dir"] = str(self.state)

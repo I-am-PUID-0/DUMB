@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
 import stat
+import struct
 
 
 class CleanuparrConfigurationError(ValueError):
@@ -204,6 +206,169 @@ def _open_state(path, owner, *, create=False, data_root=None):
         raise
 
 
+def _namespace_mount_id(descriptor):
+    with open(f"/proc/self/fdinfo/{descriptor}", encoding="ascii") as handle:
+        for line in handle.read(16384).splitlines():
+            if line.startswith("mnt_id:"):
+                return int(line.split(":", 1)[1])
+    raise CleanuparrConfigurationError("Cleanuparr state changed during preparation.")
+
+
+def _namespace_default_acl(descriptor):
+    attributes = os.listxattr(descriptor)
+    if any(name != "system.posix_acl_default" for name in attributes):
+        raise CleanuparrConfigurationError(
+            "Cleanuparr state requires owned parents without shared writes."
+        )
+    if not attributes:
+        return None
+    value = os.getxattr(descriptor, "system.posix_acl_default")
+    if len(value) != 28 or struct.unpack_from("<I", value)[0] != 2:
+        raise CleanuparrConfigurationError(
+            "Cleanuparr state requires owned parents without shared writes."
+        )
+    for offset, expected in zip((4, 12, 20), (1, 4, 32)):
+        tag, permissions, identifier = struct.unpack_from("<HHI", value, offset)
+        if tag != expected or permissions > 7 or identifier != 0xFFFFFFFF:
+            raise CleanuparrConfigurationError(
+                "Cleanuparr state requires owned parents without shared writes."
+            )
+    return value
+
+
+def _harden_empty_managed_namespace(state, owner, data_root, *, declared_state):
+    """Recover only an empty canonical namespace made by the legacy mapper."""
+    namespace = data_root / "cleanuparr"
+    alias = Path("/cleanuparr")
+    if (
+        namespace not in state.parents
+        or alias not in declared_state.parents
+        or not alias.is_symlink()
+    ):
+        return
+    declared = Path(os.path.abspath(alias.parent / os.readlink(alias)))
+    if declared != namespace:
+        return
+
+    def stamp(info):
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_uid,
+            info.st_gid,
+            info.st_mode,
+            info.st_nlink,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    alias_stamp = stamp(alias.lstat())
+    with ExitStack() as stack:
+        try:
+            descriptor = _open_state(namespace, owner, data_root=data_root)
+        except FileNotFoundError:
+            return
+        stack.callback(os.close, descriptor)
+        original = os.fstat(descriptor)
+        mode = stat.S_IMODE(original.st_mode)
+        if (
+            not mode & 0o022
+            or (original.st_uid, original.st_gid) != owner
+            or mode & 0o700 != 0o700
+            or mode & 0o7000 not in {0, stat.S_ISGID}
+        ):
+            return
+        with os.scandir(descriptor) as entries:
+            if next(entries, None) is not None:
+                return
+        default_acl = _namespace_default_acl(descriptor)
+        parent = _open_state(data_root, owner, data_root=data_root)
+        stack.callback(os.close, parent)
+        parent_before = os.fstat(parent)
+        parent_acl = _namespace_default_acl(parent)
+        mount = _namespace_mount_id(parent)
+        if mount != _namespace_mount_id(descriptor):
+            raise CleanuparrConfigurationError(
+                "Cleanuparr state requires owned parents without shared writes."
+            )
+
+        def verify_binding():
+            current_namespace = _open_state(namespace, owner, data_root=data_root)
+            try:
+                observed = os.fstat(current_namespace)
+                if (observed.st_dev, observed.st_ino) != (
+                    original.st_dev,
+                    original.st_ino,
+                ) or _namespace_mount_id(current_namespace) != mount:
+                    raise CleanuparrConfigurationError(
+                        "Cleanuparr state changed during preparation."
+                    )
+            finally:
+                os.close(current_namespace)
+            current_parent = _open_state(data_root, owner, data_root=data_root)
+            try:
+                observed = os.fstat(current_parent)
+                if (
+                    observed.st_dev,
+                    observed.st_ino,
+                    observed.st_uid,
+                    observed.st_gid,
+                    observed.st_mode,
+                ) != (
+                    parent_before.st_dev,
+                    parent_before.st_ino,
+                    parent_before.st_uid,
+                    parent_before.st_gid,
+                    parent_before.st_mode,
+                ) or _namespace_mount_id(
+                    current_parent
+                ) != mount:
+                    raise CleanuparrConfigurationError(
+                        "Cleanuparr state changed during preparation."
+                    )
+            finally:
+                os.close(current_parent)
+            bound = os.stat(namespace.name, dir_fd=parent, follow_symlinks=False)
+            if (
+                (bound.st_dev, bound.st_ino) != (original.st_dev, original.st_ino)
+                or stamp(alias.lstat()) != alias_stamp
+                or Path(os.path.abspath(alias.parent / os.readlink(alias))) != declared
+                or _namespace_mount_id(descriptor) != mount
+                or _namespace_default_acl(parent) != parent_acl
+            ):
+                raise CleanuparrConfigurationError(
+                    "Cleanuparr state changed during preparation."
+                )
+
+        verify_binding()
+        if (
+            stamp(os.fstat(descriptor)) != stamp(original)
+            or _namespace_default_acl(descriptor) != default_acl
+        ):
+            raise CleanuparrConfigurationError(
+                "Cleanuparr state changed during preparation."
+            )
+        os.fchmod(descriptor, 0o700)
+        with os.scandir(descriptor) as entries:
+            if next(entries, None) is not None:
+                raise CleanuparrConfigurationError(
+                    "Cleanuparr state changed during preparation."
+                )
+        current = os.fstat(descriptor)
+        if (
+            (current.st_dev, current.st_ino, current.st_uid, current.st_gid)
+            != (original.st_dev, original.st_ino, original.st_uid, original.st_gid)
+            or stat.S_IMODE(current.st_mode) != 0o700
+            or _namespace_default_acl(descriptor) != default_acl
+        ):
+            raise CleanuparrConfigurationError(
+                "Cleanuparr state changed during preparation."
+            )
+        verify_binding()
+        os.fsync(descriptor)
+
+
 def prepare_cleanuparr_configuration(config, controller_config):
     """Prepare one private leaf, without recursively changing existing state."""
     launch = cleanuparr_launch_config(config)
@@ -229,7 +394,8 @@ def prepare_cleanuparr_configuration(config, controller_config):
             "Cleanuparr requires an absolute configured data root."
         )
     data_root = Path(data_root_value)
-    state = _state_target(Path(launch["config_dir"]), controller_config)
+    declared_state = Path(launch["config_dir"])
+    state = _state_target(declared_state, controller_config)
     cleanuparr_paths({**config, "config_dir": str(state)})
     from utils.user_management import _filesystem_type
 
@@ -245,6 +411,9 @@ def prepare_cleanuparr_configuration(config, controller_config):
         )
     descriptor = None
     try:
+        _harden_empty_managed_namespace(
+            state, owner, data_root, declared_state=declared_state
+        )
         descriptor = _open_state(state, owner, create=True, data_root=data_root)
         info = os.fstat(descriptor)
         if info.st_uid not in {os.geteuid(), owner[0]} or info.st_mode & 0o022:
