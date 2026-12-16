@@ -1,9 +1,11 @@
 """Native path isolation and exact-payload rollback contracts."""
 
 from contextlib import nullcontext
+import copy
 import fcntl
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 from pathlib import Path
 import platform
 import shutil
@@ -20,6 +22,7 @@ from utils.cleanuparr_runtime import (
     CleanuparrConfigurationError,
     cleanuparr_launch_config,
     cleanuparr_paths,
+    validate_cleanuparr_native_listener,
 )
 from utils.install_cache import InstallCache
 from utils.runtime_install_state import RuntimeInstallState
@@ -64,6 +67,81 @@ class CleanuparrNativeIsolationTests(unittest.TestCase):
                 self.assertRaises(CleanuparrConfigurationError),
             ):
                 cleanuparr_launch_config({"bind_address": value})
+
+    def test_native_listener_validation_preserves_private_override_and_inputs(self):
+        for bind_address, allowed in (("0.0.0.0", False), ("127.0.0.1", True)):
+            with (
+                self.subTest(bind_address=bind_address),
+                tempfile.TemporaryDirectory() as temporary,
+            ):
+                root = Path(temporary)
+                state = root / "state"
+                state.mkdir(mode=0o700)
+                native = state / "cleanuparr.json"
+                native.write_text(
+                    json.dumps(
+                        {
+                            "bind_address": "127.0.0.1",
+                            "port": 11012,
+                            "base_path": "/cleanuparr/",
+                            "unrelated": "preserved",
+                        }
+                    )
+                )
+                native.chmod(0o600)
+                config = {
+                    "config_dir": str(state),
+                    "runtime_dir": str(root / "runtime"),
+                    "port": 11012,
+                    "bind_address": bind_address,
+                }
+                launch = cleanuparr_launch_config(config)
+                original_config, original_launch = copy.deepcopy(config), copy.deepcopy(
+                    launch
+                )
+                original_bytes, original_stat = native.read_bytes(), native.stat()
+                if allowed:
+                    self.assertIsNone(
+                        validate_cleanuparr_native_listener(config, launch)
+                    )
+                else:
+                    with self.assertRaisesRegex(
+                        CleanuparrConfigurationError,
+                        "native PORT, BIND_ADDRESS or BASE_PATH",
+                    ):
+                        validate_cleanuparr_native_listener(config, launch)
+                final_stat = native.stat()
+                self.assertEqual(native.read_bytes(), original_bytes)
+                for attribute in (
+                    "st_dev",
+                    "st_ino",
+                    "st_mode",
+                    "st_uid",
+                    "st_gid",
+                    "st_mtime_ns",
+                    "st_ctime_ns",
+                ):
+                    self.assertEqual(
+                        getattr(final_stat, attribute),
+                        getattr(original_stat, attribute),
+                    )
+                self.assertEqual(config, original_config)
+                self.assertEqual(launch, original_launch)
+                self.assertEqual(list(state.iterdir()), [native])
+                self.assertFalse((root / "runtime").exists())
+
+    def test_native_listener_validation_retains_port_and_base_path_checks(self):
+        launch = cleanuparr_launch_config({"port": 11012})
+        for overrides in ({"PORT": "11013"}, {"BASE_PATH": "/different/"}):
+            with (
+                self.subTest(overrides=overrides),
+                patch(
+                    "utils.cleanuparr_postgres.read_cleanuparr_native_config",
+                    return_value=overrides,
+                ),
+                self.assertRaises(CleanuparrConfigurationError),
+            ):
+                validate_cleanuparr_native_listener({}, launch)
 
     def test_rendered_native_listener_is_reachable_on_a_non_loopback_interface(self):
         address = None

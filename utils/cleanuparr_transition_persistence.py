@@ -11,6 +11,10 @@ from jsonschema import ValidationError, validate
 
 from utils.cleanuparr_settings import CleanuparrSetupError
 from utils.integration_ownership import fingerprint
+from utils.cleanuparr_transition_identity import (
+    configuration_identity_matches,
+    target_state_identity_matches,
+)
 from utils.runtime_paths import default_config_file
 
 _LOCK = threading.RLock()
@@ -167,8 +171,14 @@ def capture_configuration(manager, paths, *, identities=(), known_identities=Non
             if (
                 saved["present"]
                 and memory["present"]
-                and fingerprint(saved["value"]) in known
-                and fingerprint(memory["value"]) in known
+                and any(
+                    configuration_identity_matches(path, saved["value"], identity)
+                    for identity in known
+                )
+                and any(
+                    configuration_identity_matches(path, memory["value"], identity)
+                    for identity in known
+                )
             ):
                 continue
             raise CleanuparrSetupError(
@@ -185,7 +195,9 @@ def _matches(manager, raw, snapshot):
         return False
     effective = _effective(manager, raw)
     return all(
-        fingerprint(_state(effective, row["path"])) == row["fingerprint"]
+        target_state_identity_matches(
+            row["path"], _state(effective, row["path"]), row["fingerprint"]
+        )
         for row in snapshot["identities"]
     )
 
@@ -206,17 +218,15 @@ def validate_configuration(manager, guard, *, owned_ram_changes=False):
         paths = [row["path"] for row in baseline["paths"]]
         for row in baseline["identities"]:
             state = _state(manager.config, row["path"])
-            actual = (
-                fingerprint(_masked(state, row["path"], paths))
-                if owned_ram_changes
-                else fingerprint(state)
+            observed = (
+                _masked(state, row["path"], paths) if owned_ram_changes else state
             )
             expected = (
                 row.get("ram_masked_fingerprint", row["masked_fingerprint"])
                 if owned_ram_changes
                 else row.get("ram_fingerprint", row["fingerprint"])
             )
-            if actual != expected:
+            if not target_state_identity_matches(row["path"], observed, expected):
                 raise CleanuparrSetupError(
                     "An involved runtime configuration changed after review. Save or discard only that service's intended edits, then obtain a fresh migration preview."
                 )

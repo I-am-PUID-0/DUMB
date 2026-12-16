@@ -15,6 +15,10 @@ from utils.arrangement_http import ApiClient, ApiError
 from utils.cleanuparr_settings import CleanuparrSetupError, _state_path, instance_url
 from utils.core_services import get_core_services
 from utils.integration_ownership import fingerprint
+from utils.cleanuparr_transition_identity import (
+    legacy_target_identity_matches,
+    target_identity_matches,
+)
 from utils.cleanuparr_transition_io import (
     read_receipt as read_ownership,
     write_receipt as write_ownership,
@@ -208,8 +212,15 @@ def _verify_unconfirmed_target(receipt, current):
         receipt
         and not receipt.get("configuration_written")
         and current is not None
-        and fingerprint(current) != receipt.get("proposal_config_identity")
-        and current != receipt.get("original_placeholder")
+        and not target_identity_matches(
+            current, receipt.get("proposal_config_identity")
+        )
+        and not (
+            isinstance(receipt.get("original_placeholder"), dict)
+            and target_identity_matches(
+                current, fingerprint(receipt["original_placeholder"])
+            )
+        )
     ):
         raise CleanuparrSetupError(
             "The unconfirmed migration-owned target has unsaved configuration changes. Existing settings were preserved; review its retained preparation before retrying."
@@ -276,10 +287,13 @@ def target_proposal(
             "The migration-owned runtime changed after preparation. Retained state was preserved for explicit review."
         )
     if receipt.get("configuration_written"):
-        if not isinstance(existing, dict) or fingerprint(existing) not in {
-            receipt.get("configured_identity"),
-            receipt.get("expected_launch_identity"),
-        }:
+        if not isinstance(existing, dict) or not any(
+            target_identity_matches(existing, identity)
+            for identity in (
+                receipt.get("configured_identity"),
+                receipt.get("expected_launch_identity"),
+            )
+        ):
             raise CleanuparrSetupError(
                 "The migration-owned target configuration changed or was removed. Existing state was preserved for review."
             )
@@ -287,7 +301,7 @@ def target_proposal(
     elif (
         receipt
         and isinstance(existing, dict)
-        and fingerprint(existing) == receipt.get("proposal_config_identity")
+        and target_identity_matches(existing, receipt.get("proposal_config_identity"))
     ):
         candidate, create, placeholder = copy.deepcopy(existing), False, False
     elif isinstance(existing, dict) and not _untouched_default(
@@ -475,6 +489,106 @@ def retained_target_guard(
     return guard
 
 
+def _binding_guard(receipt, source, target, identities):
+    guard = receipt.get("binding_configuration_guard")
+    if guard is None:
+        return None
+    leaf = ("cleanuparr", "instances", target, "env", "BIND_ADDRESS")
+    scope = {
+        ("neutarr", "instances", source),
+        ("cleanuparr", "instances", target),
+        *map(tuple, identities),
+    }
+    for snapshot in (guard.get("baseline"), guard.get("pending")):
+        if snapshot is None:
+            continue
+        if {tuple(row["path"]) for row in snapshot["paths"]} != {leaf} or {
+            tuple(row["path"]) for row in snapshot["identities"]
+        } != scope:
+            raise CleanuparrSetupError(
+                "The retained launch write does not match this exact preparation scope."
+            )
+    return guard
+
+
+def _canonical_running_binding(
+    manager, source, name, target, receipt, path, identities, known
+):
+    from utils.cleanuparr_runtime import (
+        cleanuparr_launch_config,
+        validate_cleanuparr_native_listener,
+    )
+
+    guard = _binding_guard(receipt, source, name, identities)
+    trusted = tuple(known.get(("cleanuparr", "instances", name), ()))
+    legacy = any(
+        legacy_target_identity_matches(target, identity) for identity in trusted
+    )
+    if guard is None and not legacy:
+        return
+    launch = cleanuparr_launch_config(target)
+    desired = copy.deepcopy(target)
+    if (
+        target.get("bind_address") != "0.0.0.0"
+        or not isinstance(desired.get("env"), dict)
+        or desired["env"].get("BIND_ADDRESS") not in {"127.0.0.1", "0.0.0.0"}
+    ):
+        raise CleanuparrSetupError(
+            "The running legacy target needs normal configuration before preparation."
+        )
+    desired["env"]["BIND_ADDRESS"] = "0.0.0.0"
+    if fingerprint(desired) != fingerprint({**copy.deepcopy(target), **launch}):
+        raise CleanuparrSetupError(
+            "The running legacy target has other launch changes requiring review."
+        )
+    validate_cleanuparr_native_listener(target, launch)
+    leaf = ("cleanuparr", "instances", name, "env", "BIND_ADDRESS")
+    if guard is None:
+        guard = capture_configuration(
+            manager,
+            [leaf],
+            identities=[("neutarr", "instances", source), *identities],
+            known_identities=known,
+        )
+        receipt["binding_configuration_guard"] = guard
+    validate_changes(manager, guard, {leaf: present("0.0.0.0")}, owned_ram_changes=True)
+    previous = target["env"]["BIND_ADDRESS"]
+    target["env"]["BIND_ADDRESS"] = "0.0.0.0"
+
+    def journal(current):
+        receipt["binding_configuration_guard"] = current
+        write_ownership(path, receipt)
+
+    try:
+        save_owned_configuration(manager, [leaf], guard=guard, journal=journal)
+    except Exception:
+        if not guard.get("write_attempted"):
+            target["env"]["BIND_ADDRESS"] = previous
+        raise
+
+
+def provisioned_configuration_identities(manager, source, name, path):
+    if path is None:
+        return {}
+    receipt = read_ownership(path)
+    target = manager.config["cleanuparr"]["instances"][name]
+    current = fingerprint(target)
+    if (
+        receipt.get("source_instance") != source
+        or receipt.get("target_instance") != name
+        or receipt.get("configured_identity") != current
+    ):
+        raise CleanuparrSetupError(
+            "The owned target changed before its prepared configuration was captured."
+        )
+    known = {current}
+    if target.get("bind_address") == "0.0.0.0":
+        without_default = copy.deepcopy(target)
+        without_default.pop("bind_address")
+        known.add(fingerprint(without_default))
+    return {("cleanuparr", "instances", name): known}
+
+
 def provision_target(
     manager,
     handler,
@@ -512,11 +626,34 @@ def provision_target(
         if receipt
         else None
     )
+    target_node = ("cleanuparr", "instances", name)
+    if known and any(
+        legacy_target_identity_matches(candidate, identity)
+        for identity in tuple(known[target_node])
+    ):
+        from utils.cleanuparr_runtime import cleanuparr_launch_config
+
+        rendered = {**copy.deepcopy(candidate), **cleanuparr_launch_config(candidate)}
+        precise = copy.deepcopy(candidate)
+        if isinstance(precise.get("env"), dict):
+            precise["env"]["BIND_ADDRESS"] = "0.0.0.0"
+            if fingerprint(precise) == fingerprint(rendered):
+                for value in (candidate, precise):
+                    known[target_node].add(fingerprint(value))
+                    without_default = copy.deepcopy(value)
+                    without_default.pop("bind_address")
+                    known[target_node].add(fingerprint(without_default))
+    binding_guard = _binding_guard(
+        receipt or {}, source_instance, name, configuration_identities
+    )
     retained_guard = retained_target_guard(
         manager, receipt, source_instance, name, configuration_identities
     )
     recovering_write = retained_guard is not None
-    if recovering_write:
+    if binding_guard is not None:
+        validate_configuration(manager, binding_guard, owned_ram_changes=True)
+        guard = binding_guard
+    elif recovering_write:
         guard = retained_guard
     else:
         guard = assert_saved_configuration(
@@ -628,7 +765,18 @@ def provision_target(
     receipt["expected_launch_identity"] = expected_native_identity
     write_ownership(path, receipt)
     try:
-        if not _running(handler, target["process_name"]):
+        if _running(handler, target["process_name"]):
+            _canonical_running_binding(
+                manager,
+                source_instance,
+                name,
+                target,
+                receipt,
+                path,
+                configuration_identities,
+                known or {},
+            )
+        else:
             receipt["stage"] = "installing"
             write_ownership(path, receipt)
             process, error = updater.auto_update(
@@ -636,10 +784,10 @@ def provision_target(
             )
             if not process or error:
                 raise failed_setup_result(error)
-        if fingerprint(target) not in {
-            receipt["configured_identity"],
-            expected_native_identity,
-        }:
+        if not any(
+            target_identity_matches(target, identity)
+            for identity in (receipt["configured_identity"], expected_native_identity)
+        ):
             raise CleanuparrSetupError(
                 "The target changed outside its owned native setup. It was preserved for explicit review."
             )

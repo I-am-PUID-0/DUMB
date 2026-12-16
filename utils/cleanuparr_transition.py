@@ -37,6 +37,7 @@ from utils.integration_ownership import (
     fingerprint,
     write_ownership as write_native_ownership,
 )
+from utils.cleanuparr_transition_identity import target_identity_matches
 from utils.cleanuparr_transition_io import (
     read_receipt as read_ownership,
     write_receipt as write_ownership,
@@ -53,6 +54,7 @@ from utils.cleanuparr_transition_persistence import (
 from utils.cleanuparr_transition_target import (
     notice_subject,
     provision_target,
+    provisioned_configuration_identities,
     target_proposal,
     provision_status,
     update_provision_receipt,
@@ -940,9 +942,9 @@ def prepare_transition(
             and retained.get("source_fingerprint") == source_fingerprint
         ):
             saved = read_ownership(_path(retained["prepared_id"], directory=directory))
-            if saved.get("target_identity") == fingerprint(target) and fingerprint(
-                policies
-            ) == fingerprint(saved.get("native_prepared")):
+            if target_identity_matches(
+                target, saved.get("target_identity")
+            ) and fingerprint(policies) == fingerprint(saved.get("native_prepared")):
                 return retained
         owned_ids = {
             row.get("id") for row in (ownership.get("connections") or {}).values()
@@ -1010,6 +1012,9 @@ def prepare_transition(
             _persistence_paths(record),
             identities=_configuration_identities(
                 source_instance, target_instance, record["mappings"]
+            ),
+            known_identities=provisioned_configuration_identities(
+                manager, source_instance, target_instance, target_receipt
             ),
         )
         write_ownership(record_path, record)
@@ -1283,7 +1288,7 @@ def cutover_transition(
                 "The source changed after preparation; prepare a fresh transition."
             )
         target = _instance(manager.config, "cleanuparr", record["target_instance"])
-        if fingerprint(target) != record["target_identity"]:
+        if not target_identity_matches(target, record["target_identity"]):
             raise TransitionConflict("The target identity changed after preparation.")
         guard = _configuration_guard(manager, record)
         validate_changes(manager, guard, _cutover_changes(manager, record))
@@ -1511,10 +1516,13 @@ def rollback_transition(
             )
         source = _instance(manager.config, "neutarr", record["source_instance"])
         target = _instance(manager.config, "cleanuparr", record["target_instance"])
-        if fingerprint(target) not in {
-            record["target_identity"],
-            record.get("target_cutover_identity"),
-        } or fingerprint(
+        if not any(
+            target_identity_matches(target, identity)
+            for identity in (
+                record["target_identity"],
+                record.get("target_cutover_identity"),
+            )
+        ) or fingerprint(
             {key: value for key, value in source.items() if key != "enabled"}
         ) != fingerprint(
             {

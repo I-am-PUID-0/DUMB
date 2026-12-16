@@ -376,6 +376,27 @@ def _harden_empty_managed_namespace(state, owner, data_root, *, declared_state):
         os.fsync(descriptor)
 
 
+def validate_cleanuparr_native_listener(config, launch):
+    """Check native listener overrides without changing files or launch settings."""
+    from utils.cleanuparr_postgres import read_cleanuparr_native_config
+
+    native = {
+        str(key).upper(): value
+        for key, value in read_cleanuparr_native_config({**config, **launch}).items()
+    }
+    for key in ("PORT", "BIND_ADDRESS", "BASE_PATH"):
+        if key not in native:
+            continue
+        value = str(native[key])
+        expected = launch["env"][key]
+        if key == "BASE_PATH":
+            value = value.rstrip("/")
+        if value != expected:
+            raise CleanuparrConfigurationError(
+                "Cleanuparr native PORT, BIND_ADDRESS or BASE_PATH overrides the selected managed listener; align the native file before starting. Existing native settings were retained."
+            )
+
+
 def prepare_cleanuparr_configuration(config, controller_config):
     """Prepare one private leaf, without recursively changing existing state."""
     launch = cleanuparr_launch_config(config)
@@ -476,25 +497,10 @@ def prepare_cleanuparr_configuration(config, controller_config):
     from utils.cleanuparr_postgres import (
         prepare_cleanuparr_database_config,
         cleanuparr_postgres_environment,
-        read_cleanuparr_native_config,
     )
 
     selected = {**config, **launch}
-    native = {
-        str(key).upper(): value
-        for key, value in read_cleanuparr_native_config(selected).items()
-    }
-    for key in ("PORT", "BIND_ADDRESS", "BASE_PATH"):
-        if key not in native:
-            continue
-        value = str(native[key])
-        expected = launch["env"][key]
-        if key == "BASE_PATH":
-            value = value.rstrip("/")
-        if value != expected:
-            raise CleanuparrConfigurationError(
-                "Cleanuparr native PORT, BIND_ADDRESS or BASE_PATH overrides the selected managed listener; align the native file before starting. Existing native settings were retained."
-            )
+    validate_cleanuparr_native_listener(config, launch)
     prepare_cleanuparr_database_config(
         selected, controller_config.get("postgres") or {}
     )
