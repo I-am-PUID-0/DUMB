@@ -48,7 +48,12 @@ UI_SERVICE_DEFS = [
     {"name": "tautulli", "config_key": "tautulli"},
     {"name": "bazarr", "config_key": "bazarr"},
     {"name": "neutarr", "config_key": "neutarr"},
-    {"name": "cleanuparr", "config_key": "cleanuparr", "path": "/cleanuparr/"},
+    {
+        "name": "cleanuparr",
+        "config_key": "cleanuparr",
+        "path": "/cleanuparr/",
+        "path_prefix": "/cleanuparr",
+    },
     {"name": "seerr", "config_key": "seerr"},
     {"name": "profilarr", "config_key": "profilarr"},
     {"name": "pulsarr", "config_key": "pulsarr"},
@@ -508,7 +513,23 @@ def generate_traefik_config(services: List[Dict[str, Any]]) -> Dict[str, Any]:
             # Skip prefix middleware for services where path already handles routing
             # Emby/Jellyfin use path_prefix="/web" but path="/web/index.html" handles root
             # The negative lookahead regex isn't supported by Go regex engine
-            if service_name in ("traefik", "emby", "jellyfin"):
+            if service.get("config_key") == "cleanuparr":
+                # The document adapter removes the native base from browser
+                # URLs, but the native server still needs it for assets, APIs
+                # and hubs. Normalize an already-prefixed path before adding
+                # it exactly once. Both rules use Go/RE2-compatible syntax.
+                normalize_base = f"{service_name}_native_base"
+                traefik_config["http"]["middlewares"][normalize_base] = {
+                    "replacePathRegex": {
+                        "regex": rf"^/{re.escape(prefix_clean)}(/|$)",
+                        "replacement": "/",
+                    }
+                }
+                traefik_config["http"]["middlewares"][replace_all_middleware] = {
+                    "addPrefix": {"prefix": f"/{prefix_clean}"}
+                }
+                middlewares.extend([normalize_base, replace_all_middleware])
+            elif service_name in ("traefik", "emby", "jellyfin"):
                 add_prefix_middleware = None
             else:
                 regex = rf"^/(?!{prefix_clean}(?:/|$))(.*)"

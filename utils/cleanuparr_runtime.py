@@ -114,6 +114,11 @@ def cleanuparr_launch_config(config):
         raise CleanuparrConfigurationError(
             "Cleanuparr port must be an integer between 1 and 65535."
         )
+    bind_address = config.get("bind_address", "0.0.0.0")
+    if bind_address not in ("0.0.0.0", "127.0.0.1"):
+        raise CleanuparrConfigurationError(
+            "Cleanuparr bind_address must be 0.0.0.0 or 127.0.0.1."
+        )
     env = deepcopy(config.get("env") or {})
     if not isinstance(env, dict):
         raise CleanuparrConfigurationError("Cleanuparr environment must be an object.")
@@ -136,7 +141,9 @@ def cleanuparr_launch_config(config):
                 os.path.realpath(paths["config_dir"]), "logs"
             ),
             "PORT": str(port),
-            "BIND_ADDRESS": "127.0.0.1",
+            # This selector owns the listener, including an older managed env
+            # value saved when all native instances were forced to loopback.
+            "BIND_ADDRESS": bind_address,
             "BASE_PATH": "/cleanuparr",
         }
     )

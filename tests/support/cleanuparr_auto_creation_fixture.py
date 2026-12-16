@@ -13,9 +13,12 @@ supervisors are not started; only these scoped lifecycle dependencies are wired.
 
 For an offline production-layout qualification, additionally pass
 ``--production-layout --accepted-payload-root /absolute/qualification-inputs``.
-That private input directory must contain only ``payload/`` and its matching
+That private input directory must provide ``payload/`` and its matching
 controller-owned ``accepted-runtime.json`` receipt. The actual installer restores
 the verified accepted cache after reservation; no installation success is mocked.
+Optionally add ``--ui-proof-pause`` to check anonymous assets over a non-loopback
+interface and allow at most 180 seconds for a lab browser. The printed root-owned
+completion signal resumes the lifecycle; no native credentials are printed.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import fcntl
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -33,13 +38,14 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 from types import SimpleNamespace
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
 
 SOURCE_INSTANCE = "Library Books"
 SOURCE_PROCESS = "Synthetic acquisition automation"
@@ -92,6 +98,109 @@ def unused_port():
     with socket.socket() as connection:
         connection.bind(("127.0.0.1", 0))
         return connection.getsockname()[1]
+
+
+def _non_loopback_ipv4():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+        for _index, name in socket.if_nameindex():
+            try:
+                info = fcntl.ioctl(
+                    connection.fileno(), 0x8915, struct.pack("256s", name.encode()[:15])
+                )
+            except OSError:
+                continue
+            address = socket.inet_ntoa(info[20:24])
+            if not address.startswith("127.") and address != "0.0.0.0":
+                return address
+    raise RuntimeError("Native UI qualification requires a non-loopback IPv4 interface")
+
+
+def _native_ui_proof(target, address, input_root, processes):
+    """Check real anonymous assets and pause briefly for an external lab browser."""
+    import requests
+
+    class Assets(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.entries = []
+
+        def handle_starttag(self, tag, attributes):
+            values = dict(attributes)
+            if tag == "script" and values.get("src"):
+                self.entries.append((values["src"], "javascript"))
+            elif (
+                tag == "link"
+                and values.get("rel") == "stylesheet"
+                and values.get("href")
+            ):
+                self.entries.append((values["href"], "css"))
+
+    origin = f"http://{address}:{target['port']}"
+    base = origin + "/cleanuparr/"
+    with requests.Session() as session:
+        session.trust_env = False
+        assert session.get(base + "health/ready", timeout=5).status_code == 200
+        page = session.get(base, timeout=5)
+        assert page.status_code == 200 and "_server_base_path" in page.text
+        parser = Assets()
+        parser.feed(page.text)
+        checked = []
+        for path, kind in parser.entries:
+            url = urljoin(base, path)
+            if urlsplit(url).netloc != urlsplit(origin).netloc:
+                continue
+            response = session.get(url, timeout=5)
+            content_type = response.headers.get("Content-Type", "").lower()
+            assert response.status_code == 200
+            assert (
+                ("javascript" in content_type or "ecmascript" in content_type)
+                if kind == "javascript"
+                else "text/css" in content_type
+            )
+            assert response.content and b"<html" not in response.content[:80].lower()
+            checked.append(kind)
+        assert "javascript" in checked and "css" in checked
+        status = session.get(base + "api/auth/status", timeout=5)
+        assert status.status_code == 200 and status.json().get("setupCompleted") is True
+    complete = input_root / "ui-proof-complete"
+    if os.path.lexists(complete):
+        raise RuntimeError(
+            "Use a fresh UI proof signal; an earlier signal was preserved"
+        )
+    ready = {
+        "native_url": base,
+        "release": "v2.11.3",
+        "source_commit": RELEASE_SOURCE_COMMIT,
+        "fresh_fixture_account": True,
+        "automation_paused": True,
+        "local_assets_checked": len(checked),
+        "complete_signal": str(complete),
+        "pause_limit_seconds": 180,
+    }
+    descriptor = os.open(
+        input_root / "ui-proof-ready.json",
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+    )
+    with os.fdopen(descriptor, "w") as output:
+        json.dump(ready, output)
+    print("NATIVE_UI_PROOF_READY " + json.dumps(ready, sort_keys=True), flush=True)
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        assert all(process.poll() is None for process in processes)
+        if os.path.lexists(complete):
+            info = complete.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != 0
+                or info.st_mode & 0o022
+            ):
+                raise RuntimeError(
+                    "The UI proof signal must be a root-owned regular file"
+                )
+            return
+        time.sleep(0.1)
+    raise RuntimeError("The bounded native UI browser qualification pause expired")
 
 
 def _stamp(path):
@@ -408,7 +517,14 @@ class LocalApi:
         return self.request("POST", path, **kwargs)
 
 
-def qualify(root, original, *, production_layout=False, accepted_payload_root=None):
+def qualify(
+    root,
+    original,
+    *,
+    production_layout=False,
+    accepted_payload_root=None,
+    ui_proof_pause=False,
+):
     _assert_private_namespace(original)
     required_mounts = set(MOUNTPOINTS)
     if production_layout:
@@ -491,12 +607,14 @@ def qualify(root, original, *, production_layout=False, accepted_payload_root=No
     import requests
 
     normal_request = requests.Session.request
+    public_address = _non_loopback_ipv4() if ui_proof_pause else None
 
     def local_request(session, method, url, *args, **kwargs):
         if accepted_payload_root is not None and urlsplit(url).hostname not in {
             "127.0.0.1",
             "localhost",
             "::1",
+            public_address,
         }:
             raise RuntimeError("Offline qualification refused a non-loopback request")
         return normal_request(session, method, url, *args, **kwargs)
@@ -732,6 +850,11 @@ def qualify(root, original, *, production_layout=False, accepted_payload_root=No
                 "Normal dynamic install/start, accepted release receipt, service UID1000, paused native readback: passed",
                 flush=True,
             )
+            if ui_proof_pause:
+                _native_ui_proof(
+                    target, public_address, accepted_payload_root, known_children
+                )
+                summary["native_non_loopback_ui_assets"] = True
 
             switched = _response(
                 second.post(
@@ -870,7 +993,14 @@ def _remove_boot_alias(scratch):
     alias.unlink()
 
 
-def _inside(original, scratch, *, production_layout=False, accepted_payload_root=None):
+def _inside(
+    original,
+    scratch,
+    *,
+    production_layout=False,
+    accepted_payload_root=None,
+    ui_proof_pause=False,
+):
     _assert_private_namespace(original)
     created, mounted = [], []
     try:
@@ -908,6 +1038,7 @@ def _inside(original, scratch, *, production_layout=False, accepted_payload_root
             original,
             production_layout=production_layout,
             accepted_payload_root=accepted_payload_root,
+            ui_proof_pause=ui_proof_pause,
         )
     finally:
         import logging
@@ -926,7 +1057,9 @@ def _inside(original, scratch, *, production_layout=False, accepted_payload_root
             Path(point).rmdir()
 
 
-def isolate(*, production_layout=False, accepted_payload_root=None):
+def isolate(
+    *, production_layout=False, accepted_payload_root=None, ui_proof_pause=False
+):
     if os.geteuid() != 0 or not Path("/.dockerenv").exists():
         raise RuntimeError(
             "Run this opt-in fixture as root in the DUMB development container"
@@ -937,6 +1070,10 @@ def isolate(*, production_layout=False, accepted_payload_root=None):
         )
     if production_layout and os.path.lexists("/cleanuparr"):
         raise RuntimeError("Production-layout alias must be originally absent")
+    if ui_proof_pause and not production_layout:
+        raise RuntimeError(
+            "UI browser proof requires the isolated qualified offline layout"
+        )
     original = os.readlink("/proc/self/ns/mnt")
     scratch = Path(
         tempfile.mkdtemp(
@@ -981,6 +1118,7 @@ def isolate(*, production_layout=False, accepted_payload_root=None):
             "--scratch",
             str(scratch),
             *(["--production-layout"] if production_layout else []),
+            *(["--ui-proof-pause"] if ui_proof_pause else []),
             *(
                 ["--accepted-payload-root", str(accepted_payload_root)]
                 if accepted_payload_root is not None
@@ -1034,6 +1172,7 @@ if __name__ == "__main__":
     parser.add_argument("--source-server", type=int)
     parser.add_argument("--production-layout", action="store_true")
     parser.add_argument("--accepted-payload-root", type=Path)
+    parser.add_argument("--ui-proof-pause", action="store_true")
     arguments = parser.parse_args()
     if arguments.source_server:
         _source_server(arguments.source_server)
@@ -1041,6 +1180,7 @@ if __name__ == "__main__":
         isolate(
             production_layout=arguments.production_layout,
             accepted_payload_root=arguments.accepted_payload_root,
+            ui_proof_pause=arguments.ui_proof_pause,
         )
     elif arguments.inside and arguments.scratch:
         _inside(
@@ -1048,6 +1188,7 @@ if __name__ == "__main__":
             arguments.scratch,
             production_layout=arguments.production_layout,
             accepted_payload_root=arguments.accepted_payload_root,
+            ui_proof_pause=arguments.ui_proof_pause,
         )
     else:
         parser.error("Use --isolate; direct live-controller qualification is refused")

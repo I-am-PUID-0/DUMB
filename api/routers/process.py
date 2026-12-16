@@ -33,7 +33,7 @@ from utils.cli_source_capabilities import cli_mount_backend, cli_source_capabili
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
 from utils.notice_identity import update_notice_preference_key
-from utils.startup_readiness import valid_startup_id
+from utils.startup_readiness import startup_attempt_scope, valid_startup_id
 from utils.runtime_paths import pyproject_file
 from utils.arrangement_catalog import service_metadata
 from utils.dependency_map import (
@@ -2522,7 +2522,7 @@ async def stop_service(
                     "process_name": process_name,
                     "media_protection": protection["preflight"],
                 }
-            process_handler.stop_process(process_name)
+            process_handler.stop_process(process_name, readiness_intent=True)
             success = True
             logger.info(f"{process_name} stopped successfully.")
             record_diagnostic_event(
@@ -2610,28 +2610,31 @@ async def restart_service(
                 raise HTTPException(status_code=400, detail=detail) from None
 
         try:
-            process_handler.stop_process(process_name)
-            logger.info(f"{process_name} stopped successfully.")
+            with startup_attempt_scope(process_handler, process_name):
+                process_handler.stop_process(process_name)
+                logger.info(f"{process_name} stopped successfully.")
 
-            service_config = find_service_config(CONFIG_MANAGER.config, process_name)
-            if not service_config:
-                raise HTTPException(
-                    status_code=404, detail="Service configuration not found."
+                service_config = find_service_config(
+                    CONFIG_MANAGER.config, process_name
                 )
+                if not service_config:
+                    raise HTTPException(
+                        status_code=404, detail="Service configuration not found."
+                    )
 
-            if process_name in process_handler.setup_tracker:
-                # Let updater.auto_update() own setup/start flow to avoid duplicate
-                # setup/install passes during restart.
-                process_handler.setup_tracker.remove(process_name)
+                if process_name in process_handler.setup_tracker:
+                    # Let updater.auto_update() own setup/start flow to avoid duplicate
+                    # setup/install passes during restart.
+                    process_handler.setup_tracker.remove(process_name)
 
-            auto_update_enabled = service_config.get("auto_update", False)
-            process, error = updater.auto_update(
-                process_name, enable_update=auto_update_enabled
-            )
-            if not process:
-                raise HTTPException(
-                    status_code=500, detail=f"Failed to restart: {error}"
+                auto_update_enabled = service_config.get("auto_update", False)
+                process, error = updater.auto_update(
+                    process_name, enable_update=auto_update_enabled
                 )
+                if not process:
+                    raise HTTPException(
+                        status_code=500, detail=f"Failed to restart: {error}"
+                    )
 
             logger.info(f"{process_name} started successfully.")
 

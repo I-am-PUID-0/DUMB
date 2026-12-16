@@ -1681,6 +1681,7 @@
         "suppress_logging": false,
         "log_level": "INFO",
         "port": 11011,
+        "bind_address": "0.0.0.0",
         "auto_update": false,
         "auto_update_mode": "install",
         "auto_update_interval": 24,

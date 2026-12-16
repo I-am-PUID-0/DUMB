@@ -6329,6 +6329,13 @@
                   "minimum": 1,
                   "maximum": 65535
                 },
+                "bind_address": {
+                  "type": "string",
+                  "enum": [
+                    "0.0.0.0",
+                    "127.0.0.1"
+                  ]
+                },
                 "auto_update": {
                   "type": "boolean"
                 },

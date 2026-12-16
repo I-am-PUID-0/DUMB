@@ -304,6 +304,24 @@ class CleanuparrConnectionsTests(CleanuparrFixture):
         with self.assertRaises(settings.CleanuparrSetupError):
             settings.managed_native_credentials(self.config, "other")
 
+    def test_native_login_can_be_rediscovered_after_reload_without_consuming_or_resetting_it(
+        self,
+    ):
+        _client, path, _state = self.bootstrap()
+        before = path.read_bytes()
+        first = settings.managed_native_credentials(self.config, "fixture")
+        reloaded = json.loads(json.dumps(self.config))
+        target = reloaded["cleanuparr"]["instances"]["fixture"]
+        target.update(auto_setup=True, bind_address="0.0.0.0")
+        target["env"] = {"BIND_ADDRESS": "0.0.0.0"}
+        calls = len(self.api.calls)
+        for _attempt in range(2):
+            repeated = settings.managed_native_credentials(reloaded, "fixture")
+            self.assertEqual(set(repeated), {"instance", "username", "password"})
+            self.assertTrue(repeated == first)
+        self.assertTrue(path.read_bytes() == before)
+        self.assertEqual(len(self.api.calls), calls)
+
     def test_native_login_endpoint_requires_auth_and_disables_caching(self):
         if os.environ.get("DUMB_CLEANUPARR_API_TEST_CHILD") != "1":
             # Other discovery modules deliberately install FastAPI doubles in

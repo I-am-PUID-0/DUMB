@@ -1,10 +1,17 @@
 """Native path isolation and exact-payload rollback contracts."""
 
 from contextlib import nullcontext
+import fcntl
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 import platform
 import shutil
+import socket
+import struct
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -32,7 +39,111 @@ class CleanuparrNativeIsolationTests(unittest.TestCase):
         self.assertEqual(launch["env"]["CLEANUPARR_CONFIG_PATH"], "/cleanuparr/usenet")
         self.assertEqual(launch["env"]["PORT"], "11012")
         self.assertEqual(launch["command"], ["/opt/cleanuparr/usenet/Cleanuparr"])
-        self.assertEqual(launch["env"]["BIND_ADDRESS"], "127.0.0.1")
+        self.assertEqual(launch["env"]["BIND_ADDRESS"], "0.0.0.0")
+
+    def test_managed_listener_selection_replaces_old_derived_environment(self):
+        for selected in ("0.0.0.0", "127.0.0.1"):
+            with self.subTest(selected=selected):
+                launch = cleanuparr_launch_config(
+                    {"bind_address": selected, "env": {"BIND_ADDRESS": "127.0.0.1"}}
+                )
+                self.assertEqual(launch["env"]["BIND_ADDRESS"], selected)
+        self.assertEqual(
+            cleanuparr_launch_config({"env": {"BIND_ADDRESS": "127.0.0.1"}})["env"][
+                "BIND_ADDRESS"
+            ],
+            "0.0.0.0",
+        )
+
+    def test_unknown_managed_listener_cannot_escape_the_local_integration_contract(
+        self,
+    ):
+        for value in (None, "localhost", "::", "0.0.0.0\n", True, [], {}):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(CleanuparrConfigurationError),
+            ):
+                cleanuparr_launch_config({"bind_address": value})
+
+    def test_rendered_native_listener_is_reachable_on_a_non_loopback_interface(self):
+        address = None
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+            for _index, name in socket.if_nameindex():
+                try:
+                    result = fcntl.ioctl(
+                        connection.fileno(),
+                        0x8915,  # Linux SIOCGIFADDR; inspect local interfaces only.
+                        struct.pack("256s", name.encode()[:15]),
+                    )
+                except OSError:
+                    continue
+                candidate = socket.inet_ntoa(result[20:24])
+                if not candidate.startswith("127.") and candidate != "0.0.0.0":
+                    address = candidate
+                    break
+        if address is None:
+            self.skipTest("No non-loopback local IPv4 interface is available")
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(
+                    200 if self.path == "/cleanuparr/health/ready" else 404
+                )
+                self.end_headers()
+                self.wfile.write(b"fixture ready")
+
+            def log_message(self, *_args):
+                pass
+
+        for selected in ("0.0.0.0", "127.0.0.1"):
+            launch = cleanuparr_launch_config({"bind_address": selected})
+            with HTTPServer((launch["env"]["BIND_ADDRESS"], 0), Handler) as server:
+                worker = threading.Thread(
+                    target=lambda: server.serve_forever(poll_interval=0.01), daemon=True
+                )
+                worker.start()
+                try:
+                    connection = http.client.HTTPConnection(
+                        address, server.server_port, timeout=3
+                    )
+                    try:
+                        if selected == "127.0.0.1":
+                            with self.assertRaises(OSError):
+                                connection.request("GET", "/cleanuparr/health/ready")
+                                connection.getresponse()
+                        else:
+                            connection.request("GET", "/cleanuparr/health/ready")
+                            response = connection.getresponse()
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.read(), b"fixture ready")
+                    finally:
+                        connection.close()
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=5)
+                    self.assertFalse(worker.is_alive())
+
+    def test_private_candidate_probe_never_uses_the_public_runtime_binding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            candidate = Path(temporary)
+            process = Mock()
+            process.poll.return_value = None
+            session = Mock()
+            session.get.side_effect = [
+                SimpleNamespace(status_code=200),
+                SimpleNamespace(status_code=200, text="<html>fixture</html>"),
+            ]
+            with (
+                patch.object(
+                    installer.subprocess, "Popen", return_value=process
+                ) as popen,
+                patch.object(installer.requests, "Session", return_value=session),
+                patch.object(installer, "_stop_group") as stop,
+            ):
+                installer._probe_candidate(candidate)
+            self.assertEqual(popen.call_args.kwargs["env"]["BIND_ADDRESS"], "127.0.0.1")
+            self.assertTrue(popen.call_args.kwargs["start_new_session"])
+            stop.assert_called_once_with(process)
 
     def test_program_state_overlap_and_shared_system_roots_are_refused(self):
         for runtime, state in (

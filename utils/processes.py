@@ -8,6 +8,7 @@ from utils.config_loader import CONFIG_MANAGER
 from utils import infinidysk_v2_runtime
 from utils.infinidysk_v2_topology import suppress_rclone
 from utils.cli_debrid_runtime import (
+    cli_battery_is_embedded,
     cli_battery_is_managed,
     cli_battery_topology,
     prepare_cli_debrid_runtime,
@@ -20,6 +21,9 @@ from utils.service_health import ServiceHealthMonitor
 from utils.startup_readiness import (
     current_readiness_state,
     new_startup_id,
+    readiness_roster,
+    readiness_service_catalog,
+    service_configuration_identity,
     snapshot_is_fresh,
     startup_failure_fingerprint,
     startup_history_subject,
@@ -135,6 +139,8 @@ class ProcessHandler:
         self.startup_revision = 0
         self.startup_current_readiness = None
         self.startup_current_services = {}
+        self.startup_stopped_services = {}
+        self.startup_intent_generations = {}
         self.startup_recovery_generation = 0
         self.startup_refresh_lock = threading.Lock()
         self.startup_monitor_stop = threading.Event()
@@ -163,14 +169,9 @@ class ProcessHandler:
         # Serialize the snapshot and replacement together: a late probe must not
         # overwrite a newer shutdown/recovery/history transition on disk.
         with self.startup_lock:
+            context = self._startup_context()
             payload = {
-                "phase": self.startup_phase,
-                "maintenance_kind": getattr(self, "startup_maintenance_kind", None),
-                "started_at": self.startup_started_at,
-                "completed_at": self.startup_completed_at,
-                "expected_services": sorted(self.startup_expected_services),
-                "failures": dict(self.startup_failures),
-                "startup_id": getattr(self, "startup_id", None),
+                **{key: value for key, value in context.items() if key != "revision"},
                 "current_readiness": copy.deepcopy(
                     getattr(self, "startup_current_readiness", None)
                 ),
@@ -190,6 +191,7 @@ class ProcessHandler:
                 # Their newer lifecycle snapshot must win, including on disk.
                 if (
                     getattr(self, "startup_revision", 0) != revision
+                    or self._startup_context() != context
                     or self.startup_phase != payload["phase"]
                     or getattr(self, "startup_current_readiness", None)
                     is not current_ref
@@ -248,6 +250,7 @@ class ProcessHandler:
         """
         name = self._normalize_process_name(process_name)
         with self.startup_lock:
+            self._forget_readiness_stopped(process_name)
             if not hasattr(self, "active_startup_attempts"):
                 self.active_startup_attempts = {}
             self.active_startup_attempts[name] = (
@@ -352,15 +355,133 @@ class ProcessHandler:
 
     def _startup_context(self):
         with self.startup_lock:
+            boot_expected = sorted(self.startup_expected_services)
             return {
                 "startup_id": self.startup_id,
                 "revision": self.startup_revision,
                 "phase": self.startup_phase,
                 "maintenance_kind": getattr(self, "startup_maintenance_kind", None),
-                "expected_services": sorted(self.startup_expected_services),
+                **self._current_readiness_roster(boot_expected),
                 "failures": dict(self.startup_failures),
                 "started_at": self.startup_started_at,
                 "completed_at": self.startup_completed_at,
+            }
+
+    def _readiness_configuration_identity(self, process_name):
+        try:
+            catalog = readiness_service_catalog(copy.deepcopy(CONFIG_MANAGER.config))
+            normalized = self._normalize_process_name(process_name)
+            for name, (family, instance, entry) in catalog.items():
+                if (
+                    self._normalize_process_name(name) == normalized
+                    and entry["enabled"]
+                ):
+                    return service_configuration_identity(family, instance, entry)
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            pass
+        return None
+
+    def _readiness_stop_generation(self, process_name):
+        lock = getattr(self, "startup_lock", None)
+        if lock is None:
+            return None
+        normalized = self._normalize_process_name(process_name)
+        with lock:
+            if self.shutting_down or getattr(self, "active_startup_attempts", {}).get(
+                normalized, 0
+            ):
+                return None
+            return getattr(self, "startup_intent_generations", {}).get(normalized, 0)
+
+    def _record_readiness_stopped(
+        self, name, process, process_group, configuration_identity, generation
+    ):
+        """Only a physically closed, explicitly stopped managed child grants intent."""
+        if (
+            not configuration_identity
+            or type(generation) is not int
+            or generation < 0
+            or process is None
+            or process.poll() is None
+            or type(process_group) is not int
+            or process_group <= 0
+            or self._process_group_alive(process_group)
+            or self.shutting_down
+            or self._readiness_configuration_identity(name) != configuration_identity
+        ):
+            return
+        normalized = self._normalize_process_name(name)
+        with self.startup_lock:
+            if (
+                getattr(self, "active_startup_attempts", {}).get(normalized, 0)
+                or getattr(self, "startup_intent_generations", {}).get(normalized, 0)
+                != generation
+            ):
+                return
+            self.startup_stopped_services[normalized] = configuration_identity
+
+    def _forget_readiness_stopped(self, process_name):
+        lock = getattr(self, "startup_lock", None)
+        if lock is not None:
+            with lock:
+                normalized = self._normalize_process_name(process_name)
+                if not hasattr(self, "startup_intent_generations"):
+                    self.startup_intent_generations = {}
+                self.startup_intent_generations[normalized] = (
+                    self.startup_intent_generations.get(normalized, 0) + 1
+                )
+                getattr(self, "startup_stopped_services", {}).pop(normalized, None)
+
+    def _current_readiness_roster(self, boot_expected):
+        if self.startup_phase not in {"ready", "degraded"}:
+            return readiness_roster(
+                boot_expected,
+                {name: (None, None, {"enabled": True}) for name in boot_expected},
+            )
+        try:
+            configuration = copy.deepcopy(CONFIG_MANAGER.config)
+            catalog = readiness_service_catalog(configuration)
+            stopped, managed = set(), set()
+            intents = getattr(self, "startup_stopped_services", {})
+            retained = set()
+            for name, (family, instance, entry) in catalog.items():
+                normalized = self._normalize_process_name(name)
+                if not entry["enabled"]:
+                    continue
+                if (
+                    family == "rclone"
+                    and suppress_rclone(configuration.get("infinidysk") or {}, entry)
+                ) or (
+                    family == "cli_battery"
+                    and cli_battery_is_embedded(
+                        configuration.get("cli_debrid") or {}, entry
+                    )
+                ):
+                    managed.add(name)
+                identity = intents.get(normalized)
+                if identity is None:
+                    continue
+                pid, process = self._find_process_entry(name)
+                if (
+                    identity != service_configuration_identity(family, instance, entry)
+                    or getattr(self, "active_startup_attempts", {}).get(normalized, 0)
+                    or (pid and (process is None or process.poll() is None))
+                ):
+                    continue
+                stopped.add(name)
+                retained.add(normalized)
+            for name in set(intents) - retained:
+                intents.pop(name, None)
+            return readiness_roster(
+                boot_expected, catalog, stopped=stopped, managed=managed
+            )
+        except (AttributeError, TypeError, ValueError, RuntimeError):
+            return {
+                "boot_expected_services": boot_expected,
+                "expected_services": boot_expected,
+                "inactive_services": {},
+                "roster_verified": False,
+                "roster_sha256": None,
             }
 
     def _startup_status_view(self):
@@ -382,8 +503,21 @@ class ProcessHandler:
                     "startup_id": context["startup_id"],
                     "phase": context["phase"],
                     "checked_at": None,
+                    **{
+                        key: context[key]
+                        for key in (
+                            "expected_services",
+                            "boot_expected_services",
+                            "roster_verified",
+                            "roster_sha256",
+                        )
+                    },
                     "state": current_readiness_state(
-                        context["phase"], [], context["failures"], {}
+                        context["phase"],
+                        [],
+                        context["failures"],
+                        {},
+                        roster_verified=False,
                     ),
                 }
             current["fresh"] = fresh
@@ -478,6 +612,9 @@ class ProcessHandler:
                 "phase": context["phase"],
                 "checked_at": checked_at,
                 "expected_services": context["expected_services"],
+                "boot_expected_services": context["boot_expected_services"],
+                "roster_verified": context["roster_verified"],
+                "roster_sha256": context["roster_sha256"],
                 "history_sha256": startup_failure_fingerprint(context["failures"]),
                 "services": identities,
                 "state": current_readiness_state(
@@ -485,6 +622,8 @@ class ProcessHandler:
                     context["expected_services"],
                     context["failures"],
                     identities,
+                    boot_expected=context["boot_expected_services"],
+                    roster_verified=context["roster_verified"],
                 ),
             }
             with self.startup_lock:
@@ -643,7 +782,7 @@ class ProcessHandler:
             startup_complete = self.startup_phase in STARTUP_TERMINAL_PHASES
             is_expected = any(
                 self._normalize_process_name(expected) == normalized_name
-                for expected in self.startup_expected_services
+                for expected in self._startup_context()["expected_services"]
             )
         if startup_complete and not is_expected:
             return True
@@ -888,6 +1027,7 @@ class ProcessHandler:
         requested_env = dict(env) if isinstance(env, dict) else None
         internal_name = self._prefixed_name(process_name)
         self._set_restart_disabled(internal_name, False)
+        self._forget_readiness_stopped(process_name)
         self._reset_healthcheck_state(internal_name)
         skip_setup = {"pgAgent"}
         key = None
@@ -1853,7 +1993,9 @@ class ProcessHandler:
                 process.terminate()
             return None
 
-    def stop_process(self, process_name, disable_restart=True):
+    def stop_process(
+        self, process_name, disable_restart=True, *, readiness_intent=False
+    ):
         from utils.installation_backup import installation_backup_blocker
 
         if not self.shutting_down and installation_backup_blocker():
@@ -1903,6 +2045,7 @@ class ProcessHandler:
                 "FUSE tuning helper termination requires review; the native process was not signalled.",
             )
         intentional_pid = None
+        readiness_stop = None
         try:
             process_description = process_name
             self.logger.info(f"Initiating shutdown for {process_description}")
@@ -1926,6 +2069,16 @@ class ProcessHandler:
                             policy_name = info.get("name", process_name)
                             break
                 policy = self._get_shutdown_policy(policy_name)
+                readiness_generation = (
+                    self._readiness_stop_generation(policy_name)
+                    if readiness_intent is True
+                    else None
+                )
+                readiness_identity = (
+                    self._readiness_configuration_identity(policy_name)
+                    if readiness_intent is True
+                    else None
+                )
                 max_attempts = policy.get("max_attempts", 2)
                 wait_timeout = policy.get("wait_timeout", 10)
                 shutdown_signal = policy.get("signal", signal.SIGTERM)
@@ -2018,6 +2171,14 @@ class ProcessHandler:
                     )
                 self.logger.info(f"{process_description} shutdown completed.")
                 self._update_running_processes_file()
+                if disable_restart and readiness_intent is True:
+                    readiness_stop = (
+                        policy_name,
+                        process,
+                        process_group,
+                        readiness_identity,
+                        readiness_generation,
+                    )
             else:
                 self.logger.warning(
                     f"{process_description} was not found or has already been stopped."
@@ -2040,6 +2201,8 @@ class ProcessHandler:
                         False,
                         "Native delivery mount remains occupied; no unmount was attempted",
                     )
+            if readiness_stop is not None:
+                self._record_readiness_stopped(*readiness_stop)
         except Exception as e:
             self.logger.error(
                 f"Error occurred while stopping {process_description}: {e}"

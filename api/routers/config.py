@@ -839,7 +839,7 @@ def find_schema(schema, path_parts):
 
         if "patternProperties" in schema_section:
             for pattern, sub_schema in schema_section["patternProperties"].items():
-                if pattern == ".*" or pattern in part:
+                if re.search(pattern, part) is not None:
                     schema_section = sub_schema
                     break
             else:

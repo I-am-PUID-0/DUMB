@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -22,6 +23,29 @@ class CurrentStartupReadinessTests(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
+        self.configuration = {"example": {"enabled": True, "process_name": "Example"}}
+
+        def find(name):
+            return next(
+                (
+                    (key, None)
+                    for key, row in self.configuration.items()
+                    if row["process_name"] == name
+                ),
+                (None, None),
+            )
+
+        self.enterContext(
+            patch(
+                "utils.processes.CONFIG_MANAGER",
+                SimpleNamespace(
+                    config=self.configuration,
+                    get=lambda key, default=None: self.configuration.get(key, default),
+                    find_key_for_process=find,
+                    get_instance=lambda _instance, key: self.configuration.get(key),
+                ),
+            )
+        )
         self.handler = object.__new__(ProcessHandler)
         with patch.object(ProcessHandler, "_write_startup_state"):
             self.handler.init_attributes(Mock())
@@ -85,6 +109,9 @@ class CurrentStartupReadinessTests(unittest.TestCase):
 
     def test_multiple_native_probes_progress_concurrently(self):
         names = ["Example", "Second", "Third"]
+        for name in names:
+            self.configuration[name] = {"enabled": True, "process_name": name}
+        self.configuration.pop("example")
         self.handler.set_startup_expected_services(names)
         for name in names:
             self.handler.external_processes[name] = os.getpid()

@@ -8,6 +8,9 @@ import time
 from utils.startup_readiness import (
     CURRENT_READINESS_MAX_AGE_SECONDS,
     startup_failure_fingerprint,
+    has_roster_proof,
+    roster_proof_matches,
+    valid_expected_services,
 )
 
 try:
@@ -129,13 +132,13 @@ def verify_recovered_startup(startup_state, running_processes):
     for the live process and port checks in ``verify_processes``.
     """
     expected = startup_state.get("expected_services")
-    if (
-        not isinstance(expected, list)
-        or not expected
-        or any(not isinstance(name, str) or not name.strip() for name in expected)
-        or expected != sorted(set(expected))
-    ):
+    snapshot = startup_state.get("current_readiness")
+    modern = has_roster_proof(startup_state) or has_roster_proof(snapshot)
+    verified_roster = modern and roster_proof_matches(snapshot, startup_state)
+    if not valid_expected_services(expected, allow_empty=verified_roster):
         return ["Current startup readiness has no complete expected-service list."]
+    if modern and not verified_roster:
+        return ["Current service selection has not been verified."]
 
     failures = startup_state.get("failures")
     if not isinstance(failures, dict) or any(
@@ -143,7 +146,10 @@ def verify_recovered_startup(startup_state, running_processes):
         for name, reason in failures.items()
     ):
         return ["Startup failure history could not be verified."]
-    unresolved = sorted(set(failures) - set(expected))
+    known = set(expected)
+    if verified_roster:
+        known.update(startup_state["boot_expected_services"])
+    unresolved = sorted(set(failures) - known)
     if unresolved:
         return ["Unresolved startup failure: " + ", ".join(unresolved)]
 
@@ -161,7 +167,6 @@ def verify_recovered_startup(startup_state, running_processes):
         or any(character not in "0123456789abcdef" for character in startup_id)
     ):
         return ["Current startup readiness has no verified startup identity."]
-    snapshot = startup_state.get("current_readiness")
     if not isinstance(snapshot, dict):
         return ["Current startup readiness has not been verified yet."]
     if (
@@ -247,7 +252,13 @@ def main():
             )
     else:
         errors = verify_processes(running_processes)
-    if phase == "degraded":
+    if phase == "degraded" or (
+        phase == "ready"
+        and (
+            has_roster_proof(startup_state)
+            or has_roster_proof(startup_state.get("current_readiness"))
+        )
+    ):
         errors.extend(verify_recovered_startup(startup_state, running_processes))
     elif phase == "shutting_down":
         errors.append("DUMB is shutting down.")

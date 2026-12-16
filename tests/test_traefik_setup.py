@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+import re
 
 
 class _Logger:
@@ -49,6 +50,73 @@ from utils import traefik_setup
 class TraefikSetupHelperTests(unittest.TestCase):
     def setUp(self):
         traefik_setup.CONFIG_MANAGER.config = {}
+
+    def test_cleanuparr_embedded_routes_keep_the_native_base_for_every_request(self):
+        traefik_setup.CONFIG_MANAGER.config = {
+            "cleanuparr": {
+                "instances": {
+                    "Library": {
+                        "enabled": True,
+                        "process_name": "Cleanuparr Library",
+                        "port": 11011,
+                    },
+                    "Other": {
+                        "enabled": True,
+                        "process_name": "Cleanuparr Other",
+                        "port": 11012,
+                    },
+                }
+            }
+        }
+        services = [
+            service
+            for service in traefik_setup.build_ui_services()
+            if service["config_key"] == "cleanuparr"
+        ]
+        self.assertEqual(len(services), 2)
+        generated = traefik_setup.generate_traefik_config(services)["http"]
+
+        def native_path(router, path):
+            for name in router["middlewares"]:
+                middleware = generated["middlewares"][name]
+                if "stripPrefix" in middleware:
+                    for prefix in middleware["stripPrefix"]["prefixes"]:
+                        if path.startswith(prefix):
+                            path = path[len(prefix) :] or "/"
+                            break
+                elif "replacePathRegex" in middleware:
+                    rule = middleware["replacePathRegex"]
+                    # Traefik uses Go/RE2; Python's accepted lookarounds must
+                    # not let a generated, invalid Traefik rule pass this test.
+                    self.assertNotIn("(?", rule["regex"])
+                    path = re.sub(rule["regex"], rule["replacement"], path)
+                elif "addPrefix" in middleware:
+                    path = middleware["addPrefix"]["prefix"] + path
+            return path
+
+        requests = {
+            "/": "/cleanuparr/",
+            "/main-native.js": "/cleanuparr/main-native.js",
+            "/styles-native.css": "/cleanuparr/styles-native.css",
+            "/api/auth/status": "/cleanuparr/api/auth/status",
+            "/api/auth/login": "/cleanuparr/api/auth/login",
+            "/api/hubs/app": "/cleanuparr/api/hubs/app",
+            "/cleanuparr/api/auth/status": "/cleanuparr/api/auth/status",
+            "/cleanuparr": "/cleanuparr/",
+            "/cleanuparrish/main.js": "/cleanuparr/cleanuparrish/main.js",
+        }
+        for service in services:
+            name = traefik_setup._sanitize_service_name(service["name"])
+            router = generated["routers"][name + "_router"]
+            self.assertEqual(
+                generated["services"][name + "_service"]["loadBalancer"]["servers"],
+                [{"url": "http://127.0.0.1:" + str(service["port"])}],
+            )
+            for path, expected in requests.items():
+                with self.subTest(service=name, path=path):
+                    self.assertEqual(
+                        native_path(router, "/service/ui/" + name + path), expected
+                    )
 
     def test_native_infinidysk_metadata_preserves_direct_url_and_native_csp(self):
         traefik_setup.CONFIG_MANAGER.config = {

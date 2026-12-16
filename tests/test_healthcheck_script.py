@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import healthcheck
+from utils.startup_readiness import readiness_roster
 
 
 class HealthcheckStartupLifecycleTests(unittest.TestCase):
@@ -34,6 +35,147 @@ class HealthcheckStartupLifecycleTests(unittest.TestCase):
                 },
             },
         }
+
+    def reconciled_state(self, expected=("Replacement",)):
+        state = self.recovered_state()
+        roster = readiness_roster(
+            ["Example"],
+            {name: ("example", None, {"enabled": True}) for name in expected},
+        )
+        state.update(roster)
+        state["current_readiness"].update(
+            {
+                key: roster[key]
+                for key in (
+                    "expected_services",
+                    "boot_expected_services",
+                    "roster_verified",
+                    "roster_sha256",
+                )
+            }
+        )
+        state["current_readiness"]["services"] = {
+            name: {"state": "ready", "pid": 1234, "process_created_at": self.CREATED_AT}
+            for name in expected
+        }
+        return state
+
+    def test_current_replacement_proof_keeps_retired_boot_failures_as_history(self):
+        state = self.reconciled_state()
+        code, _ = self.run_healthcheck(state, running={"Replacement": 1234})
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            state["failures"], {"Example": "The configured service failed to start."}
+        )
+
+    def test_verified_empty_roster_is_healthy_without_forging_process_identity(self):
+        code, _ = self.run_healthcheck(self.reconciled_state(()), running={})
+        self.assertEqual(code, 0)
+
+    def test_empty_or_retired_roster_requires_matching_complete_new_proof(self):
+        for expected in ((), ("Replacement",)):
+            for path, value in (
+                (("roster_verified",), False),
+                (("roster_sha256",), "b" * 64),
+                (("boot_expected_services",), ["Other"]),
+                (("current_readiness", "roster_verified"), False),
+                (("current_readiness", "roster_sha256"), "b" * 64),
+                (("current_readiness", "boot_expected_services"), ["Other"]),
+            ):
+                with self.subTest(expected=expected, path=path):
+                    state = self.reconciled_state(expected)
+                    target = state
+                    for part in path[:-1]:
+                        target = target[part]
+                    target[path[-1]] = value
+                    code, _ = self.run_healthcheck(
+                        state, running={name: 1234 for name in expected}
+                    )
+                    self.assertEqual(code, 1)
+
+    def test_unbound_failure_and_new_boot_cannot_use_old_reconciled_proof(self):
+        state = self.reconciled_state()
+        state["failures"]["DUMB"] = "Controller failure"
+        state["current_readiness"]["history_sha256"] = (
+            healthcheck.startup_failure_fingerprint(state["failures"])
+        )
+        self.assertEqual(
+            self.run_healthcheck(state, running={"Replacement": 1234})[0], 1
+        )
+        state = self.reconciled_state()
+        state["startup_id"] = "b" * 64
+        self.assertEqual(
+            self.run_healthcheck(state, running={"Replacement": 1234})[0], 1
+        )
+
+    def test_clean_boot_does_not_hide_a_new_current_enabled_service_failure(self):
+        state = self.reconciled_state()
+        state.update(phase="ready", failures={})
+        state["current_readiness"].update(
+            phase="ready",
+            state="degraded",
+            history_sha256=healthcheck.startup_failure_fingerprint({}),
+        )
+        self.assertEqual(
+            self.run_healthcheck(state, running={"Replacement": 1234})[0], 1
+        )
+
+    def test_reconciled_ready_still_requires_the_live_pid_and_creation_binding(self):
+        state = self.reconciled_state()
+        state["current_readiness"]["services"]["Replacement"]["pid"] = None
+        self.assertEqual(
+            self.run_healthcheck(state, running={"Replacement": 1234})[0], 1
+        )
+
+    def test_two_sided_empty_list_change_cannot_reuse_an_old_roster_digest(self):
+        state = self.reconciled_state()
+        state["expected_services"] = []
+        state["current_readiness"]["expected_services"] = []
+        state["current_readiness"]["services"] = {}
+        self.assertEqual(self.run_healthcheck(state, running={})[0], 1)
+
+    def test_public_inactive_roster_cannot_reuse_a_previous_digest(self):
+        for inactive in (
+            {},
+            {"Example": {"state": "stopped", "reason": "Changed selection."}},
+        ):
+            with self.subTest(inactive=inactive):
+                state = self.reconciled_state(())
+                state["inactive_services"] = inactive
+                self.assertEqual(self.run_healthcheck(state, running={})[0], 1)
+
+    def test_malformed_inactive_roster_is_rejected_even_with_matching_hashes(self):
+        for inactive in (
+            None,
+            [],
+            {" ": {"state": "removed", "reason": "Removed."}},
+            {"Example": {"state": "unknown", "reason": "Removed."}},
+            {"Example": {"state": [], "reason": "Removed."}},
+            {"Example": {"state": "removed", "reason": ""}},
+            {"Example": {"state": "removed", "reason": "x" * 601}},
+            {"Example": {"state": "removed", "reason": "Removed.", "extra": True}},
+            {
+                f"Service {number}": {"state": "disabled", "reason": "Disabled."}
+                for number in range(201)
+            },
+        ):
+            with self.subTest(inactive=inactive):
+                state = self.reconciled_state(())
+                state["inactive_services"] = inactive
+                digest = healthcheck.startup_failure_fingerprint(
+                    {
+                        key: state[key]
+                        for key in (
+                            "boot_expected_services",
+                            "expected_services",
+                            "inactive_services",
+                            "roster_verified",
+                        )
+                    }
+                )
+                state["roster_sha256"] = digest
+                state["current_readiness"]["roster_sha256"] = digest
+                self.assertEqual(self.run_healthcheck(state, running={})[0], 1)
 
     def run_healthcheck(
         self, state, running=None, *, process=None, pid_exists=True, config=None

@@ -820,8 +820,14 @@ class ProcessNotificationTests(unittest.TestCase):
         handler.startup_complete_event.set()
         handler.startup_expected_services = {"Example Service"}
 
-        self.assertFalse(handler.is_service_ready_for_monitoring("exampleservice"))
-        self.assertTrue(handler.is_service_ready_for_monitoring("Unrelated"))
+        with patch(
+            "utils.processes.CONFIG_MANAGER",
+            Mock(
+                config={"example": {"enabled": True, "process_name": "Example Service"}}
+            ),
+        ):
+            self.assertFalse(handler.is_service_ready_for_monitoring("exampleservice"))
+            self.assertTrue(handler.is_service_ready_for_monitoring("Unrelated"))
 
 
 if __name__ == "__main__":

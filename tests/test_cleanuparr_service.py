@@ -129,10 +129,36 @@ class CleanuparrServiceTests(unittest.TestCase):
         self.assertTrue(Path(launch["config_dir"]).is_dir())
 
     def test_native_file_cannot_silently_override_the_managed_private_listener(self):
+        self.instance["bind_address"] = "127.0.0.1"
         state = Path(self.instance["config_dir"])
         state.mkdir(mode=0o700)
         native = state / "cleanuparr.json"
         native.write_text(json.dumps({"BIND_ADDRESS": "0.0.0.0"}))
+        original = native.read_bytes()
+        with patch("utils.user_management._filesystem_type", return_value="ext4"):
+            with self.assertRaisesRegex(ValueError, "managed listener"):
+                prepare_cleanuparr_configuration(self.instance, self.manager.config)
+        self.assertEqual(native.read_bytes(), original)
+
+    def test_native_private_listener_is_preserved_when_explicitly_selected(self):
+        self.instance["bind_address"] = "127.0.0.1"
+        state = Path(self.instance["config_dir"])
+        state.mkdir(mode=0o700)
+        native = state / "cleanuparr.json"
+        native.write_text(json.dumps({"BIND_ADDRESS": "127.0.0.1"}))
+        original = native.read_bytes()
+        with patch("utils.user_management._filesystem_type", return_value="ext4"):
+            launch = prepare_cleanuparr_configuration(
+                self.instance, self.manager.config
+            )
+        self.assertEqual(launch["env"]["BIND_ADDRESS"], "127.0.0.1")
+        self.assertEqual(native.read_bytes(), original)
+
+    def test_native_file_private_bind_is_not_overwritten_by_public_default(self):
+        state = Path(self.instance["config_dir"])
+        state.mkdir(mode=0o700)
+        native = state / "cleanuparr.json"
+        native.write_text(json.dumps({"BIND_ADDRESS": "127.0.0.1"}))
         original = native.read_bytes()
         with patch("utils.user_management._filesystem_type", return_value="ext4"):
             with self.assertRaisesRegex(ValueError, "managed listener"):
