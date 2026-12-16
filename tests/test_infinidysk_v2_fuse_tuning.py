@@ -660,8 +660,47 @@ time.sleep(60)
         self.assertEqual(killed, [(helpers[0].pid, signal.SIGKILL)])
         self.assertIsNotNone(helpers[0].poll())
         proc = Path("/proc") / (root / "reader.pid").read_text().strip() / "stat"
-        if proc.exists():
-            self.assertEqual(proc.read_text().rsplit(") ", 1)[1].split()[0], "Z")
+        try:
+            state = proc.read_text().rsplit(") ", 1)[1].split()[0]
+        except FileNotFoundError:
+            pass  # The terminated reader may already have been reaped.
+        else:
+            self.assertEqual(state, "Z")
+
+    def test_cancel_reader_inspection_handles_reaping_but_rejects_live_state(self):
+        exists, read_text = Path.exists, Path.read_text
+        for state in (None, "R"):
+            with self.subTest(state=state):
+                inspected = []
+
+                def reader_stat(path):
+                    return (
+                        len(path.parts) == 4
+                        and path.parts[:2] == ("/", "proc")
+                        and path.name == "stat"
+                    )
+
+                def present(path):
+                    return True if reader_stat(path) else exists(path)
+
+                def inspect(path, *args, **kwargs):
+                    if reader_stat(path):
+                        inspected.append(path)
+                        if state is None:
+                            raise FileNotFoundError(path)
+                        return f"1 (reader) {state}"
+                    return read_text(path, *args, **kwargs)
+
+                with (
+                    patch.object(Path, "exists", present),
+                    patch.object(Path, "read_text", inspect),
+                ):
+                    if state is None:
+                        self.test_cancel_kills_only_helper_group_and_terminates_reader()
+                    else:
+                        with self.assertRaisesRegex(AssertionError, "'R' != 'Z'"):
+                            self.test_cancel_kills_only_helper_group_and_terminates_reader()
+                self.assertEqual(len(inspected), 1)
 
     def test_completed_helper_never_signals_stale_group_before_finish(self):
         for already_reaped in (False, True):
