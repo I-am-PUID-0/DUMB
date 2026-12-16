@@ -67,11 +67,14 @@ class TransitionSelection(BaseModel):
     source_instance: str = Field(min_length=1, max_length=128)
     target_instance: str | None = Field(default=None, max_length=128)
     target_mode: Literal["create", "existing"] | None = None
+    recover_removed_target: bool = False
 
 
 class TransitionPreparation(TransitionSelection):
     source_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     target_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    recovery_fingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    confirm_removed_target_recreation: bool = False
 
 
 class TransitionCutover(BaseModel):
@@ -99,7 +102,11 @@ def _call(operation, *args, **kwargs):
 
 
 @cleanuparr_router.post("/cleanuparr-transition/preview")
-def preview(payload: TransitionSelection, _user=Depends(get_optional_current_user)):
+def preview(
+    payload: TransitionSelection,
+    handler=Depends(get_process_handler),
+    _user=Depends(get_optional_current_user),
+):
     return _call(
         preview_transition,
         CONFIG_MANAGER.config,
@@ -107,6 +114,8 @@ def preview(payload: TransitionSelection, _user=Depends(get_optional_current_use
         payload.target_instance,
         target_mode=payload.target_mode,
         manager=CONFIG_MANAGER,
+        handler=handler,
+        recover_removed_target=payload.recover_removed_target,
     )
 
 
@@ -115,6 +124,7 @@ def options(
     response: Response,
     source_instance: str | None = Query(None, min_length=1, max_length=128),
     source_process_name: str | None = Query(None, min_length=1, max_length=256),
+    handler=Depends(get_process_handler),
     _user=Depends(get_optional_current_user),
 ):
     response.headers["Cache-Control"] = "no-store, private"
@@ -124,6 +134,7 @@ def options(
         source_instance,
         source_process_name,
         manager=CONFIG_MANAGER,
+        handler=handler,
     )
 
 
@@ -134,6 +145,11 @@ def prepare(
     updater=Depends(get_updater),
     _user=Depends(get_optional_current_user),
 ):
+    if payload.recover_removed_target and payload.target_mode != "create":
+        raise HTTPException(
+            409,
+            detail="Removed-target recovery requires explicit create mode and its reviewed acknowledgment.",
+        )
     target_name = payload.target_instance or payload.source_instance
     configured = (
         (CONFIG_MANAGER.config.get("cleanuparr") or {}).get("instances") or {}
@@ -151,6 +167,9 @@ def prepare(
                 target_mode=payload.target_mode,
                 target_fingerprint=payload.target_fingerprint,
                 guard_factory=_mutation_guard,
+                recover_removed_target=payload.recover_removed_target,
+                recovery_fingerprint=payload.recovery_fingerprint,
+                confirm_removed_target_recreation=payload.confirm_removed_target_recreation,
             )
     with _admission():
         return _call(

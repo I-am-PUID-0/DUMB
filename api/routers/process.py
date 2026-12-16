@@ -6886,6 +6886,7 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "cleanuparr_transition_options": True,
         "cleanuparr_transition_options_protocol": 2,
         "cleanuparr_transition_auto_target": True,
+        "cleanuparr_transition_removed_target_recovery": True,
         "cleanuparr_transition_preferences": True,
         "cleanuparr_transition_preferences_protocol": 1,
         "cleanuparr_native_credentials": True,

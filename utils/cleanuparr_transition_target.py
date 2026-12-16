@@ -224,6 +224,7 @@ def target_proposal(
     *,
     manager=None,
     target_mode=None,
+    recovery_proof=None,
 ):
     source = ((configuration.get("neutarr") or {}).get("instances") or {}).get(
         source_instance
@@ -249,6 +250,15 @@ def target_proposal(
         name
     )
     receipt = read_ownership(_receipt_path(name, directory))
+    if recovery_proof is not None:
+        from utils.cleanuparr_transition_recovery import RecoveryProof
+
+        if not isinstance(recovery_proof, RecoveryProof) or target_mode != "create":
+            raise CleanuparrSetupError(
+                "Removed-target recovery requires its reviewed ownership proof."
+            )
+        recovery_proof.verify_receipt(receipt, source_instance, name)
+        receipt = {}
     if receipt and (
         receipt.get("source_instance") != source_instance
         or receipt.get("target_instance") != name

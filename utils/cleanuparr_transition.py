@@ -323,6 +323,7 @@ def transition_options(
     *,
     directory=None,
     manager=None,
+    handler=None,
 ):
     entries = (configuration.get("neutarr") or {}).get("instances") or {}
     sources = [
@@ -381,6 +382,28 @@ def transition_options(
                     "preparation or choose a different target name; NeutArr was retained."
                 ),
             }
+            target_status["recovery"] = {"eligible": False}
+            if handler is not None and manager is not None:
+                from utils.cleanuparr_transition_recovery import recovery_proposal
+
+                try:
+                    proof, _candidate, _manifest, public_recovery = recovery_proposal(
+                        manager,
+                        handler,
+                        source_instance,
+                        source_instance,
+                        directory or _DIRECTORY,
+                    )
+                except (CleanuparrSetupError, OSError, ValueError, TypeError):
+                    pass
+                else:
+                    target_status["recovery"] = {
+                        "eligible": True,
+                        "kind": "removed_failed_target",
+                        "previous_prepared_ids": public_recovery[
+                            "previous_prepared_ids"
+                        ],
+                    }
         else:
             suggested["collision"] = bool(suggested["requires_review"])
             target_status = {"status": "ready", "instance": source_instance}
@@ -415,23 +438,45 @@ def preview_transition(
     target_mode=None,
     directory=None,
     manager=None,
+    handler=None,
+    recover_removed_target=False,
+    current_attempt=None,
 ):
     source, _documents, _connections, mappings, identity = _source(
         configuration, source_instance, manager=manager
     )
-    target_instance, target, creation, _receipt = target_proposal(
-        configuration,
-        source_instance,
-        target_instance,
-        directory or _DIRECTORY,
-        manager=manager,
-        target_mode=target_mode,
-    )
+    recovery = None
+    if recover_removed_target:
+        if target_mode != "create" or manager is None or handler is None:
+            raise TransitionConflict(
+                "Removed-target recovery requires explicit creation and a reviewed managed source."
+            )
+        from utils.cleanuparr_transition_recovery import recovery_proposal
+
+        target_instance = target_instance or source_instance
+        _proof, target, creation, recovery = recovery_proposal(
+            manager,
+            handler,
+            source_instance,
+            target_instance,
+            directory or _DIRECTORY,
+            current_attempt=current_attempt,
+        )
+    else:
+        target_instance, target, creation, _receipt = target_proposal(
+            configuration,
+            source_instance,
+            target_instance,
+            directory or _DIRECTORY,
+            manager=manager,
+            target_mode=target_mode,
+        )
     if source.get("process_name") == target.get("process_name"):
         raise TransitionConflict(
             "Source and target process identities must be different."
         )
     return {
+        **({"recovery": recovery, "recover_removed_target": True} if recovery else {}),
         "protocol_version": 1,
         "status": "preview",
         "source_instance": source_instance,
@@ -508,6 +553,8 @@ def _public(record):
             "failed_phase",
             "source_stopped",
             "source_stop_attempted",
+            "recovery",
+            "recover_removed_target",
         )
         if key in record
     }
@@ -777,8 +824,17 @@ def prepare_transition(
     target_fingerprint=None,
     target_mode=None,
     prepared_id=None,
+    recover_removed_target=False,
+    recovery_fingerprint=None,
+    confirm_removed_target_recreation=False,
 ):
     with _LOCK:
+        if recover_removed_target and (
+            confirm_removed_target_recreation is not True or not recovery_fingerprint
+        ):
+            raise TransitionConflict(
+                "Review and explicitly confirm recreation of this removed failed target before preparation."
+            )
         if target_mode is not None and not target_fingerprint:
             raise TransitionConflict(
                 "Preview and accept the target fingerprint before managed creation or explicit reuse."
@@ -790,6 +846,9 @@ def prepare_transition(
             target_mode=target_mode,
             directory=directory,
             manager=manager,
+            handler=handler,
+            recover_removed_target=recover_removed_target,
+            current_attempt=prepared_id,
         )
         if plan["source_fingerprint"] != source_fingerprint:
             raise TransitionConflict(
@@ -811,6 +870,20 @@ def prepare_transition(
                 )
             queued["phase"] = "installing_target"
             write_ownership(_path(prepared_id, directory=directory), queued)
+        if recover_removed_target:
+            from utils.cleanuparr_transition_recovery import reserve_recreation
+
+            reserve_recreation(
+                manager,
+                handler,
+                source_instance,
+                plan["target_instance"],
+                directory or _DIRECTORY,
+                source_fingerprint=source_fingerprint,
+                target_fingerprint=target_fingerprint,
+                recovery_fingerprint=recovery_fingerprint,
+                current_attempt=prepared_id,
+            )
         kwargs = {"client_factory": client_factory} if client_factory else {}
         target_instance, target, creation, target_receipt = provision_target(
             manager,

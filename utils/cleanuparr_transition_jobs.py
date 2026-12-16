@@ -176,6 +176,7 @@ def _run(key, identifier, path, manager, handler, updater, options, guard_factor
                 updater=updater,
                 target_fingerprint=options["target_fingerprint"],
                 target_mode=options["target_mode"],
+                **options.get("recovery_options", {}),
             )
         # Successful preparation must have committed its complete native receipt.
         if read_ownership(path).get("status") in _PENDING:
@@ -216,9 +217,27 @@ def begin_preparation(
     directory=None,
     client_factory=None,
     guard_factory=None,
+    recover_removed_target=False,
+    recovery_fingerprint=None,
+    confirm_removed_target_recreation=False,
 ):
     """Persist a queued receipt and return immediately; duplicate requests join."""
     transition = _transition()
+    if recover_removed_target and (
+        confirm_removed_target_recreation is not True or not recovery_fingerprint
+    ):
+        raise transition.TransitionConflict(
+            "Review and explicitly confirm recreation of this removed failed target before preparation."
+        )
+    recovery_options = (
+        {
+            "recover_removed_target": True,
+            "recovery_fingerprint": recovery_fingerprint,
+            "confirm_removed_target_recreation": True,
+        }
+        if recover_removed_target
+        else {}
+    )
     with _LOCK:
         key = _key(directory, source_instance, target_instance)
         active = _JOBS.get(key)
@@ -227,6 +246,7 @@ def begin_preparation(
                 active["source_fingerprint"] != source_fingerprint
                 or active["target_fingerprint"] != target_fingerprint
                 or active["target_mode"] != target_mode
+                or active.get("recovery_options", {}) != recovery_options
             ):
                 raise transition.TransitionConflict(
                     "Preparation is already running for this source and target; "
@@ -242,10 +262,22 @@ def begin_preparation(
             target_mode=target_mode,
             directory=directory,
             manager=manager,
+            **(
+                {"handler": handler, "recover_removed_target": True}
+                if recover_removed_target
+                else {}
+            ),
         )
         if plan["source_fingerprint"] != source_fingerprint:
             raise transition.TransitionConflict(
                 "NeutArr changed since preview; review a fresh preview."
+            )
+        if (
+            recover_removed_target
+            and plan.get("recovery", {}).get("fingerprint") != recovery_fingerprint
+        ):
+            raise transition.TransitionConflict(
+                "The removed-target recovery proof changed; obtain a fresh explicit preview."
             )
         if target_mode is not None and not target_fingerprint:
             raise transition.TransitionConflict(
@@ -298,6 +330,7 @@ def begin_preparation(
             "target_mode": target_mode,
             "directory": directory,
             "client_factory": client_factory,
+            "recovery_options": recovery_options,
         }
         worker = threading.Thread(
             target=_run,
@@ -322,6 +355,7 @@ def begin_preparation(
             "target_mode": target_mode,
             "worker": worker,
             "path": path,
+            "recovery_options": recovery_options,
         }
         try:
             worker.start()
