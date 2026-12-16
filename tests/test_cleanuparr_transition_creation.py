@@ -194,6 +194,105 @@ class TargetCreationTests(unittest.TestCase):
         self.assertFalse(self.api.calls)
         self.assertFalse(Path(self.directory).exists())
 
+    def test_options_keeps_valid_source_when_retained_named_target_is_missing(self):
+        self.fail_start = True
+        with self.assertRaises(settings.CleanuparrSetupError):
+            self.prepare()
+        receipt_path = targets._receipt_path(self.source_name, self.directory)
+        receipt = targets.read_ownership(receipt_path)
+        self.assertTrue(receipt["configuration_written"])
+        self.assertEqual(receipt["stage"], "provision_failed")
+        self.config["cleanuparr"]["instances"].pop(self.source_name)
+        self.disk.write_text(json.dumps(self.config))
+        config_before, receipt_before = (
+            self.disk.read_bytes(),
+            receipt_path.read_bytes(),
+        )
+        source_before, memory_before = self.native_file.read_bytes(), copy.deepcopy(
+            self.config
+        )
+        saves_before = len(self.saves)
+        options = transition.transition_options(
+            self.config,
+            source_process_name="NeutArr Fixture",
+            directory=self.directory,
+            manager=self.manager,
+        )
+        self.assertEqual(options["source_instance"], self.source_name)
+        self.assertEqual(
+            [row["instance"] for row in options["sources"]], [self.source_name]
+        )
+        self.assertTrue(options["sources"][0]["enabled"])
+        self.assertIsNone(options["suggested_target"])
+        self.assertEqual(options["target_status"]["status"], "blocked")
+        self.assertEqual(options["target_status"]["instance"], self.source_name)
+        self.assertEqual(
+            options["target_status"]["reason_code"], "target_review_required"
+        )
+        for action in (self.preview, self.prepare):
+            with self.assertRaisesRegex(
+                settings.CleanuparrSetupError, "changed or was removed"
+            ):
+                action()
+        self.assertEqual(self.disk.read_bytes(), config_before)
+        self.assertEqual(receipt_path.read_bytes(), receipt_before)
+        self.assertEqual(self.native_file.read_bytes(), source_before)
+        self.assertEqual(self.config, memory_before)
+        self.assertEqual(len(self.saves), saves_before)
+        self.assertTrue(self.handler.running)
+
+    def test_options_always_reports_ready_or_unselected_target_state(self):
+        selected = transition.transition_options(
+            self.config, directory=self.directory, manager=self.manager
+        )
+        self.assertEqual(
+            selected["target_status"], {"status": "ready", "instance": self.source_name}
+        )
+        self.config["neutarr"]["instances"]["Another"] = {
+            **copy.deepcopy(self.source),
+            "process_name": "Another NeutArr",
+        }
+        unselected = transition.transition_options(
+            self.config, directory=self.directory, manager=self.manager
+        )
+        self.assertEqual(
+            unselected["target_status"], {"status": "unselected", "instance": None}
+        )
+        self.assertIsNone(unselected["suggested_target"])
+        self.assertEqual(len(unselected["sources"]), 2)
+
+    def test_options_blocks_only_target_and_never_publishes_target_exception_text(self):
+        with patch.object(
+            transition,
+            "target_proposal",
+            side_effect=settings.CleanuparrSetupError("fixture-native-secret-output"),
+        ) as proposal:
+            options = transition.transition_options(
+                self.config,
+                self.source_name,
+                directory=self.directory,
+                manager=self.manager,
+            )
+            self.assertEqual(options["target_status"]["status"], "blocked")
+            self.assertNotIn("fixture-native-secret-output", json.dumps(options))
+            before = proposal.call_count
+            for selection in (
+                {"source_instance": "Missing"},
+                {"source_process_name": "Missing"},
+                {
+                    "source_instance": "Missing",
+                    "source_process_name": "NeutArr Fixture",
+                },
+            ):
+                with self.assertRaises(transition.TransitionConflict):
+                    transition.transition_options(
+                        self.config,
+                        directory=self.directory,
+                        manager=self.manager,
+                        **selection,
+                    )
+            self.assertEqual(proposal.call_count, before)
+
     def test_prepare_creates_installs_and_starts_only_target_then_retries_idempotently(
         self,
     ):
@@ -521,6 +620,33 @@ class TargetCreationTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(options["protocol_version"], 2)
         self.assertEqual(options["source_instance"], self.source_name)
+        self.assertEqual(options["target_status"]["status"], "ready")
+        with patch.object(
+            transition,
+            "target_proposal",
+            side_effect=settings.CleanuparrSetupError(
+                "fixture target validation refusal"
+            ),
+        ):
+            code, blocked_options = asyncio.run(
+                request(
+                    "GET",
+                    "/process/cleanuparr-transition/options",
+                    query={"source_process_name": "NeutArr Fixture"},
+                )
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(blocked_options["source_instance"], self.source_name)
+            self.assertEqual(blocked_options["target_status"]["status"], "blocked")
+            self.assertEqual(len(blocked_options["sources"]), 1)
+            code, _error = asyncio.run(
+                request(
+                    "GET",
+                    "/process/cleanuparr-transition/options",
+                    query={"source_process_name": "Unknown NeutArr"},
+                )
+            )
+            self.assertEqual(code, 409)
         selection = {
             "source_instance": options["source_instance"],
             "target_mode": "create",

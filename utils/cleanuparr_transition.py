@@ -358,21 +358,39 @@ def transition_options(
     }:
         raise TransitionConflict("The selected NeutArr source instance does not exist.")
     suggested = None
+    target_status = {"status": "unselected", "instance": None}
     if source_instance is not None:
-        _name, _settings, suggested, _receipt = target_proposal(
-            configuration,
-            source_instance,
-            source_instance,
-            directory or _DIRECTORY,
-            manager=manager,
-        )
-        suggested["collision"] = bool(suggested["requires_review"])
+        # Source selection is independent of an older target's recovery state.
+        # Preview/preparation still enforce every target ownership guard.
+        _instance(configuration, "neutarr", source_instance)
+        try:
+            _name, _settings, suggested, _receipt = target_proposal(
+                configuration,
+                source_instance,
+                source_instance,
+                directory or _DIRECTORY,
+                manager=manager,
+            )
+        except (CleanuparrSetupError, OSError, ValueError, TypeError):
+            target_status = {
+                "status": "blocked",
+                "instance": source_instance,
+                "reason_code": "target_review_required",
+                "message": (
+                    "The suggested target could not be validated. Review its retained "
+                    "preparation or choose a different target name; NeutArr was retained."
+                ),
+            }
+        else:
+            suggested["collision"] = bool(suggested["requires_review"])
+            target_status = {"status": "ready", "instance": source_instance}
     return {
         "protocol_version": 2,
         "auto_create_target": True,
         "sources": sources,
         "source_instance": source_instance,
         "suggested_target": suggested,
+        "target_status": target_status,
         "existing_targets": [
             {
                 "instance": name,
