@@ -20,6 +20,11 @@ from utils.cleanuparr_transition_io import (
     write_receipt as write_ownership,
 )
 from utils.runtime_paths import default_config_file
+from utils.cleanuparr_transition_errors import (
+    failed_setup_result,
+    failure_diagnostics,
+    safe_phase,
+)
 from utils.cleanuparr_transition_persistence import (
     capture_configuration,
     persist_configuration,
@@ -620,9 +625,7 @@ def provision_target(
                 target["process_name"], enable_update=False
             )
             if not process or error:
-                raise CleanuparrSetupError(
-                    "Cleanuparr installation or start did not complete. Its owned preparation is retained for retry; NeutArr was not stopped."
-                )
+                raise failed_setup_result(error)
         if fingerprint(target) not in {
             receipt["configured_identity"],
             expected_native_identity,
@@ -643,7 +646,9 @@ def provision_target(
         _wait_ready(target, client_factory=client_factory)
         receipt["stage"] = "native_ready"
         write_ownership(path, receipt)
-    except Exception:
+    except Exception as error:
+        receipt["failed_stage"] = safe_phase(receipt.get("stage"))
+        receipt["failure"] = failure_diagnostics(error, receipt.get("stage"))
         receipt["stage"] = "provision_failed"
         # Normal setup owns only this target. Retain its updated native launch
         # configuration for an idempotent retry, never copy source state to it.

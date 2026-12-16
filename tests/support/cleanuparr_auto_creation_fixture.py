@@ -10,6 +10,12 @@ The real router, updater, installer and ProcessHandler run; only operator auth,
 NeutArr's process/content, and Arr/SAB APIs are synthetic. This is not acceptance
 of a deployed controller or a real download/import workflow. Full main.py
 supervisors are not started; only these scoped lifecycle dependencies are wired.
+
+For an offline production-layout qualification, additionally pass
+``--production-layout --accepted-payload-root /absolute/qualification-inputs``.
+That private input directory must contain only ``payload/`` and its matching
+controller-owned ``accepted-runtime.json`` receipt. The actual installer restores
+the verified accepted cache after reservation; no installation success is mocked.
 """
 
 from __future__ import annotations
@@ -33,7 +39,7 @@ import tempfile
 import threading
 import time
 from types import SimpleNamespace
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 SOURCE_INSTANCE = "Library Books"
 SOURCE_PROCESS = "Synthetic acquisition automation"
@@ -117,7 +123,7 @@ def _source_server(port):
     server.serve_forever()
 
 
-def _write_configuration(root, api_port, source_port):
+def _write_configuration(root, api_port, source_port, *, accepted_payload_root=None):
     repository = Path(__file__).resolve().parents[2]
     defaults = json.loads((repository / "utils/dumb_config.json").read_text())
     configuration = copy.deepcopy(defaults)
@@ -136,7 +142,7 @@ def _write_configuration(root, api_port, source_port):
     configuration["dumb"]["onboarding_completed"] = False
     configuration["dumb"]["log_level"] = "WARNING"
     configuration["dumb"]["install_cache"].update(
-        enabled=False, path="/config/.cache/dumb"
+        enabled=accepted_payload_root is not None, path="/config/.cache/dumb"
     )
     configuration["cleanuparr"] = {"instances": {}}
     source = root / "source"
@@ -220,9 +226,87 @@ def _write_configuration(root, api_port, source_port):
     qualified["cleanuparr"]["instances"]["Default"].update(
         release_version_enabled=True, release_version="v2.11.3"
     )
+    if accepted_payload_root is not None:
+        receipt = json.loads(
+            (accepted_payload_root / "accepted-runtime.json").read_text()
+        )
+        if receipt.get("selector") != "latest":
+            raise RuntimeError(
+                "Offline qualification requires the unchanged latest receipt"
+            )
+        qualified["cleanuparr"]["instances"]["Default"].update(
+            release_version_enabled=False,
+            release_version="latest",
+            branch_enabled=False,
+            commit_sha="",
+        )
     qualified_path = root / "qualified-defaults.json"
     qualified_path.write_text(json.dumps(qualified))
     return source, qualified_path
+
+
+def _prime_accepted_payload(manager, target, accepted_payload_root):
+    """Restore accepted public bytes through the real installer, not a fake start."""
+    from utils.cleanuparr_installer import _compatibility, _identity
+    from utils.cleanuparr_transition_target import _receipt_path, read_ownership
+    from utils.install_cache import InstallCache, install_cache_root
+    from utils.runtime_artifacts import payload_digest
+    from utils.runtime_install_state import RuntimeInstallState, _validate_record
+
+    root = Path(accepted_payload_root)
+    receipt_path = root / "accepted-runtime.json"
+    info = receipt_path.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o077
+        or info.st_nlink != 1
+    ):
+        raise RuntimeError("Offline input receipt must be private and root-owned")
+    receipt = json.loads(receipt_path.read_text())
+    _validate_record(receipt)
+    payload = root / "payload"
+    marker = json.loads((payload / ".dumb-cleanuparr.json").read_text())
+    if (
+        receipt["service_key"] != "cleanuparr"
+        or receipt["selector"] != "latest"
+        or receipt["compatibility"] != _compatibility()
+        or receipt["identity"] != _identity(marker)
+        or marker["install_selector"] != receipt["selector"]
+        or marker["commit_sha"] != RELEASE_SOURCE_COMMIT
+        or marker["release_tag"] != "v2.11.3"
+        or marker["asset_sha256"] != receipt["package_sha256"]
+    ):
+        raise RuntimeError("Offline payload does not match its exact accepted source")
+    cache = InstallCache(root=install_cache_root())
+    digest = payload_digest(cache, payload, service_key="cleanuparr")
+    if digest != receipt["artifact_manifest_sha256"]:
+        raise RuntimeError("Offline public payload differs from its accepted digest")
+    reservation = read_ownership(
+        _receipt_path(SOURCE_INSTANCE, "/config/.dumb-setup/transitions/cleanuparr")
+    )
+    if (
+        not reservation.get("configuration_written")
+        or reservation.get("source_instance") != SOURCE_INSTANCE
+        or reservation.get("target_instance") != SOURCE_INSTANCE
+    ):
+        raise RuntimeError("Offline cache cannot be seeded before owned reservation")
+    if Path(target["runtime_dir"]).exists() or Path(target["config_dir"]).exists():
+        raise RuntimeError("Offline qualification requires absent runtime and state")
+    cache.store_artifact("cleanuparr", receipt["cache_key"], payload)
+    state = RuntimeInstallState(manager.file_path)
+    state.write(
+        "cleanuparr",
+        target["runtime_dir"],
+        selector=receipt["selector"],
+        identity=receipt["identity"],
+        compatibility=receipt["compatibility"],
+        cache_key=receipt["cache_key"],
+        artifact_manifest_sha256=digest,
+        package_sha256=receipt["package_sha256"],
+    )
+    assert not Path(target["runtime_dir"]).exists()
+    assert not Path(target["config_dir"]).exists()
 
 
 def _response(response):
@@ -324,12 +408,28 @@ class LocalApi:
         return self.request("POST", path, **kwargs)
 
 
-def qualify(root, original):
+def qualify(root, original, *, production_layout=False, accepted_payload_root=None):
     _assert_private_namespace(original)
-    if not set(MOUNTPOINTS) <= _mounts():
+    required_mounts = set(MOUNTPOINTS)
+    if production_layout:
+        required_mounts.remove("/cleanuparr")
+    if not required_mounts <= _mounts():
         raise RuntimeError(
             "All application/config/runtime roots must be private mounts."
         )
+    if production_layout:
+        journal = json.loads((root.parent / "created-alias.json").read_text())
+        data_mount = root.parent / f"mount-{MOUNTPOINTS.index('/data')}"
+        if (
+            not Path("/cleanuparr").is_symlink()
+            or os.readlink("/cleanuparr") != "/data/cleanuparr"
+            or _stamp("/cleanuparr") != tuple(journal["identity"])
+            or _stamp("/data") != _stamp(data_mount)
+            or Path("/cleanuparr").resolve() != Path("/data/cleanuparr")
+        ):
+            raise RuntimeError(
+                "Production alias must enter the exact private data mount"
+            )
     config_info = Path("/config").stat()
     if config_info.st_uid != 0 or config_info.st_mode & 0o077:
         raise RuntimeError(
@@ -342,7 +442,10 @@ def qualify(root, original):
     server_thread = threading.Thread(target=server.serve_forever, daemon=True)
     server_thread.start()
     source_dir, qualified_defaults = _write_configuration(
-        root, server.server_port, unused_port()
+        root,
+        server.server_port,
+        unused_port(),
+        accepted_payload_root=accepted_payload_root,
     )
     source_bytes = {path.name: path.read_bytes() for path in source_dir.iterdir()}
 
@@ -368,6 +471,37 @@ def qualify(root, original):
     original_source = copy.deepcopy(source_cfg)
     handler = ProcessHandler(logger)
     updater = Update(handler)
+    normal_update = updater.auto_update
+    offline_seeded = False
+
+    def offline_update(process_name, *args, **kwargs):
+        nonlocal offline_seeded
+        target = manager.config["cleanuparr"]["instances"].get(SOURCE_INSTANCE)
+        if (
+            accepted_payload_root is not None
+            and target
+            and process_name == target["process_name"]
+            and not offline_seeded
+        ):
+            _prime_accepted_payload(manager, target, accepted_payload_root)
+            offline_seeded = True
+        return normal_update(process_name, *args, **kwargs)
+
+    updater.auto_update = offline_update
+    import requests
+
+    normal_request = requests.Session.request
+
+    def local_request(session, method, url, *args, **kwargs):
+        if accepted_payload_root is not None and urlsplit(url).hostname not in {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+        }:
+            raise RuntimeError("Offline qualification refused a non-loopback request")
+        return normal_request(session, method, url, *args, **kwargs)
+
+    requests.Session.request = local_request
     api_state = APIState(handler, logger, read_only=True)
     dependencies._shared_instances.update(
         process_handler=handler,
@@ -423,6 +557,23 @@ def qualify(root, original):
         "lifecycle": "real Update and ProcessHandler",
         "native_release": "v2.11.3",
     }
+    shared_boundaries = {}
+    if production_layout:
+        assert os.readlink("/cleanuparr") == "/data/cleanuparr"
+        for point, mode in (("/data", 0o770), ("/data/cleanuparr", 0o755)):
+            info = Path(point).stat()
+            assert (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == (
+                1000,
+                1000,
+                mode,
+            )
+            shared_boundaries[point] = (
+                info.st_dev,
+                info.st_ino,
+                info.st_uid,
+                info.st_gid,
+                stat.S_IMODE(info.st_mode),
+            )
     try:
         started, error = handler.start_prepared_process(SOURCE_PROCESS)
         assert started, error
@@ -540,6 +691,24 @@ def qualify(root, original):
             )
             assert Path(target["runtime_dir"]).stat().st_uid == 0
             assert Path(target["config_dir"]).stat().st_uid == 1000
+            if production_layout:
+                assert stat.S_IMODE(Path(target["config_dir"]).stat().st_mode) == 0o700
+                for point, expected in shared_boundaries.items():
+                    info = Path(point).stat()
+                    assert (
+                        info.st_dev,
+                        info.st_ino,
+                        info.st_uid,
+                        info.st_gid,
+                        stat.S_IMODE(info.st_mode),
+                    ) == expected
+                summary.update(
+                    production_boot_alias=True,
+                    shared_data_root_mode="0770",
+                    absent_named_state_created_private=True,
+                    accepted_cache_restore=offline_seeded,
+                    network_downloads=False,
+                )
             accepted = remember_cleanuparr_runtime(
                 target, install_state=RuntimeInstallState(manager.file_path)
             )
@@ -653,6 +822,8 @@ def qualify(root, original):
             )
     finally:
         router._call = normal_call
+        requests.Session.request = normal_request
+        updater.auto_update = normal_update
         handler.shutting_down = True
         for worker in list(jobs._WORKERS.values()):
             worker.join(timeout=10)
@@ -684,11 +855,28 @@ def qualify(root, original):
     print(json.dumps(summary, sort_keys=True), flush=True)
 
 
-def _inside(original, scratch):
+def _remove_boot_alias(scratch):
+    journal = scratch / "created-alias.json"
+    if not journal.exists() or not os.path.lexists("/cleanuparr"):
+        return
+    expected = json.loads(journal.read_text())
+    alias = Path("/cleanuparr")
+    if (
+        not alias.is_symlink()
+        or _stamp(alias) != tuple(expected["identity"])
+        or os.readlink(alias) != "/data/cleanuparr"
+    ):
+        raise RuntimeError("Qualification alias changed; preserving it for review")
+    alias.unlink()
+
+
+def _inside(original, scratch, *, production_layout=False, accepted_payload_root=None):
     _assert_private_namespace(original)
     created, mounted = [], []
     try:
         for index, point in enumerate(MOUNTPOINTS):
+            if production_layout and point == "/cleanuparr":
+                continue
             target = Path(point)
             if not os.path.lexists(target):
                 target.mkdir(mode=0o755)
@@ -702,13 +890,30 @@ def _inside(original, scratch):
             source.mkdir(mode=0o700 if point == "/config" else 0o755)
             subprocess.run(["mount", "--bind", str(source), point], check=True)
             mounted.append((point, _stamp(point)))
+        if production_layout:
+            if os.path.lexists("/cleanuparr"):
+                raise RuntimeError("Production-layout alias must be originally absent")
+            os.chown("/data", 1000, 1000)
+            os.chmod("/data", 0o770)
+            Path("/data/cleanuparr").mkdir(mode=0o755)
+            os.chown("/data/cleanuparr", 1000, 1000)
+            os.symlink("/data/cleanuparr", "/cleanuparr")
+            (scratch / "created-alias.json").write_text(
+                json.dumps({"identity": _stamp("/cleanuparr")})
+            )
         root = scratch / "run"
         root.mkdir(mode=0o711)
-        qualify(root, original)
+        qualify(
+            root,
+            original,
+            production_layout=production_layout,
+            accepted_payload_root=accepted_payload_root,
+        )
     finally:
         import logging
 
         logging.shutdown()
+        _remove_boot_alias(scratch)
         for point, expected in reversed(mounted):
             if _stamp(point) != expected:
                 raise RuntimeError(
@@ -721,13 +926,24 @@ def _inside(original, scratch):
             Path(point).rmdir()
 
 
-def isolate():
+def isolate(*, production_layout=False, accepted_payload_root=None):
     if os.geteuid() != 0 or not Path("/.dockerenv").exists():
         raise RuntimeError(
             "Run this opt-in fixture as root in the DUMB development container"
         )
+    if production_layout != (accepted_payload_root is not None):
+        raise RuntimeError(
+            "Production layout requires the qualified offline input root"
+        )
+    if production_layout and os.path.lexists("/cleanuparr"):
+        raise RuntimeError("Production-layout alias must be originally absent")
     original = os.readlink("/proc/self/ns/mnt")
-    scratch = Path(tempfile.mkdtemp(prefix="dumb-cleanuparr-auto-", dir="/var/tmp"))
+    scratch = Path(
+        tempfile.mkdtemp(
+            prefix="dumb-cleanuparr-auto-",
+            dir=accepted_payload_root or "/var/tmp",
+        )
+    )
     scratch.chmod(0o711)
     previous_signals = {
         kind: signal.getsignal(kind) for kind in (signal.SIGINT, signal.SIGTERM)
@@ -764,6 +980,12 @@ def isolate():
             original,
             "--scratch",
             str(scratch),
+            *(["--production-layout"] if production_layout else []),
+            *(
+                ["--accepted-payload-root", str(accepted_payload_root)]
+                if accepted_payload_root is not None
+                else []
+            ),
         ],
         env=environment,
         start_new_session=True,
@@ -783,6 +1005,7 @@ def isolate():
             except subprocess.TimeoutExpired:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=10)
+        _remove_boot_alias(scratch)
         journal = scratch / "created-points.json"
         if journal.exists():
             for point, expected in reversed(json.loads(journal.read_text())):
@@ -809,12 +1032,22 @@ if __name__ == "__main__":
     parser.add_argument("--inside")
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--source-server", type=int)
+    parser.add_argument("--production-layout", action="store_true")
+    parser.add_argument("--accepted-payload-root", type=Path)
     arguments = parser.parse_args()
     if arguments.source_server:
         _source_server(arguments.source_server)
     elif arguments.isolate:
-        isolate()
+        isolate(
+            production_layout=arguments.production_layout,
+            accepted_payload_root=arguments.accepted_payload_root,
+        )
     elif arguments.inside and arguments.scratch:
-        _inside(arguments.inside, arguments.scratch)
+        _inside(
+            arguments.inside,
+            arguments.scratch,
+            production_layout=arguments.production_layout,
+            accepted_payload_root=arguments.accepted_payload_root,
+        )
     else:
         parser.error("Use --isolate; direct live-controller qualification is refused")

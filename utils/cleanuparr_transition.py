@@ -486,6 +486,8 @@ def _public(record):
             "can_retry",
             "fresh_preview_required",
             "retry_payload",
+            "reason_code",
+            "failed_phase",
             "source_stopped",
             "source_stop_attempted",
         )

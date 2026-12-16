@@ -163,15 +163,25 @@ def _state_target(state, controller_config):
     return state
 
 
-def _open_state(path, owner, *, create=False):
+def _open_state(path, owner, *, create=False, data_root=None):
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     descriptor = os.open("/", flags)
     try:
         for index, part in enumerate(path.parts[1:], 1):
             parent = os.fstat(descriptor)
             system_tmp = parent.st_uid == 0 and bool(parent.st_mode & stat.S_ISVTX)
-            if parent.st_uid not in {0, os.geteuid(), owner[0]} or (
-                parent.st_mode & 0o022 and not system_tmp
+            boundary = data_root is not None and Path(*path.parts[:index]) == data_root
+            trusted_service_group = (
+                boundary
+                and (parent.st_uid, parent.st_gid) == owner
+                and not parent.st_mode & 0o002
+            )
+            if (
+                parent.st_uid not in {0, os.geteuid(), owner[0]}
+                or (boundary and parent.st_mode & 0o002)
+                or (
+                    parent.st_mode & 0o022 and not (system_tmp or trusted_service_group)
+                )
             ):
                 raise CleanuparrConfigurationError(
                     "Cleanuparr state requires owned parents without shared writes."
@@ -208,6 +218,17 @@ def prepare_cleanuparr_configuration(config, controller_config):
         raise CleanuparrConfigurationError(
             "Cleanuparr PUID and PGID must be nonnegative integers."
         )
+    data_root_value = controller_config.get("data_root") or "/data"
+    if (
+        not isinstance(data_root_value, str)
+        or not os.path.isabs(data_root_value)
+        or "\x00" in data_root_value
+        or ".." in Path(data_root_value).parts
+    ):
+        raise CleanuparrConfigurationError(
+            "Cleanuparr requires an absolute configured data root."
+        )
+    data_root = Path(data_root_value)
     state = _state_target(Path(launch["config_dir"]), controller_config)
     cleanuparr_paths({**config, "config_dir": str(state)})
     from utils.user_management import _filesystem_type
@@ -224,7 +245,7 @@ def prepare_cleanuparr_configuration(config, controller_config):
         )
     descriptor = None
     try:
-        descriptor = _open_state(state, owner, create=True)
+        descriptor = _open_state(state, owner, create=True, data_root=data_root)
         info = os.fstat(descriptor)
         if info.st_uid not in {os.geteuid(), owner[0]} or info.st_mode & 0o022:
             raise CleanuparrConfigurationError(
@@ -260,7 +281,7 @@ def prepare_cleanuparr_configuration(config, controller_config):
         finally:
             os.close(temporary)
         final = os.fstat(descriptor)
-        check = _open_state(state, owner)
+        check = _open_state(state, owner, data_root=data_root)
         try:
             bound = os.fstat(check)
             if (bound.st_dev, bound.st_ino) != (final.st_dev, final.st_ino):

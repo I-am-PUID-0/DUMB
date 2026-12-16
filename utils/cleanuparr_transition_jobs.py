@@ -13,6 +13,7 @@ from utils.cleanuparr_transition_io import (
     read_receipt as read_ownership,
     write_receipt as write_ownership,
 )
+from utils.cleanuparr_transition_errors import failure_diagnostics, safe_failure_frames
 
 _LOCK = threading.RLock()
 _JOBS = {}
@@ -29,6 +30,8 @@ _PUBLIC_FIELDS = (
     "can_retry",
     "fresh_preview_required",
     "retry_payload",
+    "reason_code",
+    "failed_phase",
 )
 _FAILED = (
     "Preparation could not be completed. NeutArr was retained; review the target "
@@ -138,18 +141,19 @@ def _latest_retry(key, directory):
     return latest.get("prepared_id") if latest else None
 
 
-def _mark_failed(path):
+def _mark_failed(path, error=None):
     record = read_ownership(path)
     if record.get("status") not in _PENDING | {"prepare_failed"}:
         return
+    diagnostics = failure_diagnostics(error, record.get("phase"))
     record.update(
         status="prepare_failed",
         phase="prepare_failed",
-        error=_FAILED,
         updated_at=time.time(),
         background_job=True,
         retryable=True,
         can_retry=False,
+        **diagnostics,
     )
     write_ownership(path, record)
 
@@ -176,13 +180,22 @@ def _run(key, identifier, path, manager, handler, updater, options, guard_factor
         # Successful preparation must have committed its complete native receipt.
         if read_ownership(path).get("status") in _PENDING:
             _mark_failed(path)
-    except Exception:
+    except Exception as error:
         # Exception text may contain native credentials or installer output.
         try:
-            _mark_failed(path)
+            _mark_failed(path, error)
         except (OSError, ValueError):
             # A remaining pending receipt becomes visibly interrupted, never resumed.
             pass
+        logger = getattr(handler, "logger", None)
+        if logger is not None:
+            safe = failure_diagnostics(error, "preparing")
+            logger.error(
+                "Cleanuparr preparation failed: phase=%s reason=%s code_locations=%s",
+                safe["failed_phase"],
+                safe["reason_code"],
+                safe_failure_frames(error),
+            )
     finally:
         with _LOCK:
             _WORKERS.pop(identifier, None)
