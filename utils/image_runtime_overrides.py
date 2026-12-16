@@ -30,10 +30,14 @@ from utils.runtime_artifacts import (
     payload_digest,
     qualified_artifact_key,
     runtime_install_state,
+    validate_program_boundary,
 )
 from utils.runtime_install_state import RuntimeInstallState
 from utils.runtime_origins import (
     RuntimeOriginError,
+    _directory as _program_directory,
+    _immutable as _program_immutable,
+    _mounts as _program_mounts,
     baked_payload_matches,
     legacy_zilean_wwwroot_manifest_sha256,
     origin_compatibility,
@@ -408,7 +412,7 @@ def _probe(service, candidate, identity, cache):
 class _ProgramTransaction(DirectoryReleaseTransaction):
     """Replace only program entries; mutable/private leaves never move."""
 
-    def __init__(self, service, target):
+    def __init__(self, service, target, *, before_digest=None):
         super().__init__(str(target), service)
         self.service = service
         paths = set(runtime_exclusions(service)) | {
@@ -417,12 +421,212 @@ class _ProgramTransaction(DirectoryReleaseTransaction):
         self.snapshot = RuntimeRollbackSnapshot(str(target), service, sorted(paths))
         self.existed = target.exists()
         self.installed = None
+        self.before_digest = before_digest
+        self.retained_directories = {}
+        self.created_directories = {}
+        self.missing_ancestors = set()
+        self._capture_retained_directories()
+
+    @staticmethod
+    def _binding(info):
+        return (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode)
+
+    def _check_retained_mounts(self):
+        for mount in _program_mounts():
+            try:
+                relative = mount.relative_to(self.target)
+            except ValueError:
+                continue
+            if not runtime_excluded(self.service, relative):
+                raise ImageRuntimeOverrideError(
+                    "Retained program ancestry contains a mounted program path."
+                )
+
+    def _open_directory(self, root, relative, *, create=False):
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        descriptor = _program_directory(root, trusted_uid=os.geteuid())
+        try:
+            bindings = (
+                {**self.retained_directories, **self.created_directories}
+                if root == self.target
+                else {}
+            )
+            if (
+                Path() in bindings
+                and self._binding(os.fstat(descriptor)) != bindings[Path()]
+            ):
+                raise ImageRuntimeOverrideError(
+                    "Retained program ancestry changed during directory traversal."
+                )
+            relative_part = Path()
+            for part in relative.parts:
+                relative_part /= part
+                try:
+                    before = os.stat(part, dir_fd=descriptor, follow_symlinks=False)
+                except FileNotFoundError:
+                    if not create:
+                        raise
+                    os.mkdir(part, mode=0o700, dir_fd=descriptor)
+                    before = os.stat(part, dir_fd=descriptor, follow_symlinks=False)
+                if not _program_immutable(
+                    before, directory=True, trusted_uid=os.geteuid()
+                ):
+                    raise ImageRuntimeOverrideError(
+                        "Retained program ancestry requires real immutable controller-owned directories."
+                    )
+                child = os.open(part, flags, dir_fd=descriptor)
+                if self._binding(before) != self._binding(os.fstat(child)):
+                    os.close(child)
+                    raise ImageRuntimeOverrideError(
+                        "Program directory binding changed during qualification."
+                    )
+                if (
+                    relative_part in bindings
+                    and self._binding(os.fstat(child)) != bindings[relative_part]
+                ):
+                    os.close(child)
+                    raise ImageRuntimeOverrideError(
+                        "Retained program ancestry changed during directory traversal."
+                    )
+                os.close(descriptor)
+                descriptor = child
+                if create:
+                    # Only the private candidate copy becomes owner-writable
+                    # while missing descendants are seeded; final modes follow.
+                    os.fchmod(descriptor, stat.S_IMODE(before.st_mode) | 0o700)
+            return descriptor
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    @staticmethod
+    def _writable_directory(descriptor):
+        return os.access(".", os.W_OK | os.X_OK, dir_fd=descriptor, effective_ids=True)
+
+    def _read_binding(self, relative, *, require_write=False):
+        try:
+            descriptor = self._open_directory(self.target, relative)
+        except FileNotFoundError:
+            return None
+        try:
+            if require_write and not self._writable_directory(descriptor):
+                raise ImageRuntimeOverrideError(
+                    "The controller cannot safely replace program entries under a readonly parent; existing permissions were retained."
+                )
+            return self._binding(os.fstat(descriptor))
+        finally:
+            os.close(descriptor)
+
+    def _capture_retained_directories(self):
+        if not self.existed:
+            return
+        self._check_retained_mounts()
+        parents = {Path()}
+        for path in self.snapshot.persistent:
+            relative = Path(path)
+            if len(relative.parts) > 96:
+                raise ImageRuntimeOverrideError(
+                    "Retained program ancestry exceeds its depth bound."
+                )
+            parents.update(relative.parents)
+            if len(parents) > 300000:
+                raise ImageRuntimeOverrideError(
+                    "Retained program ancestry exceeds its entry bound."
+                )
+        for relative in sorted(parents, key=lambda path: (len(path.parts), str(path))):
+            observed = self._read_binding(relative, require_write=True)
+            if observed is None:
+                self.missing_ancestors.add(relative)
+            else:
+                self.retained_directories[relative] = observed
+
+    def verify_retained_directories(self):
+        self._check_retained_mounts()
+        if not self.existed and not self.activated and not self.created_directories:
+            if os.path.lexists(self.target):
+                raise ImageRuntimeOverrideError(
+                    "An unclaimed program root appeared during qualification."
+                )
+            return
+        for relative, expected in {
+            **self.retained_directories,
+            **self.created_directories,
+        }.items():
+            if self._read_binding(relative, require_write=True) != expected:
+                raise ImageRuntimeOverrideError(
+                    "Retained program ancestry changed; private state and recovery evidence were preserved."
+                )
+        for relative in self.missing_ancestors:
+            if (
+                relative not in self.created_directories
+                and self._read_binding(relative) is not None
+            ):
+                raise ImageRuntimeOverrideError(
+                    "Retained program namespace changed during qualification."
+                )
+
+    def qualify_retained_directories(self):
+        """Model retained ancestors, never retained contents, in a NEW candidate."""
+        self.verify_retained_directories()
+        validate_program_boundary(self.candidate, service_key=self.service)
+        paths = [path for path in self.retained_directories if path.parts]
+        for relative in paths:
+            descriptor = self._open_directory(self.candidate, relative, create=True)
+            os.close(descriptor)
+        # Root stays private while being prepared. Its existing live mode is
+        # separately bound and preserved; it is not part of the legacy hash.
+        for relative in sorted(
+            paths, key=lambda path: (len(path.parts), str(path)), reverse=True
+        ):
+            descriptor = self._open_directory(self.candidate, relative)
+            try:
+                os.fchmod(
+                    descriptor, stat.S_IMODE(self.retained_directories[relative][-1])
+                )
+            finally:
+                os.close(descriptor)
+        # A copied readonly layout must not fail only after live entries were
+        # removed. Reject unsupported write access before activation. Only a
+        # disposable candidate copy is made writable so it can be discarded.
+        unsupported = False
+        for current, directories, _files in os.walk(self.candidate, followlinks=False):
+            directories[:] = [
+                name
+                for name in directories
+                if not runtime_excluded(
+                    self.service, (Path(current) / name).relative_to(self.candidate)
+                )
+            ]
+            relative = Path(current).relative_to(self.candidate)
+            descriptor = self._open_directory(self.candidate, relative)
+            try:
+                if not self._writable_directory(descriptor):
+                    unsupported = True
+                    os.fchmod(
+                        descriptor, stat.S_IMODE(os.fstat(descriptor).st_mode) | 0o700
+                    )
+            finally:
+                os.close(descriptor)
+        if unsupported:
+            raise ImageRuntimeOverrideError(
+                "The copied program layout is readonly for this controller; existing program and private permissions were retained."
+            )
 
     def _below(self, relative):
         value = relative.as_posix().strip("/")
         return any(path.startswith(value + "/") for path in self.snapshot.persistent)
 
+    def _verify_mutation_directory(self, relative):
+        expected = self.created_directories.get(
+            relative, self.retained_directories.get(relative)
+        )
+        if expected is None or self._read_binding(relative) != expected:
+            raise ImageRuntimeOverrideError(
+                "Retained program ancestry changed before program replacement."
+            )
+
     def _clear(self, directory, relative=Path()):
+        self._verify_mutation_directory(relative)
         for entry in list(directory.iterdir()):
             path = relative / entry.name
             if runtime_excluded(self.service, path):
@@ -435,6 +639,7 @@ class _ProgramTransaction(DirectoryReleaseTransaction):
                 entry.unlink()
 
     def _install(self, source, target, relative=Path()):
+        self._verify_mutation_directory(relative)
         for entry in list(source.iterdir()):
             path = relative / entry.name
             destination = target / entry.name
@@ -443,24 +648,72 @@ class _ProgramTransaction(DirectoryReleaseTransaction):
                     "A qualified override contains private or mutable input."
                 )
             if entry.is_dir() and self._below(path):
-                destination.mkdir(mode=0o755, exist_ok=True)
+                mode = stat.S_IMODE(entry.lstat().st_mode)
+                source_directory = self._open_directory(self.candidate, path)
+                try:
+                    os.fchmod(source_directory, mode | 0o700)
+                finally:
+                    os.close(source_directory)
+                if path in self.retained_directories:
+                    if self._read_binding(path) != self.retained_directories[path]:
+                        raise ImageRuntimeOverrideError(
+                            "Retained program ancestry changed before replacement."
+                        )
+                else:
+                    destination.mkdir(mode=0o700)
+                    self.created_directories[path] = self._binding(destination.lstat())
+                    descriptor = self._open_directory(self.target, path)
+                    try:
+                        self.created_directories[path] = self._binding(
+                            os.fstat(descriptor)
+                        )
+                    finally:
+                        os.close(descriptor)
                 self._install(entry, destination, path)
+                if path in self.created_directories:
+                    if self._read_binding(path) != self.created_directories[path]:
+                        raise ImageRuntimeOverrideError(
+                            "A transaction-created program directory changed during installation."
+                        )
+                    descriptor = self._open_directory(self.target, path)
+                    try:
+                        os.fchmod(descriptor, mode)
+                        self.created_directories[path] = self._binding(
+                            os.fstat(descriptor)
+                        )
+                    finally:
+                        os.close(descriptor)
             else:
                 os.replace(entry, destination)
 
     def activate(self):
+        self.verify_retained_directories()
         if self.existed:
             self.snapshot.capture()
+        self.verify_retained_directories()
         self._write_journal("image_program_activating")
+        if not self.existed:
+            self.target.mkdir(mode=0o700)
+            self.created_directories[Path()] = self._binding(self.target.lstat())
+            descriptor = self._open_directory(self.target, Path())
+            try:
+                os.fchmod(descriptor, 0o755)
+                self.created_directories[Path()] = self._binding(os.fstat(descriptor))
+            finally:
+                os.close(descriptor)
         self.activated = True
-        self.target.mkdir(mode=0o755, exist_ok=True)
         self._clear(self.target)
         self._install(self.candidate, self.target)
-        self.target.chmod(0o755)
+        self.verify_retained_directories()
         self.installed = _hash(self.service, self.target)
         self._write_journal("image_program_activated")
 
     def rollback(self):
+        try:
+            self.verify_retained_directories()
+        except (OSError, ValueError, RuntimeOriginError, ImageRuntimeOverrideError):
+            self._write_journal("image_program_rollback_hold")
+            return False
         if (
             self.installed is not None
             and _hash(self.service, self.target) != self.installed
@@ -473,6 +726,28 @@ class _ProgramTransaction(DirectoryReleaseTransaction):
         restored = self.snapshot.rollback() if self.existed else True
         if not self.existed:
             self._clear(self.target)
+        if restored:
+            # Rollback's generic projection deliberately retains declared state
+            # parents. Remove ONLY transaction-owned empty additions so the old
+            # visible program namespace is restored without entering state.
+            for relative in sorted(
+                self.created_directories,
+                key=lambda path: (len(path.parts), str(path)),
+                reverse=True,
+            ):
+                if self._read_binding(relative) != self.created_directories[relative]:
+                    restored = False
+                    break
+                try:
+                    (self.target / relative).rmdir()
+                except OSError:
+                    restored = False
+                    break
+                del self.created_directories[relative]
+        if restored and self.before_digest is not None:
+            restored = _hash(self.service, self.target) == self.before_digest
+        if not restored:
+            self._write_journal("image_program_rollback_hold")
         if restored:
             self.activated = False
             self.snapshot.commit()
@@ -701,7 +976,7 @@ def ensure_image_runtime_override(
                 raise ImageRuntimeOverrideError(
                     "The installed override differs from both its accepted bytes and the baked image; existing files were preserved."
                 )
-        transaction = _ProgramTransaction(service, runtime)
+        transaction = _ProgramTransaction(service, runtime, before_digest=initial)
         candidate = Path(transaction.prepare())
         candidate.chmod(0o700)
         client = downloader or Downloader()
@@ -816,6 +1091,7 @@ def ensure_image_runtime_override(
             # exact accepted payload hash has been checked above.
             if service == "zilean":
                 prepare_zilean_webroot(candidate)
+            transaction.qualify_retained_directories()
             (probe or _probe)(service, candidate, identity, cache)
             if _opaque(service, candidate):
                 raise ImageRuntimeOverrideError(

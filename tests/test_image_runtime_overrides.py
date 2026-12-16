@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -388,6 +389,578 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
         self.assertFalse(os.path.lexists(Path(self.paths[service]) / "wwwroot"))
         self.assertEqual("reused", self.install(service)["runtime_cache_status"])
         self.assertEqual(accepted, self.state.read(service, self.paths[service]))
+
+    def test_retained_old_cache_ancestors_are_qualified_without_copying_cache(self):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        old = runtime / "venv/lib/python3.11/site-packages/oldpkg"
+        old.mkdir(parents=True)
+        (old / "old.py").write_text("old program bytes\n")
+        cached = old / "__pycache__"
+        cached.mkdir()
+        bytecode = cached / "old.cpython-311.pyc"
+        bytecode.write_bytes(b"retained private cache bytes")
+        self.origins[service] = self.origin(service, "A")
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        data = runtime / "app/data"
+        data.chmod(0o777)
+        metadata = {
+            path: (
+                path.stat().st_dev,
+                path.stat().st_ino,
+                path.stat().st_uid,
+                path.stat().st_gid,
+                stat.S_IMODE(path.stat().st_mode),
+            )
+            for path in (runtime, runtime / "app", data, old, cached, bytecode)
+        }
+        result = self.install(service)
+        self.assertEqual(result["runtime_cache_status"], "built")
+        for path, expected in metadata.items():
+            info = path.stat()
+            self.assertEqual(
+                (
+                    info.st_dev,
+                    info.st_ino,
+                    info.st_uid,
+                    info.st_gid,
+                    stat.S_IMODE(info.st_mode),
+                ),
+                expected,
+            )
+        self.assertFalse((old / "old.py").exists())
+        self.assertEqual(bytecode.read_bytes(), b"retained private cache bytes")
+        self.assertEqual(secret.stat().st_ino, inode)
+        self.assertEqual(
+            result["artifact_manifest_sha256"],
+            origins.program_manifest_sha256(service, runtime),
+        )
+        artifact = self.cache.artifacts / service / result["cache_key"] / "files"
+        self.assertTrue(
+            (artifact / "venv/lib/python3.11/site-packages/oldpkg").is_dir()
+        )
+        self.assertFalse(
+            (artifact / "venv/lib/python3.11/site-packages/oldpkg/__pycache__").exists()
+        )
+
+    def test_existing_runtime_root_access_mode_is_never_widened(self):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        runtime.chmod(0o700)
+        self.origins[service] = self.origin(service, "A")
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        before = runtime.stat()
+        self.install(service)
+        after = runtime.stat()
+        self.assertEqual(
+            (
+                after.st_dev,
+                after.st_ino,
+                after.st_uid,
+                after.st_gid,
+                stat.S_IMODE(after.st_mode),
+            ),
+            (before.st_dev, before.st_ino, before.st_uid, before.st_gid, 0o700),
+        )
+        self.assertEqual(secret.stat().st_ino, inode)
+
+    def test_verified_retained_parent_modes_apply_only_to_new_candidate(self):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        app = runtime / "app"
+        app.chmod(0o750)
+        self.origins[service] = self.origin(service, "A")
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        before = app.stat()
+        probe = self.probe
+
+        def inspect_candidate(*arguments):
+            self.assertEqual(stat.S_IMODE((arguments[1] / "app").stat().st_mode), 0o750)
+            self.assertEqual(
+                (app.stat().st_ino, stat.S_IMODE(app.stat().st_mode)),
+                (before.st_ino, 0o750),
+            )
+            return probe(*arguments)
+
+        self.install(service, probe=inspect_candidate)
+        self.assertEqual(
+            (
+                app.stat().st_dev,
+                app.stat().st_ino,
+                app.stat().st_uid,
+                app.stat().st_gid,
+                stat.S_IMODE(app.stat().st_mode),
+            ),
+            (before.st_dev, before.st_ino, before.st_uid, before.st_gid, 0o750),
+        )
+        self.assertEqual(secret.stat().st_ino, inode)
+
+    def _retained_cache_fixture(self):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        parent = runtime / "venv/old-package"
+        parent.mkdir()
+        private = parent / "__pycache__"
+        private.mkdir()
+        cached = private / "old.cpython-311.pyc"
+        cached.write_bytes(b"private retained bytecode")
+        self.origins[service] = self.origin(service, "A")
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        return runtime, parent, private, cached, secret, inode
+
+    def test_retained_parent_collision_refuses_without_adopting_code_or_private_data(
+        self,
+    ):
+        runtime, parent, _private, cached, secret, inode = (
+            self._retained_cache_fixture()
+        )
+        before = origins.program_manifest_sha256("zilean", runtime)
+        builder = self.build
+        probe = Mock(side_effect=AssertionError("must reject before probe"))
+
+        def conflicting(*arguments):
+            builder(*arguments)
+            (arguments[1] / "venv/old-package").write_text("new conflicting file")
+
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "real immutable"
+        ):
+            self.install("zilean", builder=conflicting, probe=probe)
+        probe.assert_not_called()
+        self.assertEqual(before, origins.program_manifest_sha256("zilean", runtime))
+        self.assertTrue(parent.is_dir())
+        self.assertEqual(cached.read_bytes(), b"private retained bytecode")
+        self.assertEqual(secret.stat().st_ino, inode)
+        self.assertIsNone(self.state.read("zilean", runtime))
+
+    def test_runtime_root_mode_race_stays_untouched_without_receipt_acceptance(self):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        before = origins.program_manifest_sha256(service, runtime)
+        probe = self.probe
+
+        def changed(*args):
+            probe(*args)
+            runtime.chmod(0o700)
+
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "ancestry changed"
+        ):
+            self.install(service, probe=changed)
+        self.assertEqual(stat.S_IMODE(runtime.stat().st_mode), 0o700)
+        self.assertEqual(before, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(secret.stat().st_ino, inode)
+        self.assertIsNone(self.state.read(service, runtime))
+
+    def test_same_hash_retained_parent_inode_replacement_is_refused(self):
+        runtime, parent, private, cached, _secret, _inode = (
+            self._retained_cache_fixture()
+        )
+        before = origins.program_manifest_sha256("zilean", runtime)
+        original_inode = parent.stat().st_ino
+        cached_inode = cached.stat().st_ino
+        probe = self.probe
+
+        def replaced(*args):
+            probe(*args)
+            saved = self.root / "old-parent"
+            parent.rename(saved)
+            parent.mkdir(mode=0o755)
+            (saved / "__pycache__").rename(private)
+            self.assertEqual(before, origins.program_manifest_sha256("zilean", runtime))
+
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "ancestry changed"
+        ):
+            self.install("zilean", probe=replaced)
+        self.assertNotEqual(parent.stat().st_ino, original_inode)
+        self.assertEqual(cached.stat().st_ino, cached_inode)
+        self.assertIsNone(self.state.read("zilean", runtime))
+
+    def test_mounted_retained_program_parent_is_refused_before_build(self):
+        runtime, parent, _private, cached, _secret, _inode = (
+            self._retained_cache_fixture()
+        )
+        builder = Mock(side_effect=AssertionError("mounted parent must not build"))
+        mounts = overrides._program_mounts()
+        with (
+            patch.object(overrides, "_program_mounts", return_value=[*mounts, parent]),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "mounted program"
+            ),
+        ):
+            self.install("zilean", builder=builder)
+        builder.assert_not_called()
+        self.assertTrue(cached.exists())
+
+    def test_private_cache_and_data_leaves_are_never_traversed(self):
+        runtime, _parent, private, cached, secret, inode = (
+            self._retained_cache_fixture()
+        )
+        forbidden = {private.resolve(), (runtime / "app/data").resolve()}
+        scandir = os.scandir
+
+        def blocked(path):
+            actual = (
+                Path(os.readlink(f"/proc/self/fd/{path}"))
+                if isinstance(path, int)
+                else Path(path).resolve()
+            )
+            if any(actual == leaf or leaf in actual.parents for leaf in forbidden):
+                raise AssertionError("retained private contents must remain opaque")
+            return scandir(path)
+
+        with patch.object(os, "scandir", side_effect=blocked):
+            result = self.install("zilean")
+        self.assertEqual(result["runtime_cache_status"], "built")
+        self.assertEqual(secret.stat().st_ino, inode)
+        self.assertEqual(cached.read_bytes(), b"private retained bytecode")
+
+    def test_authenticated_cache_copy_requalification_and_receipt_failure_preserve_authority(
+        self,
+    ):
+        service = "zilean"
+        accepted, secret, inode = self._legacy_zilean_with_configured_alias(cached=True)
+        runtime = Path(self.paths[service])
+        bytecode = runtime / "venv/bin/__pycache__/held.cpython-311.pyc"
+        bytecode.parent.mkdir()
+        bytecode.write_bytes(b"retained")
+        cached_inode = bytecode.stat().st_ino
+        runtime.chmod(0o700)
+        before = origins.program_manifest_sha256(service, runtime)
+        artifact = self.cache.artifacts / service / accepted["cache_key"]
+        old_manifest = (artifact / "manifest.json").read_bytes()
+        old_digest = origins.program_manifest_sha256(service, artifact / "files")
+        restore = self.cache.restore_artifact
+        qualify = overrides._ProgramTransaction.qualify_retained_directories
+        events = []
+
+        def authenticate(*args, **kwargs):
+            result = restore(*args, **kwargs)
+            self.assertTrue(result[0])
+            self.assertEqual(
+                origins.program_manifest_sha256(service, args[2]),
+                accepted["artifact_manifest_sha256"],
+            )
+            events.append("old cache copied")
+            return result
+
+        def requalify(transaction):
+            self.assertEqual(events, ["old cache copied"])
+            qualify(transaction)
+            events.append("new candidate qualified")
+
+        with (
+            patch.object(self.cache, "restore_artifact", side_effect=authenticate),
+            patch.object(
+                overrides._ProgramTransaction, "qualify_retained_directories", requalify
+            ),
+            patch.object(
+                self.state,
+                "write",
+                side_effect=RuntimeInstallStateError("receipt denied"),
+            ),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "receipt denied"
+            ),
+        ):
+            self.install(
+                service,
+                builder=Mock(side_effect=AssertionError("offline cache must restore")),
+            )
+        self.assertEqual(events, ["old cache copied", "new candidate qualified"])
+        self.assertEqual(before, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(stat.S_IMODE(runtime.stat().st_mode), 0o700)
+        self.assertEqual(self.state.read(service, runtime), accepted)
+        self.assertEqual((artifact / "manifest.json").read_bytes(), old_manifest)
+        self.assertEqual(
+            origins.program_manifest_sha256(service, artifact / "files"), old_digest
+        )
+        self.assertEqual(secret.stat().st_ino, inode)
+        self.assertEqual(bytecode.stat().st_ino, cached_inode)
+        self.assertEqual(len([p for p in artifact.parent.iterdir() if p.is_dir()]), 2)
+
+    def test_created_runtime_root_replacement_holds_rollback(self):
+        target = self.root / "new-zilean"
+        transaction = overrides._ProgramTransaction("zilean", target)
+        candidate = Path(transaction.prepare())
+        overrides._project("zilean", self.paths["zilean"], candidate)
+        overrides.normalize_candidate(candidate, service_key="zilean")
+        transaction.qualify_retained_directories()
+        transaction.activate()
+        self.assertIn(Path(), transaction.created_directories)
+        self.assertIn(Path("app"), transaction.created_directories)
+        saved = self.root / "displaced-new-runtime"
+        target.rename(saved)
+        shutil.copytree(saved, target, symlinks=True)
+        private = target / "app/data"
+        private.mkdir()
+        (private / "operator.txt").write_text("preserve")
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "ancestry changed"
+        ):
+            transaction.verify_retained_directories()
+        self.assertFalse(transaction.rollback())
+        self.assertEqual((private / "operator.txt").read_text(), "preserve")
+        self.assertEqual(
+            json.loads(transaction.journal.read_text())["state"],
+            "image_program_rollback_hold",
+        )
+
+    def test_created_root_replaced_before_first_open_is_not_adopted_or_chmodded(self):
+        target = self.root / "new-zilean"
+        transaction = overrides._ProgramTransaction("zilean", target)
+        candidate = Path(transaction.prepare())
+        overrides._project("zilean", self.paths["zilean"], candidate)
+        overrides.normalize_candidate(candidate, service_key="zilean")
+        transaction.qualify_retained_directories()
+        open_directory = overrides._program_directory
+        swapped = False
+
+        def replace(root, *args, **kwargs):
+            nonlocal swapped
+            if root == target and not swapped:
+                swapped = True
+                target.rename(self.root / "displaced-first-root")
+                target.mkdir(mode=0o700)
+                (target / "operator.txt").write_text("preserve")
+            return open_directory(root, *args, **kwargs)
+
+        with (
+            patch.object(overrides, "_program_directory", side_effect=replace),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "ancestry changed"
+            ),
+        ):
+            transaction.activate()
+        self.assertTrue(swapped)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+        self.assertEqual((target / "operator.txt").read_text(), "preserve")
+        self.assertFalse(transaction.rollback())
+        self.assertEqual((target / "operator.txt").read_text(), "preserve")
+
+    def test_created_root_replaced_before_clear_preserves_operator_entries(self):
+        target = self.root / "new-zilean"
+        transaction = overrides._ProgramTransaction("zilean", target)
+        candidate = Path(transaction.prepare())
+        overrides._project("zilean", self.paths["zilean"], candidate)
+        overrides.normalize_candidate(candidate, service_key="zilean")
+        transaction.qualify_retained_directories()
+        clear = transaction._clear
+        swapped = False
+
+        def replace(directory, relative=Path()):
+            nonlocal swapped
+            if not swapped:
+                swapped = True
+                target.rename(self.root / "displaced-before-clear")
+                target.mkdir(mode=0o700)
+                (target / "operator.txt").write_text("preserve")
+            return clear(directory, relative)
+
+        with (
+            patch.object(transaction, "_clear", side_effect=replace),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "ancestry changed"
+            ),
+        ):
+            transaction.activate()
+        self.assertTrue(swapped)
+        self.assertEqual((target / "operator.txt").read_text(), "preserve")
+        self.assertFalse(transaction.rollback())
+        self.assertEqual((target / "operator.txt").read_text(), "preserve")
+
+    def test_created_missing_ancestor_replacement_holds_rollback(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        self.private(service)
+        build = self.build
+        install = overrides._ProgramTransaction._install
+
+        def source(*args):
+            build(*args)
+            logo = args[1] / "static/img/logo.txt"
+            logo.parent.mkdir(parents=True)
+            logo.write_text("new")
+
+        def replace(transaction, source, target, relative=Path()):
+            install(transaction, source, target, relative)
+            if relative == Path("static/img"):
+                target.rename(self.root / "displaced-new-img")
+                target.mkdir(mode=0o755)
+                (target / "operator.txt").write_text("preserve")
+
+        with (
+            patch.object(overrides._ProgramTransaction, "_install", replace),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "rollback is incomplete"
+            ),
+        ):
+            self.install(service, builder=source)
+        self.assertEqual((runtime / "static/img/operator.txt").read_text(), "preserve")
+        self.assertIsNone(self.state.read(service, runtime))
+
+    def test_created_ancestor_replaced_before_first_open_is_not_adopted(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        self.private(service)
+        build = self.build
+        open_directory = overrides._ProgramTransaction._open_directory
+        swapped = False
+
+        def source(*args):
+            build(*args)
+            logo = args[1] / "static/img/logo.txt"
+            logo.parent.mkdir(parents=True)
+            logo.write_text("new")
+
+        def replace(transaction, root, relative, **kwargs):
+            nonlocal swapped
+            if (
+                root == runtime
+                and relative == Path("static/img")
+                and (runtime / relative).exists()
+                and not swapped
+            ):
+                swapped = True
+                (runtime / relative).rename(self.root / "displaced-first-ancestor")
+                (runtime / relative).mkdir(mode=0o700)
+                (runtime / relative / "operator.txt").write_text("preserve")
+            return open_directory(transaction, root, relative, **kwargs)
+
+        with (
+            patch.object(overrides._ProgramTransaction, "_open_directory", replace),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "rollback is incomplete"
+            ),
+        ):
+            self.install(service, builder=source)
+        self.assertTrue(swapped)
+        self.assertEqual(stat.S_IMODE((runtime / "static/img").stat().st_mode), 0o700)
+        self.assertEqual((runtime / "static/img/operator.txt").read_text(), "preserve")
+        self.assertIsNone(self.state.read(service, runtime))
+
+    def test_created_ancestor_replaced_before_recursive_install_is_not_overwritten(
+        self,
+    ):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        self.private(service)
+        build = self.build
+        install = overrides._ProgramTransaction._install
+        swapped = False
+
+        def source(*args):
+            build(*args)
+            logo = args[1] / "static/img/logo.txt"
+            logo.parent.mkdir(parents=True)
+            logo.write_text("new")
+
+        def replace(transaction, source, target, relative=Path()):
+            nonlocal swapped
+            if relative == Path("static/img") and not swapped:
+                swapped = True
+                target.rename(self.root / "displaced-before-install")
+                target.mkdir(mode=0o700)
+                (target / "logo.txt").write_text("operator")
+            return install(transaction, source, target, relative)
+
+        with (
+            patch.object(overrides._ProgramTransaction, "_install", replace),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "rollback is incomplete"
+            ),
+        ):
+            self.install(service, builder=source)
+        self.assertTrue(swapped)
+        self.assertEqual((runtime / "static/img/logo.txt").read_text(), "operator")
+        self.assertIsNone(self.state.read(service, runtime))
+
+    def test_failed_receipt_removes_only_owned_empty_new_ancestors_on_rollback(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        secret, inode = self.private(service)
+        before = origins.program_manifest_sha256(service, runtime)
+        build = self.build
+
+        def source(*args):
+            build(*args)
+            logo = args[1] / "static/img/logo.txt"
+            logo.parent.mkdir(parents=True)
+            logo.write_text("new")
+
+        with (
+            patch.object(
+                self.state,
+                "write",
+                side_effect=RuntimeInstallStateError("receipt denied"),
+            ),
+            self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "receipt denied"
+            ),
+        ):
+            self.install(service, builder=source)
+        self.assertEqual(origins.program_manifest_sha256(service, runtime), before)
+        self.assertFalse((runtime / "static").exists())
+        self.assertEqual(secret.stat().st_ino, inode)
+
+    @unittest.skipIf(os.geteuid() == 0, "requires an unprivileged controller")
+    def test_readonly_retained_parent_refuses_before_build_without_permission_repair(
+        self,
+    ):
+        service = "zilean"
+        runtime = Path(self.paths[service])
+        secret, inode = self.private(service)
+        app = runtime / "app"
+        app.chmod(0o555)
+        self.addCleanup(app.chmod, 0o755)
+        self.origins[service] = self.origin(service, "A")
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        before = origins.program_manifest_sha256(service, runtime)
+        builder = Mock(
+            side_effect=AssertionError("readonly parent must refuse before build")
+        )
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "readonly parent"
+        ):
+            self.install(service, builder=builder)
+        builder.assert_not_called()
+        self.assertEqual(stat.S_IMODE(app.stat().st_mode), 0o555)
+        self.assertEqual(before, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(secret.stat().st_ino, inode)
+
+    @unittest.skipIf(os.geteuid() == 0, "requires an unprivileged controller")
+    def test_readonly_copied_new_parent_refuses_before_live_mutation(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        secret, inode = self.private(service)
+        before = origins.program_manifest_sha256(service, runtime)
+        transaction = overrides._ProgramTransaction(service, runtime)
+        candidate = Path(transaction.prepare())
+        overrides._project(service, runtime, candidate)
+        copied = candidate / "static/img"
+        copied.mkdir(parents=True)
+        (copied / "new.txt").write_text("copied")
+        overrides.normalize_candidate(candidate, service_key=service)
+        copied.chmod(0o555)
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "copied program layout is readonly"
+        ):
+            transaction.qualify_retained_directories()
+        self.assertFalse(transaction.activated)
+        self.assertEqual(before, origins.program_manifest_sha256(service, runtime))
+        self.assertEqual(secret.stat().st_ino, inode)
+        transaction.abandon()
 
     def test_known_legacy_zilean_alias_restores_only_verified_cached_bytes_offline(
         self,
