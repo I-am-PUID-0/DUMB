@@ -43,6 +43,7 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
         "notice-preferences",
         "startup-notice-preferences",
         "cleanuparr-notice-preferences",
+        "cleanuparr-native-signin-preferences",
     }
 )
 STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})

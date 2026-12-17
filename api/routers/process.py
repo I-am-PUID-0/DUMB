@@ -33,6 +33,7 @@ from utils.cli_source_capabilities import cli_mount_backend, cli_source_capabili
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
 from utils.notice_identity import update_notice_preference_key
+from utils.cleanuparr_native_signin_preferences import native_signin_notice_subject
 from utils.startup_readiness import startup_attempt_scope, valid_startup_id
 from utils.runtime_paths import pyproject_file
 from utils.arrangement_catalog import service_metadata
@@ -1211,6 +1212,11 @@ def fetch_process(
                 ),
                 "config_key": config_key,
                 "instance_name": instance_name,
+                "native_signin_notice_subject": (
+                    native_signin_notice_subject(instance_name)
+                    if config_key == "cleanuparr" and instance_name is not None
+                    else None
+                ),
                 "update_status": update_status,
                 "symlink_backup_status": symlink_backup_status,
                 "supports_manual_update": supports_manual_update,
@@ -4868,6 +4874,11 @@ def _collect_process_entries() -> list[dict]:
                         "key": key,
                         "config_key": config_key,
                         "instance_name": instance_name,
+                        "native_signin_notice_subject": (
+                            native_signin_notice_subject(instance_name)
+                            if config_key == "cleanuparr" and instance_name is not None
+                            else None
+                        ),
                         "repo_url": repo_url,
                         "sponsorship_url": sponsorship_url,
                     }
@@ -6893,6 +6904,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "cleanuparr_transition_preferences": True,
         "cleanuparr_transition_preferences_protocol": 1,
         "cleanuparr_native_credentials": True,
+        "cleanuparr_native_signin_preferences": True,
+        "cleanuparr_native_signin_preferences_protocol": 1,
         "neutarr_cleanuparr_migration": True,
         "cleanuparr_neutarr_transition_v1": True,
         "neutarr_cleanuparr_migration_protocol": 1,

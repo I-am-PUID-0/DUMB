@@ -132,6 +132,55 @@ process_router = _load_process_router_with_scoped_stubs()
 
 
 class ProcessResponseSanitizerTests(unittest.TestCase):
+    def test_native_signin_subject_is_safe_top_level_exact_instance_metadata(self):
+        from utils.cleanuparr_native_signin_preferences import (
+            native_signin_notice_subject,
+        )
+
+        configuration = {"process_name": "Custom cleanup helper", "enabled": True}
+        manager = types.SimpleNamespace(
+            config={"cleanuparr": {"instances": {"Books": configuration}}},
+            find_key_for_process=lambda name: ("cleanuparr", "Books"),
+        )
+        before = dict(configuration)
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router, "find_service_config", return_value=configuration
+            ),
+            patch.object(
+                process_router.versions,
+                "version_check",
+                return_value=("2.11.3", None),
+                create=True,
+            ),
+        ):
+            inventory = process_router._collect_process_entries()
+            single = process_router.fetch_process(
+                "Custom cleanup helper",
+                logger=MagicMock(),
+                api_state=None,
+                updater=None,
+                current_user="operator",
+            )
+            for result in (single, inventory[0]):
+                self.assertEqual(
+                    result["native_signin_notice_subject"],
+                    native_signin_notice_subject("Books"),
+                )
+                self.assertEqual(result["instance_name"], "Books")
+                self.assertNotIn("native_signin_notice_subject", result["config"])
+            self.assertEqual(configuration, before)
+            configuration.update(process_name="Renamed helper", port=11012)
+            self.assertEqual(
+                process_router._collect_process_entries()[0][
+                    "native_signin_notice_subject"
+                ],
+                single["native_signin_notice_subject"],
+            )
+        self.assertNotIn("native_signin_notice_subject", before)
+        self.assertNotIn("native_signin_notice_subject", configuration)
+
     def test_disabled_default_migration_source_is_not_pruned_as_a_placeholder(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "default"
@@ -1104,6 +1153,10 @@ class MediaStormCredentialResponseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(capabilities["runtime_api_log_level"])
         self.assertTrue(capabilities["nzbdav_install_info"])
         self.assertTrue(capabilities["infinidysk_migration_cleanup"])
+        self.assertTrue(capabilities["cleanuparr_native_signin_preferences"])
+        self.assertEqual(
+            capabilities["cleanuparr_native_signin_preferences_protocol"], 1
+        )
 
     async def test_missing_credential_does_not_return_a_password(self):
         with (

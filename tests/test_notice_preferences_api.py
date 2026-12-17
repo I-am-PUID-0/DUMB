@@ -122,6 +122,92 @@ def isolated(method):
 
 class NoticePreferenceApiTests(unittest.TestCase):
     @isolated
+    def test_native_signin_visibility_is_authenticated_bounded_and_namespace_bound(
+        self,
+    ):
+        from api.routers.preferences import (
+            get_cleanuparr_native_signin_preferences_store,
+        )
+        from utils.cleanuparr_native_signin_preferences import (
+            CleanuparrNativeSigninPreferencesStore,
+            native_signin_notice_subject,
+        )
+
+        _manager, token = self.enable_accounts()
+        store = CleanuparrNativeSigninPreferencesStore(
+            self.config, persistence_work=lambda: nullcontext()
+        )
+        with self.client() as client:
+            client.app.dependency_overrides[
+                get_cleanuparr_native_signin_preferences_store
+            ] = lambda: store
+            url = "/preferences/cleanuparr-native-signin"
+            rejected = client.get(url)
+            self.assertEqual(rejected.status_code, 401)
+            self.assertEqual(rejected.headers["cache-control"], "no-store, private")
+            headers = {"Authorization": "Bearer " + token("example-account")}
+            snapshot = client.get(url, headers=headers).json()
+            subject = native_signin_notice_subject("Books")
+            update = {
+                "kind": "cleanuparr_native_signin",
+                "subject": subject,
+                "action": "dismiss",
+            }
+            saved = client.patch(
+                url, headers=headers, json=self.body(snapshot, updates=[update])
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertEqual(saved.headers["cache-control"], "no-store, private")
+            self.assertEqual(saved.headers["vary"], "Authorization, Cookie")
+            self.assertEqual(saved.json()["records"][0]["subject"], subject)
+            self.assertTrue(saved.json()["records"][0]["dismissed"])
+            self.assertEqual(client.get(url, headers=headers).json(), saved.json())
+            for other in (
+                {"Authorization": "Bearer " + token("second-account")},
+                {
+                    "Authorization": "Bearer "
+                    + token("example-account", provider="oidc")
+                },
+            ):
+                self.assertEqual(client.get(url, headers=other).json()["records"], [])
+                self.assertEqual(
+                    client.patch(
+                        url,
+                        headers=other,
+                        json=self.body(saved.json(), updates=[update]),
+                    ).status_code,
+                    409,
+                )
+            for endpoint in ("/notices", "/cleanuparr-migration"):
+                self.assertEqual(
+                    client.get("/preferences" + endpoint, headers=headers).json()[
+                        "records"
+                    ],
+                    [],
+                )
+            invalid = client.patch(
+                url,
+                headers=headers,
+                json=self.body(
+                    saved.json(), updates=[{**update, "password": "private-example"}]
+                ),
+            )
+            self.assertEqual(invalid.status_code, 400, invalid.text)
+            self.assertNotIn("private-example", invalid.text)
+            self.assertEqual(
+                client.patch(url, headers=headers, content=b" " * 32769).status_code,
+                413,
+            )
+            restored = client.patch(
+                url,
+                headers=headers,
+                json=self.body(saved.json(), updates=[{**update, "action": "restore"}]),
+            )
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json()["records"], [])
+        self.assertEqual(self.config.read_text(), "{}")
+
+    @isolated
     def test_migration_visibility_has_its_own_authenticated_private_namespace(self):
         from api.routers.preferences import get_cleanuparr_notice_preferences_store
         from utils.cleanuparr_preferences import CleanuparrNoticePreferencesStore

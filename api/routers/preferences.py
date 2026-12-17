@@ -19,6 +19,9 @@ from utils.startup_history_preferences import (
     validate_startup_history_updates,
 )
 from utils.cleanuparr_preferences import CleanuparrNoticePreferencesStore
+from utils.cleanuparr_native_signin_preferences import (
+    CleanuparrNativeSigninPreferencesStore,
+)
 
 
 class NoticePreferenceRoute(APIRoute):
@@ -125,6 +128,17 @@ def get_cleanuparr_notice_preferences_store():
         ) from None
 
 
+def get_cleanuparr_native_signin_preferences_store():
+    from utils.config_loader import CONFIG_MANAGER
+
+    try:
+        return CleanuparrNativeSigninPreferencesStore(CONFIG_MANAGER.file_path)
+    except (NoticePreferencesError, TypeError, ValueError):
+        raise HTTPException(
+            503, "Native sign-in preferences are unavailable."
+        ) from None
+
+
 def get_startup_history_status():
     from utils.dependencies import get_process_handler
 
@@ -217,6 +231,34 @@ def patch_startup_history_preferences(
         return store.patch(
             principal,
             updates,
+            expected_installation_id=request.expected_installation_id,
+            expected_principal_id=request.expected_principal_id,
+        )
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.get("/cleanuparr-native-signin")
+def get_cleanuparr_native_signin_preferences(
+    principal=Depends(get_notice_principal),
+    store=Depends(get_cleanuparr_native_signin_preferences_store),
+):
+    try:
+        return store.get(principal)
+    except NoticePreferencesError as error:
+        raise _preference_error(error) from None
+
+
+@preferences_router.patch("/cleanuparr-native-signin")
+def patch_cleanuparr_native_signin_preferences(
+    request: NoticePreferencePatch,
+    principal=Depends(get_notice_principal),
+    store=Depends(get_cleanuparr_native_signin_preferences_store),
+):
+    try:
+        return store.patch(
+            principal,
+            request.updates,
             expected_installation_id=request.expected_installation_id,
             expected_principal_id=request.expected_principal_id,
         )
