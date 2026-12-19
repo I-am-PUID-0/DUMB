@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import tempfile
@@ -19,6 +21,9 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+
+# API routes supply the persistent auth secret; keep direct helper calls opaque too.
+_PROCESS_SERVICE_RESET_TOKEN_SECRET = secrets.token_bytes(32)
 
 
 class ServiceResetError(ValueError):
@@ -870,14 +875,35 @@ def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> lis
     ]
 
 
-def _service_reset_preview_token(preview: dict[str, Any]) -> str:
+def _service_reset_preview_token(
+    preview: dict[str, Any], token_secret: str | bytes | None = None
+) -> str:
     serialized = json.dumps(
         preview,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()
+    if token_secret is None:
+        key = _PROCESS_SERVICE_RESET_TOKEN_SECRET
+    elif isinstance(token_secret, str):
+        key = token_secret.encode("utf-8")
+    else:
+        key = token_secret
+    if len(key) < 32:
+        raise ServiceResetError("Service reset token secret must be at least 32 bytes.")
+    return hmac.new(key, serialized, hashlib.sha256).hexdigest()
+
+
+def service_reset_preview_token_matches(
+    preview: dict[str, Any], token: str | None
+) -> bool:
+    if not isinstance(token, str):
+        return False
+    expected = preview.get("preview_token")
+    if not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
@@ -903,6 +929,7 @@ def build_service_reset_preview(
     action: str,
     *,
     _include_private_target_metadata: bool = False,
+    _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
     action = str(action or "reset").strip().lower()
     if action not in {"reset", "remove"}:
@@ -959,7 +986,7 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
     }
-    preview["preview_token"] = _service_reset_preview_token(preview)
+    preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
     if _include_private_target_metadata:
         return preview
     return _public_service_reset_preview(preview)
@@ -1201,16 +1228,20 @@ def execute_service_reset(
     confirmation: str,
     preview_token: str | None = None,
     before_stop: Callable[[], None] | None = None,
+    _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
     preview = build_service_reset_preview(
         config_manager,
         process_name,
         action,
         _include_private_target_metadata=True,
+        _token_secret=_token_secret,
     )
     if str(confirmation or "") != preview["confirmation"]:
         raise ServiceResetError("Confirmation must exactly match the process name.")
-    if preview_token is not None and preview_token != preview["preview_token"]:
+    if preview_token is not None and not service_reset_preview_token_matches(
+        preview, preview_token
+    ):
         raise ServiceResetError(
             "The service configuration changed after preview. Refresh the preview before confirming."
         )

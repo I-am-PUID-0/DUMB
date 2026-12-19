@@ -11,6 +11,7 @@ from utils.service_reset import (
     ServiceResetError,
     build_service_reset_preview,
     execute_service_reset,
+    service_reset_preview_token_matches,
 )
 
 
@@ -113,6 +114,30 @@ class ServiceResetTests(unittest.TestCase):
                 }
             },
         }
+
+    def test_preview_token_is_bound_to_the_server_secret(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+
+        preview = build_service_reset_preview(
+            manager,
+            "Sonarr",
+            "remove",
+            _token_secret="a" * 32,
+        )
+        other_preview = build_service_reset_preview(
+            manager,
+            "Sonarr",
+            "remove",
+            _token_secret="b" * 32,
+        )
+
+        self.assertTrue(
+            service_reset_preview_token_matches(preview, preview["preview_token"])
+        )
+        self.assertFalse(
+            service_reset_preview_token_matches(preview, other_preview["preview_token"])
+        )
 
     def test_remove_custom_instance_deletes_only_instance_paths(self):
         defaults = self._arr_defaults()
