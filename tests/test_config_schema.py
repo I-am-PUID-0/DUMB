@@ -217,6 +217,9 @@ class DumbConfigSchemaTests(unittest.TestCase):
                     )
 
     def test_source_build_services_declare_full_commit_sha_pins(self):
+        expected_commit_shas = {
+            ("dumb", "frontend"): "9675d5962c29b5eb46ee98c38b7ac2ed552396c2"
+        }
         service_paths = (
             ("dumb", "frontend"),
             ("traefik_proxy_admin",),
@@ -250,7 +253,10 @@ class DumbConfigSchemaTests(unittest.TestCase):
                     elif path[index - 1] != "instances":
                         schema_value = schema_value[part]["properties"]
 
-                self.assertEqual("", config_value["commit_sha"])
+                self.assertEqual(
+                    expected_commit_shas.get(path, ""),
+                    config_value["commit_sha"],
+                )
                 self.assertEqual(
                     "^$|^[0-9a-fA-F]{40}$",
                     schema_value["commit_sha"]["pattern"],

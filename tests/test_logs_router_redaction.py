@@ -1,4 +1,5 @@
 import asyncio
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,7 @@ from api.routers.logs import (
     _is_dumb_api_process,
     _read_complete_chunk,
     _read_log_snapshot,
+    filter_dumb_log,
     find_log_file,
     get_log_file,
 )
@@ -39,6 +41,56 @@ class LogChunkRedactionTests(unittest.TestCase):
                 resolved = find_log_file("DUMB Frontend", Mock())
 
             self.assertEqual(resolved, frontend_log)
+
+    def test_jellyfin_uses_latest_rotated_log_in_its_log_directory(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_dir = Path(temp_dir)
+            configured_log = log_dir / "jellyfin.log"
+            older_log = log_dir / "log_2026-01-01.log"
+            latest_log = log_dir / "log_2026-01-02.log"
+            older_log.write_text("older Jellyfin log\n")
+            latest_log.write_text("latest Jellyfin log\n")
+            os.utime(older_log, (1_767_225_600, 1_767_225_600))
+            os.utime(latest_log, (1_767_312_000, 1_767_312_000))
+
+            with (
+                patch(
+                    "api.routers.logs.CONFIG_MANAGER.find_key_for_process",
+                    return_value=("jellyfin", None),
+                ),
+                patch(
+                    "api.routers.logs.CONFIG_MANAGER.get_instance",
+                    return_value={"log_file": str(configured_log)},
+                ),
+                patch("api.routers.logs.resolve_path", side_effect=Path),
+            ):
+                resolved = find_log_file("Jellyfin", Mock())
+
+            self.assertEqual(resolved, latest_log)
+
+    def test_filters_dumb_log_from_the_latest_startup_with_streaming_scan(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_path = Path(temp_dir) / "DUMB.log"
+            log_path.write_text(
+                "2026-01-01 - INFO - old startup\n"
+                "old preamble\n"
+                "DDDDDDDDDDDDD old banner\n"
+                "old output\n"
+                "2026-01-02 - INFO - latest startup\n"
+                "latest preamble\n"
+                "DDDDDDDDDDDDD latest banner\n"
+                "latest output\n"
+            )
+
+            result = filter_dumb_log(log_path, Mock())
+
+            self.assertEqual(
+                result,
+                "2026-01-02 - INFO - latest startup\n"
+                "latest preamble\n"
+                "DDDDDDDDDDDDD latest banner\n"
+                "latest output\n",
+            )
 
     def test_bounds_a_large_incremental_backlog(self):
         self.assertEqual(_bounded_log_start(10_000, 1_000, 2_000), (8_000, True))

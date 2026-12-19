@@ -145,7 +145,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | --- | --- | --- | --- |
 | [Authelia](https://github.com/authelia/authelia)                  | [Authelia Team](https://github.com/authelia)                         | [Docs](https://www.authelia.com/) • [Issues](https://github.com/authelia/authelia/issues)                                                       | [Sponsor](https://github.com/sponsors/authelia)                                                           |
 | [cloudflared](https://github.com/cloudflare/cloudflared)          | [Cloudflare](https://github.com/cloudflare)                         | [Docs](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) • [Issues](https://github.com/cloudflare/cloudflared/issues) | —                                                                                                   |
-| [dmbdb](https://github.com/nicocapalbo/dmbdb)                     | [nicocapalbo](https://github.com/nicocapalbo)                        | [Issues](https://github.com/nicocapalbo/dmbdb/issues)                                                                                           | —                                                                                                   |
+| [dmbdb fork](https://github.com/divicioso/dmbdb)                  | [divicioso](https://github.com/divicioso) • upstream [nicocapalbo/dmbdb](https://github.com/nicocapalbo/dmbdb) | [Fork issues](https://github.com/divicioso/dmbdb/issues) • [upstream issues](https://github.com/nicocapalbo/dmbdb/issues) | — |
 | [Traefik](https://github.com/traefik/traefik)                    | [Traefik Labs](https://github.com/traefik)                          | [Docs](https://doc.traefik.io/traefik/) • [Issues](https://github.com/traefik/traefik/issues)                                                    | —                                                                                                   |
 | [Traefik Proxy Admin](https://github.com/I-am-PUID-0/traefik-proxy-admin) | [I-am-PUID-0](https://github.com/I-am-PUID-0) | [Docs](https://github.com/I-am-PUID-0/traefik-proxy-admin/tree/main/docs) • [Issues](https://github.com/I-am-PUID-0/traefik-proxy-admin/issues) | [Sponsor](https://github.com/sponsors/I-am-PUID-0) |
 
@@ -164,6 +164,8 @@ stacks, including:
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
+- Service logs retain native severity across common text, JSON, and logfmt formats;
+  Jellyfin rotation and DUMB startup logs show the current records
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
 - Optional DUMB-managed Authelia identity provider with DUMB and Traefik Proxy
   Admin OIDC linking plus reusable Traefik ForwardAuth protection

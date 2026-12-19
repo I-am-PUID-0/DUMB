@@ -65,7 +65,7 @@ def _selector(service, config):
     owner = str(
         config.get("repo_owner")
         or {
-            "dumb_frontend": "nicocapalbo",
+            "dumb_frontend": "divicioso",
             "cli_debrid": "godver3",
             "zilean": "iPromKnight",
         }[service]

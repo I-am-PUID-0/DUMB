@@ -15,8 +15,11 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
-REPOSITORY = "nicocapalbo/dmbdb"
-API_ROOT = f"https://api.github.com/repos/{REPOSITORY}/"
+DEFAULT_REPOSITORY = "divicioso/dmbdb"
+# Kept as a compatibility alias for callers that inspect the default API root.
+API_ROOT = f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/"
+REPOSITORY_PART_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
+PINNED_FRONTEND_SHA = "9675d5962c29b5eb46ee98c38b7ac2ed552396c2"
 SOURCE_CHOICES = {
     "Latest release": "release",
     "dmbdb dev": "dev",
@@ -35,9 +38,24 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise ValueError("GitHub frontend resolution unexpectedly redirected")
 
 
+def checked_repository(value):
+    if not isinstance(value, str) or value.count("/") != 1:
+        raise ValueError("Frontend repository must be in owner/repository form")
+    owner, repository = value.split("/", 1)
+    if not all(
+        REPOSITORY_PART_PATTERN.fullmatch(part) for part in (owner, repository)
+    ):
+        raise ValueError(
+            "Frontend repository must contain valid GitHub owner and repository names"
+        )
+    return value
+
+
 class GitHubAPI:
-    def __init__(self, token=""):
+    def __init__(self, token="", repository=DEFAULT_REPOSITORY):
         self.token = token
+        self.repository = checked_repository(repository)
+        self.api_root = f"https://api.github.com/repos/{self.repository}/"
         self.opener = urllib.request.build_opener(NoRedirect)
 
     def __call__(self, endpoint):
@@ -50,7 +68,7 @@ class GitHubAPI:
             headers["Authorization"] = f"Bearer {self.token}"
         # Fixed HTTPS API origin; validated/quoted repository paths are appended.
         request = urllib.request.Request(  # noqa: S310
-            API_ROOT + endpoint, headers=headers
+            self.api_root + endpoint, headers=headers
         )
         for attempt in range(3):
             try:
@@ -79,10 +97,22 @@ def validate_selection(source, commit, backend_ref, event):
         raise ValueError("Select Latest release, dmbdb dev, or Exact commit")
     mode = SOURCE_CHOICES[source]
     commit = commit.strip().lower()
-    if mode != "release" and (
-        event != "workflow_dispatch" or backend_ref != "refs/heads/dev"
-    ):
-        raise ValueError("Unreleased frontends require a manual DUMB dev branch build")
+    stable_branches = {"refs/heads/main", "refs/heads/master"}
+    manual_development_build = (
+        event == "workflow_dispatch"
+        and backend_ref.startswith("refs/heads/")
+        and backend_ref not in stable_branches
+    )
+    pinned_release_build = (
+        mode == "commit"
+        and commit == PINNED_FRONTEND_SHA
+        and event in {"pull_request", "workflow_dispatch"}
+        and backend_ref in stable_branches
+    )
+    if mode != "release" and not (manual_development_build or pinned_release_build):
+        raise ValueError(
+            "Unreleased frontends require a manual non-production build; production builds may use only the pinned frontend commit"
+        )
     if mode == "commit":
         if not SHA_PATTERN.fullmatch(commit):
             raise ValueError(
@@ -115,7 +145,10 @@ def peel_tag(api, tag):
     raise ValueError("Frontend release tag nesting exceeds its supported limit")
 
 
-def resolve_frontend_build(source, commit, backend_ref, event, api):
+def resolve_frontend_build(
+    source, commit, backend_ref, event, api, repository=DEFAULT_REPOSITORY
+):
+    repository = checked_repository(repository)
     mode, commit = validate_selection(source, commit, backend_ref, event)
     if mode == "release":
         ref = api("releases/latest").get("tag_name")
@@ -156,6 +189,7 @@ def resolve_frontend_build(source, commit, backend_ref, event, api):
     ):
         raise ValueError("Frontend source has an invalid package version")
     return {
+        "DUMB_FRONTEND_REPOSITORY": repository,
         "DUMB_FRONTEND_SOURCE": mode,
         "DUMB_FRONTEND_SOURCE_KIND": kind,
         "DUMB_FRONTEND_REF": ref,
@@ -169,18 +203,28 @@ def main():
     parser.add_argument("--validate-only", action="store_true")
     args = parser.parse_args()
     selection = {
-        "source": os.environ.get("FRONTEND_SOURCE_INPUT") or "Latest release",
-        "commit": os.environ.get("FRONTEND_COMMIT_INPUT") or "",
+        "source": os.environ.get("FRONTEND_SOURCE_INPUT") or "Exact commit",
+        "commit": os.environ.get("FRONTEND_COMMIT_INPUT")
+        or (
+            PINNED_FRONTEND_SHA
+            if (os.environ.get("FRONTEND_SOURCE_INPUT") or "Exact commit")
+            == "Exact commit"
+            else ""
+        ),
         "backend_ref": os.environ.get("GITHUB_REF") or "",
         "event": os.environ.get("GITHUB_EVENT_NAME") or "",
     }
+    repository = os.environ.get("DUMB_FRONTEND_REPOSITORY") or DEFAULT_REPOSITORY
     try:
+        checked_repository(repository)
         if args.validate_only:
             validate_selection(**selection)
             print("Frontend source selection is valid")
             return 0
         result = resolve_frontend_build(
-            **selection, api=GitHubAPI(os.environ.get("GH_TOKEN") or "")
+            **selection,
+            api=GitHubAPI(os.environ.get("GH_TOKEN") or "", repository),
+            repository=repository,
         )
         output = os.environ.get("GITHUB_OUTPUT")
         if output:
