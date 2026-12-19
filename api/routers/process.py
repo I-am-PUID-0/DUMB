@@ -1142,10 +1142,7 @@ def _basic_service_fields(
                 service_key == "navidrome"
                 and key in {"runtime_dir", "config_dir", "data_dir", "music_folder"}
             )
-            or (
-                service_key == "kavita"
-                and key in {"runtime_dir", "data_dir"}
-            )
+            or (service_key == "kavita" and key in {"runtime_dir", "data_dir"})
             or (service_key in {"silo", "sabnzbd", "chaptarr"} and key == "config_dir")
         )
         and key not in hidden_fields
@@ -7257,9 +7254,7 @@ async def get_mediastorm_initial_admin_password(
             "credential_kind": (
                 "default"
                 if password == DEFAULT_INITIAL_ADMIN_PASSWORD
-                else "installation_specific"
-                if password is not None
-                else None
+                else "installation_specific" if password is not None else None
             ),
         },
         headers={

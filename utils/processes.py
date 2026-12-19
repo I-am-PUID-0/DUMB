@@ -1331,7 +1331,9 @@ class ProcessHandler:
                     )
 
                     if remove_public_navidrome_key(config):
-                        CONFIG_MANAGER.save_config(config.get("process_name") or process_name)
+                        CONFIG_MANAGER.save_config(
+                            config.get("process_name") or process_name
+                        )
 
                     env = navidrome_process_environment(
                         env, config.get("config_dir") or "/config/navidrome"

@@ -40,7 +40,9 @@ class NavidromeSettingsTests(unittest.TestCase):
             patch("utils.navidrome_settings.os.path.isfile", return_value=True),
             patch("utils.navidrome_settings.os.access", return_value=True),
         ):
-            launch = settings.navidrome_launch_config({**self.paths, "env": {"CUSTOM": "1"}})
+            launch = settings.navidrome_launch_config(
+                {**self.paths, "env": {"CUSTOM": "1"}}
+            )
         self.assertEqual(launch["env"]["ND_BASEURL"], "/navidrome")
         self.assertEqual(launch["env"]["ND_MUSICFOLDER"], str(self.music_dir))
         self.assertEqual(launch["env"]["ND_DATAFOLDER"], str(self.data_dir))
@@ -61,7 +63,10 @@ class NavidromeSettingsTests(unittest.TestCase):
             settings.navidrome_paths({**self.paths, "data_dir": str(self.config_dir)})
 
     def test_private_key_is_generated_once_and_uses_private_file_mode(self):
-        with patch("utils.navidrome_settings.secrets.token_urlsafe", return_value="generated-secret") as generate:
+        with patch(
+            "utils.navidrome_settings.secrets.token_urlsafe",
+            return_value="generated-secret",
+        ) as generate:
             first = settings.ensure_navidrome_password_key(
                 self.config_dir, self.data_dir
             )
@@ -76,20 +81,30 @@ class NavidromeSettingsTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
 
-    def test_existing_default_database_without_key_fails_closed_and_preserves_state(self):
+    def test_existing_default_database_without_key_fails_closed_and_preserves_state(
+        self,
+    ):
         database = self.data_dir / "navidrome.db"
         database.write_bytes(b"existing database")
         key_path = settings.navidrome_password_key_path(self.config_dir)
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "Restore the original key"):
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "Restore the original key"
+        ):
             settings.ensure_navidrome_password_key(self.config_dir, self.data_dir)
         self.assertTrue(database.exists())
         self.assertFalse(key_path.exists())
 
-    def test_missing_key_with_custom_database_path_fails_closed_even_if_not_created(self):
+    def test_missing_key_with_custom_database_path_fails_closed_even_if_not_created(
+        self,
+    ):
         key_path = settings.navidrome_password_key_path(self.config_dir)
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "custom DbPath"):
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "custom DbPath"
+        ):
             settings.ensure_navidrome_password_key(
-                self.config_dir, self.data_dir, env={"ND_DBPATH": str(self.root / "custom.db")}
+                self.config_dir,
+                self.data_dir,
+                env={"ND_DBPATH": str(self.root / "custom.db")},
             )
         self.assertFalse(key_path.exists())
 
@@ -99,7 +114,9 @@ class NavidromeSettingsTests(unittest.TestCase):
         database = self.config_dir / "custom" / "navidrome.db"
         database.parent.mkdir()
         database.write_bytes(b"existing custom database")
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "custom DbPath"):
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "custom DbPath"
+        ):
             settings.ensure_navidrome_password_key(
                 self.config_dir,
                 self.data_dir,
@@ -107,13 +124,17 @@ class NavidromeSettingsTests(unittest.TestCase):
             )
         self.assertTrue(database.exists())
 
-    @unittest.skipIf(os.name == "nt", "symlink creation may require Windows developer mode")
+    @unittest.skipIf(
+        os.name == "nt", "symlink creation may require Windows developer mode"
+    )
     def test_config_and_secret_symlink_paths_are_rejected_before_key_write(self):
         target = self.root / "target"
         target.mkdir()
         linked_config = self.root / "linked-config"
         linked_config.symlink_to(target, target_is_directory=True)
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "symbolic links"):
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "symbolic links"
+        ):
             settings.ensure_navidrome_password_key(linked_config, self.data_dir)
         self.assertFalse((target / ".dumb-secrets").exists())
 
@@ -121,14 +142,20 @@ class NavidromeSettingsTests(unittest.TestCase):
         config_dir.mkdir()
         secret_target = self.root / "secret-target"
         secret_target.mkdir()
-        (config_dir / ".dumb-secrets").symlink_to(secret_target, target_is_directory=True)
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "symbolic links"):
+        (config_dir / ".dumb-secrets").symlink_to(
+            secret_target, target_is_directory=True
+        )
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "symbolic links"
+        ):
             settings.ensure_navidrome_password_key(config_dir, self.data_dir)
         self.assertFalse((secret_target / "PasswordEncryptionKey").exists())
 
         linked_parent = self.root / "linked-parent"
         linked_parent.symlink_to(target, target_is_directory=True)
-        with self.assertRaisesRegex(settings.NavidromeConfigurationError, "symbolic links"):
+        with self.assertRaisesRegex(
+            settings.NavidromeConfigurationError, "symbolic links"
+        ):
             settings.ensure_navidrome_password_key(
                 linked_parent / "child-config", self.data_dir
             )

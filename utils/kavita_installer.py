@@ -23,7 +23,6 @@ from utils.kavita_settings import (
 )
 from utils.transactional_install import DirectoryReleaseTransaction
 
-
 _VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)")
 _SHA256 = re.compile(r"sha256:([0-9a-f]{64})")
 _MARKER = ".dumb-kavita.json"

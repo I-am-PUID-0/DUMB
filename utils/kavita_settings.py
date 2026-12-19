@@ -9,7 +9,6 @@ from pathlib import Path
 import stat
 import tempfile
 
-
 KAVITA_REPO_OWNER = "Kareadita"
 KAVITA_REPO_NAME = "Kavita"
 KAVITA_BASE_URL = "/kavita/"

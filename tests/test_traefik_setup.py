@@ -401,9 +401,7 @@ class TraefikSetupHelperTests(unittest.TestCase):
                     f"Path(`/service/ui/{name}`) || PathPrefix(`/service/ui/{name}/`)",
                 )
                 middlewares = generated["middlewares"]
-                native_base = middlewares[name + "_native_base"][
-                    "replacePathRegex"
-                ]
+                native_base = middlewares[name + "_native_base"]["replacePathRegex"]
                 self.assertEqual(native_base["replacement"], "/")
                 self.assertNotIn("(?", native_base["regex"])
                 self.assertEqual(

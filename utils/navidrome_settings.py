@@ -9,7 +9,6 @@ import secrets
 import stat
 import tomllib
 
-
 NAVIDROME_REPO_OWNER = "navidrome"
 NAVIDROME_REPO_NAME = "navidrome"
 NAVIDROME_BASE_URL = "/navidrome"
@@ -55,9 +54,11 @@ def navidrome_paths(config: dict) -> dict[str, str]:
             raise NavidromeConfigurationError(
                 "Navidrome runtime, persistent data and music directories must be separate."
             )
-    if resolved["data_dir"] == resolved["config_dir"] or os.path.commonpath(
-        (resolved["data_dir"], resolved["config_dir"])
-    ) != resolved["config_dir"]:
+    if (
+        resolved["data_dir"] == resolved["config_dir"]
+        or os.path.commonpath((resolved["data_dir"], resolved["config_dir"]))
+        != resolved["config_dir"]
+    ):
         raise NavidromeConfigurationError(
             "Navidrome data_dir must be inside config_dir so its state remains persistent."
         )
@@ -158,9 +159,15 @@ def validate_navidrome_storage_paths(config: dict) -> dict[str, str]:
     return paths
 
 
-def _configured_database_path(config_dir: Path, data_dir: Path, env: dict) -> tuple[Path, bool]:
+def _configured_database_path(
+    config_dir: Path, data_dir: Path, env: dict
+) -> tuple[Path, bool]:
     configured_config_file = str(env.get("ND_CONFIGFILE") or "").strip()
-    config_file = Path(configured_config_file) if configured_config_file else config_dir / "navidrome.toml"
+    config_file = (
+        Path(configured_config_file)
+        if configured_config_file
+        else config_dir / "navidrome.toml"
+    )
     if not config_file.is_absolute():
         config_file = config_dir / config_file
     configured_db_path = str(env.get("ND_DBPATH") or "").strip()
@@ -185,8 +192,7 @@ def _configured_database_path(config_dir: Path, data_dir: Path, env: dict) -> tu
 
 def _database_state_exists(database_path: Path) -> bool:
     return any(
-        Path(f"{database_path}{suffix}").exists()
-        for suffix in ("", "-wal", "-shm")
+        Path(f"{database_path}{suffix}").exists() for suffix in ("", "-wal", "-shm")
     )
 
 
@@ -326,7 +332,9 @@ def load_navidrome_password_key(config_dir: str | Path) -> str:
     return _read_private_key(key_path)
 
 
-def navidrome_process_environment(config_env: dict | None, config_dir: str | Path) -> dict:
+def navidrome_process_environment(
+    config_env: dict | None, config_dir: str | Path
+) -> dict:
     """Inject the private key only into a child-process environment."""
     env = deepcopy(config_env or {})
     env.pop("ND_PASSWORDENCRYPTIONKEY", None)
