@@ -9,10 +9,41 @@ import threading
 import unittest
 from unittest.mock import Mock, call, patch
 
-from utils.processes import ProcessHandler, _immediate_exit_summary, _process_identity
+from utils.processes import (
+    ProcessHandler,
+    _atomic_write_running_processes_file,
+    _immediate_exit_summary,
+    _process_identity,
+)
 
 
 class ProcessNotificationTests(unittest.TestCase):
+    def test_running_process_status_file_is_atomically_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "running_processes.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"Old service": 1234}, handle)
+
+            _atomic_write_running_processes_file(path, {"New service": 5678})
+
+            with open(path, "r", encoding="utf-8") as handle:
+                self.assertEqual({"New service": 5678}, json.load(handle))
+            self.assertEqual(["running_processes.json"], os.listdir(directory))
+
+    def test_running_process_status_write_failure_preserves_previous_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "running_processes.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"Known service": 1234}, handle)
+
+            with patch("utils.processes.os.replace", side_effect=OSError("disk error")):
+                with self.assertRaises(OSError):
+                    _atomic_write_running_processes_file(path, {"New service": 5678})
+
+            with open(path, "r", encoding="utf-8") as handle:
+                self.assertEqual({"Known service": 1234}, json.load(handle))
+            self.assertEqual(["running_processes.json"], os.listdir(directory))
+
     def test_process_identity_loads_account_groups_before_spawn(self):
         with (
             patch("utils.processes.os.getgroups", return_value=[0, 88]),
@@ -679,8 +710,65 @@ class ProcessNotificationTests(unittest.TestCase):
 
         healthy, reason = handler._check_process_health("InfiniDysk", 1234)
 
-        self.assertTrue(healthy)
+        self.assertIsNone(healthy)
         self.assertIn("migrating", reason)
+
+    @patch("utils.processes.notify_event")
+    @patch("utils.silo_lifecycle.mark_silo_healthy")
+    def test_auto_restart_starting_silo_health_is_neutral_until_ready(
+        self, mark_silo_healthy, notify_event
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        config = {"config_dir": "/config/silo"}
+        handler._get_silo_context = Mock(return_value=("silo", config))
+        handler.get_process_health = Mock(
+            return_value={
+                "status": "starting",
+                "healthy": True,
+                "reason": "Silo reports migrating",
+                "details": {"probe": "Silo native readiness"},
+            }
+        )
+        state = handler._get_restart_state("Silo")
+        state["awaiting_recovery"] = True
+
+        health_status, reason = handler._check_process_health("Silo", 1234)
+        should_restart = handler._record_healthcheck_result(
+            "Silo", health_status, reason, {"unhealthy_threshold": 3}
+        )
+
+        self.assertIsNone(health_status)
+        self.assertFalse(should_restart)
+        self.assertTrue(state["awaiting_recovery"])
+        self.assertEqual(state["restart_successes"], 0)
+        self.assertEqual(state["unhealthy_count"], 0)
+        self.assertEqual(state["readiness_state"], "starting")
+        self.assertIsNone(state["ready_at"])
+        mark_silo_healthy.assert_not_called()
+        notify_event.assert_not_called()
+
+        handler.get_process_health.return_value = {
+            "status": "healthy",
+            "healthy": True,
+            "reason": None,
+            "details": {"probe": "Silo native readiness"},
+        }
+        health_status, reason = handler._check_process_health("Silo", 1234)
+        should_restart = handler._record_healthcheck_result(
+            "Silo", health_status, reason, {"unhealthy_threshold": 3}
+        )
+
+        self.assertFalse(should_restart)
+        self.assertFalse(state["awaiting_recovery"])
+        self.assertEqual(state["restart_successes"], 1)
+        self.assertEqual(state["readiness_state"], "ready")
+        self.assertIsNotNone(state["ready_at"])
+        mark_silo_healthy.assert_called_once_with(config)
+        notify_event.assert_called_once()
+        self.assertEqual(
+            notify_event.call_args.args[0], "service.auto_restart.succeeded"
+        )
 
     @patch("utils.processes.notify_event")
     def test_auto_restart_success_waits_for_verified_health(self, notify_event):

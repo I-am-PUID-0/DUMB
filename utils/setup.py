@@ -119,6 +119,7 @@ from utils.navidrome_installer import (
 from utils.navidrome_settings import (
     NavidromeConfigurationError,
     ensure_navidrome_password_key,
+    navidrome_database_path,
     navidrome_launch_config,
     remove_public_navidrome_key,
     validate_navidrome_storage_paths,
@@ -9992,14 +9993,39 @@ def _profilarr_sqlite_library_path() -> str | None:
 
 
 def _navidrome_launch_configuration(config):
-    from utils.user_management import _filesystem_type
+    from utils.user_management import NETWORK_FILESYSTEM_TYPES, _filesystem_type
 
     launch = navidrome_launch_config(config)
-    filesystem = _filesystem_type(launch["data_dir"])
-    if filesystem in {"nfs", "nfs4", "cifs", "smb3", "smbfs"}:
-        raise NavidromeConfigurationError(
-            "Navidrome SQLite data_dir must use a local filesystem; select a local state directory instead of NFS or SMB."
-        )
+    database_path = navidrome_database_path(launch)
+    paths = [launch["data_dir"]]
+    if database_path is not None:
+        try:
+            resolved_database_path = database_path.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise NavidromeConfigurationError(
+                "Cannot safely resolve Navidrome's SQLite database location."
+            ) from error
+        for field in ("runtime_dir", "music_folder"):
+            protected_directory = Path(launch[field]).resolve(strict=False)
+            if (
+                resolved_database_path == protected_directory
+                or resolved_database_path.is_relative_to(protected_directory)
+                or protected_directory.is_relative_to(resolved_database_path)
+            ):
+                raise NavidromeConfigurationError(
+                    "Navidrome's SQLite database must be separate from its application runtime and music library."
+                )
+        paths.append(str(resolved_database_path.parent))
+    for path in paths:
+        filesystem = _filesystem_type(path)
+        if (
+            filesystem in NETWORK_FILESYSTEM_TYPES
+            or filesystem == "smbfs"
+            or (filesystem or "").startswith("fuse.")
+        ):
+            raise NavidromeConfigurationError(
+                "Navidrome SQLite storage must use a local filesystem; select a local data directory and database path instead of network storage."
+            )
     return launch
 
 

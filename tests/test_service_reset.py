@@ -424,6 +424,159 @@ class ServiceResetTests(unittest.TestCase):
             },
         }
 
+    def _navidrome_defaults(self, *, env=None):
+        service_root = self.root / "navidrome"
+        config_dir = service_root / "config"
+        data_dir = config_dir / "data"
+        music_folder = self.root / "music"
+        for directory in (data_dir, music_folder):
+            directory.mkdir(parents=True, exist_ok=True)
+        return {
+            "data_root": str(self.data_root),
+            "navidrome": {
+                "enabled": False,
+                "process_name": "Navidrome",
+                "runtime_dir": str(service_root / "runtime"),
+                "config_dir": str(config_dir),
+                "data_dir": str(data_dir),
+                "music_folder": str(music_folder),
+                "port": 4533,
+                "env": env or {},
+            },
+        }
+
+    @staticmethod
+    def _write_navidrome_private_key(config_dir):
+        key_path = Path(config_dir) / ".dumb-secrets" / "PasswordEncryptionKey"
+        key_path.parent.mkdir(parents=True)
+        key_path.write_text("private-test-key\n", encoding="utf-8")
+        return key_path
+
+    def test_navidrome_remove_deletes_external_database_and_sidecars_from_preview(self):
+        database_path = self.root / "external" / "navidrome.db"
+        database_path.parent.mkdir()
+        for path in (
+            Path(f"{database_path}-wal"),
+            Path(f"{database_path}-shm"),
+            Path(f"{database_path}-journal"),
+            database_path,
+        ):
+            path.write_bytes(b"navidrome data")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        service["config_dir"] = str(Path(service["config_dir"]))
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+        planned = {target["path"] for target in preview["file_targets"]}
+        self.assertTrue(
+            {
+                str(database_path),
+                f"{database_path}-wal",
+                f"{database_path}-shm",
+                f"{database_path}-journal",
+            }.issubset(planned)
+        )
+        paths = [target["path"] for target in preview["file_targets"]]
+        self.assertLess(
+            paths.index(f"{database_path}-wal"), paths.index(str(database_path))
+        )
+        self.assertLess(
+            paths.index(f"{database_path}-journal"), paths.index(str(database_path))
+        )
+        self.assertLess(
+            paths.index(str(database_path)), paths.index(service["config_dir"])
+        )
+
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertFalse(database_path.exists())
+        self.assertFalse(Path(f"{database_path}-wal").exists())
+        self.assertFalse(Path(f"{database_path}-shm").exists())
+        self.assertFalse(Path(f"{database_path}-journal").exists())
+        self.assertFalse(key_path.exists())
+
+    @unittest.skipIf(
+        os.name == "nt", "symlink creation may require Windows developer mode"
+    )
+    def test_navidrome_remove_retains_key_when_custom_database_is_a_symlink(self):
+        defaults = self._navidrome_defaults()
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        external = self.root / "external"
+        external.mkdir()
+        database_path = external / "navidrome.db"
+        database_path.write_text("keep", encoding="utf-8")
+        link_path = self.root / "navidrome-link.db"
+        link_path.symlink_to(database_path)
+        service["env"] = {"ND_DBPATH": str(link_path)}
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        self.assertNotIn(
+            service["config_dir"],
+            {target["path"] for target in preview["file_targets"]},
+        )
+        self.assertTrue(any("symbolic link" in item for item in preview["warnings"]))
+
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertTrue(key_path.exists())
+        self.assertTrue(database_path.exists())
+
+    def test_navidrome_remove_retains_key_when_custom_database_path_is_unreadable(self):
+        defaults = self._navidrome_defaults()
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        config_file = Path(service["config_dir"]) / "broken.toml"
+        config_file.write_text("DbPath = [\n", encoding="utf-8")
+        service["env"] = {"ND_CONFIGFILE": str(config_file)}
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        self.assertNotIn(
+            service["config_dir"],
+            {target["path"] for target in preview["file_targets"]},
+        )
+        self.assertTrue(
+            any("could not be resolved" in item for item in preview["warnings"])
+        )
+
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertTrue(key_path.exists())
+        self.assertTrue(config_file.exists())
+
     def test_audiobookshelf_remove_clears_only_owned_leaves_and_runtime(self):
         defaults = self._audiobookshelf_defaults()
         config = copy.deepcopy(defaults)
@@ -447,7 +600,7 @@ class ServiceResetTests(unittest.TestCase):
         self.assertEqual(directories, expected)
         self.assertNotIn(str(self.data_root / "audiobookshelf"), directories)
 
-        result = execute_service_reset(
+        result = _execute_service_reset(
             manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
         )
 
@@ -499,7 +652,7 @@ class ServiceResetTests(unittest.TestCase):
             custom_paths.add(str(custom))
         manager = FakeConfigManager(self.root, defaults, config)
 
-        result = execute_service_reset(
+        result = _execute_service_reset(
             manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
         )
 
@@ -518,7 +671,7 @@ class ServiceResetTests(unittest.TestCase):
         defaults = self._audiobookshelf_defaults(recognized_runtime=False)
         manager = FakeConfigManager(self.root, defaults, defaults)
 
-        result = execute_service_reset(
+        result = _execute_service_reset(
             manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
         )
 
@@ -566,7 +719,7 @@ class ServiceResetTests(unittest.TestCase):
         config_dir.symlink_to(external, target_is_directory=True)
         manager = FakeConfigManager(self.root, defaults, defaults)
 
-        result = execute_service_reset(
+        result = _execute_service_reset(
             manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
         )
 
