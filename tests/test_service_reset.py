@@ -507,6 +507,39 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(Path(f"{database_path}-journal").exists())
         self.assertFalse(key_path.exists())
 
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths and symlinks")
+    def test_navidrome_remove_fails_closed_if_managed_root_becomes_symlink(self):
+        managed_root = self.data_root / "navidrome"
+        database_path = managed_root / "navidrome.db"
+        managed_root.mkdir(parents=True)
+        database_path.write_text("managed", encoding="utf-8")
+        outside_root = self.root / "outside"
+        outside_root.mkdir()
+        outside_database = outside_root / database_path.name
+        outside_database.write_text("keep", encoding="utf-8")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        def replace_managed_root_with_symlink():
+            managed_root.rename(self.data_root / "navidrome-original")
+            managed_root.symlink_to(outside_root, target_is_directory=True)
+
+        with self.assertRaises(ServiceResetError):
+            execute_service_reset(
+                manager,
+                FakeProcessHandler(),
+                "Navidrome",
+                "remove",
+                "Navidrome",
+                preview_token=preview["preview_token"],
+                before_stop=replace_managed_root_with_symlink,
+            )
+
+        self.assertEqual(outside_database.read_text(encoding="utf-8"), "keep")
+
     @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
     def test_navidrome_remove_retains_database_outside_dumb_managed_root(self):
         database_path = self.root / "external" / "navidrome.db"

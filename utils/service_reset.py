@@ -541,6 +541,9 @@ def _navidrome_external_database_targets(
                 "source": "navidrome_database" + (suffix or "_main"),
                 "operation": "delete_file",
                 "exists": True,
+                "managed_root": managed_database_root,
+                "device": info.st_dev,
+                "inode": info.st_ino,
             }
         )
     return targets, [], False
@@ -986,6 +989,92 @@ def _clear_directory(path: str) -> None:
             os.unlink(child)
 
 
+def _open_directory_without_symlinks(path: str) -> int:
+    """Open an absolute directory by walking each component without following links."""
+    if (
+        os.name != "posix"
+        or not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or not all(
+            operation in os.supports_dir_fd
+            for operation in (os.open, os.stat, os.unlink)
+        )
+    ):
+        raise ServiceResetError(
+            "This platform cannot safely remove Navidrome's managed database file."
+        )
+
+    absolute_path = _normalized_absolute(path)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current_fd = os.open(os.path.sep, flags)
+    try:
+        for component in absolute_path.split(os.path.sep):
+            if not component:
+                continue
+            next_fd = os.open(component, flags, dir_fd=current_fd)
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def _delete_navidrome_database_target(target: dict[str, Any]) -> bool:
+    """Unlink a planned Navidrome database file beneath its pinned managed root."""
+    root = _normalized_absolute(target["managed_root"])
+    path = _normalized_absolute(target["path"])
+    if path == root or not _is_within(path, root):
+        raise ServiceResetError(
+            "Navidrome's SQLite file is no longer beneath its managed storage root."
+        )
+
+    relative_path = os.path.relpath(path, root)
+    components = relative_path.split(os.path.sep)
+    if not components or any(part in {"", ".", ".."} for part in components):
+        raise ServiceResetError("Navidrome's SQLite path is invalid.")
+
+    try:
+        parent_fd = _open_directory_without_symlinks(root)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's managed database root could not be opened safely."
+        ) from error
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        for component in components[:-1]:
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+
+        filename = components[-1]
+        try:
+            info = os.stat(filename, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ServiceResetError(
+                "Navidrome's SQLite file is no longer a regular, uniquely linked file."
+            )
+        if (info.st_dev, info.st_ino) != (target["device"], target["inode"]):
+            raise ServiceResetError(
+                "Navidrome's SQLite file changed after the removal preview. Refresh the preview before confirming."
+            )
+        try:
+            os.unlink(filename, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return False
+        return True
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's SQLite file could not be safely removed."
+        ) from error
+    finally:
+        os.close(parent_fd)
+
+
 def _delete_target(target: dict[str, Any]) -> bool:
     path = target["path"]
     if target["operation"] == "clear_directory":
@@ -993,6 +1082,8 @@ def _delete_target(target: dict[str, Any]) -> bool:
         _clear_directory(path)
         return existed
     if target["operation"] == "delete_file":
+        if str(target.get("source", "")).startswith("navidrome_database"):
+            return _delete_navidrome_database_target(target)
         if not os.path.lexists(path):
             return False
         if os.path.isdir(path) and not os.path.islink(path):
