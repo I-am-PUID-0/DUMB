@@ -159,6 +159,8 @@ def validate_navidrome_storage_paths(config: dict) -> dict[str, str]:
                 f"Navidrome {field} must be an absolute path."
             )
         _reject_symlink_components(Path(value))
+    config_dir = config.get("config_dir") or defaults["config_dir"]
+    _reject_symlink_components(navidrome_password_key_path(config_dir).parent)
     return navidrome_paths(config)
 
 
