@@ -481,6 +481,14 @@ class ServiceResetTests(unittest.TestCase):
                 f"{database_path}-journal",
             }.issubset(planned)
         )
+        database_target = next(
+            target
+            for target in preview["file_targets"]
+            if target["path"] == str(database_path)
+        )
+        self.assertNotIn("managed_root", database_target)
+        self.assertNotIn("device", database_target)
+        self.assertNotIn("inode", database_target)
         paths = [target["path"] for target in preview["file_targets"]]
         self.assertLess(
             paths.index(f"{database_path}-wal"), paths.index(str(database_path))
@@ -492,7 +500,7 @@ class ServiceResetTests(unittest.TestCase):
             paths.index(str(database_path)), paths.index(service["config_dir"])
         )
 
-        execute_service_reset(
+        result = execute_service_reset(
             manager,
             FakeProcessHandler(),
             "Navidrome",
@@ -500,6 +508,14 @@ class ServiceResetTests(unittest.TestCase):
             "Navidrome",
             preview_token=preview["preview_token"],
         )
+        returned_database_target = next(
+            target
+            for target in result["file_targets"]
+            if target["path"] == str(database_path)
+        )
+        self.assertNotIn("managed_root", returned_database_target)
+        self.assertNotIn("device", returned_database_target)
+        self.assertNotIn("inode", returned_database_target)
 
         self.assertFalse(database_path.exists())
         self.assertFalse(Path(f"{database_path}-wal").exists())
@@ -539,6 +555,37 @@ class ServiceResetTests(unittest.TestCase):
             )
 
         self.assertEqual(outside_database.read_text(encoding="utf-8"), "keep")
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_remove_fails_closed_if_database_changes_after_preview(self):
+        managed_root = self.data_root / "navidrome"
+        database_path = managed_root / "navidrome.db"
+        managed_root.mkdir(parents=True)
+        database_path.write_text("original", encoding="utf-8")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        def replace_database():
+            database_path.rename(managed_root / "previewed.db")
+            database_path.write_text("replacement", encoding="utf-8")
+
+        with self.assertRaisesRegex(
+            ServiceResetError, "changed after the removal preview"
+        ):
+            execute_service_reset(
+                manager,
+                FakeProcessHandler(),
+                "Navidrome",
+                "remove",
+                "Navidrome",
+                preview_token=preview["preview_token"],
+                before_stop=replace_database,
+            )
+
+        self.assertEqual(database_path.read_text(encoding="utf-8"), "replacement")
 
     @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
     def test_navidrome_remove_retains_database_outside_dumb_managed_root(self):

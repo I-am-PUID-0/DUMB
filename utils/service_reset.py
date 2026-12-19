@@ -880,8 +880,29 @@ def _service_reset_preview_token(preview: dict[str, Any]) -> str:
     return hashlib.sha256(serialized).hexdigest()
 
 
+def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    public_preview = dict(preview)
+    public_target_fields = {
+        "path",
+        "resolved_path",
+        "kind",
+        "source",
+        "operation",
+        "exists",
+    }
+    public_preview["file_targets"] = [
+        {key: value for key, value in target.items() if key in public_target_fields}
+        for target in preview["file_targets"]
+    ]
+    return public_preview
+
+
 def build_service_reset_preview(
-    config_manager, process_name: str, action: str
+    config_manager,
+    process_name: str,
+    action: str,
+    *,
+    _include_private_target_metadata: bool = False,
 ) -> dict[str, Any]:
     action = str(action or "reset").strip().lower()
     if action not in {"reset", "remove"}:
@@ -939,7 +960,9 @@ def build_service_reset_preview(
         "confirmation": resolved["process_name"],
     }
     preview["preview_token"] = _service_reset_preview_token(preview)
-    return preview
+    if _include_private_target_metadata:
+        return preview
+    return _public_service_reset_preview(preview)
 
 
 def _write_private_config_backup(config_manager, process_name: str) -> str:
@@ -1179,7 +1202,12 @@ def execute_service_reset(
     preview_token: str | None = None,
     before_stop: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
-    preview = build_service_reset_preview(config_manager, process_name, action)
+    preview = build_service_reset_preview(
+        config_manager,
+        process_name,
+        action,
+        _include_private_target_metadata=True,
+    )
     if str(confirmation or "") != preview["confirmation"]:
         raise ServiceResetError("Confirmation must exactly match the process name.")
     if preview_token is not None and preview_token != preview["preview_token"]:
@@ -1211,7 +1239,7 @@ def execute_service_reset(
         raise
 
     return {
-        **preview,
+        **_public_service_reset_preview(preview),
         "status": "completed",
         "config_backup_path": backup_path,
         "removed_paths": removed_paths,
