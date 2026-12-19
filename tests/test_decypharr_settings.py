@@ -11,11 +11,21 @@ _STUBBED_MODULES = [
     "utils.global_logger",
     "utils.config_loader",
     "utils.core_services",
-    "utils.url_security",
     "utils.versions",
     "fastapi",
 ]
 _PREVIOUS_MODULES = {name: sys.modules.get(name) for name in _STUBBED_MODULES}
+_MISSING = object()
+_utils_package_before = sys.modules.get("utils")
+_PREVIOUS_PACKAGE_ATTRIBUTES = {
+    name.rsplit(".", 1)[1]: (
+        getattr(_utils_package_before, name.rsplit(".", 1)[1], _MISSING)
+        if _utils_package_before is not None
+        else _MISSING
+    )
+    for name in _STUBBED_MODULES
+    if name.startswith("utils.")
+}
 
 
 class _Logger:
@@ -33,8 +43,6 @@ class _Logger:
 
 
 def _install_runtime_stubs():
-    import urllib.request
-
     global_logger = types.ModuleType("utils.global_logger")
     global_logger.logger = _Logger()
     sys.modules["utils.global_logger"] = global_logger
@@ -49,11 +57,6 @@ def _install_runtime_stubs():
     core_services.get_core_services = lambda _config: []
     core_services.has_core_service = lambda _config, _service: False
     sys.modules["utils.core_services"] = core_services
-
-    url_security = types.ModuleType("utils.url_security")
-    url_security.safe_request = urllib.request.Request
-    url_security.safe_urlopen = urllib.request.urlopen
-    sys.modules["utils.url_security"] = url_security
 
     versions = types.ModuleType("utils.versions")
     versions.Versions = lambda: types.SimpleNamespace(
@@ -80,6 +83,20 @@ for module_name, previous_module in _PREVIOUS_MODULES.items():
         sys.modules.pop(module_name, None)
     else:
         sys.modules[module_name] = previous_module
+
+utils_package = sys.modules.get("utils")
+if utils_package is not None:
+    for module_name, previous_module in _PREVIOUS_MODULES.items():
+        if not module_name.startswith("utils."):
+            continue
+        attribute = module_name.rsplit(".", 1)[1]
+        previous_attribute = _PREVIOUS_PACKAGE_ATTRIBUTES[attribute]
+        if previous_attribute is not _MISSING:
+            setattr(utils_package, attribute, previous_attribute)
+        elif previous_module is None:
+            vars(utils_package).pop(attribute, None)
+        else:
+            setattr(utils_package, attribute, previous_module)
 
 
 @contextmanager

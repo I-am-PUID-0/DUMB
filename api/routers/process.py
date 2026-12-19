@@ -131,6 +131,7 @@ class ServiceResetRequest(BaseModel):
     process_name: str
     action: str = "reset"
     confirmation: str
+    preview_token: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
 
 
@@ -409,6 +410,8 @@ STATIC_URLS_BY_KEY = {
     "maintainerr": "https://github.com/Maintainerr/Maintainerr",
     "aiostreams": "https://github.com/Viren070/AIOStreams",
     "audiobookshelf": "https://www.audiobookshelf.org",
+    "navidrome": "https://www.navidrome.org",
+    "kavita": "https://github.com/Kareadita/Kavita",
     "chaptarr": "https://github.com/Chaptarr/chaptarr",
     "mediastorm": "https://github.com/godver3/mediastorm",
     "altmount": "https://github.com/javi11/altmount",
@@ -492,6 +495,8 @@ DEFAULT_SERVICE_PORTS = {
     "maintainerr": 6246,
     "aiostreams": 3006,
     "audiobookshelf": 13378,
+    "navidrome": 4533,
+    "kavita": 5000,
     "chaptarr": 8789,
     "sabnzbd": 8085,
     "mediastorm": 7777,
@@ -667,6 +672,8 @@ CORE_SERVICE_NAMES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
     "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
@@ -850,6 +857,8 @@ OPTIONAL_POST_CORE = [
     "maintainerr",
     "aiostreams",
     "audiobookshelf",
+    "navidrome",
+    "kavita",
     "chaptarr",
     "sabnzbd",
     "mediastorm",
@@ -867,6 +876,8 @@ OPTIONAL_SERVICES = {
     "maintainerr": "Maintainerr",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
     "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
@@ -963,6 +974,19 @@ Audiobookshelf
 - Keeps SQLite configuration and metadata separate from the managed program files.
 
 Documentation: https://dumbarr.com/services/optional/audiobookshelf""",
+    "navidrome": """\
+Navidrome
+- Self-hosted music streaming server with a Subsonic-compatible API.
+- Reads the configured music library and keeps its SQLite data in persistent DUMB state.
+- Uses official Linux releases and can serve its web UI behind DUMB's Traefik route.
+
+Documentation: https://www.navidrome.org/docs/""",
+    "kavita": """\
+Kavita
+- Self-hosted reader for comics, manga, ebooks, and PDFs, with per-user reading progress and OPDS.
+- Uses an official stable Linux release and keeps persistent library and account state across updates.
+
+Documentation: https://dumbarr.com/services/optional/kavita""",
     "mediastorm": """\
 mediastorm
 - Fully self-hosted streaming server for Debrid, Torrent, and Usenet sources.
@@ -1073,6 +1097,10 @@ SERVICE_OPTION_DESCRIPTIONS = {
     "cookie_domain": "Cookie domain Authelia protects, such as example.com.",
     "default_redirection_url": "Optional HTTPS destination used after visiting Authelia directly.",
     "authorization_policy": "Default Authelia policy for protected routes: one_factor or two_factor.",
+    "runtime_dir": "DUMB-managed application program directory.",
+    "config_dir": "Persistent private service configuration directory.",
+    "data_dir": "Persistent local-filesystem directory for service data.",
+    "music_folder": "Navidrome music-library path.",
 }
 
 
@@ -1085,7 +1113,12 @@ SILO_OPTION_DESCRIPTIONS = dict(
 )
 
 
-BASIC_FIELDS = set(SERVICE_OPTION_DESCRIPTIONS.keys())
+BASIC_FIELDS = set(SERVICE_OPTION_DESCRIPTIONS) - {
+    "runtime_dir",
+    "config_dir",
+    "data_dir",
+    "music_folder",
+}
 
 
 def _basic_service_fields(
@@ -1104,6 +1137,14 @@ def _basic_service_fields(
             or (
                 service_key == "audiobookshelf"
                 and key in {"config_dir", "metadata_dir"}
+            )
+            or (
+                service_key == "navidrome"
+                and key in {"runtime_dir", "config_dir", "data_dir", "music_folder"}
+            )
+            or (
+                service_key == "kavita"
+                and key in {"runtime_dir", "data_dir"}
             )
             or (service_key in {"silo", "sabnzbd", "chaptarr"} and key == "config_dir")
         )
@@ -2776,6 +2817,27 @@ async def reset_or_remove_service(
     current_user: str = Depends(get_optional_current_user),
 ):
     before_config = None
+    schedules_cancelled = False
+
+    def cancel_service_schedules():
+        nonlocal schedules_cancelled
+        if updater:
+            # Mark first so a partial cancellation failure still triggers a
+            # best-effort restore from the unchanged service configuration.
+            schedules_cancelled = True
+            updater.cancel_service_schedules(request.process_name)
+
+    def restore_service_schedules():
+        if not updater or not schedules_cancelled:
+            return
+        try:
+            updater.reschedule_service_schedules(request.process_name)
+        except Exception as error:
+            logger.error(
+                "Could not restore schedules for %s after a failed reset: %s",
+                request.process_name,
+                error,
+            )
 
     def run_reset():
         nonlocal before_config
@@ -2788,14 +2850,24 @@ async def reset_or_remove_service(
                 raise ServiceResetError(
                     "Confirmation must exactly match the process name."
                 )
-            if updater:
-                updater.cancel_service_schedules(request.process_name)
+            if request.preview_token is not None and (
+                request.preview_token != preview["preview_token"]
+            ):
+                raise ServiceResetError(
+                    "The service configuration changed after preview. Refresh the preview before confirming."
+                )
+            if preview["action"] == "remove" and not request.preview_token:
+                raise ServiceResetError(
+                    "A current removal preview is required. Refresh the preview before confirming."
+                )
             return execute_service_reset(
                 CONFIG_MANAGER,
                 process_handler,
                 request.process_name,
                 request.action,
                 request.confirmation,
+                preview_token=request.preview_token,
+                before_stop=cancel_service_schedules,
             )
 
     try:
@@ -2808,8 +2880,10 @@ async def reset_or_remove_service(
     except HTTPException:
         raise
     except ServiceResetError as error:
+        await run_in_threadpool(restore_service_schedules)
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
+        await run_in_threadpool(restore_service_schedules)
         logger.error("Service reset/remove failed for %s.", request.process_name)
         raise HTTPException(
             status_code=500,
@@ -5845,7 +5919,6 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                                     new_cfg["api_key"] = service_key
 
                             else:  # rclone
-
                                 rclone_cfg = {
                                     "enabled": True,
                                     "core_service": config_key,
@@ -6653,6 +6726,22 @@ async def get_optional_services(
                 branch="Official Audiobookshelf branch to build, such as master.",
                 commit_sha="Pin Audiobookshelf to a full 40-character source commit from its official repository; overrides branch and release selection.",
             )
+        if key == "navidrome":
+            option_descriptions.update(
+                release_version_enabled="Pin Navidrome to an official published release instead of following latest.",
+                release_version="Official Navidrome release: latest or an exact tag such as v0.65.0.",
+                runtime_dir="DUMB-managed Navidrome program directory.",
+                config_dir="Persistent directory for Navidrome's private encryption key and custom configuration.",
+                data_dir="Persistent local directory for Navidrome's SQLite database.",
+                music_folder="Navidrome music-library path. Artwork uploads are restricted to administrator accounts.",
+            )
+        if key == "kavita":
+            option_descriptions.update(
+                release_version_enabled="Pin Kavita to an official stable release instead of following latest.",
+                release_version="Official Kavita release: latest or an exact stable version such as v0.9.2.",
+                runtime_dir="DUMB-managed Kavita program directory. Keep it separate from persistent application data.",
+                data_dir="Private persistent Kavita database, settings, backups, logs, and reader state.",
+            )
         svc_opt_desc = {field: option_descriptions[field] for field in svc_opts.keys()}
         if key == "mediastorm":
             if "release_version_enabled" in svc_opt_desc:
@@ -7168,7 +7257,9 @@ async def get_mediastorm_initial_admin_password(
             "credential_kind": (
                 "default"
                 if password == DEFAULT_INITIAL_ADMIN_PASSWORD
-                else "installation_specific" if password is not None else None
+                else "installation_specific"
+                if password is not None
+                else None
             ),
         },
         headers={

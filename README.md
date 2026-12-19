@@ -162,6 +162,8 @@ DUMB provides a guided, single-deployment control plane for configurable media
 stacks, including:
 
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
+- Optional Audiobookshelf audiobook, podcast, and eBook libraries managed alongside the media stack
+- Optional Kavita comic, manga, ebook, and PDF libraries with an embedded reader
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
@@ -258,6 +260,8 @@ The following table describes the ports used by the container. The mappings are 
 | `5000`         | TCP      | Clyde (formerly CLI Debrid) web UI                                                  |
 | `8282`         | TCP      | Decypharr -  Web UI accessible at the assigned port                                  |
 | `8000`         | TCP      | DUMB API - The API is accessible at the assigned port                                |
+| `4533`         | TCP      | Navidrome - Web UI/Subsonic API; host publication is not configured by default       |
+| `5000`         | TCP      | Kavita - Web UI/API; host publication is not configured by default                   |
 | `3005`         | TCP      | DUMB frontend -  Web UI accessible at the assigned port                              |
 | `8096`         | TCP      | Emby Media Server - Web UI accessible at the assigned port (default HTTP)            |
 | `8080`         | TCP      | InfiniDysk backend - The API is accessible at the assigned port                          |
@@ -288,6 +292,37 @@ The following table describes the ports used by the container. The mappings are 
 | `6969`         | TCP      | Whisparr - Web UI accessible at the assigned port                                    |
 | `8182`         | TCP      | Zilean - The API and Web UI (/swagger/index.html) is accessible at the assigned port |
 | `9090`         | TCP      | Zurg -  Web UI accessible at the assigned port                                       |
+
+Navidrome is disabled by default and port `4533` is not published by DUMB's Compose
+configuration. If external Subsonic clients need direct access, add a manual
+Compose mapping such as `4533:4533` (or `<HOST_PORT>:4533`) to the DUMB service;
+this intentionally exposes Navidrome on that host port. The built-in Traefik UI
+route remains available when Navidrome is enabled.
+
+### Navidrome
+
+Navidrome is optional and disabled by default. It follows the official latest
+release or an exact pinned release, stores its database and settings under
+`/config/navidrome`, and uses `/data/music` as its default library. DUMB restricts
+artwork uploads to administrators, opts out of insights collection, and configures the app's base
+path as `/navidrome`. FFmpeg must be available at `/usr/bin/ffmpeg` in the image.
+The private `PasswordEncryptionKey` is stored at
+`/config/navidrome/.dumb-secrets/PasswordEncryptionKey`; include that file in
+backups. If a database exists but the key file is missing, Navidrome will not
+start until the original key is restored. A custom relative `DbPath` also
+requires the private key to be provisioned before first start because its
+effective path depends on the service working directory.
+
+### Kavita
+
+Kavita is optional and disabled by default. DUMB installs an official stable
+Linux release on amd64 or arm64, checks its published SHA-256 digest, and keeps
+replaceable program files under `/opt/kavita` separate from persistent
+configuration and library state under `/data/kavita`. DUMB configures the app's
+base path as `/kavita/` and keeps that state through runtime updates and service
+reset. Releases older than `v0.9.2` are blocked because of a known authorization
+vulnerability. The embedded UI uses DUMB's service route; publish Kavita's
+current listener port only when a direct OPDS client needs it.
 
 `cloudflared` does not expose a local web UI port. It opens an outbound Cloudflare Tunnel connection and forwards public hostname traffic to DUMB Traefik.
 

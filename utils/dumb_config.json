@@ -1705,5 +1705,61 @@
         "url_base": "/cleanuparr"
       }
     }
+  },
+  "navidrome": {
+    "enabled": false,
+    "process_name": "Navidrome",
+    "repo_owner": "navidrome",
+    "repo_name": "navidrome",
+    "release_version_enabled": false,
+    "release_version": "latest",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "port": 4533,
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "runtime_dir": "/opt/navidrome",
+    "config_dir": "/config/navidrome",
+    "data_dir": "/config/navidrome/data",
+    "music_folder": "/data/music",
+    "log_file": "/log/navidrome.log",
+    "command": [
+      "/opt/navidrome/navidrome"
+    ],
+    "env": {
+      "ND_ADDRESS": "0.0.0.0",
+      "ND_PORT": "4533",
+      "ND_MUSICFOLDER": "/data/music",
+      "ND_DATAFOLDER": "/config/navidrome/data",
+      "ND_BASEURL": "/navidrome",
+      "ND_FFMPEGPATH": "/usr/bin/ffmpeg",
+      "ND_ENABLEINSIGHTSCOLLECTOR": "false",
+      "ND_ENABLEARTWORKUPLOAD": "false"
+    }
+  },
+  "kavita": {
+    "enabled": false,
+    "process_name": "Kavita",
+    "repo_owner": "Kareadita",
+    "repo_name": "Kavita",
+    "release_version_enabled": false,
+    "release_version": "latest",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "port": 5000,
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "runtime_dir": "/opt/kavita",
+    "config_dir": "/opt/kavita",
+    "data_dir": "/data/kavita",
+    "log_file": "/log/kavita.log",
+    "command": [
+      "/opt/kavita/Kavita"
+    ],
+    "env": {}
   }
 }

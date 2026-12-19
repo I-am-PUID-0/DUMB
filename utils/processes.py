@@ -1324,6 +1324,18 @@ class ProcessHandler:
                     if requested_env is None
                     else {**(config_env or {}), **requested_env}
                 )
+                if key == "navidrome":
+                    from utils.navidrome_settings import (
+                        navidrome_process_environment,
+                        remove_public_navidrome_key,
+                    )
+
+                    if remove_public_navidrome_key(config):
+                        CONFIG_MANAGER.save_config(config.get("process_name") or process_name)
+
+                    env = navidrome_process_environment(
+                        env, config.get("config_dir") or "/config/navidrome"
+                    )
                 if key == "emby":
                     try:
                         from utils.emby_settings import patch_emby_config

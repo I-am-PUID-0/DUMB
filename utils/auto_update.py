@@ -107,6 +107,28 @@ from utils.aiostreams_installer import (
     aiostreams_runtime_ready,
     aiostreams_target_status,
 )
+from utils.navidrome_installer import (
+    NavidromeInstallError,
+    navidrome_install_selector,
+    navidrome_runtime_ready,
+    navidrome_runtime_matches_selection,
+    navidrome_target_status,
+    install_navidrome_runtime,
+)
+from utils.navidrome_settings import (
+    NavidromeConfigurationError,
+    ensure_navidrome_password_key,
+    navidrome_paths,
+)
+from utils.kavita_installer import (
+    KavitaInstallError,
+    install_kavita_runtime,
+    kavita_install_selector,
+    kavita_runtime_matches_selection,
+    kavita_runtime_ready,
+    kavita_target_status,
+)
+from utils.kavita_settings import KavitaConfigurationError, kavita_paths
 from utils.wait_for_url import wait_for_urls
 from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.install_cache import INSTALL_CACHE
@@ -444,6 +466,8 @@ class Update:
             "aiostreams",
             "audiobookshelf",
             "chaptarr",
+            "kavita",
+            "navidrome",
             "sabnzbd",
             "silo",
             "cleanuparr",
@@ -1044,6 +1068,28 @@ class Update:
             )
         if key == "audiobookshelf":
             return self._manual_check_audiobookshelf(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
+        if key == "navidrome":
+            return self._manual_check_navidrome(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
+        if key == "kavita":
+            return self._manual_check_kavita(
                 process_name,
                 config,
                 block_reason,
@@ -2427,6 +2473,189 @@ class Update:
             "next_check_at": next_check_at,
         }
 
+    def _manual_check_navidrome(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        try:
+            target = navidrome_target_status(config)
+        except (NavidromeInstallError, NavidromeConfigurationError) as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        return {
+            "status": "no_update" if installed else ("blocked" if block_reason else "update_available"),
+            "reason": block_reason,
+            "message": (
+                f"Configured Navidrome {target['release_tag']} is installed"
+                if installed
+                else f"Configured Navidrome {target['release_tag']} is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_digest": target.get("current_digest") or "",
+            "available_digest": target["digest"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+
+    def _update_navidrome(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            from utils.setup import _navidrome_launch_configuration
+
+            launch = _navidrome_launch_configuration(config)
+            if not os.path.isdir(launch["music_folder"]):
+                return False, (
+                    f"Navidrome MusicFolder {launch['music_folder']} does not exist; "
+                    "create or mount it before updating."
+                )
+            ensure_navidrome_password_key(
+                launch["config_dir"],
+                launch["data_dir"],
+                env=launch["env"],
+                uid=CONFIG_MANAGER.get("puid"),
+                gid=CONFIG_MANAGER.get("pgid"),
+            )
+            target = navidrome_target_status(config)
+            if not force and (
+                target["installed"] or navidrome_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                if process_name in self.process_handler.process_names:
+                    self.stop_process(process_name)
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock("navidrome"):
+                result = install_navidrome_runtime(
+                    config, before_activate=before_activate, force=True, target=target
+                )
+        except (NavidromeInstallError, NavidromeConfigurationError) as error:
+            return False, f"Failed Navidrome update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        return True, f"Updated {process_name} to {result['version']}."
+
+    def _manual_check_kavita(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        try:
+            target = kavita_target_status(config)
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        return {
+            "status": "no_update"
+            if installed
+            else ("blocked" if block_reason else "update_available"),
+            "reason": block_reason,
+            "message": (
+                f"Configured Kavita {target['release_tag']} is installed"
+                if installed
+                else f"Configured Kavita {target['release_tag']} is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_digest": target.get("current_digest") or "",
+            "available_digest": target["digest"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+
+    def _update_kavita(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            from utils.setup import _kavita_launch_configuration
+
+            _kavita_launch_configuration(config)
+            target = kavita_target_status(config)
+            if not force and (
+                target["installed"] or kavita_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                if process_name in self.process_handler.process_names:
+                    self.stop_process(process_name)
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock("kavita"):
+                result = install_kavita_runtime(
+                    config,
+                    before_activate=before_activate,
+                    force=True,
+                    target=target,
+                )
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return False, f"Failed Kavita update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        return True, f"Updated {process_name} to {result['version']}."
+
     def _manual_check_jellyfin(
         self,
         process_name,
@@ -3106,6 +3335,16 @@ class Update:
                 process_name, config, key, instance_name, force=True
             )
 
+        if key == "navidrome":
+            return self._update_navidrome(
+                process_name, config, key, instance_name, force=True
+            )
+
+        if key == "kavita":
+            return self._update_kavita(
+                process_name, config, key, instance_name, force=True
+            )
+
         if key == "chaptarr":
             return self._update_chaptarr(
                 process_name, config, key, instance_name, force=True
@@ -3710,6 +3949,22 @@ class Update:
         self._cancel_auto_update_job(process_name)
         self._cancel_symlink_backup_job(process_name)
 
+    def reschedule_service_schedules(self, process_name):
+        """Rebuild schedules from current config after a failed service reset."""
+        for schedule_name, reschedule in (
+            ("auto-update", self.reschedule_auto_update),
+            ("symlink backup", self.reschedule_symlink_backup),
+        ):
+            try:
+                reschedule(process_name)
+            except Exception as error:
+                self.logger.error(
+                    "Failed to restore %s schedule for %s after service reset: %s",
+                    schedule_name,
+                    process_name,
+                    error,
+                )
+
     def schedule_symlink_backup(self, process_name, config, key, instance_name):
         if not self.supports_symlink_backup(key):
             return
@@ -4035,6 +4290,27 @@ class Update:
             return not (
                 audiobookshelf_runtime_ready(runtime)
                 and audiobookshelf_runtime_matches_selection(runtime, selector)
+            )
+        if key == "navidrome":
+            try:
+                selector = navidrome_install_selector(config)
+            except NavidromeInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/navidrome"
+            return not (
+                navidrome_runtime_ready(runtime)
+                and navidrome_runtime_matches_selection(runtime, selector)
+            )
+        if key == "kavita":
+            try:
+                selector = kavita_install_selector(config)
+            except KavitaInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/kavita"
+            data_dir = config.get("data_dir") or "/data/kavita"
+            return not (
+                kavita_runtime_ready(runtime, data_dir)
+                and kavita_runtime_matches_selection(runtime, selector, data_dir)
             )
         if key == "chaptarr":
             try:
@@ -5455,6 +5731,13 @@ class Update:
             supported, error = validate_infinidysk_source(config, self.downloader)
             if not supported:
                 return False, error
+
+        if key == "audiobookshelf":
+            return self._update_audiobookshelf(process_name, config, key, instance_name)
+        if key == "navidrome":
+            return self._update_navidrome(process_name, config, key, instance_name)
+        if key == "kavita":
+            return self._update_kavita(process_name, config, key, instance_name)
 
         if key == "plex":
             return self.update_check_plex(process_name, config, key, instance_name)
