@@ -676,6 +676,8 @@ class Versions:
                             or key == "cloudflared"
                             or key == "profilarr"
                             or key == "emby"
+                            or key == "navidrome"
+                            or key == "kavita"
                         ):
                             version = f.read().strip()
                         if version:

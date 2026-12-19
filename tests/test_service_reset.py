@@ -448,7 +448,12 @@ class ServiceResetTests(unittest.TestCase):
         self.assertNotIn(str(self.data_root / "audiobookshelf"), directories)
 
         result = execute_service_reset(
-            manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
+            manager,
+            FakeProcessHandler(),
+            "Audiobookshelf",
+            "remove",
+            "Audiobookshelf",
+            preview_token=preview["preview_token"],
         )
 
         for directory in expected:
@@ -498,9 +503,15 @@ class ServiceResetTests(unittest.TestCase):
             config["audiobookshelf"][field] = str(custom)
             custom_paths.add(str(custom))
         manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Audiobookshelf", "remove")
 
         result = execute_service_reset(
-            manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
+            manager,
+            FakeProcessHandler(),
+            "Audiobookshelf",
+            "remove",
+            "Audiobookshelf",
+            preview_token=preview["preview_token"],
         )
 
         planned = {target["path"] for target in result["file_targets"]}
@@ -517,9 +528,15 @@ class ServiceResetTests(unittest.TestCase):
     def test_audiobookshelf_unrecognized_runtime_is_retained(self):
         defaults = self._audiobookshelf_defaults(recognized_runtime=False)
         manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Audiobookshelf", "remove")
 
         result = execute_service_reset(
-            manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
+            manager,
+            FakeProcessHandler(),
+            "Audiobookshelf",
+            "remove",
+            "Audiobookshelf",
+            preview_token=preview["preview_token"],
         )
 
         runtime = defaults["audiobookshelf"]["runtime_dir"]
@@ -565,9 +582,15 @@ class ServiceResetTests(unittest.TestCase):
         config_dir.rmdir()
         config_dir.symlink_to(external, target_is_directory=True)
         manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Audiobookshelf", "remove")
 
         result = execute_service_reset(
-            manager, FakeProcessHandler(), "Audiobookshelf", "remove", "Audiobookshelf"
+            manager,
+            FakeProcessHandler(),
+            "Audiobookshelf",
+            "remove",
+            "Audiobookshelf",
+            preview_token=preview["preview_token"],
         )
 
         self.assertTrue((external / "keep.txt").exists())

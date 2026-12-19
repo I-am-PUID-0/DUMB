@@ -148,15 +148,18 @@ def _reject_symlink_components(path: Path) -> None:
 
 
 def validate_navidrome_storage_paths(config: dict) -> dict[str, str]:
-    paths = navidrome_paths(config)
-    for field in ("config_dir", "data_dir"):
-        candidate = Path(paths[field])
-        if not candidate.is_absolute():
+    defaults = {
+        "config_dir": "/config/navidrome",
+        "data_dir": "/config/navidrome/data",
+    }
+    for field, fallback in defaults.items():
+        value = config.get(field) or fallback
+        if not isinstance(value, str) or not os.path.isabs(value) or "\x00" in value:
             raise NavidromeConfigurationError(
                 f"Navidrome {field} must be an absolute path."
             )
-        _reject_symlink_components(candidate)
-    return paths
+        _reject_symlink_components(Path(value))
+    return navidrome_paths(config)
 
 
 def _configured_database_path(
