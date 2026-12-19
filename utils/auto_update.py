@@ -2499,7 +2499,11 @@ class Update:
             }
         installed = target["installed"]
         return {
-            "status": "no_update" if installed else ("blocked" if block_reason else "update_available"),
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
             "reason": block_reason,
             "message": (
                 f"Configured Navidrome {target['release_tag']} is installed"
@@ -2594,9 +2598,11 @@ class Update:
             }
         installed = target["installed"]
         return {
-            "status": "no_update"
-            if installed
-            else ("blocked" if block_reason else "update_available"),
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
             "reason": block_reason,
             "message": (
                 f"Configured Kavita {target['release_tag']} is installed"

@@ -9,13 +9,18 @@ on:
         description: Frontend source
         type: choice
         required: true
-        default: Latest release
+        default: Exact commit
         options:
           - Latest release
           - dmbdb dev
           - Exact commit
       frontend_commit:
         description: Frontend commit SHA (Exact commit only)
+        type: string
+        required: false
+        default: ''
+      frontend_repository:
+        description: Frontend repository in owner/repository form (defaults to DUMB_FRONTEND_REPOSITORY or divicioso/dmbdb)
         type: string
         required: false
         default: ''
@@ -62,8 +67,9 @@ jobs:
           fetch-tags: true
       - name: Validate frontend source selection
         env:
-          FRONTEND_SOURCE_INPUT: ${{ inputs.frontend_source || 'Latest release' }}
+          FRONTEND_SOURCE_INPUT: ${{ inputs.frontend_source || 'Exact commit' }}
           FRONTEND_COMMIT_INPUT: ${{ inputs.frontend_commit || '' }}
+          DUMB_FRONTEND_REPOSITORY: ${{ inputs.frontend_repository || vars.DUMB_FRONTEND_REPOSITORY || 'divicioso/dmbdb' }}
         run: python3 scripts/resolve_frontend_build.py --validate-only
       - name: Set up Node for dev version calculation
         if: github.ref_name == 'dev'
@@ -126,6 +132,7 @@ jobs:
       SYS_STATS_TAG: ${{ steps.resolve_inputs.outputs.SYS_STATS_TAG }}
       ZILEAN_TAG: ${{ steps.resolve_inputs.outputs.ZILEAN_TAG }}
       DUMB_FRONTEND_SOURCE: ${{ steps.frontend.outputs.DUMB_FRONTEND_SOURCE }}
+      DUMB_FRONTEND_REPOSITORY: ${{ steps.frontend.outputs.DUMB_FRONTEND_REPOSITORY }}
       DUMB_FRONTEND_SOURCE_KIND: ${{ steps.frontend.outputs.DUMB_FRONTEND_SOURCE_KIND }}
       DUMB_FRONTEND_REF: ${{ steps.frontend.outputs.DUMB_FRONTEND_REF }}
       DUMB_FRONTEND_SHA: ${{ steps.frontend.outputs.DUMB_FRONTEND_SHA }}
@@ -148,8 +155,9 @@ jobs:
         id: frontend
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          FRONTEND_SOURCE_INPUT: ${{ inputs.frontend_source || 'Latest release' }}
+          FRONTEND_SOURCE_INPUT: ${{ inputs.frontend_source || 'Exact commit' }}
           FRONTEND_COMMIT_INPUT: ${{ inputs.frontend_commit || '' }}
+          DUMB_FRONTEND_REPOSITORY: ${{ inputs.frontend_repository || vars.DUMB_FRONTEND_REPOSITORY || 'divicioso/dmbdb' }}
         run: python3 scripts/resolve_frontend_build.py
       - name: Resolve reproducible build inputs
         id: resolve_inputs
@@ -288,6 +296,7 @@ jobs:
             DUMB_IMAGE_BUILD_ID=${{ github.run_id }}.${{ github.run_attempt }}.${{ github.sha }}
             SYS_STATS_TAG=${{ needs.fetch-latest-tags.outputs.SYS_STATS_TAG }}
             ZILEAN_TAG=${{ needs.fetch-latest-tags.outputs.ZILEAN_TAG }}
+            DUMB_FRONTEND_REPOSITORY=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}
             DUMB_FRONTEND_SOURCE_KIND=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE_KIND }}
             DUMB_FRONTEND_REF=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
             DUMB_FRONTEND_SHA=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
@@ -368,6 +377,7 @@ jobs:
             DUMB_IMAGE_BUILD_ID=${{ github.run_id }}.${{ github.run_attempt }}.${{ github.sha }}
             SYS_STATS_TAG=${{ needs.fetch-latest-tags.outputs.SYS_STATS_TAG }}
             ZILEAN_TAG=${{ needs.fetch-latest-tags.outputs.ZILEAN_TAG }}
+            DUMB_FRONTEND_REPOSITORY=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}
             DUMB_FRONTEND_SOURCE_KIND=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE_KIND }}
             DUMB_FRONTEND_REF=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
             DUMB_FRONTEND_SHA=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
@@ -472,6 +482,7 @@ jobs:
           EXPECTED_API_VERSION: ${{ needs.setup.outputs.VERSION }}
           EXPECTED_DISPLAY_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
+          FRONTEND_REPOSITORY: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}
           FRONTEND_SOURCE_KIND: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE_KIND }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_PACKAGE_VERSION: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_PACKAGE_VERSION }}
@@ -479,10 +490,10 @@ jobs:
           set -Eeuo pipefail
           trap 'if [ -n "${CONTAINER_ID:-}" ]; then docker stop "$CONTAINER_ID" >/dev/null 2>&1 || true; fi' EXIT
           CONTAINER_ID=$(docker run -d --rm --entrypoint /bin/sh $IMAGE_TAG -c "sleep 60")
-          docker exec -w / -e EXPECTED_SHA="$FRONTEND_SHA" -e EXPECTED_KIND="$FRONTEND_SOURCE_KIND" \
+          docker exec -w / -e EXPECTED_REPOSITORY="$FRONTEND_REPOSITORY" -e EXPECTED_SHA="$FRONTEND_SHA" -e EXPECTED_KIND="$FRONTEND_SOURCE_KIND" \
             -e EXPECTED_REF="$FRONTEND_REF" -e EXPECTED_VERSION="$FRONTEND_PACKAGE_VERSION" \
             "$CONTAINER_ID" /venv/bin/python -c \
-            'import os; from utils.frontend_source import read_installed_frontend_source; source=read_installed_frontend_source("/dumb/frontend"); assert source, "Missing or invalid built frontend provenance"; assert (source["commit_sha"],source["source_kind"],source["requested_ref"],source["package_version"]) == (os.environ["EXPECTED_SHA"],os.environ["EXPECTED_KIND"],os.environ["EXPECTED_REF"],os.environ["EXPECTED_VERSION"]), "Built frontend source differs from resolved inputs"'
+            'import os; from utils.frontend_source import read_installed_frontend_source; source=read_installed_frontend_source("/dumb/frontend"); assert source, "Missing or invalid built frontend provenance"; assert (source["repository"],source["commit_sha"],source["source_kind"],source["requested_ref"],source["package_version"]) == (os.environ["EXPECTED_REPOSITORY"],os.environ["EXPECTED_SHA"],os.environ["EXPECTED_KIND"],os.environ["EXPECTED_REF"],os.environ["EXPECTED_VERSION"]), "Built frontend source differs from resolved inputs"'
           docker exec -w / -e EXPECTED_API_VERSION="$EXPECTED_API_VERSION" \
             -e EXPECTED_DISPLAY_VERSION="$EXPECTED_DISPLAY_VERSION" "$CONTAINER_ID" /venv/bin/python -c \
             'import os; from utils.project_metadata import get_project_version; assert get_project_version("/pyproject.toml") == os.environ["EXPECTED_API_VERSION"], "Built API version differs from the resolved candidate"; assert os.environ.get("DUMB_VERSION", "") == os.environ["EXPECTED_DISPLAY_VERSION"], "Built display version differs from the resolved candidate"'
@@ -519,6 +530,7 @@ jobs:
         env:
           DOCKER_TAGS_ALL: ${{ env.DH_VERSION }}${{ env.DH_LATEST && ', ' || '' }}${{ env.DH_LATEST }}${{ env.GH_VERSION && ', ' || '' }}${{ env.GH_VERSION }}${{ env.GH_LATEST && ', ' || '' }}${{ env.GH_LATEST }}
           VERSION: ${{ needs.setup.outputs.DEV_VERSION || env.VERSION }}
+          FRONTEND_REPOSITORY: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}
           FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
@@ -530,8 +542,8 @@ jobs:
           echo "**Git Branch:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Docker Tags:**" >> $GITHUB_STEP_SUMMARY
           echo "\`${DOCKER_TAGS_ALL}\`" >> $GITHUB_STEP_SUMMARY
-          printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`nicocapalbo/dmbdb\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
-            "$BACKEND_SHA" "$FRONTEND_SOURCE" "$FRONTEND_REF" "$FRONTEND_SHA" "$FRONTEND_PACKAGE_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`%s\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
+            "$BACKEND_SHA" "$FRONTEND_REPOSITORY" "$FRONTEND_SOURCE" "$FRONTEND_REF" "$FRONTEND_SHA" "$FRONTEND_PACKAGE_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   cleanup-cache:
     name: Prune shared BuildKit and legacy local cache
@@ -802,6 +814,7 @@ jobs:
           DEV_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          FRONTEND_REPOSITORY: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}
           FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}

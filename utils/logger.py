@@ -157,6 +157,174 @@ _INFINIDYSK_TRACING_HEADER = re.compile(
     r"(?:Z|[+-]\d{2}:\d{2})\s+(TRACE|DEBUG|INFO|WARN|ERROR)(?=\s|$)"
 )
 
+_NATIVE_LOG_LEVELS = {
+    "TRACE": "DEBUG",
+    "TRC": "DEBUG",
+    "VERBOSE": "DEBUG",
+    "VRB": "DEBUG",
+    "DBG": "DEBUG",
+    "DEBUG": "DEBUG",
+    "INF": "INFO",
+    "INFO": "INFO",
+    "INFORMATION": "INFO",
+    "NOTICE": "NOTICE",
+    "WARN": "WARNING",
+    "WRN": "WARNING",
+    "WARNING": "WARNING",
+    "ERR": "ERROR",
+    "ERROR": "ERROR",
+    "FATAL": "CRITICAL",
+    "FTL": "CRITICAL",
+    "CRT": "CRITICAL",
+    "CRITICAL": "CRITICAL",
+    "PANIC": "CRITICAL",
+    "LOG": "INFO",
+}
+_LOG_LEVEL_NAMES = (
+    "TRACE|VERBOSE|DEBUG|INFORMATION|INFO|NOTICE|WARNING|WARN|ERROR|ERR|"
+    "FATAL|CRITICAL|PANIC|TRC|VRB|DBG|INF|WRN|FTL|CRT|LOG"
+)
+_LOG_TIMESTAMP = (
+    r"(?:"
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
+    r"(?:Z|[+-]\d{2}:?\d{2}|\s+[A-Z]{2,6})?"
+    r"|\d{4}/\d{2}/\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
+    r"(?:Z|[+-]\d{2}:?\d{2}|\s+[A-Z]{2,6})?"
+    r"|\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
+    r")"
+)
+_LOG_TIMESTAMP_PREFIX = rf"(?:{_LOG_TIMESTAMP}\s*(?:-\s*)?)?"
+_LOGFMT_LEVEL = re.compile(
+    rf"^\s*{_LOG_TIMESTAMP_PREFIX}"
+    rf"(?:[A-Za-z0-9_.-]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*"
+    rf"(?:level|severity)\s*[:=]\s*[\"']?({_LOG_LEVEL_NAMES})\b",
+    re.IGNORECASE,
+)
+_SHORT_LOG_LEVEL_TAG = re.compile(
+    rf"^\s*{_LOG_TIMESTAMP_PREFIX}\[\s*({_LOG_LEVEL_NAMES})\s*\]" r"\s*(?=[:|]|$|\s)",
+    re.IGNORECASE,
+)
+_BARE_LOG_LEVEL_PREFIX = re.compile(
+    rf"^\s*{_LOG_TIMESTAMP_PREFIX}({_LOG_LEVEL_NAMES})\b(?=\s|[:|]|$)",
+    re.IGNORECASE,
+)
+_LEGACY_LOG_TIMESTAMP = (
+    r"(?:"
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
+    r"|\d{4}/\d{2}/\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
+    r"|\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
+    r")"
+)
+_LEGACY_TIMESTAMPED_LOG_LEVEL = re.compile(
+    rf"^\s*{_LEGACY_LOG_TIMESTAMP}\s*"
+    r"(?:Z|[+-]\d{2}:?\d{2}|[A-Z]{2,6})?\s*(?:-\s*)?"
+    r"(?:[A-Z]{2,6}\s+)?(?:\[\d+\]\s*)?"
+    rf"(?P<level>{_LOG_LEVEL_NAMES})\b(?P<message>.*)$",
+    re.IGNORECASE,
+)
+_LEGACY_TIME_ONLY_LOG_LEVEL = re.compile(
+    rf"^\s*\[\d{{2}}:\d{{2}}:\d{{2}}\]\s*\|\s*"
+    rf"(?P<level>{_LOG_LEVEL_NAMES})\b(?P<message>.*)$",
+    re.IGNORECASE,
+)
+_LEGACY_BARE_LOG_LEVEL = re.compile(
+    rf"^\s*(?:\[\s*(?P<bracketed>{_LOG_LEVEL_NAMES})\s*\]|"
+    rf"(?P<bare>{_LOG_LEVEL_NAMES})\b)(?P<message>.*)$",
+    re.IGNORECASE,
+)
+_DUMB_LOG_WRAPPER = re.compile(
+    rf"^\s*(?:{_LOG_TIMESTAMP}\s*-\s*)?"
+    rf"(?P<level>{_LOG_LEVEL_NAMES})\s+-\s*"
+    r"(?:(?:[^:\r\n]{1,160}\bsubprocess:\s*)|"
+    r"(?:rclone mount name\s+\"[^\"\r\n]*\":\s*))?"
+    r"(?P<payload>.*)$",
+    re.IGNORECASE,
+)
+
+
+def _normalize_native_log_level(value):
+    if not isinstance(value, str):
+        return None
+    return _NATIVE_LOG_LEVELS.get(value.strip().upper())
+
+
+def _match_legacy_log_level(line):
+    """Return a severity and message only when a legacy prefix is explicit."""
+    clean = _ANSI_CSI_PATTERN.sub("", str(line or ""))
+    for pattern in (
+        _LEGACY_TIMESTAMPED_LOG_LEVEL,
+        _LEGACY_TIME_ONLY_LOG_LEVEL,
+        _LEGACY_BARE_LOG_LEVEL,
+    ):
+        match = pattern.match(clean)
+        if not match:
+            continue
+        groups = match.groupdict()
+        level = groups.get("level") or groups.get("bracketed") or groups.get("bare")
+        if level:
+            return _normalize_native_log_level(level), groups.get("message", "")
+    return None
+
+
+def _native_level_from_prefix(line, *, allow_infinidysk=False):
+    clean = _ANSI_CSI_PATTERN.sub("", str(line or ""))
+    if not allow_infinidysk and _INFINIDYSK_TRACING_HEADER.match(clean):
+        return None
+    stripped = clean.lstrip()
+    if stripped.startswith("{"):
+        try:
+            record = json.loads(stripped)
+        except (TypeError, ValueError):
+            record = None
+        if isinstance(record, dict):
+            for key in ("level", "Level", "severity", "Severity", "@l", "log.level"):
+                level = _normalize_native_log_level(record.get(key))
+                if level:
+                    return level
+            nested = record.get("log")
+            if isinstance(nested, dict):
+                level = _normalize_native_log_level(
+                    nested.get("level") or nested.get("severity")
+                )
+                if level:
+                    return level
+
+    match = _LOGFMT_LEVEL.match(clean[:512])
+    if match:
+        level = _normalize_native_log_level(match.group(1))
+        if level:
+            return level
+
+    for pattern in (
+        _SHORT_LOG_LEVEL_TAG,
+        _LEGACY_TIMESTAMPED_LOG_LEVEL,
+        _LEGACY_TIME_ONLY_LOG_LEVEL,
+        _LEGACY_BARE_LOG_LEVEL,
+        _BARE_LOG_LEVEL_PREFIX,
+    ):
+        match = pattern.match(clean)
+        if not match:
+            continue
+        groups = match.groupdict()
+        value = groups.get("level") or groups.get("bracketed") or groups.get("bare")
+        if value is None:
+            value = match.group(1)
+        level = _normalize_native_log_level(value)
+        if level:
+            return level
+    return None
+
+
+def _extract_native_log_level(line, *, allow_infinidysk=False):
+    """Extract a level from a native record or a DUMB INFO-wrapped record."""
+    clean = _ANSI_CSI_PATTERN.sub("", str(line or ""))
+    wrapper = _DUMB_LOG_WRAPPER.match(clean)
+    if wrapper:
+        return _native_level_from_prefix(
+            wrapper.group("payload"), allow_infinidysk=allow_infinidysk
+        ) or (_normalize_native_log_level(wrapper.group("level")))
+    return _native_level_from_prefix(clean, allow_infinidysk=allow_infinidysk)
+
 
 class SubprocessLogger:
     def __init__(
@@ -218,6 +386,15 @@ class SubprocessLogger:
             .strip()
             .lower()
         )
+        normalized_line = _ANSI_CSI_PATTERN.sub("", str(line or ""))
+        if (
+            identity not in _INFINIDYSK_LOG_IDENTITIES
+            and _INFINIDYSK_TRACING_HEADER.match(normalized_line)
+        ):
+            # This timestamp/level prefix is a known InfiniDysk trace format.
+            # Do not let the generic legacy parser reinterpret it for an
+            # unrelated or renamed service.
+            return "UNKNOWN", line
         if identity in {"silo", "silo server"}:
             try:
                 record = json.loads(line)
@@ -237,62 +414,67 @@ class SubprocessLogger:
                 # and on retained-log reads; only the outer severity changes.
                 return {"WARN": "WARNING", "TRACE": "DEBUG"}.get(level, level), line
 
-        log_levels = {"DEBUG", "INFO", "NOTICE", "WARNING", "ERROR", "CRITICAL"}
-        alt_log_levels = {"DEBUG", "INFO", "NOTICE", "WARN", "ERROR", "FATAL", "LOG"}
+        native_level = _extract_native_log_level(
+            line,
+            allow_infinidysk=identity in _INFINIDYSK_LOG_IDENTITIES,
+        )
+        wrapper = _DUMB_LOG_WRAPPER.match(_ANSI_CSI_PATTERN.sub("", str(line or "")))
+        legacy_service = "Zurg" in process_name or process_name in {
+            "PostgreSQL",
+            "Zilean",
+            "rclone",
+        }
+        if native_level and (wrapper or not legacy_service):
+            return native_level, line
 
         log_level = None
-        message = None
+        message = line
 
         if "Zurg" in process_name:
-            log_level_pattern = re.compile(
-                r"({})\s*(.*)".format("|".join(alt_log_levels))
-            )
-            match = log_level_pattern.search(line)
+            match = _match_legacy_log_level(line)
             if match:
-                log_level = match.group(1)
-                message = match.group(2).strip()
+                log_level, message = match
+                message = message.strip()
                 message_parts = message.split()
-                if len(message_parts) > 0:
+                if len(message_parts) > 1:
                     first_word = message_parts[1].strip()
                     rest_of_message = " ".join(message_parts[2:]).strip()
                     if rest_of_message:
                         message = f"| {first_word} | {rest_of_message}"
                     else:
                         message = f"| {first_word} |"
+                elif message_parts:
+                    message = f"| {message_parts[0]} |"
                 else:
                     message = line
+            elif native_level:
+                return native_level, line
             else:
-                message = line
+                log_level = "UNKNOWN"
 
         elif process_name == "PostgreSQL":
-            log_level_pattern = re.compile(
-                r"({})\s*(.*)".format("|".join(alt_log_levels))
-            )
-            match = log_level_pattern.search(line)
+            match = _match_legacy_log_level(line)
             if match:
-                log_level = match.group(1)
-                message = match.group(2).strip()
+                log_level, message = match
+                message = message.strip()
                 if message.startswith(":"):
                     message = message.lstrip(":").strip()
-            else:
-                message = line
+            elif native_level:
+                return native_level, line
 
         elif process_name == "Zilean":
-            log_level_pattern = re.compile(
-                r"({})\s*(.*)".format("|".join(alt_log_levels))
-            )
-            match = log_level_pattern.search(line)
+            match = _match_legacy_log_level(line)
             if match:
-                log_level = match.group(1)
-                message = match.group(2).strip()
+                log_level, message = match
+                message = message.strip()
                 time_prefix_pattern = re.compile(r"^\[\d{2}:\d{2}:\d{2}\] \| ")
                 message = time_prefix_pattern.sub("", message)
                 relevant_part_pattern = re.compile(r"\| (Zilean\..*)")
                 match = relevant_part_pattern.search(message)
                 if match:
                     message = match.group(1).strip()
-            else:
-                message = line
+            elif native_level:
+                return native_level, line
 
         elif process_name == "CLI Debrid":
             date_time_prefix_pattern = re.compile(
@@ -302,24 +484,26 @@ class SubprocessLogger:
             log_level = "INFO"
 
         else:
-            log_level_pattern = re.compile(r"({})\s*(.*)".format("|".join(log_levels)))
-            match = log_level_pattern.search(line)
+            match = _match_legacy_log_level(line)
             if match:
-                log_level = match.group(1)
-                message = match.group(2).strip()
+                log_level, message = match
+                message = message.strip()
                 if process_name == "rclone" and message.startswith(": "):
                     message = message[2:]
                     if message.startswith(":"):
                         message = message.lstrip(":").strip()
+            elif native_level:
+                return native_level, line
             else:
                 log_level = "UNKNOWN"
-                message = line
 
             date_time_prefix_pattern = re.compile(
                 r"^\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} "
             )
             message = date_time_prefix_pattern.sub("", message).strip()
 
+        if log_level is None:
+            log_level = "UNKNOWN"
         if log_level == "WARN":
             log_level = "WARNING"
         if log_level == "LOG":

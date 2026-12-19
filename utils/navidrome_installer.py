@@ -13,7 +13,6 @@ import subprocess
 from utils.transactional_install import DirectoryReleaseTransaction
 from utils.navidrome_settings import navidrome_paths
 
-
 NAVIDROME_REPO_OWNER = "navidrome"
 NAVIDROME_REPO_NAME = "navidrome"
 _VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)")
@@ -75,9 +74,7 @@ def navidrome_architecture(
     )
 
 
-def _resolve_release(
-    downloader, selector: str, architecture: str
-) -> dict:
+def _resolve_release(downloader, selector: str, architecture: str) -> dict:
     tag = selector
     if selector == "latest":
         tag, error = downloader.get_latest_release(
@@ -107,14 +104,18 @@ def _resolve_release(
     version = match.group(1)
     asset_name = f"navidrome_{version}_linux_{architecture}.tar.gz"
     assets = release.get("assets")
-    asset = next(
-        (
-            entry
-            for entry in assets
-            if isinstance(entry, dict) and entry.get("name") == asset_name
-        ),
-        None,
-    ) if isinstance(assets, list) else None
+    asset = (
+        next(
+            (
+                entry
+                for entry in assets
+                if isinstance(entry, dict) and entry.get("name") == asset_name
+            ),
+            None,
+        )
+        if isinstance(assets, list)
+        else None
+    )
     if not asset:
         raise NavidromeInstallError(
             f"Navidrome release {tag} has no exact Linux {architecture} tar.gz asset."
@@ -215,9 +216,7 @@ def navidrome_runtime_ready(runtime: str | Path) -> bool:
     )
 
 
-def navidrome_runtime_matches_selection(
-    runtime: str | Path, selector: str
-) -> bool:
+def navidrome_runtime_matches_selection(runtime: str | Path, selector: str) -> bool:
     root = Path(runtime)
     if not navidrome_runtime_ready(root):
         return False
@@ -316,9 +315,7 @@ def install_navidrome_runtime(
     selector = navidrome_install_selector(config)
     runtime = _safe_runtime_path(config)
     client = downloader or _new_downloader()
-    resolved = target or _resolve_release(
-        client, selector, navidrome_architecture()
-    )
+    resolved = target or _resolve_release(client, selector, navidrome_architecture())
     if resolved.get("selector") != selector:
         raise NavidromeInstallError(
             "Resolved Navidrome release does not match the configured selector."

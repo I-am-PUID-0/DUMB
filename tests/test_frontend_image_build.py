@@ -58,6 +58,7 @@ class FrontendBuildResolverTests(unittest.TestCase):
             event="pull_request",
         )
         self.assertEqual(result["DUMB_FRONTEND_SHA"], SHA)
+        self.assertEqual(result["DUMB_FRONTEND_REPOSITORY"], "divicioso/dmbdb")
         self.assertEqual(result["DUMB_FRONTEND_REF"], "v1.91.0")
         self.assertEqual(result["DUMB_FRONTEND_SOURCE_KIND"], "release")
         self.assertNotIn("DUMB_FRONTEND_IMAGE_TAG", result)
@@ -76,6 +77,7 @@ class FrontendBuildResolverTests(unittest.TestCase):
         )
         self.assertEqual(result["DUMB_FRONTEND_SOURCE_KIND"], "branch")
         self.assertEqual(result["DUMB_FRONTEND_REF"], "dev")
+        self.assertEqual(result["DUMB_FRONTEND_REPOSITORY"], "divicioso/dmbdb")
         self.assertNotIn("DUMB_FRONTEND_IMAGE_TAG", result)
 
     def test_exact_commit_verifies_identity_without_changing_image_channel(self):
@@ -91,6 +93,51 @@ class FrontendBuildResolverTests(unittest.TestCase):
         self.assertEqual(result["DUMB_FRONTEND_REF"], SHA)
         self.assertNotIn("DUMB_FRONTEND_IMAGE_TAG", result)
 
+    def test_exact_commit_accepts_a_valid_configured_repository(self):
+        result, calls = self.resolve(
+            "Exact commit",
+            {
+                "commits/" + SHA: {"sha": SHA},
+                "contents/package.json?ref=" + SHA: package_response(),
+            },
+            commit=SHA,
+        )
+        self.assertEqual(result["DUMB_FRONTEND_REPOSITORY"], "divicioso/dmbdb")
+        self.assertEqual(calls[0], "commits/" + SHA)
+        result = resolver.resolve_frontend_build(
+            "Exact commit",
+            SHA,
+            "refs/heads/dev",
+            "workflow_dispatch",
+            lambda endpoint: {
+                "commits/" + SHA: {"sha": SHA},
+                "contents/package.json?ref=" + SHA: package_response(),
+            }[endpoint],
+            repository="example-fork/dmbdb",
+        )
+        self.assertEqual(result["DUMB_FRONTEND_REPOSITORY"], "example-fork/dmbdb")
+
+    def test_api_client_uses_only_the_validated_selected_repository(self):
+        client = resolver.GitHubAPI(repository="example-fork/dmbdb")
+        self.assertEqual(
+            client.api_root, "https://api.github.com/repos/example-fork/dmbdb/"
+        )
+
+    def test_invalid_repository_is_rejected_before_github_calls(self):
+        for repository in ("../dmbdb", "owner/repo/extra", "owner name/repo"):
+            with self.subTest(repository=repository):
+                api = mock.Mock()
+                with self.assertRaises(ValueError):
+                    resolver.resolve_frontend_build(
+                        "Exact commit",
+                        SHA,
+                        "refs/heads/dev",
+                        "workflow_dispatch",
+                        api,
+                        repository=repository,
+                    )
+                api.assert_not_called()
+
     def test_invalid_selection_never_reaches_github(self):
         selections = [
             ("unexpected", "", "refs/heads/dev", "workflow_dispatch"),
@@ -100,7 +147,11 @@ class FrontendBuildResolverTests(unittest.TestCase):
             ("dmbdb dev", SHA, "refs/heads/dev", "workflow_dispatch"),
         ]
         for mode in ("dmbdb dev", "Exact commit"):
-            for ref in ("refs/heads/master", "refs/tags/dev", "refs/heads/feature"):
+            for ref in (
+                "refs/heads/master",
+                "refs/heads/main",
+                "refs/tags/dev",
+            ):
                 selections.append(
                     (
                         mode,
@@ -112,12 +163,39 @@ class FrontendBuildResolverTests(unittest.TestCase):
             selections.append(
                 (mode, SHA if mode == "Exact commit" else "", "refs/heads/dev", "push")
             )
+        selections.append(("Exact commit", SHA, "refs/heads/master", "pull_request"))
         for selection in selections:
             with self.subTest(selection=selection):
                 api = mock.Mock()
                 with self.assertRaises(ValueError):
                     resolver.resolve_frontend_build(*selection, api)
                 api.assert_not_called()
+
+    def test_unreleased_frontend_can_be_built_manually_from_a_feature_branch(self):
+        mode, commit = resolver.validate_selection(
+            "Exact commit",
+            SHA,
+            "refs/heads/codex/dumb-audit-fixes",
+            "workflow_dispatch",
+        )
+        self.assertEqual((mode, commit), ("commit", SHA))
+
+    def test_release_build_allows_only_the_pinned_frontend_commit(self):
+        for event in ("pull_request", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    resolver.validate_selection(
+                        "Exact commit",
+                        resolver.PINNED_FRONTEND_SHA,
+                        "refs/heads/master",
+                        event,
+                    ),
+                    ("commit", resolver.PINNED_FRONTEND_SHA),
+                )
+        with self.assertRaises(ValueError):
+            resolver.validate_selection(
+                "Exact commit", SHA, "refs/heads/master", "pull_request"
+            )
 
     def test_missing_selected_source_does_not_fall_back_to_another_channel(self):
         for mode, endpoint, commit in [
@@ -199,7 +277,26 @@ class FrontendBuildResolverTests(unittest.TestCase):
                 self.assertEqual(resolver.main(), 0)
             rows = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(rows["DUMB_FRONTEND_SHA"], SHA)
-            self.assertEqual(len(rows), 5)
+            self.assertEqual(rows["DUMB_FRONTEND_REPOSITORY"], "divicioso/dmbdb")
+            self.assertEqual(len(rows), 6)
+
+    def test_default_cli_source_is_pinned_to_the_published_frontend_commit(self):
+        env = {
+            "GITHUB_REF": "refs/heads/dev",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+        }
+        response = {
+            "commits/"
+            + resolver.PINNED_FRONTEND_SHA: {"sha": resolver.PINNED_FRONTEND_SHA},
+            "contents/package.json?ref="
+            + resolver.PINNED_FRONTEND_SHA: package_response(),
+        }
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(resolver.sys, "argv", ["resolver"]),
+            mock.patch.object(resolver, "GitHubAPI", return_value=response.__getitem__),
+        ):
+            self.assertEqual(resolver.main(), 0)
 
     def test_github_redirect_refuses_to_forward_workflow_credentials(self):
         handler = resolver.NoRedirect()
@@ -295,8 +392,43 @@ class FrontendImageWorkflowTests(unittest.TestCase):
                 "DUMB_FRONTEND_SHA=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}",
                 build["build-args"],
             )
+            self.assertIn(
+                "DUMB_FRONTEND_REPOSITORY=${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REPOSITORY }}",
+                build["build-args"],
+            )
             self.assertNotIn("DUMB_FRONTEND_TAG=", build["build-args"])
         self.assertEqual(jobs["announce-dev"]["if"], "github.ref == 'refs/heads/dev'")
+
+    def test_default_workflow_build_uses_the_user_frontend_fork_and_pinned_commit(self):
+        on = self.workflow.get("on", self.workflow.get(True, {}))
+        inputs = on["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["frontend_source"]["default"], "Exact commit")
+        self.assertEqual(
+            resolver.PINNED_FRONTEND_SHA,
+            "9675d5962c29b5eb46ee98c38b7ac2ed552396c2",
+        )
+        frontend_config = json.loads((ROOT / "utils/dumb_config.json").read_text())[
+            "dumb"
+        ]["frontend"]
+        self.assertEqual(
+            (frontend_config["repo_owner"], frontend_config["repo_name"]),
+            ("divicioso", "dmbdb"),
+        )
+        self.assertEqual(frontend_config["commit_sha"], resolver.PINNED_FRONTEND_SHA)
+        setup = self.workflow["jobs"]["setup"]["steps"]
+        validation = next(
+            step
+            for step in setup
+            if step.get("name") == "Validate frontend source selection"
+        )
+        source_input = validation["env"]["FRONTEND_SOURCE_INPUT"]
+        self.assertEqual(
+            source_input, "${{ inputs.frontend_source || 'Exact commit' }}"
+        )
+        self.assertIn(
+            "vars.DUMB_FRONTEND_REPOSITORY",
+            validation["env"]["DUMB_FRONTEND_REPOSITORY"],
+        )
 
     def test_dev_tracking_and_announcement_include_each_frontend_source(self):
         job = self.workflow["jobs"]["announce-dev"]

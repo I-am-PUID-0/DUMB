@@ -23,8 +23,9 @@ concurrency:
 jobs:
   sync:
     if: >-
-      github.event_name != 'release' ||
-      (github.event.release.draft == false && github.event.release.prerelease == false)
+      github.repository == 'I-am-PUID-0/DUMB' &&
+      (github.event_name != 'release' ||
+      (github.event.release.draft == false && github.event.release.prerelease == false))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -15,9 +15,7 @@ class KavitaSetupTests(unittest.TestCase):
         }
         with (
             mock.patch.object(dumb_setup.CONFIG_MANAGER, "get", return_value=config),
-            mock.patch(
-                "utils.user_management._filesystem_type", return_value="nfs4"
-            ),
+            mock.patch("utils.user_management._filesystem_type", return_value="nfs4"),
             mock.patch.object(dumb_setup, "install_kavita_runtime") as install,
         ):
             success, message = dumb_setup.setup_kavita(None, install_only=True)

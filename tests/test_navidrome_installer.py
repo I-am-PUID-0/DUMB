@@ -65,18 +65,15 @@ class NavidromeInstallerTests(unittest.TestCase):
             {"branch_enabled": True},
             {"commit_sha": "a" * 40},
         ):
-            with self.subTest(config=config), self.assertRaises(
-                installer.NavidromeInstallError
+            with (
+                self.subTest(config=config),
+                self.assertRaises(installer.NavidromeInstallError),
             ):
                 installer.navidrome_install_selector(config)
 
     def test_architecture_mapping_is_closed_to_linux_amd64_and_arm64(self):
-        self.assertEqual(
-            installer.navidrome_architecture("x86_64", "Linux"), "amd64"
-        )
-        self.assertEqual(
-            installer.navidrome_architecture("aarch64", "Linux"), "arm64"
-        )
+        self.assertEqual(installer.navidrome_architecture("x86_64", "Linux"), "amd64")
+        self.assertEqual(installer.navidrome_architecture("aarch64", "Linux"), "arm64")
         with self.assertRaises(installer.NavidromeInstallError):
             installer.navidrome_architecture("x86_64", "Windows")
         with self.assertRaises(installer.NavidromeInstallError):
@@ -137,19 +134,24 @@ class NavidromeInstallerTests(unittest.TestCase):
                 "utils.navidrome_installer.subprocess.run",
                 return_value=Mock(returncode=0, stdout="Navidrome 0.64.0", stderr=""),
             ):
-                with self.assertRaisesRegex(installer.NavidromeInstallError, "different version"):
+                with self.assertRaisesRegex(
+                    installer.NavidromeInstallError, "different version"
+                ):
                     installer._verify_candidate_binary(binary, "0.65.0")
 
-    def test_install_passes_published_digest_to_downloader_before_extract_contract(self):
+    def test_install_passes_published_digest_to_downloader_before_extract_contract(
+        self,
+    ):
         with tempfile.TemporaryDirectory(prefix="dumb-navidrome-test-") as temporary:
             root = Path(temporary)
             runtime = root / "runtime"
-            target = installer._resolve_release(
-                self.downloader, "v0.65.0", "amd64"
-            )
+            target = installer._resolve_release(self.downloader, "v0.65.0", "amd64")
             self.downloader.download_and_extract.return_value = (True, None)
             with (
-                patch("utils.transactional_install.install_cache_root", return_value=root / "cache"),
+                patch(
+                    "utils.transactional_install.install_cache_root",
+                    return_value=root / "cache",
+                ),
                 patch.object(installer, "navidrome_architecture", return_value="amd64"),
                 patch.object(installer, "_verify_candidate_binary"),
                 patch.object(installer, "navidrome_runtime_ready", return_value=True),
@@ -164,9 +166,14 @@ class NavidromeInstallerTests(unittest.TestCase):
                     target=target,
                 )
             self.assertEqual(result["digest"], self.digest)
-            _, destination, = self.downloader.download_and_extract.call_args.args
+            (
+                _,
+                destination,
+            ) = self.downloader.download_and_extract.call_args.args
             kwargs = self.downloader.download_and_extract.call_args.kwargs
-            self.assertTrue(Path(destination).name.startswith(".runtime.dumb-candidate-"))
+            self.assertTrue(
+                Path(destination).name.startswith(".runtime.dumb-candidate-")
+            )
             self.assertEqual(kwargs["expected_sha256"], self.digest)
             self.assertNotIn("zip_folder_name", kwargs)
             self.assertTrue((runtime / ".dumb-navidrome.json").is_file())
