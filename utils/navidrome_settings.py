@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import configparser
 from copy import deepcopy
+import json
 import os
 from pathlib import Path
 import secrets
 import stat
 import tomllib
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import yaml
 
 NAVIDROME_REPO_OWNER = "navidrome"
 NAVIDROME_REPO_NAME = "navidrome"
@@ -166,8 +171,21 @@ def validate_navidrome_storage_paths(config: dict) -> dict[str, str]:
 
 def _configured_database_path(
     config_dir: Path, data_dir: Path, env: dict
-) -> tuple[Path, bool]:
-    configured_config_file = str(env.get("ND_CONFIGFILE") or "").strip()
+) -> tuple[Path | None, bool]:
+    configured_config_file = env.get("ND_CONFIGFILE") or ""
+    configured_db_path = env.get("ND_DBPATH") or ""
+    if not isinstance(configured_config_file, str) or not isinstance(
+        configured_db_path, str
+    ):
+        raise NavidromeConfigurationError(
+            "Navidrome ND_CONFIGFILE and ND_DBPATH settings must be text paths."
+        )
+    configured_config_file = configured_config_file.strip()
+    configured_db_path = configured_db_path.strip()
+    if "\x00" in configured_config_file or "\x00" in configured_db_path:
+        raise NavidromeConfigurationError(
+            "Navidrome configuration paths cannot contain null bytes."
+        )
     config_file = (
         Path(configured_config_file)
         if configured_config_file
@@ -175,24 +193,159 @@ def _configured_database_path(
     )
     if not config_file.is_absolute():
         config_file = config_dir / config_file
-    configured_db_path = str(env.get("ND_DBPATH") or "").strip()
-    has_custom_database_path = bool(configured_db_path)
-    if not configured_db_path and config_file.is_file():
-        try:
-            with config_file.open("rb") as handle:
-                file_config = tomllib.load(handle)
-            configured_db_path = str(file_config.get("DbPath") or "").strip()
-            has_custom_database_path = bool(configured_db_path)
-        except (OSError, tomllib.TOMLDecodeError) as error:
-            raise NavidromeConfigurationError(
-                "Cannot safely inspect Navidrome's custom configuration for its database path."
-            ) from error
     if configured_db_path:
-        # Navidrome appends SQLite query options to the path.
-        database_path = configured_db_path.split("?", 1)[0]
-        candidate = Path(database_path)
-        return (candidate if candidate.is_absolute() else config_dir / candidate), True
+        candidate, is_memory_database = _sqlite_database_path(
+            configured_db_path, config_dir
+        )
+        if is_memory_database:
+            return None, False
+        return candidate, True
+
+    try:
+        file_config = _load_navidrome_config_file(config_file)
+    except FileNotFoundError:
+        if configured_config_file:
+            raise NavidromeConfigurationError(
+                "The configured Navidrome configuration file does not exist."
+            )
+        file_config = {}
+    except NavidromeConfigurationError:
+        raise
+    except (
+        OSError,
+        UnicodeError,
+        ValueError,
+        configparser.Error,
+        yaml.YAMLError,
+    ) as error:
+        raise NavidromeConfigurationError(
+            "Cannot safely inspect Navidrome's custom configuration for its database path."
+        ) from error
+    configured_db_path = _case_insensitive_config_value(file_config, "DbPath") or ""
+    if not isinstance(configured_db_path, str):
+        raise NavidromeConfigurationError(
+            "Navidrome's DbPath setting must be a text path."
+        )
+    configured_db_path = configured_db_path.strip()
+    if configured_db_path:
+        candidate, is_memory_database = _sqlite_database_path(
+            configured_db_path, config_dir
+        )
+        if is_memory_database:
+            return None, False
+        return candidate, True
     return data_dir / "navidrome.db", False
+
+
+def _load_navidrome_config_file(config_file: Path) -> dict:
+    extension = config_file.suffix.lower()
+    if extension == ".toml":
+        with config_file.open("rb") as handle:
+            value = tomllib.load(handle)
+    elif extension == ".json":
+        with config_file.open("r", encoding="utf-8") as handle:
+            value = json.load(handle)
+    elif extension in {".yaml", ".yml"}:
+        with config_file.open("r", encoding="utf-8") as handle:
+            value = yaml.safe_load(handle)
+    elif extension == ".ini":
+        parser = configparser.ConfigParser(
+            default_section="__dumb_defaults__", interpolation=None
+        )
+        with config_file.open("r", encoding="utf-8") as handle:
+            parser.read_file(handle)
+        default_section = next(
+            (
+                section
+                for section in parser.sections()
+                if section.casefold() == "default"
+            ),
+            None,
+        )
+        if default_section is None:
+            raise NavidromeConfigurationError(
+                "Navidrome INI configuration must contain a [default] section."
+            )
+        value = dict(parser.items(default_section))
+    else:
+        raise NavidromeConfigurationError(
+            "Navidrome configuration files must use TOML, JSON, YAML, or INI format."
+        )
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise NavidromeConfigurationError(
+            "Navidrome configuration must contain a top-level object."
+        )
+    return value
+
+
+def _case_insensitive_config_value(config: dict, key: str):
+    expected = key.casefold()
+    return next(
+        (value for name, value in config.items() if str(name).casefold() == expected),
+        None,
+    )
+
+
+def _sqlite_database_path(
+    configured_path: str, config_dir: Path
+) -> tuple[Path | None, bool]:
+    if configured_path == ":memory:":
+        return None, True
+    if configured_path.casefold().startswith("file:"):
+        try:
+            uri = urlsplit(configured_path)
+        except ValueError as error:
+            raise NavidromeConfigurationError(
+                "Navidrome's SQLite file URI is invalid."
+            ) from error
+        if (
+            uri.scheme.casefold() != "file"
+            or (uri.netloc and uri.netloc.casefold() != "localhost")
+            or uri.fragment
+        ):
+            raise NavidromeConfigurationError(
+                "Navidrome SQLite file URIs must identify a local file without a fragment."
+            )
+        query = parse_qs(uri.query, keep_blank_values=True)
+        modes = [value.casefold() for value in query.get("mode", [])]
+        if len(modes) > 1:
+            raise NavidromeConfigurationError(
+                "Navidrome SQLite file URIs cannot repeat the mode option."
+            )
+        candidate_text = unquote(uri.path)
+        if candidate_text == ":memory:" or modes == ["memory"]:
+            return None, True
+    else:
+        # Navidrome's SQLite driver accepts query options after a file path.
+        candidate_text = configured_path.split("?", 1)[0]
+    if not candidate_text:
+        raise NavidromeConfigurationError(
+            "Navidrome's SQLite database path cannot be empty."
+        )
+    if "\x00" in candidate_text:
+        raise NavidromeConfigurationError(
+            "Navidrome's SQLite database path cannot contain null bytes."
+        )
+    candidate = Path(candidate_text)
+    return (candidate if candidate.is_absolute() else config_dir / candidate), False
+
+
+def navidrome_database_path(config: dict) -> Path | None:
+    """Return Navidrome's effective SQLite path from its managed settings."""
+    if not isinstance(config, dict):
+        raise NavidromeConfigurationError("Navidrome configuration must be an object.")
+    paths = navidrome_paths(config)
+    env = config.get("env") or {}
+    if not isinstance(env, dict):
+        raise NavidromeConfigurationError(
+            "Navidrome environment settings must be an object."
+        )
+    database_path, _custom = _configured_database_path(
+        Path(paths["config_dir"]), Path(paths["data_dir"]), env
+    )
+    return database_path
 
 
 def _database_state_exists(database_path: Path) -> bool:
@@ -273,7 +426,7 @@ def ensure_navidrome_password_key(
             "Restore the original key, or provision a new private key at "
             f"{key_path} only after confirming that this custom database is a new installation."
         )
-    if _database_state_exists(database_path):
+    if database_path is not None and _database_state_exists(database_path):
         raise NavidromeConfigurationError(
             "Navidrome's database exists but its private PasswordEncryptionKey file is missing. "
             "Restore the original key at "

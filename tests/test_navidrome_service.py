@@ -108,6 +108,16 @@ class NavidromeSettingsTests(unittest.TestCase):
             )
         self.assertFalse(key_path.exists())
 
+    def test_in_memory_database_can_create_its_private_key(self):
+        value = settings.ensure_navidrome_password_key(
+            self.config_dir,
+            self.data_dir,
+            env={"ND_DBPATH": ":memory:"},
+        )
+
+        key_path = settings.navidrome_password_key_path(self.config_dir)
+        self.assertEqual(value, key_path.read_text(encoding="utf-8").strip())
+
     def test_custom_toml_db_path_is_inspected_relative_to_config_directory(self):
         config_file = self.config_dir / "custom.toml"
         config_file.write_text('DbPath = "custom/navidrome.db"\n', encoding="utf-8")
@@ -124,6 +134,133 @@ class NavidromeSettingsTests(unittest.TestCase):
             )
         self.assertTrue(database.exists())
 
+    def test_database_path_resolves_environment_and_toml_overrides(self):
+        env_database = self.root / "env" / "navidrome.db"
+        self.assertEqual(
+            env_database,
+            settings.navidrome_database_path(
+                {
+                    **self.paths,
+                    "env": {"ND_DBPATH": f"{env_database}?_busy_timeout=5000"},
+                }
+            ),
+        )
+
+        config_file = self.config_dir / "custom.toml"
+        config_file.write_text('DbPath = "custom/navidrome.db"\n', encoding="utf-8")
+        self.assertEqual(
+            self.config_dir / "custom" / "navidrome.db",
+            settings.navidrome_database_path(
+                {**self.paths, "env": {"ND_CONFIGFILE": "custom.toml"}}
+            ),
+        )
+
+    def test_database_path_supports_all_upstream_config_formats(self):
+        fixtures = {
+            "settings.json": json.dumps({"DbPath": "json/navidrome.db"}),
+            "settings.yaml": "DbPath: yaml/navidrome.db\n",
+            "settings.yml": "dbpath: yml/navidrome.db\n",
+            "settings.ini": "[default]\nDbPath = ini/navidrome.db\n",
+        }
+        expected_paths = {
+            "settings.json": "json/navidrome.db",
+            "settings.yaml": "yaml/navidrome.db",
+            "settings.yml": "yml/navidrome.db",
+            "settings.ini": "ini/navidrome.db",
+        }
+        for filename, contents in fixtures.items():
+            with self.subTest(filename=filename):
+                (self.config_dir / filename).write_text(contents, encoding="utf-8")
+                self.assertEqual(
+                    self.config_dir / expected_paths[filename],
+                    settings.navidrome_database_path(
+                        {**self.paths, "env": {"ND_CONFIGFILE": filename}}
+                    ),
+                )
+
+    def test_database_path_resolves_sqlite_file_uris_and_memory_databases(self):
+        absolute_database = self.root / "external" / "navidrome.db"
+        self.assertEqual(
+            absolute_database,
+            settings.navidrome_database_path(
+                {
+                    **self.paths,
+                    "env": {"ND_DBPATH": f"file:{absolute_database}?cache=shared"},
+                }
+            ),
+        )
+        self.assertEqual(
+            self.config_dir / "relative" / "navidrome.db",
+            settings.navidrome_database_path(
+                {
+                    **self.paths,
+                    "env": {"ND_DBPATH": "file:relative/navidrome.db?cache=shared"},
+                }
+            ),
+        )
+        for value in (":memory:", "file:shared-memory?mode=memory&cache=shared"):
+            with self.subTest(value=value):
+                self.assertIsNone(
+                    settings.navidrome_database_path(
+                        {**self.paths, "env": {"ND_DBPATH": value}}
+                    )
+                )
+
+    def test_database_path_rejects_non_local_file_uris(self):
+        invalid_paths = (
+            "file://nas.example/music/navidrome.db",
+            "file:/tmp/navidrome.db?mode=memory&mode=rwc",
+        )
+        for value in invalid_paths:
+            with (
+                self.subTest(value=value),
+                self.assertRaises(settings.NavidromeConfigurationError),
+            ):
+                settings.navidrome_database_path(
+                    {**self.paths, "env": {"ND_DBPATH": value}}
+                )
+
+    def test_database_path_rejects_malformed_toml_and_invalid_environment(self):
+        config_file = self.config_dir / "broken.toml"
+        config_file.write_text("DbPath = [\n", encoding="utf-8")
+        with self.assertRaises(settings.NavidromeConfigurationError):
+            settings.navidrome_database_path(
+                {**self.paths, "env": {"ND_CONFIGFILE": str(config_file)}}
+            )
+        with self.assertRaises(settings.NavidromeConfigurationError):
+            settings.navidrome_database_path({**self.paths, "env": "invalid"})
+        with self.assertRaises(settings.NavidromeConfigurationError):
+            settings.navidrome_database_path({**self.paths, "env": {"ND_DBPATH": 42}})
+        with self.assertRaises(settings.NavidromeConfigurationError):
+            settings.navidrome_database_path(
+                {**self.paths, "env": {"ND_DBPATH": "file:%00tmp/db"}}
+            )
+
+    def test_database_path_environment_override_takes_precedence_over_config_file(self):
+        config_file = self.config_dir / "broken.toml"
+        config_file.write_text("DbPath = [\n", encoding="utf-8")
+        database_path = self.root / "environment.db"
+
+        self.assertEqual(
+            database_path,
+            settings.navidrome_database_path(
+                {
+                    **self.paths,
+                    "env": {
+                        "ND_DBPATH": str(database_path),
+                        "ND_CONFIGFILE": str(config_file),
+                    },
+                }
+            ),
+        )
+
+    def test_database_path_fails_closed_when_custom_config_cannot_be_read(self):
+        with patch.object(Path, "open", side_effect=PermissionError("denied")):
+            with self.assertRaises(settings.NavidromeConfigurationError):
+                settings.navidrome_database_path(
+                    {**self.paths, "env": {"ND_CONFIGFILE": "custom.toml"}}
+                )
+
     @unittest.skipIf(
         os.name == "nt", "symlink creation may require Windows developer mode"
     )
@@ -135,7 +272,9 @@ class NavidromeSettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(
             settings.NavidromeConfigurationError, "symbolic links"
         ):
-            settings.ensure_navidrome_password_key(linked_config, self.data_dir)
+            settings.ensure_navidrome_password_key(
+                linked_config, linked_config / "data"
+            )
         self.assertFalse((target / ".dumb-secrets").exists())
 
         config_dir = self.root / "real-config"
@@ -148,7 +287,7 @@ class NavidromeSettingsTests(unittest.TestCase):
         with self.assertRaisesRegex(
             settings.NavidromeConfigurationError, "symbolic links"
         ):
-            settings.ensure_navidrome_password_key(config_dir, self.data_dir)
+            settings.ensure_navidrome_password_key(config_dir, config_dir / "data")
         self.assertFalse((secret_target / "PasswordEncryptionKey").exists())
 
         linked_parent = self.root / "linked-parent"
@@ -157,7 +296,7 @@ class NavidromeSettingsTests(unittest.TestCase):
             settings.NavidromeConfigurationError, "symbolic links"
         ):
             settings.ensure_navidrome_password_key(
-                linked_parent / "child-config", self.data_dir
+                linked_parent / "child-config", linked_parent / "child-config" / "data"
             )
         self.assertFalse((target / "child-config" / ".dumb-secrets").exists())
 

@@ -42,6 +42,77 @@ def _config(config_dir, log_file, service_settings=None, mode="standard"):
 
 
 class DatabaseHealthCollectorTests(unittest.TestCase):
+    @staticmethod
+    def _navidrome_config(config_dir, data_dir, env, mode="standard"):
+        return {
+            "dumb": {
+                "metrics": {
+                    "database_health": {
+                        "enabled": True,
+                        "services": {"navidrome": {"enabled": True, "mode": mode}},
+                    }
+                }
+            },
+            "navidrome": {
+                "enabled": True,
+                "process_name": "Navidrome",
+                "config_dir": str(config_dir),
+                "data_dir": str(data_dir),
+                "env": env,
+            },
+        }
+
+    def test_navidrome_monitoring_uses_custom_sqlite_database_path(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_dir = Path(temp_dir) / "config"
+            data_dir = config_dir / "data"
+            custom_dir = Path(temp_dir) / "custom-state"
+            custom_dir.mkdir(parents=True)
+            custom_database = custom_dir / "navidrome.db"
+            sqlite3.connect(custom_database).close()
+            config = self._navidrome_config(
+                config_dir,
+                data_dir,
+                {"ND_DBPATH": f"file:{custom_database}?_busy_timeout=5000"},
+            )
+
+            storage = {
+                "mount_point": "/",
+                "fs_type": "ext4",
+                "source": "fixture",
+                "network": False,
+                "read_only": False,
+                "used_percent": 20,
+                "inode_used_percent": 20,
+            }
+            with patch("utils.database_health._storage_for_path", return_value=storage):
+                service = DatabaseHealthCollector().snapshot(config)["services"][0]
+
+            self.assertEqual("sqlite", service["provider"])
+            self.assertEqual("healthy", service["pressure"])
+            self.assertEqual(str(custom_database), service["databases"][0]["path"])
+            self.assertTrue(service["databases"][0]["exists"])
+
+    def test_navidrome_malformed_toml_yields_unknown_health_without_crashing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_dir = Path(temp_dir) / "config"
+            config_dir.mkdir()
+            (config_dir / "broken.toml").write_text("DbPath = [\n", encoding="utf-8")
+            config = self._navidrome_config(
+                config_dir,
+                config_dir / "data",
+                {"ND_CONFIGFILE": "broken.toml"},
+            )
+
+            service = DatabaseHealthCollector().snapshot(config)["services"][0]
+
+            self.assertEqual("unknown", service["pressure"])
+            self.assertIsNone(service["score"])
+            self.assertEqual([], service["databases"])
+            self.assertIn(
+                "SQLite location could not be resolved", service["probe_notice"]
+            )
+
     def test_monitoring_is_opt_in_and_discovers_enabled_services(self):
         collector = DatabaseHealthCollector()
         config = {
@@ -828,6 +899,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "kavita",
                 "silo",
                 "lidarr",
+                "kavita",
                 "maintainerr",
                 "navidrome",
                 "mediastorm",

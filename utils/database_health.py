@@ -31,6 +31,10 @@ from utils.cleanuparr_postgres import (
     cleanuparr_database_selection,
     cleanuparr_sqlite_paths,
 )
+from utils.navidrome_settings import (
+    NavidromeConfigurationError,
+    navidrome_database_path,
+)
 
 ARR_DATABASE_FILES = {
     "sonarr": "sonarr.db",
@@ -433,7 +437,34 @@ class DatabaseHealthCollector:
                     )
                 )
         elif candidate["provider"] == "sqlite":
-            paths = self._sqlite_paths(candidate)
+            try:
+                paths = self._sqlite_paths(candidate)
+            except NavidromeConfigurationError:
+                notice = (
+                    "Navidrome's SQLite location could not be resolved from its configured settings. "
+                    "Check ND_DBPATH and the Navidrome configuration file."
+                )
+                result.update(
+                    score=None,
+                    pressure="unknown",
+                    reasons=[notice],
+                    probe_notice=notice,
+                    recommendation=notice,
+                )
+                return result
+            if candidate["config_key"] == "navidrome" and not paths:
+                notice = (
+                    "Navidrome is configured with an in-memory SQLite database, "
+                    "which has no persistent file for Database Health Monitoring to inspect."
+                )
+                result.update(
+                    score=None,
+                    pressure="unknown",
+                    reasons=[notice],
+                    probe_notice=notice,
+                    recommendation=notice,
+                )
+                return result
             result["databases"] = [
                 self._collect_sqlite_file(
                     role,
@@ -595,8 +626,8 @@ class DatabaseHealthCollector:
             base = config_dir or "/audiobookshelf/config"
             return [("main", os.path.join(base, "absdatabase.sqlite"))]
         if key == "navidrome":
-            base = str(service.get("data_dir") or os.path.join(config_dir, "data"))
-            return [("main", os.path.join(base, "navidrome.db"))]
+            database_path = navidrome_database_path(service)
+            return [("main", str(database_path))] if database_path else []
         if key == "kavita":
             base = str(service.get("data_dir") or "/data/kavita")
             return [("main", os.path.join(base, "config", "kavita.db"))]

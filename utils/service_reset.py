@@ -344,6 +344,135 @@ def _is_shared_directory(
     return sorted(set(owners))
 
 
+def _navidrome_external_database_targets(
+    service: dict[str, Any],
+    accepted_directories: list[str],
+    other_roots: list[tuple[str, str]],
+) -> tuple[list[dict[str, Any]], list[str], bool]:
+    """Plan exact SQLite-file removal or retain the key when ownership is unclear."""
+    from utils.navidrome_settings import (
+        NavidromeConfigurationError,
+        navidrome_database_path,
+    )
+
+    try:
+        database_path = navidrome_database_path(service)
+    except (NavidromeConfigurationError, OSError, ValueError):
+        return (
+            [],
+            [
+                "Navidrome's SQLite location could not be resolved; its config directory and private encryption key will be retained. Fix ND_DBPATH or the Navidrome configuration file before removing it."
+            ],
+            True,
+        )
+    if database_path is None:
+        return [], [], False
+
+    try:
+        path = _normalized_absolute(str(database_path))
+    except ServiceResetError:
+        return (
+            [],
+            [
+                "Navidrome's SQLite location is not an absolute file path; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+
+    if os.path.realpath(path) != path:
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} uses a symbolic link; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+    if any(_is_within(path, directory) for directory in accepted_directories):
+        return [], [], False
+
+    for field in _directory_fields("navidrome"):
+        directory = service.get(field)
+        if not isinstance(directory, str) or not directory.startswith("/"):
+            continue
+        normalized = _normalized_absolute(directory)
+        if _is_within(path, normalized):
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite path {path} is inside a directory that was retained; its config directory and private encryption key will also be retained."
+                ],
+                True,
+            )
+
+    music_folder = service.get("music_folder")
+    if isinstance(music_folder, str) and music_folder.startswith("/"):
+        if _is_within(path, _normalized_absolute(music_folder)):
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite path {path} is inside its music library; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+
+    shared_with = _is_shared_directory(path, other_roots, protect_ancestor_roots=True)
+    if shared_with:
+        owners = ", ".join(shared_with)
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} is inside a path also used by {owners}; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+
+    targets = []
+    # Remove SQLite journals before the main file in case a partially applied
+    # cleanup must leave a recoverable database behind.
+    suffixes = ("-wal", "-shm", "-journal", "")
+    for suffix in suffixes:
+        candidate = path + suffix
+        try:
+            info = os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} could not be inspected; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        if not stat.S_ISREG(info.st_mode) or os.path.realpath(candidate) != candidate:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} is not a regular local file; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        if info.st_nlink > 1:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} has multiple hard links; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        targets.append(
+            {
+                "path": candidate,
+                "resolved_path": candidate,
+                "kind": "file",
+                "source": "navidrome_database" + (suffix or "_main"),
+                "operation": "delete_file",
+                "exists": True,
+            }
+        )
+    return targets, [], False
+
+
 def _directory_allowed(path: str, allowed_roots: list[str]) -> bool:
     normalized = _normalized_absolute(path)
     if normalized in PROTECTED_PATHS:
@@ -609,6 +738,25 @@ def _candidate_targets(
                 "exists": _path_exists(path),
             }
         )
+
+    if service_key == "navidrome":
+        database_targets, database_warnings, retain_config = (
+            _navidrome_external_database_targets(
+                current, accepted_directories, other_roots
+            )
+        )
+        warnings.extend(database_warnings)
+        if retain_config:
+            targets = [
+                target
+                for target in targets
+                if not (
+                    target["operation"] == "clear_directory"
+                    and target["source"] == "config_dir"
+                )
+            ]
+        else:
+            targets = database_targets + targets
 
     return targets, warnings
 

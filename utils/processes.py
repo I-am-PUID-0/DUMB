@@ -40,6 +40,31 @@ from json import dump
 STARTUP_TERMINAL_PHASES = {"ready", "degraded", "recovery_required", "shutting_down"}
 
 
+def _atomic_write_running_processes_file(file_path, running_processes):
+    directory = os.path.dirname(file_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=".running-processes-", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            dump(running_processes, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            mode = os.stat(file_path).st_mode & 0o777
+        except FileNotFoundError:
+            mode = 0o644
+        os.chmod(temporary_path, mode)
+        os.replace(temporary_path, file_path)
+    except Exception:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
+
+
 def _process_identity(user_id, group_id):
     """Resolve groups before fork; let Popen drop credentials in the child."""
     identity = {"user": user_id, "group": group_id}
@@ -898,12 +923,9 @@ class ProcessHandler:
         if self.external_processes:
             running_processes.update(self.external_processes)
         file_path = "/healthcheck/running_processes.json"
-        directory = os.path.dirname(file_path)
 
         try:
-            os.makedirs(directory, exist_ok=True)
-            with open(file_path, "w") as f:
-                dump(running_processes, f)
+            _atomic_write_running_processes_file(file_path, running_processes)
         except Exception as e:
             self.logger.error(f"Failed to write running processes file: {e}")
 
@@ -2696,6 +2718,13 @@ class ProcessHandler:
             state["last_healthcheck_time"] = time.time()
 
     def _record_healthcheck_result(self, process_name, healthy, reason, policy):
+        if healthy is None:
+            with self.auto_restart_lock:
+                state = self._get_restart_state(process_name)
+                state["unhealthy_count"] = 0
+                state["readiness_state"] = "starting"
+            return False
+
         if healthy:
             key, config = self._get_silo_context(process_name)
             if key == "silo":
@@ -3033,6 +3062,8 @@ class ProcessHandler:
 
     def _check_process_health(self, process_name, pid):
         health = self.get_process_health(process_name, pid)
+        if health["status"] == "starting":
+            return None, health["reason"]
         return health["status"] != "unhealthy", health["reason"]
 
     def get_process_health(self, process_name, pid):
