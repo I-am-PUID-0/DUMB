@@ -2598,33 +2598,51 @@ class ProcessHandler:
                 for process_name, process in list(self.process_names.items()):
                     if self.shutting_down:
                         break
-                    policy = self._get_service_restart_policy(process_name)
-                    if not policy:
-                        continue
-                    if not policy.get("restart_on_unhealthy", True):
-                        continue
-                    if self._is_restart_disabled(process_name):
-                        continue
-                    if not process or process.poll() is not None:
-                        continue
-                    grace_period = policy.get(
-                        "grace_period_seconds", default_grace_period
-                    )
-                    if not self._is_ready_for_healthcheck(
-                        process_name, grace_period, monitor_started_at
-                    ):
-                        continue
-                    if not self._is_healthcheck_due(process_name, policy):
-                        continue
-                    healthy, reason = self._check_process_health(
-                        process_name, process.pid
-                    )
-                    should_restart = self._record_healthcheck_result(
-                        process_name, healthy, reason, policy
-                    )
-                    self._set_last_healthcheck_time(process_name)
-                    if should_restart and reason:
-                        self._maybe_schedule_restart(process_name, reason)
+                    healthcheck_started = False
+                    try:
+                        policy = self._get_service_restart_policy(process_name)
+                        if not policy:
+                            continue
+                        if not policy.get("restart_on_unhealthy", True):
+                            continue
+                        if self._is_restart_disabled(process_name):
+                            continue
+                        if not process or process.poll() is not None:
+                            continue
+                        grace_period = policy.get(
+                            "grace_period_seconds", default_grace_period
+                        )
+                        if not self._is_ready_for_healthcheck(
+                            process_name, grace_period, monitor_started_at
+                        ):
+                            continue
+                        if not self._is_healthcheck_due(process_name, policy):
+                            continue
+                        healthcheck_started = True
+                        healthy, reason = self._check_process_health(
+                            process_name, process.pid
+                        )
+                        should_restart = self._record_healthcheck_result(
+                            process_name, healthy, reason, policy
+                        )
+                        self._set_last_healthcheck_time(process_name)
+                        if should_restart and reason:
+                            self._maybe_schedule_restart(process_name, reason)
+                    except Exception as error:
+                        self.logger.error(
+                            "Auto-restart monitor failed for %s (%s); continuing with remaining services.",
+                            process_name,
+                            type(error).__name__,
+                        )
+                        if healthcheck_started:
+                            try:
+                                self._set_last_healthcheck_time(process_name)
+                            except Exception as timestamp_error:
+                                self.logger.error(
+                                    "Auto-restart monitor could not record the failed check time for %s (%s).",
+                                    process_name,
+                                    type(timestamp_error).__name__,
+                                )
                 time.sleep(5)
 
         self.auto_restart_thread = threading.Thread(
