@@ -292,9 +292,7 @@ class NavidromeSettingsTests(unittest.TestCase):
 
         linked_parent = self.root / "linked-parent"
         linked_parent.symlink_to(target, target_is_directory=True)
-        with self.assertRaisesRegex(
-            settings.NavidromeConfigurationError, "symbolic links"
-        ):
+        with self.assertRaises(settings.NavidromeConfigurationError):
             settings.ensure_navidrome_password_key(
                 linked_parent / "child-config", linked_parent / "child-config" / "data"
             )

@@ -901,6 +901,57 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertEqual(observed_grace_periods, [300])
 
+    def test_auto_restart_monitor_continues_after_health_check_exception(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        for process_name, pid in (("Broken", 111), ("Healthy", 222)):
+            process = Mock()
+            process.pid = pid
+            process.poll.return_value = None
+            handler.process_names[process_name] = process
+        handler.startup_complete_event.set()
+        handler.wait_for_startup_complete = Mock(return_value=True)
+        handler._get_auto_restart_config = Mock(
+            return_value={"enabled": True, "grace_period_seconds": 0}
+        )
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "restart_on_unhealthy": True,
+                "grace_period_seconds": 0,
+            }
+        )
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._is_ready_for_healthcheck = Mock(return_value=True)
+        handler._is_healthcheck_due = Mock(return_value=True)
+        handler._check_process_health = Mock(
+            side_effect=[RuntimeError("private probe detail"), (True, None)]
+        )
+        handler._record_healthcheck_result = Mock(return_value=False)
+        handler._set_last_healthcheck_time = Mock()
+        handler._maybe_schedule_restart = Mock()
+
+        def stop_after_pass(_seconds):
+            handler.shutting_down = True
+
+        with patch("utils.processes.time.sleep", side_effect=stop_after_pass):
+            handler.start_auto_restart_monitor()
+            handler.auto_restart_thread.join(timeout=1)
+
+        self.assertFalse(handler.auto_restart_thread.is_alive())
+        self.assertEqual(
+            handler._check_process_health.call_args_list,
+            [call("Broken", 111), call("Healthy", 222)],
+        )
+        handler._record_healthcheck_result.assert_called_once_with(
+            "Healthy", True, None, handler._get_service_restart_policy.return_value
+        )
+        self.assertEqual(handler._set_last_healthcheck_time.call_count, 2)
+        handler._maybe_schedule_restart.assert_not_called()
+        latest_error = handler.logger.error.call_args
+        self.assertIn("Auto-restart monitor failed", latest_error.args[0])
+        self.assertNotIn("private probe detail", latest_error.args)
+
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())

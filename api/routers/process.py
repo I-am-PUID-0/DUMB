@@ -93,7 +93,9 @@ from utils.service_reset import (
     ServiceResetError,
     build_service_reset_preview,
     execute_service_reset,
+    service_reset_preview_token_matches,
 )
+from utils.auth import get_jwt_secret
 from utils.runtime_logging import (
     get_runtime_log_level_state,
     set_runtime_debug_logging,
@@ -2800,6 +2802,7 @@ async def preview_service_reset(
             CONFIG_MANAGER,
             process_name,
             action,
+            _token_secret=get_jwt_secret(),
         )
     except ServiceResetError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
@@ -2840,15 +2843,22 @@ async def reset_or_remove_service(
         nonlocal before_config
         with SERVICE_RESET_LOCK:
             before_config = copy.deepcopy(CONFIG_MANAGER.config)
+            token_secret = get_jwt_secret()
             preview = build_service_reset_preview(
-                CONFIG_MANAGER, request.process_name, request.action
+                CONFIG_MANAGER,
+                request.process_name,
+                request.action,
+                _token_secret=token_secret,
             )
             if request.confirmation != preview["confirmation"]:
                 raise ServiceResetError(
                     "Confirmation must exactly match the process name."
                 )
-            if request.preview_token is not None and (
-                request.preview_token != preview["preview_token"]
+            if (
+                request.preview_token is not None
+                and not service_reset_preview_token_matches(
+                    preview, request.preview_token
+                )
             ):
                 raise ServiceResetError(
                     "The service configuration changed after preview. Refresh the preview before confirming."
@@ -2865,6 +2875,7 @@ async def reset_or_remove_service(
                 request.confirmation,
                 preview_token=request.preview_token,
                 before_stop=cancel_service_schedules,
+                _token_secret=token_secret,
             )
 
     try:

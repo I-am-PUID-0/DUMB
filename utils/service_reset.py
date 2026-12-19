@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import tempfile
@@ -19,6 +21,9 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+
+# API routes supply the persistent auth secret; keep direct helper calls opaque too.
+_PROCESS_SERVICE_RESET_TOKEN_SECRET = secrets.token_bytes(32)
 
 
 class ServiceResetError(ValueError):
@@ -323,6 +328,19 @@ def _other_owned_roots(
             roots.append(
                 (process_name, os.path.realpath(_normalized_absolute(persistent)))
             )
+        if service_key == "navidrome":
+            from utils.navidrome_settings import navidrome_database_path
+
+            try:
+                database_path = navidrome_database_path(entry)
+            except (OSError, TypeError, ValueError):
+                database_path = None
+            if database_path is not None:
+                try:
+                    database_parent = _normalized_absolute(str(database_path.parent))
+                except ServiceResetError:
+                    continue
+                roots.append((process_name, os.path.realpath(database_parent)))
     return roots
 
 
@@ -344,10 +362,51 @@ def _is_shared_directory(
     return sorted(set(owners))
 
 
+def _navidrome_database_root(data_root: Any) -> str | None:
+    try:
+        root = _normalized_absolute(data_root or "/data")
+    except ServiceResetError:
+        return None
+    if root == "/":
+        return None
+
+    container_roots = {"/config", "/data"}
+    extra_protected_roots = {
+        "/bin",
+        "/boot",
+        "/dev",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/root",
+        "/run",
+        "/sbin",
+        "/sys",
+    }
+    if any(
+        protected != "/"
+        and protected not in container_roots
+        and (root == protected or _is_within(root, protected))
+        for protected in PROTECTED_PATHS | extra_protected_roots
+    ):
+        return None
+    if os.path.realpath(root) != root:
+        return None
+
+    database_root = _normalized_absolute(os.path.join(root, "navidrome"))
+    if (
+        database_root in PROTECTED_PATHS
+        or os.path.realpath(database_root) != database_root
+    ):
+        return None
+    return database_root
+
+
 def _navidrome_external_database_targets(
     service: dict[str, Any],
     accepted_directories: list[str],
     other_roots: list[tuple[str, str]],
+    managed_database_root: str | None,
 ) -> tuple[list[dict[str, Any]], list[str], bool]:
     """Plan exact SQLite-file removal or retain the key when ownership is unclear."""
     from utils.navidrome_settings import (
@@ -387,8 +446,27 @@ def _navidrome_external_database_targets(
             ],
             True,
         )
+    if path in PROTECTED_PATHS or any(
+        _is_within(path, protected)
+        for protected in PROTECTED_PATHS - {"/", "/config", "/data"}
+    ):
+        return (
+            [],
+            [
+                "Navidrome's SQLite path is protected system or shared storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
     if any(_is_within(path, directory) for directory in accepted_directories):
         return [], [], False
+    if not managed_database_root or not _is_within(path, managed_database_root):
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} is outside DUMB-managed Navidrome storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
 
     for field in _directory_fields("navidrome"):
         directory = service.get(field)
@@ -468,6 +546,9 @@ def _navidrome_external_database_targets(
                 "source": "navidrome_database" + (suffix or "_main"),
                 "operation": "delete_file",
                 "exists": True,
+                "managed_root": managed_database_root,
+                "device": info.st_dev,
+                "inode": info.st_ino,
             }
         )
     return targets, [], False
@@ -740,9 +821,15 @@ def _candidate_targets(
         )
 
     if service_key == "navidrome":
+        managed_database_root = _navidrome_database_root(
+            config_manager.config.get("data_root")
+        )
         database_targets, database_warnings, retain_config = (
             _navidrome_external_database_targets(
-                current, accepted_directories, other_roots
+                current,
+                accepted_directories,
+                other_roots,
+                managed_database_root,
             )
         )
         warnings.extend(database_warnings)
@@ -788,18 +875,61 @@ def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> lis
     ]
 
 
-def _service_reset_preview_token(preview: dict[str, Any]) -> str:
+def _service_reset_preview_token(
+    preview: dict[str, Any], token_secret: str | bytes | None = None
+) -> str:
     serialized = json.dumps(
         preview,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
     ).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()
+    if token_secret is None:
+        key = _PROCESS_SERVICE_RESET_TOKEN_SECRET
+    elif isinstance(token_secret, str):
+        key = token_secret.encode("utf-8")
+    else:
+        key = token_secret
+    if len(key) < 32:
+        raise ServiceResetError("Service reset token secret must be at least 32 bytes.")
+    return hmac.new(key, serialized, hashlib.sha256).hexdigest()
+
+
+def service_reset_preview_token_matches(
+    preview: dict[str, Any], token: str | None
+) -> bool:
+    if not isinstance(token, str):
+        return False
+    expected = preview.get("preview_token")
+    if not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    public_preview = dict(preview)
+    public_target_fields = {
+        "path",
+        "resolved_path",
+        "kind",
+        "source",
+        "operation",
+        "exists",
+    }
+    public_preview["file_targets"] = [
+        {key: value for key, value in target.items() if key in public_target_fields}
+        for target in preview["file_targets"]
+    ]
+    return public_preview
 
 
 def build_service_reset_preview(
-    config_manager, process_name: str, action: str
+    config_manager,
+    process_name: str,
+    action: str,
+    *,
+    _include_private_target_metadata: bool = False,
+    _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
     action = str(action or "reset").strip().lower()
     if action not in {"reset", "remove"}:
@@ -856,8 +986,10 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
     }
-    preview["preview_token"] = _service_reset_preview_token(preview)
-    return preview
+    preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
+    if _include_private_target_metadata:
+        return preview
+    return _public_service_reset_preview(preview)
 
 
 def _write_private_config_backup(config_manager, process_name: str) -> str:
@@ -907,6 +1039,92 @@ def _clear_directory(path: str) -> None:
             os.unlink(child)
 
 
+def _open_directory_without_symlinks(path: str) -> int:
+    """Open an absolute directory by walking each component without following links."""
+    if (
+        os.name != "posix"
+        or not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or not all(
+            operation in os.supports_dir_fd
+            for operation in (os.open, os.stat, os.unlink)
+        )
+    ):
+        raise ServiceResetError(
+            "This platform cannot safely remove Navidrome's managed database file."
+        )
+
+    absolute_path = _normalized_absolute(path)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current_fd = os.open(os.path.sep, flags)
+    try:
+        for component in absolute_path.split(os.path.sep):
+            if not component:
+                continue
+            next_fd = os.open(component, flags, dir_fd=current_fd)
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def _delete_navidrome_database_target(target: dict[str, Any]) -> bool:
+    """Unlink a planned Navidrome database file beneath its pinned managed root."""
+    root = _normalized_absolute(target["managed_root"])
+    path = _normalized_absolute(target["path"])
+    if path == root or not _is_within(path, root):
+        raise ServiceResetError(
+            "Navidrome's SQLite file is no longer beneath its managed storage root."
+        )
+
+    relative_path = os.path.relpath(path, root)
+    components = relative_path.split(os.path.sep)
+    if not components or any(part in {"", ".", ".."} for part in components):
+        raise ServiceResetError("Navidrome's SQLite path is invalid.")
+
+    try:
+        parent_fd = _open_directory_without_symlinks(root)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's managed database root could not be opened safely."
+        ) from error
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        for component in components[:-1]:
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+
+        filename = components[-1]
+        try:
+            info = os.stat(filename, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ServiceResetError(
+                "Navidrome's SQLite file is no longer a regular, uniquely linked file."
+            )
+        if (info.st_dev, info.st_ino) != (target["device"], target["inode"]):
+            raise ServiceResetError(
+                "Navidrome's SQLite file changed after the removal preview. Refresh the preview before confirming."
+            )
+        try:
+            os.unlink(filename, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return False
+        return True
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's SQLite file could not be safely removed."
+        ) from error
+    finally:
+        os.close(parent_fd)
+
+
 def _delete_target(target: dict[str, Any]) -> bool:
     path = target["path"]
     if target["operation"] == "clear_directory":
@@ -914,6 +1132,8 @@ def _delete_target(target: dict[str, Any]) -> bool:
         _clear_directory(path)
         return existed
     if target["operation"] == "delete_file":
+        if str(target.get("source", "")).startswith("navidrome_database"):
+            return _delete_navidrome_database_target(target)
         if not os.path.lexists(path):
             return False
         if os.path.isdir(path) and not os.path.islink(path):
@@ -1008,11 +1228,20 @@ def execute_service_reset(
     confirmation: str,
     preview_token: str | None = None,
     before_stop: Callable[[], None] | None = None,
+    _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
-    preview = build_service_reset_preview(config_manager, process_name, action)
+    preview = build_service_reset_preview(
+        config_manager,
+        process_name,
+        action,
+        _include_private_target_metadata=True,
+        _token_secret=_token_secret,
+    )
     if str(confirmation or "") != preview["confirmation"]:
         raise ServiceResetError("Confirmation must exactly match the process name.")
-    if preview_token is not None and preview_token != preview["preview_token"]:
+    if preview_token is not None and not service_reset_preview_token_matches(
+        preview, preview_token
+    ):
         raise ServiceResetError(
             "The service configuration changed after preview. Refresh the preview before confirming."
         )
@@ -1041,7 +1270,7 @@ def execute_service_reset(
         raise
 
     return {
-        **preview,
+        **_public_service_reset_preview(preview),
         "status": "completed",
         "config_backup_path": backup_path,
         "removed_paths": removed_paths,
