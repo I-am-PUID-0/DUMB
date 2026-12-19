@@ -654,7 +654,7 @@ class ServiceResetTests(unittest.TestCase):
         defaults = self._arr_defaults()
         defaults["navidrome"] = self._navidrome_defaults()["navidrome"]
         config = copy.deepcopy(defaults)
-        database_path = self.data_root / "sonarr" / "navidrome.db"
+        database_path = self.data_root / "sonarr" / "default" / "navidrome.db"
         database_path.parent.mkdir(parents=True)
         database_path.write_text("keep", encoding="utf-8")
         config["navidrome"]["env"] = {"ND_DBPATH": str(database_path)}

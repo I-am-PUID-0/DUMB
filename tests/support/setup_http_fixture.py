@@ -108,6 +108,7 @@ _stub(
     ServiceResetError=RuntimeError,
     build_service_reset_preview=_nothing,
     execute_service_reset=_nothing,
+    service_reset_preview_token_matches=_yes,
 )
 _stub("utils.decypharr_settings", patch_decypharr_config=_yes)
 _stub("utils.nzbdav_settings", patch_nzbdav_config=_yes)
