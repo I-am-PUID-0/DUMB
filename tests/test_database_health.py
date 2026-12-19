@@ -899,6 +899,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "kavita",
                 "silo",
                 "lidarr",
+                "kavita",
                 "maintainerr",
                 "navidrome",
                 "mediastorm",
