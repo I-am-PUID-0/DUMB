@@ -323,6 +323,19 @@ def _other_owned_roots(
             roots.append(
                 (process_name, os.path.realpath(_normalized_absolute(persistent)))
             )
+        if service_key == "navidrome":
+            from utils.navidrome_settings import navidrome_database_path
+
+            try:
+                database_path = navidrome_database_path(entry)
+            except (OSError, TypeError, ValueError):
+                database_path = None
+            if database_path is not None:
+                try:
+                    database_parent = _normalized_absolute(str(database_path.parent))
+                except ServiceResetError:
+                    continue
+                roots.append((process_name, os.path.realpath(database_parent)))
     return roots
 
 
@@ -344,10 +357,51 @@ def _is_shared_directory(
     return sorted(set(owners))
 
 
+def _navidrome_database_root(data_root: Any) -> str | None:
+    try:
+        root = _normalized_absolute(data_root or "/data")
+    except ServiceResetError:
+        return None
+    if root == "/":
+        return None
+
+    container_roots = {"/config", "/data"}
+    extra_protected_roots = {
+        "/bin",
+        "/boot",
+        "/dev",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/root",
+        "/run",
+        "/sbin",
+        "/sys",
+    }
+    if any(
+        protected != "/"
+        and protected not in container_roots
+        and (root == protected or _is_within(root, protected))
+        for protected in PROTECTED_PATHS | extra_protected_roots
+    ):
+        return None
+    if os.path.realpath(root) != root:
+        return None
+
+    database_root = _normalized_absolute(os.path.join(root, "navidrome"))
+    if (
+        database_root in PROTECTED_PATHS
+        or os.path.realpath(database_root) != database_root
+    ):
+        return None
+    return database_root
+
+
 def _navidrome_external_database_targets(
     service: dict[str, Any],
     accepted_directories: list[str],
     other_roots: list[tuple[str, str]],
+    managed_database_root: str | None,
 ) -> tuple[list[dict[str, Any]], list[str], bool]:
     """Plan exact SQLite-file removal or retain the key when ownership is unclear."""
     from utils.navidrome_settings import (
@@ -387,8 +441,27 @@ def _navidrome_external_database_targets(
             ],
             True,
         )
+    if path in PROTECTED_PATHS or any(
+        _is_within(path, protected)
+        for protected in PROTECTED_PATHS - {"/", "/config", "/data"}
+    ):
+        return (
+            [],
+            [
+                "Navidrome's SQLite path is protected system or shared storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
     if any(_is_within(path, directory) for directory in accepted_directories):
         return [], [], False
+    if not managed_database_root or not _is_within(path, managed_database_root):
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} is outside DUMB-managed Navidrome storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
 
     for field in _directory_fields("navidrome"):
         directory = service.get(field)
@@ -740,9 +813,15 @@ def _candidate_targets(
         )
 
     if service_key == "navidrome":
+        managed_database_root = _navidrome_database_root(
+            config_manager.config.get("data_root")
+        )
         database_targets, database_warnings, retain_config = (
             _navidrome_external_database_targets(
-                current, accepted_directories, other_roots
+                current,
+                accepted_directories,
+                other_roots,
+                managed_database_root,
             )
         )
         warnings.extend(database_warnings)

@@ -452,9 +452,10 @@ class ServiceResetTests(unittest.TestCase):
         key_path.write_text("private-test-key\n", encoding="utf-8")
         return key_path
 
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
     def test_navidrome_remove_deletes_external_database_and_sidecars_from_preview(self):
-        database_path = self.root / "external" / "navidrome.db"
-        database_path.parent.mkdir()
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
         for path in (
             Path(f"{database_path}-wal"),
             Path(f"{database_path}-shm"),
@@ -505,6 +506,102 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(Path(f"{database_path}-shm").exists())
         self.assertFalse(Path(f"{database_path}-journal").exists())
         self.assertFalse(key_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_remove_retains_database_outside_dumb_managed_root(self):
+        database_path = self.root / "external" / "navidrome.db"
+        database_path.parent.mkdir()
+        database_path.write_text("keep", encoding="utf-8")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        self.assertNotIn(
+            str(database_path),
+            {target["path"] for target in preview["file_targets"]},
+        )
+        self.assertTrue(
+            any(
+                "outside DUMB-managed Navidrome storage" in item
+                for item in preview["warnings"]
+            )
+        )
+
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertTrue(database_path.exists())
+        self.assertTrue(key_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_other_service_reset_retains_custom_navidrome_database(self):
+        defaults = self._arr_defaults()
+        defaults["navidrome"] = self._navidrome_defaults()["navidrome"]
+        config = copy.deepcopy(defaults)
+        database_path = self.data_root / "sonarr" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        database_path.write_text("keep", encoding="utf-8")
+        config["navidrome"]["env"] = {"ND_DBPATH": str(database_path)}
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+
+        self.assertNotIn(
+            str(database_path.parent),
+            {target["path"] for target in preview["file_targets"]},
+        )
+        self.assertTrue(any("Navidrome" in item for item in preview["warnings"]))
+
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Sonarr",
+            "remove",
+            "Sonarr",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertTrue(database_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX system paths")
+    def test_navidrome_remove_never_targets_system_database_paths(self):
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": "/etc/passwd"})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        key_path = self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        self.assertNotIn(
+            "/etc/passwd", {target["path"] for target in preview["file_targets"]}
+        )
+        self.assertTrue(
+            any(
+                "protected system or shared storage" in item
+                for item in preview["warnings"]
+            )
+        )
+        execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+        self.assertTrue(key_path.exists())
 
     @unittest.skipIf(
         os.name == "nt", "symlink creation may require Windows developer mode"
