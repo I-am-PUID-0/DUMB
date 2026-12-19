@@ -541,6 +541,20 @@ def install_named_native_release(
             .replace("aarch64", "arm64")
         )
         matches = []
+        excluded_asset_markers = [
+            ".sig",
+            ".sha",
+            "checksum",
+            ".deb",
+            ".rpm",
+            "musl",
+        ]
+        if service == "zurg":
+            # Zurg also publishes a vmlimit build for each platform. DUMB's
+            # ordinary process configuration has no selector for that variant,
+            # so prefer the standard binary instead of treating both assets as
+            # an ambiguous platform match.
+            excluded_asset_markers.append("vmlimit")
         for asset in release.get("assets", []):
             name = (
                 str(asset.get("name") or "")
@@ -553,8 +567,7 @@ def install_named_native_release(
                 name.startswith(service)
                 and arch in name
                 and not any(
-                    token in name
-                    for token in (".sig", ".sha", "checksum", ".deb", ".rpm", "musl")
+                    token in name for token in excluded_asset_markers
                 )
             ):
                 matches.append(asset)
