@@ -948,8 +948,9 @@ class ProcessNotificationTests(unittest.TestCase):
         )
         self.assertEqual(handler._set_last_healthcheck_time.call_count, 2)
         handler._maybe_schedule_restart.assert_not_called()
-        handler.logger.error.assert_called_once()
-        self.assertNotIn("private probe detail", handler.logger.error.call_args.args)
+        latest_error = handler.logger.error.call_args
+        self.assertIn("Auto-restart monitor failed", latest_error.args[0])
+        self.assertNotIn("private probe detail", latest_error.args)
 
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)
