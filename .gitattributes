@@ -63,4 +63,4 @@
 #*.RTF   diff=astextplain
 
 # Preserve verbatim upstream license bytes, including their original spacing.
-scripts/chaptarr_tool_licenses/*.txt -whitespace
+scripts/chaptarr_tool_licenses/*.txt text eol=lf -whitespace

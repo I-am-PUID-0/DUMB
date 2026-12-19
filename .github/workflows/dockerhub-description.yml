@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   dockerHubDescription:
+    if: github.repository == 'I-am-PUID-0/DUMB'
     runs-on: ubuntu-latest
     steps:
     - name: Checkout Repository
