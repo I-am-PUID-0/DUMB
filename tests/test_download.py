@@ -1086,6 +1086,44 @@ class DownloaderHelperTests(unittest.TestCase):
             self.assertFalse((target / "app" / "good.txt").exists())
             self.assertFalse(escaped.exists())
 
+    def test_download_and_extract_strips_kavita_release_root_directory(self):
+        tar_buffer = io.BytesIO()
+        members = {
+            "Kavita/Kavita": b"ELF executable",
+            "Kavita/appsettings-init.json": b"{}",
+            "Kavita/wwwroot/index.html": b"<html></html>",
+            "Kavita/LICENSE.txt": b"license",
+        }
+        with tarfile.open(fileobj=tar_buffer, mode="w:gz") as archive:
+            root = tarfile.TarInfo("Kavita/")
+            root.type = tarfile.DIRTYPE
+            archive.addfile(root)
+            for name, content in members.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(content)
+                archive.addfile(entry, io.BytesIO(content))
+        response = FakeResponse(
+            200,
+            {"Content-Disposition": "attachment; filename=kavita.tar.gz"},
+            tar_buffer.getvalue(),
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir) / "target"
+            with patch.object(
+                self.downloader, "fetch_with_retries", return_value=response
+            ):
+                success, error = self.downloader.download_and_extract(
+                    "https://example.test/kavita.tar.gz",
+                    str(target),
+                    zip_folder_name="Kavita",
+                )
+
+            self.assertTrue(success, error)
+            self.assertEqual(b"ELF executable", (target / "Kavita").read_bytes())
+            self.assertTrue((target / "wwwroot" / "index.html").is_file())
+            self.assertFalse((target / "Kavita" / "Kavita").exists())
+
     def test_download_and_extract_allows_internal_tar_file_symlink(self):
         tar_buffer = io.BytesIO()
         with tarfile.open(fileobj=tar_buffer, mode="w") as archive:

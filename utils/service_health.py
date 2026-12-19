@@ -109,6 +109,8 @@ HTTP_PROBES = {
     ),
     "mediastorm": HttpProbe("mediastorm health", "/health"),
     "audiobookshelf": HttpProbe("Audiobookshelf health", "/healthcheck"),
+    "navidrome": HttpProbe("Navidrome health", "/ping"),
+    "kavita": HttpProbe("Kavita health", "/kavita/api/health"),
     "chaptarr": HttpProbe("Chaptarr application ping", "/chaptarr/ping"),
     "cleanuparr": HttpProbe("Cleanuparr native readiness", "/cleanuparr/health/ready"),
     "sabnzbd": HttpProbe(

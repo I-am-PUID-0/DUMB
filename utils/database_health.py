@@ -49,6 +49,8 @@ SQLITE_SERVICE_KEYS = {
     "cli_debrid",
     "emby",
     "jellyfin",
+    "kavita",
+    "navidrome",
     "maintainerr",
     "aiostreams",
     "infinidysk",
@@ -588,6 +590,16 @@ class DatabaseHealthCollector:
                     ),
                 )
             ]
+        if key == "audiobookshelf":
+            # CONFIG_PATH is controller-managed from config_dir at launch.
+            base = config_dir or "/audiobookshelf/config"
+            return [("main", os.path.join(base, "absdatabase.sqlite"))]
+        if key == "navidrome":
+            base = str(service.get("data_dir") or os.path.join(config_dir, "data"))
+            return [("main", os.path.join(base, "navidrome.db"))]
+        if key == "kavita":
+            base = str(service.get("data_dir") or "/data/kavita")
+            return [("main", os.path.join(base, "config", "kavita.db"))]
         if key in {"cli_debrid", "cli_battery"}:
             env = service.get("env") or {}
             data_dir = str(

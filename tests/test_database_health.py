@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -827,6 +828,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "silo",
                 "lidarr",
                 "maintainerr",
+                "navidrome",
                 "mediastorm",
                 "infinidysk",
                 "pgadmin",

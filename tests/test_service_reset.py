@@ -14,6 +14,20 @@ from utils.service_reset import (
 )
 
 
+def _execute_service_reset(
+    config_manager, process_handler, process_name, action, confirmation
+):
+    preview = build_service_reset_preview(config_manager, process_name, action)
+    return execute_service_reset(
+        config_manager,
+        process_handler,
+        process_name,
+        action,
+        confirmation,
+        preview_token=preview["preview_token"],
+    )
+
+
 class FakeConfigManager:
     def __init__(self, root: Path, defaults: dict, config: dict):
         self.default_config_path = str(root / "defaults.json")
@@ -141,7 +155,7 @@ class ServiceResetTests(unittest.TestCase):
         self.assertIn(str(movies_data), planned)
         self.assertNotIn(str(other_dir), planned)
 
-        result = execute_service_reset(
+        result = _execute_service_reset(
             manager, handler, "Sonarr Movies", "remove", "Sonarr Movies"
         )
 
@@ -153,6 +167,86 @@ class ServiceResetTests(unittest.TestCase):
         backup = Path(result["config_backup_path"])
         self.assertTrue(backup.exists())
         self.assertEqual(stat.S_IMODE(backup.stat().st_mode), 0o600)
+
+    @unittest.skipIf(
+        os.name == "nt",
+        "service reset target paths use the Linux container filesystem",
+    )
+    def test_remove_rejects_a_preview_after_configured_paths_change(self):
+        defaults = self._arr_defaults()
+        original_dir = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        original_dir.mkdir(parents=True)
+        (original_dir / "keep.txt").write_text("keep")
+        changed_dir = self.root / "sonarr" / "changed"
+        changed_dir.mkdir(parents=True)
+        (changed_dir / "keep.txt").write_text("keep")
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+        manager.config["sonarr"]["instances"]["Default"]["config_dir"] = str(
+            changed_dir
+        )
+
+        with self.assertRaisesRegex(ServiceResetError, "changed after preview"):
+            execute_service_reset(
+                manager,
+                handler,
+                "Sonarr",
+                "remove",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+            )
+
+        self.assertEqual(handler.stopped, [])
+        self.assertTrue((original_dir / "keep.txt").exists())
+        self.assertTrue((changed_dir / "keep.txt").exists())
+
+    def test_reset_rejects_a_preview_after_reference_warning_changes(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+
+        preview = build_service_reset_preview(manager, "Sonarr", "reset")
+        manager.config["prowlarr"] = {
+            "process_name": "Prowlarr",
+            "core_service": "sonarr",
+        }
+        schedules_cancelled = []
+
+        with self.assertRaisesRegex(ServiceResetError, "changed after preview"):
+            execute_service_reset(
+                manager,
+                handler,
+                "Sonarr",
+                "reset",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+                before_stop=lambda: schedules_cancelled.append("Sonarr"),
+            )
+
+        self.assertEqual(schedules_cancelled, [])
+        self.assertEqual(handler.stopped, [])
+        self.assertEqual(
+            manager.config["prowlarr"]["core_service"],
+            "sonarr",
+        )
+
+    def test_reset_keeps_legacy_calls_without_preview_token_compatible(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+
+        result = execute_service_reset(
+            manager,
+            handler,
+            "Sonarr",
+            "reset",
+            "Sonarr",
+        )
+
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(handler.stopped, ["Sonarr"])
 
     def test_reset_custom_instance_keeps_files_and_identity_but_clears_secret(self):
         defaults = self._arr_defaults()
@@ -176,7 +270,7 @@ class ServiceResetTests(unittest.TestCase):
         config["sonarr"]["instances"] = {"Movies": current}
         manager = FakeConfigManager(self.root, defaults, config)
 
-        execute_service_reset(
+        _execute_service_reset(
             manager,
             FakeProcessHandler(),
             "Sonarr Movies",
@@ -213,7 +307,7 @@ class ServiceResetTests(unittest.TestCase):
         preview = build_service_reset_preview(manager, "Sonarr PostgreSQL", "remove")
         self.assertEqual(preview["default_instance_after_removal"], "Default")
 
-        execute_service_reset(
+        _execute_service_reset(
             manager,
             FakeProcessHandler(),
             "Sonarr PostgreSQL",
@@ -551,7 +645,7 @@ class ServiceResetTests(unittest.TestCase):
 
         with mock.patch("utils.service_reset.os.getpgid", return_value=4242):
             with self.assertRaises(ServiceResetError):
-                execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
+                _execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
 
         self.assertTrue(retained.exists())
         self.assertTrue(manager.config["sonarr"]["instances"]["Default"]["enabled"])

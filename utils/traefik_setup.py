@@ -64,6 +64,16 @@ UI_SERVICE_DEFS = [
         "config_key": "audiobookshelf",
         "path": "/audiobookshelf/",
     },
+    {
+        "name": "navidrome",
+        "config_key": "navidrome",
+        "path_prefix": "/navidrome",
+    },
+    {
+        "name": "kavita",
+        "config_key": "kavita",
+        "path_prefix": "/kavita",
+    },
     {"name": "chaptarr", "config_key": "chaptarr", "path": "/chaptarr/"},
     {"name": "sabnzbd", "config_key": "sabnzbd", "path": "/sabnzbd/"},
     {"name": "mediastorm", "config_key": "mediastorm", "path": "/admin"},
@@ -513,11 +523,9 @@ def generate_traefik_config(services: List[Dict[str, Any]]) -> Dict[str, Any]:
             # Skip prefix middleware for services where path already handles routing
             # Emby/Jellyfin use path_prefix="/web" but path="/web/index.html" handles root
             # The negative lookahead regex isn't supported by Go regex engine
-            if service.get("config_key") == "cleanuparr":
-                # The document adapter removes the native base from browser
-                # URLs, but the native server still needs it for assets, APIs
-                # and hubs. Normalize an already-prefixed path before adding
-                # it exactly once. Both rules use Go/RE2-compatible syntax.
+            if service.get("config_key") in {"cleanuparr", "navidrome", "kavita"}:
+                # Normalize an already-prefixed path before adding the native
+                # base exactly once. Both rules use Go/RE2-compatible syntax.
                 normalize_base = f"{service_name}_native_base"
                 traefik_config["http"]["middlewares"][normalize_base] = {
                     "replacePathRegex": {

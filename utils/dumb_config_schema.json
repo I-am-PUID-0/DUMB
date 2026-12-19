@@ -6415,6 +6415,220 @@
           "additionalProperties": false
         }
       }
+    },
+    "navidrome": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "process_name": {
+          "type": "string"
+        },
+        "repo_owner": {
+          "type": "string",
+          "const": "navidrome"
+        },
+        "repo_name": {
+          "type": "string",
+          "const": "navidrome"
+        },
+        "release_version_enabled": {
+          "type": "boolean"
+        },
+        "release_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?:latest|v?\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)$"
+        },
+        "suppress_logging": {
+          "type": "boolean"
+        },
+        "log_level": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "auto_update": {
+          "type": "boolean"
+        },
+        "auto_update_mode": {
+          "type": "string",
+          "enum": [
+            "install",
+            "check_only"
+          ]
+        },
+        "auto_update_interval": {
+          "type": "number"
+        },
+        "auto_update_start_time": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "runtime_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "config_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "data_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "music_folder": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "log_file": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "process_name",
+        "repo_owner",
+        "repo_name",
+        "release_version_enabled",
+        "release_version",
+        "suppress_logging",
+        "log_level",
+        "port",
+        "auto_update",
+        "auto_update_mode",
+        "auto_update_interval",
+        "auto_update_start_time",
+        "runtime_dir",
+        "config_dir",
+        "data_dir",
+        "music_folder",
+        "log_file",
+        "command",
+        "env"
+      ]
+    },
+    "kavita": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "process_name": {
+          "type": "string"
+        },
+        "repo_owner": {
+          "type": "string",
+          "const": "Kareadita"
+        },
+        "repo_name": {
+          "type": "string",
+          "const": "Kavita"
+        },
+        "release_version_enabled": {
+          "type": "boolean"
+        },
+        "release_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?:latest|v?\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)$"
+        },
+        "suppress_logging": {
+          "type": "boolean"
+        },
+        "log_level": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "auto_update": {
+          "type": "boolean"
+        },
+        "auto_update_mode": {
+          "type": "string",
+          "enum": [
+            "install",
+            "check_only"
+          ]
+        },
+        "auto_update_interval": {
+          "type": "number"
+        },
+        "auto_update_start_time": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "runtime_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "config_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "data_dir": {
+          "type": "string",
+          "minLength": 2,
+          "pattern": "^/"
+        },
+        "log_file": {
+          "type": "string"
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "enabled",
+        "process_name",
+        "repo_owner",
+        "repo_name",
+        "release_version_enabled",
+        "release_version",
+        "suppress_logging",
+        "log_level",
+        "port",
+        "auto_update",
+        "auto_update_mode",
+        "auto_update_interval",
+        "auto_update_start_time",
+        "runtime_dir",
+        "config_dir",
+        "data_dir",
+        "log_file",
+        "command",
+        "env"
+      ]
     }
   },
   "required": [
@@ -6464,6 +6678,8 @@
     "installation_backup",
     "silo",
     "sabnzbd",
-    "cleanuparr"
+    "cleanuparr",
+    "navidrome",
+    "kavita"
   ]
 }

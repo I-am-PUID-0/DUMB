@@ -1456,6 +1456,8 @@ def main():
             "maintainerr",
             "aiostreams",
             "audiobookshelf",
+            "navidrome",
+            "kavita",
             "chaptarr",
             "sabnzbd",
             "mediastorm",

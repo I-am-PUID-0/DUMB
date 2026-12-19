@@ -8,6 +8,7 @@ shared caches, and PostgreSQL databases are outside this boundary.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -17,7 +18,7 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 class ServiceResetError(ValueError):
@@ -114,6 +115,8 @@ def _directory_fields(service_key: str) -> tuple[str, ...]:
         return (*DIRECTORY_FIELDS, "runtime_dir")
     if service_key == "silo":
         return (*DIRECTORY_FIELDS, "runtime_dir")
+    if service_key in {"navidrome", "kavita"}:
+        return ("runtime_dir", *DIRECTORY_FIELDS)
     return DIRECTORY_FIELDS
 
 
@@ -426,6 +429,28 @@ def _sabnzbd_cleanup_warning(path: str, config: dict) -> str | None:
     return None
 
 
+def _managed_runtime_cleanup_warning(path: str, service_key: str) -> str | None:
+    if os.path.islink(path):
+        return f"Retained symbolic-link runtime {path}."
+    if not _path_exists(path):
+        return None
+    if service_key == "navidrome":
+        from utils.navidrome_installer import navidrome_runtime_owned
+
+        runtime_owned = navidrome_runtime_owned
+    else:
+        from utils.kavita_installer import kavita_runtime_owned
+
+        runtime_owned = kavita_runtime_owned
+    if not os.path.isdir(path) or not runtime_owned(path):
+        service_name = "Navidrome" if service_key == "navidrome" else "Kavita"
+        return (
+            f"Retained {path}: it is not a recognized controller-owned "
+            f"{service_name} runtime."
+        )
+    return None
+
+
 def _candidate_targets(
     config_manager, defaults: dict[str, Any], resolved: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -442,8 +467,12 @@ def _candidate_targets(
     candidates: list[tuple[str, str, str]] = []
     allowed_roots = _default_owned_roots(defaults, service_key)
 
-    persistent = _persistent_data_path(
-        config_manager.config, service_key, instance_name, current
+    persistent = (
+        None
+        if service_key in {"navidrome", "kavita"}
+        else _persistent_data_path(
+            config_manager.config, service_key, instance_name, current
+        )
     )
     if persistent:
         if service_key in {"audiobookshelf", "chaptarr"}:
@@ -502,11 +531,24 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key in {"navidrome", "kavita"} and source == "runtime_dir":
+            warning = _managed_runtime_cleanup_warning(path, service_key)
+            if warning:
+                warnings.append(warning)
+                continue
         shared_with = _is_shared_directory(
             path,
             other_roots,
             protect_ancestor_roots=service_key
-            in {"audiobookshelf", "chaptarr", "silo", "sabnzbd", "cleanuparr"},
+            in {
+                "audiobookshelf",
+                "chaptarr",
+                "silo",
+                "sabnzbd",
+                "cleanuparr",
+                "navidrome",
+                "kavita",
+            },
         )
         if shared_with:
             warnings.append(
@@ -598,6 +640,16 @@ def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> lis
     ]
 
 
+def _service_reset_preview_token(preview: dict[str, Any]) -> str:
+    serialized = json.dumps(
+        preview,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
 def build_service_reset_preview(
     config_manager, process_name: str, action: str
 ) -> dict[str, Any]:
@@ -643,7 +695,7 @@ def build_service_reset_preview(
         "PostgreSQL databases and other external data stores",
         "Configuration belonging to other services",
     ]
-    return {
+    preview = {
         "process_name": resolved["process_name"],
         "service_key": resolved["service_key"],
         "instance_name": resolved["instance_name"],
@@ -656,6 +708,8 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
     }
+    preview["preview_token"] = _service_reset_preview_token(preview)
+    return preview
 
 
 def _write_private_config_backup(config_manager, process_name: str) -> str:
@@ -774,6 +828,15 @@ def _apply_config_reset(
             instances[template_name] = template
     elif instance_name is None:
         template["enabled"] = False
+        if service_key in {"navidrome", "kavita"}:
+            fields = (
+                ("runtime_dir", "config_dir", "data_dir", "music_folder", "port")
+                if service_key == "navidrome"
+                else ("runtime_dir", "config_dir", "data_dir", "port")
+            )
+            for field in fields:
+                if field in resolved["current"]:
+                    template[field] = copy.deepcopy(resolved["current"][field])
         config_manager.config[service_key] = template
     else:
         instances = config_manager.config[service_key].get("instances")
@@ -795,11 +858,23 @@ def execute_service_reset(
     process_name: str,
     action: str,
     confirmation: str,
+    preview_token: str | None = None,
+    before_stop: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     preview = build_service_reset_preview(config_manager, process_name, action)
     if str(confirmation or "") != preview["confirmation"]:
         raise ServiceResetError("Confirmation must exactly match the process name.")
+    if preview_token is not None and preview_token != preview["preview_token"]:
+        raise ServiceResetError(
+            "The service configuration changed after preview. Refresh the preview before confirming."
+        )
+    if preview["action"] == "remove" and not preview_token:
+        raise ServiceResetError(
+            "A current removal preview is required. Refresh the preview before confirming."
+        )
 
+    if before_stop is not None:
+        before_stop()
     _stop_and_verify(process_handler, preview["process_name"])
     config_before = copy.deepcopy(config_manager.config)
     backup_path = _write_private_config_backup(config_manager, preview["process_name"])

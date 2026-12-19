@@ -320,6 +320,22 @@ class Versions:
                     config.get("config_dir", "/maintainerr"), "version.txt"
                 )
                 is_file = True
+            elif key == "navidrome":
+                config = CONFIG_MANAGER.get_instance(instance_name, key)
+                if not config:
+                    raise ValueError(f"Configuration for {process_name} not found.")
+                version_path = os.path.join(
+                    config.get("runtime_dir") or "/opt/navidrome", "version.txt"
+                )
+                is_file = True
+            elif key == "kavita":
+                config = CONFIG_MANAGER.get_instance(instance_name, key)
+                if not config:
+                    raise ValueError(f"Configuration for {process_name} not found.")
+                version_path = os.path.join(
+                    config.get("runtime_dir") or "/opt/kavita", "version.txt"
+                )
+                is_file = True
             elif key == "mediastorm":
                 config = CONFIG_MANAGER.get_instance(instance_name, key)
                 if not config:
