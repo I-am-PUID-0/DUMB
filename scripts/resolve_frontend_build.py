@@ -42,9 +42,7 @@ def checked_repository(value):
     if not isinstance(value, str) or value.count("/") != 1:
         raise ValueError("Frontend repository must be in owner/repository form")
     owner, repository = value.split("/", 1)
-    if not all(
-        REPOSITORY_PART_PATTERN.fullmatch(part) for part in (owner, repository)
-    ):
+    if not all(REPOSITORY_PART_PATTERN.fullmatch(part) for part in (owner, repository)):
         raise ValueError(
             "Frontend repository must contain valid GitHub owner and repository names"
         )

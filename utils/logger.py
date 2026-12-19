@@ -201,8 +201,7 @@ _LOGFMT_LEVEL = re.compile(
     re.IGNORECASE,
 )
 _SHORT_LOG_LEVEL_TAG = re.compile(
-    rf"^\s*{_LOG_TIMESTAMP_PREFIX}\[\s*({_LOG_LEVEL_NAMES})\s*\]"
-    r"\s*(?=[:|]|$|\s)",
+    rf"^\s*{_LOG_TIMESTAMP_PREFIX}\[\s*({_LOG_LEVEL_NAMES})\s*\]" r"\s*(?=[:|]|$|\s)",
     re.IGNORECASE,
 )
 _BARE_LOG_LEVEL_PREFIX = re.compile(
@@ -323,9 +322,7 @@ def _extract_native_log_level(line, *, allow_infinidysk=False):
     if wrapper:
         return _native_level_from_prefix(
             wrapper.group("payload"), allow_infinidysk=allow_infinidysk
-        ) or (
-            _normalize_native_log_level(wrapper.group("level"))
-        )
+        ) or (_normalize_native_log_level(wrapper.group("level")))
     return _native_level_from_prefix(clean, allow_infinidysk=allow_infinidysk)
 
 
@@ -422,10 +419,11 @@ class SubprocessLogger:
             allow_infinidysk=identity in _INFINIDYSK_LOG_IDENTITIES,
         )
         wrapper = _DUMB_LOG_WRAPPER.match(_ANSI_CSI_PATTERN.sub("", str(line or "")))
-        legacy_service = (
-            "Zurg" in process_name
-            or process_name in {"PostgreSQL", "Zilean", "rclone"}
-        )
+        legacy_service = "Zurg" in process_name or process_name in {
+            "PostgreSQL",
+            "Zilean",
+            "rclone",
+        }
         if native_level and (wrapper or not legacy_service):
             return native_level, line
 

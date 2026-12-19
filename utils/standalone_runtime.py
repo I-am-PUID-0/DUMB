@@ -566,9 +566,7 @@ def install_named_native_release(
             if (
                 name.startswith(service)
                 and arch in name
-                and not any(
-                    token in name for token in excluded_asset_markers
-                )
+                and not any(token in name for token in excluded_asset_markers)
             ):
                 matches.append(asset)
         if len(matches) != 1:

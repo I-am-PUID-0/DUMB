@@ -345,8 +345,8 @@ def _control_file_stamp(path, uid, *, socket_file=False):
         info = path.lstat()
     except FileNotFoundError:
         return None
-    valid_type = stat.S_ISSOCK(info.st_mode) if socket_file else stat.S_ISREG(
-        info.st_mode
+    valid_type = (
+        stat.S_ISSOCK(info.st_mode) if socket_file else stat.S_ISREG(info.st_mode)
     )
     if (
         not valid_type
@@ -480,7 +480,9 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
         _supervisor_socket_is_live(socket) if socket_stamp is not None else False
     )
     if process_state is None or socket_state is None:
-        raise ValueError("Clyde's saved supervisor state cannot be verified; review it.")
+        raise ValueError(
+            "Clyde's saved supervisor state cannot be verified; review it."
+        )
     if process_state:
         raise ValueError(
             "Clyde's private supervisor process is already running; "
