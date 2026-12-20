@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import track_start, refused
 from utils.logger import (
     SubprocessLogger,
     get_subprocess_file_logger,
@@ -938,6 +939,7 @@ class ProcessHandler:
             return self.start_process(battery_name)
         return True, None
 
+    @track_start
     def start_process(
         self,
         process_name,
@@ -2139,7 +2141,7 @@ class ProcessHandler:
                         process, signal.SIGKILL, process_group=process_group
                     )
                     if process.poll() is None:
-                        process.wait()
+                        process.wait(timeout=5)
                     group_deadline = time.monotonic() + 5
                     while self._process_group_alive(process_group):
                         if time.monotonic() >= group_deadline:
@@ -2151,6 +2153,7 @@ class ProcessHandler:
                             process_description,
                             process_group,
                         )
+                        return False, "Managed process group did not terminate."
                     else:
                         self.logger.info(
                             f"{process_description} process forcefully terminated."
@@ -2207,6 +2210,7 @@ class ProcessHandler:
             self.logger.error(
                 f"Error occurred while stopping {process_description}: {e}"
             )
+            return False, "Managed service shutdown failed."
         finally:
             if intentional_pid is not None:
                 self._intentional_stop_pids.discard(intentional_pid)
@@ -2927,7 +2931,9 @@ class ProcessHandler:
                     self._clear_pending_restart(process_name)
                     return
                 if process_name in self.process_names:
-                    self.stop_process(process_name, disable_restart=False)
+                    if refused(self.stop_process(process_name, disable_restart=False)):
+                        self._clear_pending_restart(process_name)
+                        return
 
                 with self.auto_restart_lock:
                     state = self._get_restart_state(process_name)

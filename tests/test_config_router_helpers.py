@@ -196,6 +196,71 @@ class ConfigRouterHelperTests(unittest.TestCase):
             }
         }
 
+    def test_onboarding_persistence_failure_does_not_change_state(self):
+        for original in (
+            {},
+            {"onboarding_completed": False},
+            {"onboarding_completed": True},
+        ):
+            manager = _ConfigManager({"dumb": dict(original)}, {})
+            with (
+                patch.object(config_router, "CONFIG_MANAGER", manager),
+                patch.object(manager, "save_config", side_effect=OSError("full")),
+                self.assertRaises(OSError),
+            ):
+                config_router._persist_onboarding(
+                    not original.get("onboarding_completed")
+                )
+            self.assertEqual(original, manager.config["dumb"])
+
+    def test_toggle_rejection_and_save_failure_restore_previous_state(self):
+        from unittest.mock import Mock
+
+        for stage in ("stop", "start", "save"):
+            with self.subTest(stage=stage):
+                handler = Mock(process_names={})
+                handler.stop_process.return_value = (
+                    (False, "held") if stage == "stop" else None
+                )
+                handler.start_process.return_value = (
+                    (False, "failed") if stage == "start" else (True, None)
+                )
+                manager = Mock(
+                    config={"traefik": {"enabled": False, "process_name": "Traefik"}}
+                )
+                manager.save_config.side_effect = OSError("read-only")
+                with (
+                    patch.object(config_router, "CONFIG_MANAGER", manager),
+                    patch.object(
+                        config_router, "ensure_ui_services_config", return_value=[]
+                    ),
+                    patch.object(
+                        config_router, "get_traefik_config_dir", return_value="/example"
+                    ),
+                    patch.object(
+                        config_router, "setup_traefik", return_value=(True, None)
+                    ),
+                    self.assertRaises(config_router.HTTPException) as raised,
+                ):
+                    asyncio.run(
+                        config_router.toggle_service_ui(
+                            _Request(),
+                            types.SimpleNamespace(enabled=True),
+                            handler,
+                            _Logger(),
+                        )
+                    )
+                self.assertFalse(manager.config["traefik"]["enabled"])
+                self.assertEqual(
+                    raised.exception.status_code, 500 if stage == "save" else 409
+                )
+                if stage == "stop":
+                    handler.start_process.assert_not_called()
+                if stage == "save":
+                    self.assertEqual(handler.stop_process.call_count, 2)
+                else:
+                    manager.save_config.assert_not_called()
+
     def test_legacy_nzbdav_global_update_normalizes_to_infinidysk(self):
         payload = {
             "nzbdav": {"enabled": True, "config_dir": "/nzbdav"},
@@ -1501,7 +1566,9 @@ class ConfigRouterHelperTests(unittest.TestCase):
         config_router.CONFIG_MANAGER = manager
         logger = _Logger()
         request = types.SimpleNamespace(
-            process_name="Sonarr", updates={"unknown_key": True}, persist=False
+            process_name="Sonarr",
+            updates={"port": 9999, "unknown_key": True},
+            persist=True,
         )
 
         with self.assertRaises(config_router.HTTPException) as ctx:
@@ -1509,6 +1576,7 @@ class ConfigRouterHelperTests(unittest.TestCase):
 
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(ctx.exception.detail, "Invalid configuration key: unknown_key")
+        self.assertEqual(manager.config["sonarr"]["instances"]["default"]["port"], 8989)
         self.assertNotIn(
             "unknown_key", manager.config["sonarr"]["instances"]["default"]
         )

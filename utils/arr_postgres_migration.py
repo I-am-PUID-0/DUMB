@@ -7,6 +7,7 @@ workflow used by the API and frontend.
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import require_stopped
 from utils.whisparr_settings import resolve_whisparr_version, whisparr_database_file
 
 import copy
@@ -3921,7 +3922,9 @@ def _prepare_service_schema(
 
 
 def _stop_process(process_handler, process_name: str) -> None:
-    process_handler.stop_process(process_name)
+    require_stopped(
+        process_handler.stop_process(process_name), ArrPostgresMigrationError
+    )
 
 
 def _tracked_process_identity(
@@ -3970,7 +3973,9 @@ def _stop_exact_tracked_process(
             "was refused."
         )
 
-    process_handler.stop_process(process_name)
+    require_stopped(
+        process_handler.stop_process(process_name), ArrPostgresMigrationError
+    )
     group_alive = getattr(process_handler, "_process_group_alive", None)
     if (
         process.poll() is None

@@ -7,6 +7,7 @@ This makes candidate results comparable without evicting or warming the live cac
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import require_stopped
 import base64
 import copy
 import json
@@ -1602,7 +1603,9 @@ class RcloneOptimizerManager:
         self, process_name: str, instance: dict[str, Any]
     ) -> None:
         """Restart rclone only after its previous FUSE mount is detached."""
-        self.process_handler.stop_process(process_name)
+        require_stopped(
+            self.process_handler.stop_process(process_name), RcloneOptimizerError
+        )
         mount_path = self._mount_path(instance)
         if not self._unmount(mount_path):
             raise RcloneOptimizerError(

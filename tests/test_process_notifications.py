@@ -274,6 +274,25 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertEqual({"max_attempts": 1, "wait_timeout": 10}, policy)
 
+    def test_surviving_group_is_not_unregistered(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        handler._signal_process_group = Mock(return_value=1234)
+        handler._process_group_alive = Mock(return_value=True)
+        handler._get_shutdown_policy = Mock(return_value={"max_attempts": 0})
+        with (
+            patch("utils.processes.time.monotonic", side_effect=[0, 10]),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=("example", None),
+            ),
+        ):
+            result = handler.stop_process("Example")
+        self.assertFalse(result[0])
+        self.assertIn("group", result[1])
+        self.assertIs(handler.process_names["Example"], process)
+
     def test_postgres_shutdown_uses_fast_shutdown_signal(self):
         handler = self._handler_with_process()
         process = handler.process_names["Example"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import refused
 import copy
 import base64
 import json
@@ -38,7 +39,8 @@ def _stop_verified(handler, name):
     except ProcessLookupError:
         group = None
     try:
-        handler.stop_process(name, disable_restart=True)
+        if refused(handler.stop_process(name, disable_restart=True)):
+            return False
     except Exception:
         return False
     if process.poll() is None:

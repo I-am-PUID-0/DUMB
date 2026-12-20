@@ -7,11 +7,15 @@ shared caches, and PostgreSQL databases are outside this boundary.
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import reserve_cleanup, require_stopped
 import copy
 import json
 import os
 import re
-import shutil
+import hashlib
+import hmac
+import secrets
+from contextlib import contextmanager, ExitStack
 import stat
 import tempfile
 import time
@@ -643,7 +647,7 @@ def build_service_reset_preview(
         "PostgreSQL databases and other external data stores",
         "Configuration belonging to other services",
     ]
-    return {
+    preview = {
         "process_name": resolved["process_name"],
         "service_key": resolved["service_key"],
         "instance_name": resolved["instance_name"],
@@ -656,6 +660,10 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
     }
+    if action == "remove":
+        with ExitStack() as stack:
+            _, preview["preview_token"] = _pin_plan(preview, stack)
+    return preview
 
 
 def _write_private_config_backup(config_manager, process_name: str) -> str:
@@ -689,36 +697,118 @@ def _write_private_config_backup(config_manager, process_name: str) -> str:
         raise
 
 
-def _clear_directory(path: str) -> None:
-    resolved = os.path.realpath(path)
-    if not os.path.exists(resolved):
-        return
-    if not os.path.isdir(resolved):
-        raise ServiceResetError(f"Expected a managed directory at {path}.")
-    for name in os.listdir(resolved):
-        child = os.path.join(resolved, name)
-        if os.path.islink(child) or os.path.isfile(child):
-            os.unlink(child)
-        elif os.path.isdir(child):
-            shutil.rmtree(child)
+# Tokens are deliberately short-lived across controller restarts.
+_PREVIEW_KEY = secrets.token_bytes(32)
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _mount_id(fd):
+    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith("mnt_id:"):
+                return int(line.split()[1])
+    raise ServiceResetError("Cannot verify cleanup mount identity.")
+
+
+def _stamp(fd):
+    info = os.fstat(fd)
+    return (info.st_dev, info.st_ino, _mount_id(fd))
+
+
+@contextmanager
+def _open_target(target):
+    # Resolve legitimate service aliases in the planner, then open every
+    # canonical component without following links created after that review.
+    path = Path(target["resolved_path"])
+    if not path.name or str(path) in PROTECTED_PATHS:
+        raise ServiceResetError("Refusing cleanup of a protected path.")
+    with ExitStack() as stack:
+        parent = os.open("/", _DIRECTORY)
+        stack.callback(os.close, parent)
+        for part in path.parts[1:-1]:
+            parent = os.open(part, _DIRECTORY, dir_fd=parent)
+            stack.callback(os.close, parent)
+        directory = target["operation"] == "clear_directory"
+        fd = os.open(
+            path.name,
+            _DIRECTORY if directory else os.O_PATH | os.O_NOFOLLOW,
+            dir_fd=parent,
+        )
+        stack.callback(os.close, fd)
+        if _mount_id(parent) != _mount_id(fd):
+            raise ServiceResetError("Cannot remove a mounted service target.")
+        if not directory and (
+            not stat.S_ISREG(os.fstat(fd).st_mode) or path != Path(target["path"])
+        ):
+            raise ServiceResetError("Expected a regular managed file, not a link.")
+        yield parent, path.name, fd, directory
+
+
+def _pin_plan(preview, stack):
+    handles = []
+    identities = []
+    try:
+        for target in preview["file_targets"]:
+            if not target["exists"]:
+                continue
+            handle = stack.enter_context(_open_target(target))
+            handles.append((target, handle))
+            identities.append((_stamp(handle[0]), _stamp(handle[2])))
+    except OSError as error:
+        raise ServiceResetError(
+            "A cleanup target changed or cannot be opened safely. Preview again."
+        ) from error
+    plan = {key: value for key, value in preview.items() if key != "preview_token"}
+    payload = json.dumps([plan, identities], sort_keys=True).encode()
+    return handles, hmac.new(_PREVIEW_KEY, payload, hashlib.sha256).hexdigest()
+
+
+def _walk_managed(fd, mount, *, delete):
+    for name in os.listdir(fd):
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(info.st_mode):
+            child = os.open(name, _DIRECTORY, dir_fd=fd)
+            try:
+                if _mount_id(child) != mount or not os.path.samestat(
+                    info, os.fstat(child)
+                ):
+                    raise ServiceResetError(
+                        "Nested mount or replaced directory; cleanup refused."
+                    )
+                _walk_managed(child, mount, delete=delete)
+                if delete:
+                    if not os.path.samestat(
+                        info, os.stat(name, dir_fd=fd, follow_symlinks=False)
+                    ):
+                        raise ServiceResetError("Directory changed during cleanup.")
+                    os.rmdir(name, dir_fd=fd)
+            finally:
+                os.close(child)
         else:
-            os.unlink(child)
+            child = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
+            try:
+                if _mount_id(child) != mount or not os.path.samestat(
+                    info, os.fstat(child)
+                ):
+                    raise ServiceResetError(
+                        "Nested mount or replaced file; cleanup refused."
+                    )
+                if delete:
+                    os.unlink(name, dir_fd=fd)
+            finally:
+                os.close(child)
 
 
-def _delete_target(target: dict[str, Any]) -> bool:
-    path = target["path"]
-    if target["operation"] == "clear_directory":
-        existed = _path_exists(path)
-        _clear_directory(path)
-        return existed
-    if target["operation"] == "delete_file":
-        if not os.path.lexists(path):
-            return False
-        if os.path.isdir(path) and not os.path.islink(path):
-            raise ServiceResetError(f"Expected a managed file at {path}.")
-        os.unlink(path)
-        return True
-    raise ServiceResetError("Unknown managed cleanup operation.")
+def _check_target(handle, *, delete):
+    parent, name, fd, directory = handle
+    if not os.path.samestat(
+        os.stat(name, dir_fd=parent, follow_symlinks=False), os.fstat(fd)
+    ):
+        raise ServiceResetError("The cleanup target changed. Preview again.")
+    if directory:
+        _walk_managed(fd, _mount_id(fd), delete=delete)
+    elif delete:
+        os.unlink(name, dir_fd=parent)
 
 
 def _stop_and_verify(process_handler, process_name: str) -> None:
@@ -741,7 +831,7 @@ def _stop_and_verify(process_handler, process_name: str) -> None:
             except (OSError, AttributeError):
                 process_group = None
 
-    process_handler.stop_process(process_name)
+    require_stopped(process_handler.stop_process(process_name), ServiceResetError)
     process_alive = process is not None and process.poll() is None
     group_alive = False
     group_check = getattr(process_handler, "_process_group_alive", None)
@@ -795,20 +885,57 @@ def execute_service_reset(
     process_name: str,
     action: str,
     confirmation: str,
+    *,
+    preview_token=None,
 ) -> dict[str, Any]:
+    with reserve_cleanup(process_name, ServiceResetError), ExitStack() as stack:
+        return _execute_reserved(
+            config_manager,
+            process_handler,
+            process_name,
+            action,
+            confirmation,
+            preview_token,
+            stack,
+        )
+
+
+def _execute_reserved(
+    config_manager,
+    process_handler,
+    process_name,
+    action,
+    confirmation,
+    preview_token,
+    stack,
+):
     preview = build_service_reset_preview(config_manager, process_name, action)
     if str(confirmation or "") != preview["confirmation"]:
         raise ServiceResetError("Confirmation must exactly match the process name.")
 
+    handles = []
+    if preview["action"] == "remove":
+        expected = preview["preview_token"] if preview_token is None else preview_token
+        if not hmac.compare_digest(expected, preview["preview_token"]):
+            raise ServiceResetError("Removal preview changed. Preview again.")
     _stop_and_verify(process_handler, preview["process_name"])
+    if preview["action"] == "remove":
+        current = build_service_reset_preview(config_manager, process_name, action)
+        handles, token = _pin_plan(current, stack)
+        if not hmac.compare_digest(expected, token):
+            raise ServiceResetError(
+                "Removal targets changed during shutdown. Preview again."
+            )
+        for _, handle in handles:
+            _check_target(handle, delete=False)
     config_before = copy.deepcopy(config_manager.config)
     backup_path = _write_private_config_backup(config_manager, preview["process_name"])
     removed_paths = []
     try:
         if preview["action"] == "remove":
-            for target in preview["file_targets"]:
-                if _delete_target(target):
-                    removed_paths.append(target["path"])
+            for target, handle in handles:
+                _check_target(handle, delete=True)
+                removed_paths.append(target["path"])
         defaults = _load_defaults(config_manager)
         _apply_config_reset(config_manager, preview, defaults)
     except Exception:

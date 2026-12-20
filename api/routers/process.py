@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import reserve_action, refused
 import json
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -131,6 +132,7 @@ class ServiceResetRequest(BaseModel):
     process_name: str
     action: str = "reset"
     confirmation: str
+    preview_token: Optional[str] = None
     model_config = ConfigDict(extra="forbid")
 
 
@@ -2325,7 +2327,10 @@ def _run_migration_lifecycle_admitted(
 ):
     """Serialize mutable lifecycle actions against both InfiniDysk migrations."""
 
-    with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+    with (
+        reserve_action(process_name, HTTPException),
+        INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+    ):
         try:
             service_key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
         except Exception:
@@ -2495,6 +2500,15 @@ async def start_service(
     )
 
 
+def _require_stop_accepted(result):
+    # ProcessHandler returns None on success, (False, reason) on refusal.
+    if refused(result):
+        raise HTTPException(
+            status_code=409,
+            detail="The service stop was refused. Check the service logs before retrying.",
+        )
+
+
 @process_router.post("/stop-service")
 async def stop_service(
     request: ServiceRequest,
@@ -2528,7 +2542,9 @@ async def stop_service(
                     "process_name": process_name,
                     "media_protection": protection["preflight"],
                 }
-            process_handler.stop_process(process_name, readiness_intent=True)
+            _require_stop_accepted(
+                process_handler.stop_process(process_name, readiness_intent=True)
+            )
             success = True
             logger.info(f"{process_name} stopped successfully.")
             record_diagnostic_event(
@@ -2543,6 +2559,8 @@ async def stop_service(
                 "process_name": process_name,
                 "media_protection": protection,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Failed to stop {process_name}: {e}")
             raise HTTPException(
@@ -2615,9 +2633,10 @@ async def restart_service(
                 )
                 raise HTTPException(status_code=400, detail=detail) from None
 
+        success = False
         try:
             with startup_attempt_scope(process_handler, process_name):
-                process_handler.stop_process(process_name)
+                _require_stop_accepted(process_handler.stop_process(process_name))
                 logger.info(f"{process_name} stopped successfully.")
 
                 service_config = find_service_config(
@@ -2719,6 +2738,7 @@ async def restart_service(
                     detail=f"Service did not restart successfully. Current status: {status}",
                 )
 
+            success = True
             record_diagnostic_event(
                 "service_restart",
                 "Service restarted through the DUMB API",
@@ -2731,6 +2751,8 @@ async def restart_service(
                 "process_name": process_name,
                 "media_protection": protection,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Failed to restart {process_name}: {e}")
             raise HTTPException(
@@ -2739,7 +2761,7 @@ async def restart_service(
         finally:
             media_protection.complete_planned(
                 protection.get("token"),
-                success=api_state.get_status(process_name) == "running",
+                success=success,
             )
 
     return await run_in_threadpool(
@@ -2788,15 +2810,24 @@ async def reset_or_remove_service(
                 raise ServiceResetError(
                     "Confirmation must exactly match the process name."
                 )
-            if updater:
-                updater.cancel_service_schedules(request.process_name)
-            return execute_service_reset(
+            if (
+                preview["action"] == "remove"
+                and request.preview_token != preview["preview_token"]
+            ):
+                raise ServiceResetError(
+                    "A current removal preview is required. Preview again."
+                )
+            result = execute_service_reset(
                 CONFIG_MANAGER,
                 process_handler,
                 request.process_name,
                 request.action,
                 request.confirmation,
+                preview_token=request.preview_token,
             )
+            if updater:
+                updater.cancel_service_schedules(request.process_name)
+            return result
 
     try:
         result = await run_in_threadpool(

@@ -100,6 +100,44 @@ class ServiceResetTests(unittest.TestCase):
             },
         }
 
+    def test_replaced_target_refused_before_stop_and_again_after_stop(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        target = self.root / "sonarr" / "default"
+        target.mkdir(parents=True)
+
+        def replace(label):
+            target.rename(self.root / label)
+            target.mkdir()
+            (target / "retained").write_text("keep")
+
+        for after_stop in (False, True):
+            preview = build_service_reset_preview(manager, "Sonarr", "remove")
+            handler = FakeProcessHandler()
+            if after_stop:
+                handler.stop_process = lambda name: replace("second")
+            else:
+                replace("first")
+            with self.assertRaisesRegex(ServiceResetError, "changed"):
+                execute_service_reset(
+                    manager,
+                    handler,
+                    "Sonarr",
+                    "remove",
+                    "Sonarr",
+                    preview_token=preview["preview_token"],
+                )
+            self.assertEqual((target / "retained").read_text(), "keep")
+            self.assertEqual(handler.stopped, [])
+
+    def test_refused_stop_preserves_managed_directory(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+        handler.stop_process = lambda name: (False, "held")
+        with self.assertRaisesRegex(ServiceResetError, "refused"):
+            execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
+
     def test_remove_custom_instance_deletes_only_instance_paths(self):
         defaults = self._arr_defaults()
         movies_dir = self.root / "sonarr" / "movies"

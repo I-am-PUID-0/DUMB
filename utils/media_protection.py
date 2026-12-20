@@ -8,6 +8,7 @@ snapshotted so they can be restored after the dependency is stable again.
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import require_stopped, refused
 import copy
 import json
 import os
@@ -943,7 +944,12 @@ class MediaProtectionManager:
             with self.lock:
                 self._save()
             if state["stopped_by_dumb"]:
-                self.process_handler.stop_process(entry["process_name"])
+                result = self.process_handler.stop_process(entry["process_name"])
+                if refused(result):
+                    with self.lock:
+                        state["stopped_by_dumb"] = False
+                        self._save()
+                    require_stopped(result)
         notify_event(
             "media.protection.activated",
             "warning",
@@ -1023,7 +1029,12 @@ class MediaProtectionManager:
             with self.lock:
                 self._save()
             if state["stopped_by_dumb"]:
-                self.process_handler.stop_process(entry["process_name"])
+                result = self.process_handler.stop_process(entry["process_name"])
+                if refused(result):
+                    with self.lock:
+                        state["stopped_by_dumb"] = False
+                        self._save()
+                    require_stopped(result)
         notify_event(
             "media.protection.outage",
             "critical",
@@ -1203,7 +1214,7 @@ class MediaProtectionManager:
             ).activity()
             if activity.get("state") != "idle":
                 return False
-            self.process_handler.stop_process(process_name)
+            require_stopped(self.process_handler.stop_process(process_name))
             with self.lock:
                 current = self.incidents.get(token)
                 if not current:

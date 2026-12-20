@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import require_stopped
 import os
 import shlex
 import subprocess
@@ -254,7 +255,7 @@ def _run_dbrepair(process_handler, plex_cfg, db_cfg):
     plex_running = plex_process_name in process_handler.process_names
 
     if plex_running:
-        process_handler.stop_process(plex_process_name)
+        require_stopped(process_handler.stop_process(plex_process_name))
         process_handler.wait(plex_process_name)
 
     log_file = db_cfg.get("log_file") or ""

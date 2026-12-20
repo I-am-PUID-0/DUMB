@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import require_stopped, StopRefused
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     read_whisparr_version,
@@ -2882,7 +2883,13 @@ class Update:
             if not success and not (
                 key == "infinidysk" and infinidysk_v2_runtime.is_v2(config)
             ):
-                self._recover_pending_snapshot(process_name)
+                try:
+                    self._recover_pending_snapshot(process_name)
+                except StopRefused:
+                    self.logger.error(
+                        "Rollback blocked for %s; retained snapshot for recovery.",
+                        process_name,
+                    )
             if timing_started:
                 self._finish_update_timing(process_name, payload)
             self._active_install_operation = None
@@ -3262,7 +3269,7 @@ class Update:
                 INSTALL_CACHE.update_operation(operation_id, stage="activating")
             if process_name in self.process_handler.process_names:
                 self._mark_update_downtime_started(process_name)
-                self.process_handler.stop_process(process_name)
+                require_stopped(self.process_handler.stop_process(process_name))
             transaction.activate()
             with self.process_handler.setup_tracker_lock:
                 self.process_handler.setup_tracker.discard(process_name)
@@ -3284,9 +3291,12 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({source_identity}).",
             )
+        except StopRefused:
+            # No activation took place. Never try to roll back over a live process.
+            raise
         except Exception as error:
             self._mark_update_downtime_started(process_name)
-            self.process_handler.stop_process(process_name)
+            require_stopped(self.process_handler.stop_process(process_name))
             rolled_back = transaction.rollback()
             if operation_id:
                 INSTALL_CACHE.update_operation(
@@ -3453,7 +3463,7 @@ class Update:
                 INSTALL_CACHE.update_operation(operation_id, stage="activating")
             if process_name in self.process_handler.process_names:
                 self._mark_update_downtime_started(process_name)
-                self.process_handler.stop_process(process_name)
+                require_stopped(self.process_handler.stop_process(process_name))
             transaction.activate()
             with self.process_handler.setup_tracker_lock:
                 self.process_handler.setup_tracker.discard(process_name)
@@ -3475,9 +3485,12 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({artifact_identity}).",
             )
+        except StopRefused:
+            # No activation took place. Never try to roll back over a live process.
+            raise
         except Exception as error:
             self._mark_update_downtime_started(process_name)
-            self.process_handler.stop_process(process_name)
+            require_stopped(self.process_handler.stop_process(process_name))
             rolled_back = transaction.rollback()
             if operation_id:
                 INSTALL_CACHE.update_operation(
@@ -4826,13 +4839,21 @@ class Update:
                 except (OSError, ValueError, TypeError):
                     pass
             try:
-                if process_name in self.process_handler.process_names:
-                    self.process_handler.stop_process(
-                        process_name, disable_restart=True
+                try:
+                    if process_name in self.process_handler.process_names:
+                        require_stopped(
+                            self.process_handler.stop_process(
+                                process_name, disable_restart=True
+                            )
+                        )
+                finally:
+                    # Recovery must inhibit automatic starts even if stopping
+                    # the replacement itself was refused.
+                    disable = getattr(
+                        self.process_handler, "_set_restart_disabled", None
                     )
-                disable = getattr(self.process_handler, "_set_restart_disabled", None)
-                if callable(disable):
-                    disable(process_name, True)
+                    if callable(disable):
+                        disable(process_name, True)
             except Exception:
                 self.logger.error(
                     "Native replacement shutdown needs review; both runtimes and database evidence remain retained."
@@ -6556,14 +6577,15 @@ class Update:
                     "A runtime-only rollback was refused because Silo may have migrated its database. Retained snapshot material requires manual recovery.",
                 )
             return False
-        snapshot = self._rollback_snapshots.pop(process_name, None)
+        snapshot = self._rollback_snapshots.get(process_name)
         if snapshot is None:
             return False
         active = getattr(self.process_handler, "transactional_update_snapshots", set())
-        active.discard(process_name)
         self.logger.warning("Restoring previous runtime for %s.", process_name)
         self._mark_update_downtime_started(process_name)
-        self.process_handler.stop_process(process_name)
+        require_stopped(self.process_handler.stop_process(process_name))
+        self._rollback_snapshots.pop(process_name, None)
+        active.discard(process_name)
         restored = snapshot.rollback()
         if not restored:
             if self._active_install_operation:
@@ -6761,9 +6783,22 @@ class Update:
         return process, None
 
     def stop_process(self, process_name):
+        existing = process_name in self._rollback_snapshots
         self._capture_rollback_snapshot(process_name)
+        try:
+            require_stopped(self.process_handler.stop_process(process_name))
+        except Exception:
+            # Nothing changed on disk. Do not let finalization retry the stop
+            # and replace a live installation with this unused snapshot.
+            if not existing:
+                snapshot = self._rollback_snapshots.pop(process_name, None)
+                if snapshot is not None:
+                    self.process_handler.transactional_update_snapshots.discard(
+                        process_name
+                    )
+                    snapshot.commit()
+            raise
         self._mark_update_downtime_started(process_name)
-        self.process_handler.stop_process(process_name)
 
     def start_process(self, process_name, config, key, instance_name):
         refreshed_key, refreshed_instance = CONFIG_MANAGER.find_key_for_process(
@@ -6884,7 +6919,7 @@ class Update:
             patched, error = patch_decypharr_config()
             if patched:
                 self.logger.info("Restarting Decypharr to apply new config")
-                self.process_handler.stop_process(process_name)
+                require_stopped(self.process_handler.stop_process(process_name))
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -6905,7 +6940,7 @@ class Update:
             patched, error = patch_nzbdav_config()
             if patched:
                 self.logger.info("Restarting InfiniDysk to apply new config")
-                self.process_handler.stop_process(process_name)
+                require_stopped(self.process_handler.stop_process(process_name))
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -6955,7 +6990,7 @@ class Update:
             patched, error = patch_plex_config()
             if patched:
                 self.logger.info("Restarting Plex to apply new config")
-                self.process_handler.stop_process(process_name)
+                require_stopped(self.process_handler.stop_process(process_name))
                 self.process_handler.start_process(
                     process_name,
                     config_dir,

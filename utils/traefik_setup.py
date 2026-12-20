@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import require_stopped
 from utils.config_loader import CONFIG_MANAGER
 from utils.download import Downloader
 from utils.global_logger import logger
@@ -909,7 +910,7 @@ def _setup_traefik_locked(
     if not _traefik_version_matches(pinned_version):
         process_name = traefik_config.get("process_name", "Traefik")
         if process_name in process_handler.process_names:
-            process_handler.stop_process(process_name)
+            require_stopped(process_handler.stop_process(process_name))
     if configure_only:
         traefik_bin = get_traefik_bin()
         if not os.path.exists(traefik_bin):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import require_stopped
 import copy
 from contextlib import closing
 import hashlib
@@ -1660,7 +1661,9 @@ class InfiniDyskV2PostgresManager:
             )
             self._save(job)
             name = self._service().get("process_name", "InfiniDysk")
-            self.process_handler.stop_process(name)
+            require_stopped(
+                self.process_handler.stop_process(name), NativePostgresError
+            )
             if (
                 self.process_handler._prefixed_name(name)
                 in self.process_handler.process_names

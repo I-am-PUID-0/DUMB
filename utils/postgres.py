@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import require_stopped
 from utils.global_logger import logger
 from utils.config_loader import CONFIG_MANAGER
 from utils.pgadmin_launch import (
@@ -961,7 +962,7 @@ def migrate_legacy_role_dmb_to_dumb(
                 "PostgreSQL dump complete. Proceeding with cluster reinitialization..."
             )
 
-            process_handler.stop_process(postgres_process_name)
+            require_stopped(process_handler.stop_process(postgres_process_name))
             process_handler.wait(postgres_process_name)
 
             backup_dir = f"{postgres_config_dir}_backup"
