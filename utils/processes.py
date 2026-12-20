@@ -28,6 +28,7 @@ from utils.startup_readiness import (
     startup_failure_fingerprint,
     startup_history_subject,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy
 import copy
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -150,6 +151,9 @@ class ProcessHandler:
         self.setup_tracker_lock = threading.Lock()
         self.auto_restart_state = {}
         self.auto_restart_lock = threading.Lock()
+        self._service_lifecycle_lock = threading.Lock()
+        self._service_start_inflight = 0
+        self._service_reset_in_progress = False
         self.auto_restart_thread = None
         self._intentional_stop_pids = set()
         self.preinstall_complete = False
@@ -961,6 +965,112 @@ class ProcessHandler:
         return True, None
 
     def start_process(
+        self,
+        process_name,
+        config_dir=None,
+        command=None,
+        instance_name=None,
+        suppress_logging=False,
+        env=None,
+        prepared_only=False,
+    ):
+        """Admit a managed process start unless service cleanup owns lifecycle."""
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                return (
+                    False,
+                    "A service removal is cleaning managed files; process starts are temporarily blocked.",
+                )
+            self._service_start_inflight += 1
+        try:
+            return self._start_process_with_admission(
+                process_name,
+                config_dir=config_dir,
+                command=command,
+                instance_name=instance_name,
+                suppress_logging=suppress_logging,
+                env=env,
+                prepared_only=prepared_only,
+            )
+        finally:
+            with self._service_lifecycle_lock:
+                self._service_start_inflight -= 1
+
+    @contextmanager
+    def service_reset_guard(self, process_name):
+        """Exclude managed sibling writers while service files are removed."""
+        internal_name = self._prefixed_name(process_name)
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                raise ServiceLifecycleBusy(
+                    "Another service removal is already in progress."
+                )
+            if self._service_start_inflight:
+                raise ServiceLifecycleBusy(
+                    "A DUMB-managed process is still starting. Wait for it to finish and retry service removal."
+                )
+
+            try:
+                process_details = {
+                    details.get("internal_name"): details.get("name")
+                    for details in list(self.processes.values())
+                    if isinstance(details, dict)
+                }
+                process_snapshot = list(self.process_names.items())
+                external_snapshot = list(self.external_processes.items())
+            except RuntimeError as error:
+                raise ServiceLifecycleBusy(
+                    "DUMB's process roster changed during service removal; retry after it settles."
+                ) from error
+            active_siblings = []
+            for name, process in process_snapshot:
+                process_name_from_details = process_details.get(name)
+                if name == internal_name or process_name_from_details == process_name:
+                    continue
+                try:
+                    running = process.poll() is None
+                except Exception:
+                    running = True
+                if running:
+                    active_siblings.append(process_name_from_details or name)
+
+            user_id = CONFIG_MANAGER.get("puid")
+            for name, pid in external_snapshot:
+                if name == process_name:
+                    continue
+                try:
+                    external_pid = int(pid)
+                except (TypeError, ValueError, OverflowError):
+                    active_siblings.append(name)
+                    continue
+                if external_pid == os.getpid():
+                    continue
+                try:
+                    external_process = psutil.Process(external_pid)
+                    external_user_id = external_process.uids().effective
+                except psutil.NoSuchProcess:
+                    continue
+                except (psutil.AccessDenied, AttributeError, OSError, ValueError):
+                    active_siblings.append(name)
+                    continue
+                if external_user_id == user_id:
+                    active_siblings.append(name)
+
+            if active_siblings:
+                names = ", ".join(sorted(set(map(str, active_siblings))))
+                raise ServiceLifecycleBusy(
+                    "Stop the other DUMB-managed processes before removing this service; "
+                    f"they share PUID {user_id}: {names}."
+                )
+            self._service_reset_in_progress = True
+
+        try:
+            yield
+        finally:
+            with self._service_lifecycle_lock:
+                self._service_reset_in_progress = False
+
+    def _start_process_with_admission(
         self,
         process_name,
         config_dir=None,

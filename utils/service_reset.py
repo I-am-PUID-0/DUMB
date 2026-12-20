@@ -20,6 +20,7 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Callable
+from utils.service_lifecycle import ServiceLifecycleBusy
 
 # API routes supply the persistent auth secret; keep direct helper calls opaque too.
 _PROCESS_SERVICE_RESET_TOKEN_SECRET = secrets.token_bytes(32)
@@ -782,9 +783,42 @@ def _candidate_targets(
         except OSError:
             pass
         else:
-            if stat.S_ISDIR(directory_info.st_mode):
-                target["device"] = directory_info.st_dev
-                target["inode"] = directory_info.st_ino
+            if not stat.S_ISDIR(directory_info.st_mode):
+                warnings.append(
+                    f"Retained {path}: the configured cleanup target is not a directory."
+                )
+                continue
+            parent_fd = None
+            directory_fd = None
+            try:
+                parent_path = os.path.dirname(resolved_path)
+                parent_fd = _open_directory_without_symlinks(parent_path)
+                directory_fd = os.open(
+                    os.path.basename(resolved_path),
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=parent_fd,
+                )
+                pinned_parent = os.fstat(parent_fd)
+                pinned_directory = os.fstat(directory_fd)
+                target.update(
+                    {
+                        "device": pinned_directory.st_dev,
+                        "inode": pinned_directory.st_ino,
+                        "parent_device": pinned_parent.st_dev,
+                        "parent_inode": pinned_parent.st_ino,
+                        "mount_id": _mount_id_for_fd(directory_fd),
+                    }
+                )
+            except (OSError, ServiceResetError):
+                warnings.append(
+                    f"Retained {path}: its directory identity and mount could not be pinned safely."
+                )
+                continue
+            finally:
+                if directory_fd is not None:
+                    os.close(directory_fd)
+                if parent_fd is not None:
+                    os.close(parent_fd)
         targets.append(target)
 
     _, default_template = _default_template(defaults, resolved)
@@ -1029,7 +1063,27 @@ def _write_private_config_backup(config_manager, process_name: str) -> str:
         raise
 
 
-def _clear_directory_contents(directory_fd: int) -> None:
+def _mount_id_for_fd(directory_fd: int) -> int:
+    """Return Linux's mount ID for an open directory descriptor."""
+    try:
+        with open(f"/proc/self/fdinfo/{directory_fd}", "r", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("mnt_id:"):
+                    return int(line.partition(":")[2].strip())
+    except (OSError, ValueError) as error:
+        raise ServiceResetError(
+            "The managed directory's mount identity could not be verified."
+        ) from error
+    raise ServiceResetError(
+        "The managed directory's mount identity could not be verified."
+    )
+
+
+def _clear_directory_contents(
+    directory_fd: int, expected_mount_id: int | None = None
+) -> None:
+    if expected_mount_id is None:
+        expected_mount_id = _mount_id_for_fd(directory_fd)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     for name in os.listdir(directory_fd):
         try:
@@ -1050,7 +1104,11 @@ def _clear_directory_contents(directory_fd: int) -> None:
                     raise ServiceResetError(
                         "A managed directory changed while it was being cleaned."
                     )
-                _clear_directory_contents(child_fd)
+                if _mount_id_for_fd(child_fd) != expected_mount_id:
+                    raise ServiceResetError(
+                        "A managed directory contains a nested mountpoint and cannot be cleaned safely."
+                    )
+                _clear_directory_contents(child_fd, expected_mount_id)
             finally:
                 os.close(child_fd)
 
@@ -1084,7 +1142,7 @@ def _open_directory_without_symlinks(path: str) -> int:
         or not hasattr(os, "O_NOFOLLOW")
         or not all(
             operation in os.supports_dir_fd
-            for operation in (os.open, os.stat, os.unlink)
+            for operation in (os.open, os.stat, os.unlink, os.rmdir)
         )
     ):
         raise ServiceResetError(
@@ -1113,8 +1171,11 @@ def _supports_safe_directory_cleanup() -> bool:
         and hasattr(os, "O_DIRECTORY")
         and hasattr(os, "O_NOFOLLOW")
         and hasattr(os, "supports_fd")
+        and all(
+            operation in os.supports_dir_fd
+            for operation in (os.open, os.stat, os.unlink, os.rmdir)
+        )
         and os.listdir in os.supports_fd
-        and os.rmdir in os.supports_dir_fd
     )
 
 
@@ -1127,35 +1188,61 @@ def _clear_directory(target: dict[str, Any]) -> bool:
         )
     expected_device = target.get("device")
     expected_inode = target.get("inode")
-    if expected_device is None or expected_inode is None:
+    expected_parent_device = target.get("parent_device")
+    expected_parent_inode = target.get("parent_inode")
+    expected_mount_id = target.get("mount_id")
+    if any(
+        value is None
+        for value in (
+            expected_device,
+            expected_inode,
+            expected_parent_device,
+            expected_parent_inode,
+            expected_mount_id,
+        )
+    ):
         raise ServiceResetError(
             "The managed directory changed after the removal preview."
         )
 
     path = _normalized_absolute(target["resolved_path"])
+    parent_fd = None
+    directory_fd = None
     try:
-        directory_fd = _open_directory_without_symlinks(path)
-    except OSError as error:
-        raise ServiceResetError(
-            "The managed directory changed after the removal preview."
-        ) from error
-
-    try:
-        directory_info = os.fstat(directory_fd)
-        if (directory_info.st_dev, directory_info.st_ino) != (
-            expected_device,
-            expected_inode,
+        parent_fd = _open_directory_without_symlinks(os.path.dirname(path))
+        parent_info = os.fstat(parent_fd)
+        if (parent_info.st_dev, parent_info.st_ino) != (
+            expected_parent_device,
+            expected_parent_inode,
         ):
             raise ServiceResetError(
                 "The managed directory changed after the removal preview."
             )
-        _clear_directory_contents(directory_fd)
+        directory_fd = os.open(
+            os.path.basename(path),
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+        directory_info = os.fstat(directory_fd)
+        if (directory_info.st_dev, directory_info.st_ino) != (
+            expected_device,
+            expected_inode,
+        ) or _mount_id_for_fd(directory_fd) != expected_mount_id:
+            raise ServiceResetError(
+                "The managed directory changed after the removal preview."
+            )
+        _clear_directory_contents(directory_fd, expected_mount_id)
+    except ServiceResetError:
+        raise
     except OSError as error:
         raise ServiceResetError(
-            "The managed directory could not be cleared safely."
+            "The managed directory changed or could not be cleared safely."
         ) from error
     finally:
-        os.close(directory_fd)
+        if directory_fd is not None:
+            os.close(directory_fd)
+        if parent_fd is not None:
+            os.close(parent_fd)
     return True
 
 
@@ -1307,6 +1394,39 @@ def _apply_config_reset(
     config_manager.save_config()
 
 
+def _execute_service_reset_after_admission(
+    config_manager,
+    process_handler,
+    preview: dict[str, Any],
+    before_stop: Callable[[], None] | None,
+) -> dict[str, Any]:
+    if before_stop is not None:
+        before_stop()
+    _stop_and_verify(process_handler, preview["process_name"])
+    config_before = copy.deepcopy(config_manager.config)
+    backup_path = _write_private_config_backup(config_manager, preview["process_name"])
+    removed_paths = []
+    try:
+        if preview["action"] == "remove":
+            for target in preview["file_targets"]:
+                if _delete_target(target):
+                    removed_paths.append(target["path"])
+        defaults = _load_defaults(config_manager)
+        _apply_config_reset(config_manager, preview, defaults)
+    except Exception:
+        config_manager.config = config_before
+        # File removal is intentionally irreversible, but the full DUMB config
+        # backup remains available for manual recovery if a later step fails.
+        raise
+
+    return {
+        **_public_service_reset_preview(preview),
+        "status": "completed",
+        "config_backup_path": backup_path,
+        "removed_paths": removed_paths,
+    }
+
+
 def execute_service_reset(
     config_manager,
     process_handler,
@@ -1337,28 +1457,16 @@ def execute_service_reset(
             "A current removal preview is required. Refresh the preview before confirming."
         )
 
-    if before_stop is not None:
-        before_stop()
-    _stop_and_verify(process_handler, preview["process_name"])
-    config_before = copy.deepcopy(config_manager.config)
-    backup_path = _write_private_config_backup(config_manager, preview["process_name"])
-    removed_paths = []
-    try:
-        if preview["action"] == "remove":
-            for target in preview["file_targets"]:
-                if _delete_target(target):
-                    removed_paths.append(target["path"])
-        defaults = _load_defaults(config_manager)
-        _apply_config_reset(config_manager, preview, defaults)
-    except Exception:
-        config_manager.config = config_before
-        # File removal is intentionally irreversible, but the full DUMB config
-        # backup remains available for manual recovery if a later step fails.
-        raise
+    guard = getattr(process_handler, "service_reset_guard", None)
+    if preview["action"] == "remove" and callable(guard):
+        try:
+            with guard(preview["process_name"]):
+                return _execute_service_reset_after_admission(
+                    config_manager, process_handler, preview, before_stop
+                )
+        except ServiceLifecycleBusy as error:
+            raise ServiceResetError(str(error)) from error
 
-    return {
-        **_public_service_reset_preview(preview),
-        "status": "completed",
-        "config_backup_path": backup_path,
-        "removed_paths": removed_paths,
-    }
+    return _execute_service_reset_after_admission(
+        config_manager, process_handler, preview, before_stop
+    )

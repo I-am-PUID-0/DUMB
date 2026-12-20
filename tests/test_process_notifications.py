@@ -150,6 +150,111 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertEqual((True, None), result)
         self.assertEqual([True], contender_result)
 
+    def test_service_reset_guard_rejects_running_sibling_processes(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        sibling = Mock()
+        sibling.poll.return_value = None
+        handler.process_names["Radarr"] = sibling
+        handler.processes[sibling.pid] = {
+            "name": "Radarr",
+            "internal_name": "Radarr",
+        }
+
+        with patch("utils.processes.CONFIG_MANAGER.get", return_value=1000):
+            with self.assertRaisesRegex(RuntimeError, "shared PUID 1000: Radarr"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("service cleanup must reject a running sibling")
+
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_allows_the_selected_process_to_be_stopped(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        selected = Mock()
+        selected.poll.return_value = None
+        handler.process_names["setup:Sonarr"] = selected
+        handler.processes[selected.pid] = {
+            "name": "Sonarr",
+            "internal_name": "setup:Sonarr",
+        }
+
+        with handler.service_reset_guard("Sonarr"):
+            self.assertTrue(handler._service_reset_in_progress)
+
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_ignores_controller_pid_in_external_processes(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["DUMB API"] = os.getpid()
+
+        with patch("utils.processes.CONFIG_MANAGER.get", return_value=1000):
+            with patch("utils.processes.psutil.Process") as process_lookup:
+                with handler.service_reset_guard("Sonarr"):
+                    self.assertTrue(handler._service_reset_in_progress)
+
+        process_lookup.assert_not_called()
+
+    def test_service_reset_guard_ignores_external_process_with_different_uid(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+        external_process = Mock()
+        external_process.uids.return_value.effective = 2345
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process", return_value=external_process
+            ) as process_lookup,
+        ):
+            with handler.service_reset_guard("Sonarr"):
+                self.assertTrue(handler._service_reset_in_progress)
+
+        process_lookup.assert_called_once_with(4242)
+
+    def test_service_reset_guard_blocks_new_process_starts_until_cleanup_finishes(
+        self,
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler._start_process_with_admission = Mock(return_value=(True, None))
+
+        with handler.service_reset_guard("Sonarr"):
+            result = handler.start_process("Radarr")
+
+        self.assertFalse(result[0])
+        self.assertIn("process starts are temporarily blocked", result[1])
+        handler._start_process_with_admission.assert_not_called()
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_rejects_inflight_process_start(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        start_entered = threading.Event()
+        release_start = threading.Event()
+
+        def delayed_start(*_args, **_kwargs):
+            start_entered.set()
+            self.assertTrue(release_start.wait(2))
+            return True, None
+
+        handler._start_process_with_admission = Mock(side_effect=delayed_start)
+        starter = threading.Thread(target=handler.start_process, args=("Radarr",))
+        starter.start()
+        try:
+            self.assertTrue(start_entered.wait(1))
+            with self.assertRaisesRegex(RuntimeError, "still starting"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("service cleanup must reject an in-flight start")
+        finally:
+            release_start.set()
+            starter.join(timeout=2)
+
+        self.assertFalse(starter.is_alive())
+        self.assertEqual(0, handler._service_start_inflight)
+
     def test_immediate_exit_summary_prefers_fatal_line_over_earlier_warning(self):
         summary = _immediate_exit_summary(
             "Fatal: SQLite database is locked\n",
