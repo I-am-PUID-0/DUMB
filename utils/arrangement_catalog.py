@@ -144,7 +144,7 @@ SERVICE_NAMES = {
     "authelia": "Authelia",
     "bazarr": "Bazarr",
     "cli_battery": "CLI Battery",
-    "cli_debrid": "Clyde (formerly CLI Debrid)",
+    "cli_debrid": "CLI Debrid",
     "cloudflared": "Cloudflared",
     "decypharr": "Decypharr",
     "emby": "Emby",
