@@ -254,7 +254,14 @@ def _run_dbrepair(process_handler, plex_cfg, db_cfg):
     plex_running = plex_process_name in process_handler.process_names
 
     if plex_running:
-        process_handler.stop_process(plex_process_name)
+        stop_result = process_handler.stop_process(plex_process_name)
+        if stop_result is False or (
+            isinstance(stop_result, tuple)
+            and bool(stop_result)
+            and stop_result[0] is False
+        ):
+            logger.error("Plex could not be stopped safely; DBRepair was not started.")
+            return False
         process_handler.wait(plex_process_name)
 
     log_file = db_cfg.get("log_file") or ""

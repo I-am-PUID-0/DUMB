@@ -1337,7 +1337,13 @@ def _stop_and_verify(process_handler, process_name: str) -> None:
             except (OSError, AttributeError):
                 process_group = None
 
-    process_handler.stop_process(process_name)
+    stop_result = process_handler.stop_process(process_name)
+    if stop_result is False or (
+        isinstance(stop_result, tuple) and bool(stop_result) and stop_result[0] is False
+    ):
+        raise ServiceResetError(
+            "The selected service refused to stop completely; no files or configuration were changed."
+        )
     process_alive = process is not None and process.poll() is None
     group_alive = False
     group_check = getattr(process_handler, "_process_group_alive", None)

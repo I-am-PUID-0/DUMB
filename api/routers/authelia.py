@@ -283,9 +283,21 @@ def _save_service_config(config: dict) -> None:
     CONFIG_MANAGER.save_config(config.get("process_name", "Authelia"))
 
 
+def _stop_before_managed_restart(updater, process_name: str) -> None:
+    result = updater.stop_process(process_name)
+    refused = result is False or (
+        isinstance(result, tuple) and bool(result) and result[0] is False
+    )
+    if refused:
+        raise HTTPException(
+            409,
+            detail=(f"Could not stop {process_name}; its restart was not attempted."),
+        )
+
+
 def _restart_managed_authelia(config: dict, updater, logger) -> None:
     process_name = config.get("process_name", "Authelia")
-    updater.stop_process(process_name)
+    _stop_before_managed_restart(updater, process_name)
     process, _ = updater.auto_update(
         process_name,
         enable_update=False,
@@ -890,7 +902,9 @@ def link_tpa(
 
     restarted = False
     if token_created:
-        updater.stop_process(tpa.get("process_name", "Traefik Proxy Admin"))
+        _stop_before_managed_restart(
+            updater, tpa.get("process_name", "Traefik Proxy Admin")
+        )
         process, _ = updater.auto_update(
             tpa.get("process_name", "Traefik Proxy Admin"),
             enable_update=False,
@@ -942,7 +956,9 @@ def link_tpa(
         ) from None
 
     if request.restart_tpa and not restarted:
-        updater.stop_process(tpa.get("process_name", "Traefik Proxy Admin"))
+        _stop_before_managed_restart(
+            updater, tpa.get("process_name", "Traefik Proxy Admin")
+        )
         process, _ = updater.auto_update(
             tpa.get("process_name", "Traefik Proxy Admin"),
             enable_update=False,

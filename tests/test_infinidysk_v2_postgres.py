@@ -1325,6 +1325,29 @@ class NativePostgresTests(unittest.TestCase):
         self.manager.target_inspector.assert_not_called()
         self.assertFalse((self.data / "database.toml").exists())
 
+    def test_rollback_stop_refusal_preserves_database_files(self):
+        job = self.finish_cutover()
+        request = self.action(job, "rollback")
+        source = self.data / "infinidysk.sqlite.pre-postgres"
+        boot = self.data / "database.toml"
+        original_source = source.read_bytes()
+        original_boot = boot.read_bytes()
+        destination = self.data / "infinidysk.sqlite"
+        self.assertFalse(destination.exists())
+        self.handler.stop_process = Mock(
+            return_value=(False, "delivery mount remains occupied")
+        )
+        start_process = Mock()
+        self.handler.start_process = start_process
+
+        with self.assertRaisesRegex(NativePostgresError, "did not stop safely"):
+            self.manager.rollback(request)
+
+        self.assertEqual(original_source, source.read_bytes())
+        self.assertEqual(original_boot, boot.read_bytes())
+        self.assertFalse(destination.exists())
+        start_process.assert_not_called()
+
     def test_rollback_retry_keeps_post_restore_sqlite_writes_and_does_not_restart(self):
         protection = SimpleNamespace(
             begin_planned=Mock(

@@ -31,6 +31,33 @@ class ArrRuntimeUpdateTests(unittest.TestCase):
             patch("utils.auto_update.setup_project", return_value=(True, None))
         )
 
+    def test_stop_process_propagates_handler_refusal_to_update_guards(self):
+        updater = object.__new__(Update)
+        updater._capture_rollback_snapshot = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.logger = Mock()
+        updater._rollback_snapshots = {"Sonarr": Mock()}
+        snapshot = updater._rollback_snapshots["Sonarr"]
+        updater._silo_lifecycle_config = Mock(return_value=None)
+        updater.process_handler = Mock()
+        updater.process_handler.transactional_update_snapshots = {"Sonarr"}
+        updater.process_handler.stop_process.return_value = (
+            False,
+            "Fixture lifecycle blocker",
+        )
+
+        result = updater.stop_process("Sonarr")
+
+        self.assertIs(result, False)
+        updater.process_handler.stop_process.assert_called_once_with("Sonarr")
+        snapshot.commit.assert_called_once_with()
+        snapshot.rollback.assert_not_called()
+        self.assertNotIn("Sonarr", updater._rollback_snapshots)
+        self.assertEqual(set(), updater.process_handler.transactional_update_snapshots)
+        updater._mark_update_downtime_started.assert_not_called()
+        self.assertFalse(updater._recover_pending_snapshot("Sonarr"))
+        updater.process_handler.stop_process.assert_called_once_with("Sonarr")
+
     def test_candidate_failure_keeps_running_process_and_setup_tracker(self):
         self.installer.install.return_value = (False, "candidate failed")
         success, error = self.updater.update_check_arr_latest(

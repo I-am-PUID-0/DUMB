@@ -50,6 +50,7 @@ from utils.arr_postgres_migration import (
     _reset_postgres_sequences,
     _sqlite_schema_fingerprint,
     _source_paths,
+    _stop_process,
     _stop_infinidysk_if_running,
     _stop_tracked_infinidysk_process,
     _validate_full_row_digests,
@@ -242,6 +243,25 @@ class ArrPostgresMigrationTests(unittest.TestCase):
         payload.setdefault("worker_pid", os.getpid())
         payload.setdefault("worker_id", manager._worker_id)
         manager._create_job(uuid.UUID(hex=payload["job_id"]), payload)
+
+    def test_shared_stop_helper_refuses_explicit_stop_failures(self):
+        for result in (
+            False,
+            (False, "process group remained active"),
+        ):
+            with self.subTest(result=result):
+                handler = MagicMock()
+                handler.stop_process.return_value = result
+                with self.assertRaisesRegex(
+                    ArrPostgresMigrationError, "could not be stopped safely"
+                ):
+                    _stop_process(handler, "Sonarr TV")
+                handler.stop_process.assert_called_once_with("Sonarr TV")
+
+        handler = MagicMock()
+        handler.stop_process.return_value = None
+        self.assertIsNone(_stop_process(handler, "Sonarr TV"))
+        handler.stop_process.assert_called_once_with("Sonarr TV")
 
     def test_same_pid_new_manager_interrupts_an_active_job(self):
         with tempfile.TemporaryDirectory() as temp_dir:

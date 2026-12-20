@@ -621,6 +621,11 @@ class NativeUpdateIntegrationTests(unittest.TestCase):
         ) as validate:
             payload = self.update(manual=True)
         self.assertEqual(payload["reason"], "native_runtime_recovery")
+        self.assertIn("current runtime shutdown was not verified", payload["message"])
+        self.assertEqual(
+            payload["stop_error"],
+            "The process handler refused to stop the service.",
+        )
         validate.assert_not_called()
         updater.process_handler._set_restart_disabled.assert_called_once()
         updater.process_handler.start_prepared_process.assert_not_called()

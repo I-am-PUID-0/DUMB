@@ -2548,6 +2548,14 @@ async def start_service(
     )
 
 
+def _stop_process_error(result):
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and len(result) == 2 and result[0] is False:
+        return result[1] or "The process handler refused to stop the service."
+    return None
+
+
 @process_router.post("/stop-service")
 async def stop_service(
     request: ServiceRequest,
@@ -2581,7 +2589,14 @@ async def stop_service(
                     "process_name": process_name,
                     "media_protection": protection["preflight"],
                 }
-            process_handler.stop_process(process_name, readiness_intent=True)
+            stop_error = _stop_process_error(
+                process_handler.stop_process(process_name, readiness_intent=True)
+            )
+            if stop_error:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Failed to stop {process_name}: {stop_error}",
+                )
             success = True
             logger.info(f"{process_name} stopped successfully.")
             record_diagnostic_event(
@@ -2596,6 +2611,8 @@ async def stop_service(
                 "process_name": process_name,
                 "media_protection": protection,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Failed to stop {process_name}: {e}")
             raise HTTPException(
@@ -2628,6 +2645,7 @@ async def restart_service(
 ):
     def restart():
         process_name = request.process_name
+        success = False
         logger.info(f"Received request to restart {process_name}")
         key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
         if key == "whisparr":
@@ -2670,7 +2688,14 @@ async def restart_service(
 
         try:
             with startup_attempt_scope(process_handler, process_name):
-                process_handler.stop_process(process_name)
+                stop_error = _stop_process_error(
+                    process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Failed to stop {process_name}: {stop_error}",
+                    )
                 logger.info(f"{process_name} stopped successfully.")
 
                 service_config = find_service_config(
@@ -2772,6 +2797,7 @@ async def restart_service(
                     detail=f"Service did not restart successfully. Current status: {status}",
                 )
 
+            success = True
             record_diagnostic_event(
                 "service_restart",
                 "Service restarted through the DUMB API",
@@ -2784,6 +2810,8 @@ async def restart_service(
                 "process_name": process_name,
                 "media_protection": protection,
             }
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Failed to restart {process_name}: {e}")
             raise HTTPException(
@@ -2792,7 +2820,7 @@ async def restart_service(
         finally:
             media_protection.complete_planned(
                 protection.get("token"),
-                success=api_state.get_status(process_name) == "running",
+                success=success,
             )
 
     return await run_in_threadpool(

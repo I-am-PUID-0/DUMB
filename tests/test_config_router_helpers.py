@@ -1498,29 +1498,40 @@ class ConfigRouterHelperTests(unittest.TestCase):
     def test_update_config_service_rejects_keys_outside_config_schema_and_dynamic_set(
         self,
     ):
-        manager = _ConfigManager(
-            {
-                "sonarr": {
-                    "instances": {"default": {"process_name": "Sonarr", "port": 8989}}
-                }
-            },
-            _service_schema(),
-        )
-        config_router.CONFIG_MANAGER = manager
-        logger = _Logger()
-        request = types.SimpleNamespace(
-            process_name="Sonarr", updates={"unknown_key": True}, persist=False
-        )
+        for persist in (False, True):
+            with self.subTest(persist=persist):
+                manager = _ConfigManager(
+                    {
+                        "sonarr": {
+                            "instances": {
+                                "default": {"process_name": "Sonarr", "port": 8989}
+                            }
+                        }
+                    },
+                    _service_schema(),
+                )
+                config_router.CONFIG_MANAGER = manager
+                logger = _Logger()
+                request = types.SimpleNamespace(
+                    process_name="Sonarr",
+                    updates={"port": 8990, "unknown_key": True},
+                    persist=persist,
+                )
 
-        with self.assertRaises(config_router.HTTPException) as ctx:
-            asyncio.run(config_router.update_config(request, logger=logger))
+                with self.assertRaises(config_router.HTTPException) as ctx:
+                    asyncio.run(config_router.update_config(request, logger=logger))
 
-        self.assertEqual(ctx.exception.status_code, 400)
-        self.assertEqual(ctx.exception.detail, "Invalid configuration key: unknown_key")
-        self.assertNotIn(
-            "unknown_key", manager.config["sonarr"]["instances"]["default"]
-        )
-        self.assertEqual(manager.saved_process_names, [])
+                self.assertEqual(ctx.exception.status_code, 400)
+                self.assertEqual(
+                    ctx.exception.detail, "Invalid configuration key: unknown_key"
+                )
+                self.assertEqual(
+                    manager.config["sonarr"]["instances"]["default"]["port"], 8989
+                )
+                self.assertNotIn(
+                    "unknown_key", manager.config["sonarr"]["instances"]["default"]
+                )
+                self.assertEqual(manager.saved_process_names, [])
 
     def test_global_config_redacts_media_protection_api_keys(self):
         source = {

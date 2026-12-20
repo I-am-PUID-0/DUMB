@@ -829,7 +829,7 @@ class ServiceResetTests(unittest.TestCase):
         handler.stop_process = lambda process_name: stopped.append(process_name)
 
         with self.assertRaisesRegex(ServiceResetError, "Stop the other DUMB-managed"):
-            execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
+            _execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
 
         self.assertEqual([], stopped)
         self.assertEqual(original_config, manager.config)
@@ -847,7 +847,9 @@ class ServiceResetTests(unittest.TestCase):
         (managed_dir / "external").symlink_to(outside_dir, target_is_directory=True)
         manager = FakeConfigManager(self.root, defaults, defaults)
 
-        execute_service_reset(manager, FakeProcessHandler(), "Sonarr", "remove", "Sonarr")
+        _execute_service_reset(
+            manager, FakeProcessHandler(), "Sonarr", "remove", "Sonarr"
+        )
 
         self.assertEqual("keep", outside_marker.read_text(encoding="utf-8"))
         self.assertEqual([], list(managed_dir.iterdir()))
@@ -1456,6 +1458,15 @@ class ServiceResetTests(unittest.TestCase):
         self.assertTrue(retained.exists())
         self.assertTrue(manager.config["sonarr"]["instances"]["Default"]["enabled"])
         self.assertFalse((self.root / "service-reset-backups").exists())
+
+    def test_explicit_stop_refusal_aborts_service_reset(self):
+        handler = FakeProcessHandler()
+        handler.stop_process = mock.Mock(return_value=False)
+
+        with self.assertRaisesRegex(ServiceResetError, "refused to stop"):
+            service_reset_module._stop_and_verify(handler, "Sonarr")
+
+        handler.stop_process.assert_called_once_with("Sonarr")
 
 
 if __name__ == "__main__":

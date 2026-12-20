@@ -265,9 +265,7 @@ class ProcessNotificationTests(unittest.TestCase):
 
         with (
             patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
-            patch(
-                "utils.processes.psutil.Process", return_value=external_process
-            ),
+            patch("utils.processes.psutil.Process", return_value=external_process),
         ):
             with self.assertRaisesRegex(RuntimeError, "external helper"):
                 with handler.service_reset_guard("Sonarr"):
@@ -439,7 +437,7 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._process_group_alive = Mock(side_effect=[True, True, False, False])
         handler._update_running_processes_file = Mock()
 
-        handler.stop_process("Example")
+        self.assertIs(handler.stop_process("Example"), True)
 
         handler._signal_process_group.assert_has_calls(
             [
@@ -448,6 +446,67 @@ class ProcessNotificationTests(unittest.TestCase):
             ]
         )
         self.assertNotIn("Example", handler.process_names)
+
+    def test_stop_reports_process_group_that_survives_forced_shutdown(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._signal_process_group = Mock(side_effect=[1234, 1234])
+        handler._process_group_alive = Mock(side_effect=[True, True, True, True])
+        handler._update_running_processes_file = Mock()
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch("utils.processes.time.monotonic", side_effect=[0, 6, 20, 30]),
+            patch("utils.processes.time.sleep"),
+        ):
+            result = handler.stop_process("Example")
+
+        self.assertEqual(
+            result,
+            (False, "The process group remained active after forced shutdown."),
+        )
+        self.assertIn("Example", handler.process_names)
+        handler._update_running_processes_file.assert_not_called()
+
+    def test_stop_converts_internal_exception_into_explicit_failure(self):
+        handler = self._handler_with_process()
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch.object(
+                handler, "_get_shutdown_policy", side_effect=RuntimeError("fixture")
+            ),
+        ):
+            result = handler.stop_process("Example")
+
+        self.assertEqual(
+            result, (False, "Service shutdown failed; inspect backend logs.")
+        )
 
     def test_bazarr_shutdown_uses_one_grace_window(self):
         handler = self._handler_with_process()
@@ -1021,6 +1080,50 @@ class ProcessNotificationTests(unittest.TestCase):
         state = handler._get_restart_state("InfiniDysk")
         self.assertFalse(state["pending"])
         self.assertIsNone(state["next_restart_time"])
+
+    @patch("utils.processes.notify_event")
+    def test_auto_restart_does_not_launch_when_old_process_refuses_to_stop(
+        self, notify_event
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.process_names["Example"] = Mock()
+        handler.startup_complete_event.set()
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "max_restarts": 3,
+                "window_seconds": 300,
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler.stop_process = Mock(
+            return_value=(False, "The process group remained active.")
+        )
+        handler.start_process = Mock(return_value=(True, None))
+
+        class ImmediateThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with patch("utils.processes.threading.Thread", ImmediateThread):
+            handler._maybe_schedule_restart("Example", "unexpected exit")
+
+        handler.start_process.assert_not_called()
+        state = handler._get_restart_state("Example")
+        self.assertFalse(state["pending"])
+        self.assertIsNone(state["next_restart_time"])
+        self.assertEqual(state["restart_attempts"], 1)
+        self.assertEqual(state["restart_failures"], 1)
+        self.assertIn("process group remained active", state["last_failure_reason"])
+        notify_event.assert_called_once()
+        self.assertEqual(notify_event.call_args.args[0], "service.auto_restart.failed")
 
     def test_auto_restart_uses_service_specific_grace_period(self):
         handler = object.__new__(ProcessHandler)
