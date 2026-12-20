@@ -1507,7 +1507,7 @@ class SetupCoordinator:
         if self.stop.is_set() or record.get("cancel_requested"):
             record["status"] = "interrupted"
         elif all(
-            item.get("execution") in {"applied", "already_present"}
+            item.get("execution") in {"applied", "already_present", "not_applicable"}
             and item.get("verification") != "failed"
             for item in required
         ):
@@ -1529,7 +1529,12 @@ class SetupCoordinator:
             )
         record["coverage"] = coverage(record["actions"])
         record["verification_complete"] = all(
-            item.get("verification") == "passed" for item in required
+            item.get("verification") == "passed"
+            or (
+                item.get("execution") == "not_applicable"
+                and item.get("verification") != "failed"
+            )
+            for item in required
         )
         record["next_retry_at"] = min(
             (

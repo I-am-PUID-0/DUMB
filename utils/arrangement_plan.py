@@ -341,7 +341,12 @@ def coverage(actions: list[dict]) -> dict:
     applied = sum(
         a.get("execution") in {"applied", "already_present"} for a in required
     )
-    verified = sum(a.get("verification") == "passed" for a in required)
+    not_applicable = sum(a.get("execution") == "not_applicable" for a in required)
+    verified = sum(
+        a.get("verification") == "passed"
+        and a.get("execution") != "not_applicable"
+        for a in required
+    )
     return {
         "denominator": count,
         "required": count,
@@ -351,6 +356,7 @@ def coverage(actions: list[dict]) -> dict:
         "unknown": sum(a.get("automation") == "unknown" for a in required),
         "unsupported": sum(a.get("automation") == "unsupported" for a in required),
         "applied": applied,
+        "not_applicable": not_applicable,
         "verified": verified,
         "waiting_input": sum(a.get("execution") == "waiting_input" for a in required),
         "failed": sum(a.get("execution") == "failed" for a in required),
@@ -358,7 +364,7 @@ def coverage(actions: list[dict]) -> dict:
         "supported_percent": (
             round(100 * (automatic + after_input) / count, 1) if count else None
         ),
-        "definition": "Unweighted required setup actions for this plan version; applied settings and verified connections are separate. Credentials/account choices remain human actions.",
+        "definition": "Unweighted required setup actions for this plan version; applied settings, independently verified connections and not-applicable tasks are separate. Credentials/account choices remain human actions.",
     }
 
 

@@ -308,9 +308,9 @@ MANUAL_TASKS = {
     "decypharr": (
         (
             "indexers",
-            "Choose and authenticate indexers",
-            "Review the selected Prowlarr feeds and add any required private indexer credentials. Conditional Zilean/StremThru feeds do not configure your Usenet indexer accounts.",
-            True,
+            "Use the existing Prowlarr and Arr indexers",
+            "Decypharr has no direct Prowlarr/indexer settings in the managed setup. Keep indexer accounts in Prowlarr and use the connected Arr apps; do not duplicate them in Decypharr.",
+            False,
         ),
     ),
     "altmount": (
