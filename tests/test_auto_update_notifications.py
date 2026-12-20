@@ -139,6 +139,120 @@ class UpdateNotificationTests(unittest.TestCase):
             self.assertIn("DUMB Frontend", process_handler.process_names)
             process_handler.stop_process.assert_not_called()
 
+    def test_frontend_stop_refusal_keeps_current_runtime_and_skips_rollback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "frontend"
+            target.mkdir()
+            (target / "old-runtime").write_text("old", encoding="utf-8")
+            updater, process_handler, config = self._frontend_transaction_updater(
+                target
+            )
+            updater._mark_update_downtime_started = Mock()
+            process_handler.stop_process.side_effect = None
+            process_handler.stop_process.return_value = (
+                False,
+                "Fixture lifecycle blocker",
+            )
+
+            def installer():
+                candidate = Path(config["config_dir"])
+                (candidate / "package.json").write_text("{}", encoding="utf-8")
+                entry = candidate / ".output" / "server" / "index.mjs"
+                entry.parent.mkdir(parents=True)
+                entry.write_text("export default {}", encoding="utf-8")
+                return True, None
+
+            with (
+                patch(
+                    "utils.transactional_install.install_cache_root",
+                    return_value=root / "cache",
+                ),
+                patch.object(CONFIG_MANAGER, "save_config", create=True),
+            ):
+                success, message = updater._transactional_frontend_update(
+                    "DUMB Frontend",
+                    config,
+                    "dumb_frontend",
+                    None,
+                    "v1.80.0",
+                    installer,
+                )
+
+            self.assertFalse(success)
+            self.assertIn("rollback was not attempted", message)
+            self.assertIn("DUMB Frontend", process_handler.process_names)
+            self.assertTrue((target / "old-runtime").is_file())
+            self.assertFalse((target / ".output").exists())
+            updater.start_process.assert_not_called()
+            updater._mark_update_downtime_started.assert_not_called()
+
+    def test_tpa_stop_refusal_keeps_current_runtime_and_skips_rollback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "traefik-proxy-admin"
+            target.mkdir()
+            (target / "old-runtime").write_text("old", encoding="utf-8")
+            updater = self._updater()
+            process_handler = Mock()
+            process_handler.process_names = {"Traefik Proxy Admin"}
+            process_handler.setup_tracker = {"Traefik Proxy Admin"}
+            process_handler.setup_tracker_lock = threading.Lock()
+            process_handler.stop_process.return_value = (
+                False,
+                "Fixture lifecycle blocker",
+            )
+            updater.process_handler = process_handler
+            updater.start_process = Mock(return_value=(Mock(), None))
+            updater._wait_for_update_health = Mock(return_value=(True, None))
+            updater._mark_update_downtime_started = Mock()
+            config = {
+                "config_dir": str(target),
+                "exclude_dirs": [],
+                "env": {},
+            }
+
+            def installer():
+                candidate = Path(config["config_dir"])
+                (candidate / "package.json").write_text("{}", encoding="utf-8")
+                build_id = candidate / ".next" / "BUILD_ID"
+                build_id.parent.mkdir(parents=True)
+                build_id.write_text("fixture", encoding="utf-8")
+                return True, None
+
+            install_cache = Mock()
+            install_cache.restore_artifact.return_value = (False, None)
+            install_cache.build_key.return_value = "fixture-build"
+            with (
+                patch(
+                    "utils.transactional_install.install_cache_root",
+                    return_value=root / "cache",
+                ),
+                patch.object(CONFIG_MANAGER, "save_config", create=True),
+                patch("utils.auto_update.INSTALL_CACHE", install_cache),
+                patch(
+                    "utils.auto_update.subprocess.run",
+                    side_effect=FileNotFoundError,
+                ),
+            ):
+                success, message = updater._transactional_tpa_update(
+                    "Traefik Proxy Admin",
+                    config,
+                    "traefik_proxy_admin",
+                    None,
+                    "fixture-source",
+                    installer,
+                )
+
+            self.assertFalse(success)
+            self.assertIn("rollback was not attempted", message)
+            self.assertIn("Traefik Proxy Admin", process_handler.process_names)
+            self.assertTrue((target / "old-runtime").is_file())
+            self.assertFalse((target / ".next").exists())
+            updater.start_process.assert_not_called()
+            updater._mark_update_downtime_started.assert_not_called()
+            self.assertEqual(2, process_handler.stop_process.call_count)
+
     def test_frontend_candidate_verification_reports_missing_artifacts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -425,6 +539,25 @@ class UpdateNotificationTests(unittest.TestCase):
             "Example", config, "example", None
         )
         updater._wait_for_update_health.assert_called_once_with("Example")
+
+    def test_runtime_recovery_retains_snapshot_when_current_process_wont_stop(self):
+        updater = self._updater()
+        snapshot = Mock()
+        updater._rollback_snapshots["Example"] = snapshot
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.stop_process.return_value = (
+            False,
+            "Fixture lifecycle blocker",
+        )
+
+        with patch("utils.auto_update.INSTALL_CACHE.update_operation") as update_op:
+            restored = updater._recover_pending_snapshot("Example")
+
+        self.assertFalse(restored)
+        self.assertIs(updater._rollback_snapshots["Example"], snapshot)
+        snapshot.rollback.assert_not_called()
+        update_op.assert_not_called()
 
     def test_runtime_recovery_reports_failure_when_previous_version_will_not_start(
         self,

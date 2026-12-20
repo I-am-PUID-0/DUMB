@@ -917,7 +917,21 @@ def _setup_traefik_locked(
     if not _traefik_version_matches(pinned_version):
         process_name = traefik_config.get("process_name", "Traefik")
         if process_name in process_handler.process_names:
-            process_handler.stop_process(process_name)
+            stop_result = process_handler.stop_process(process_name)
+            if stop_result is False or (
+                isinstance(stop_result, tuple)
+                and bool(stop_result)
+                and stop_result[0] is False
+            ):
+                reason = (
+                    stop_result[1]
+                    if isinstance(stop_result, tuple) and len(stop_result) > 1
+                    else None
+                )
+                detail = f"Could not stop {process_name}; its binary was not replaced."
+                if reason:
+                    detail = f"{detail} {reason}"
+                return False, detail
     if configure_only:
         traefik_bin = get_traefik_bin()
         if not os.path.exists(traefik_bin):

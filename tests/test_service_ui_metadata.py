@@ -471,6 +471,38 @@ class ServiceUiToggleTests(unittest.TestCase):
         self.process_handler.start_process.assert_not_called()
         self.assertFalse(result["enabled"])
 
+    def test_stop_refusal_aborts_enabled_toggle_without_starting_traefik(self):
+        self.process_handler.stop_process.return_value = (
+            False,
+            "process group remains active",
+        )
+
+        with self.assertRaises(self.namespace["HTTPException"]) as raised:
+            self.toggle(True)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Traefik", raised.exception.detail)
+        self.assertIn("process group remains active", raised.exception.detail)
+        self.assertFalse(self.config["traefik"]["enabled"])
+        self.save_config.assert_not_called()
+        self.ensure.assert_not_called()
+        self.setup.assert_not_called()
+        self.process_handler.start_process.assert_not_called()
+
+    def test_stop_refusal_aborts_disabled_toggle_without_config_change(self):
+        self.process_handler.stop_process.return_value = False
+
+        with self.assertRaises(self.namespace["HTTPException"]) as raised:
+            self.toggle(False)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Traefik", raised.exception.detail)
+        self.assertFalse(self.config["traefik"]["enabled"])
+        self.save_config.assert_not_called()
+        self.ensure.assert_not_called()
+        self.setup.assert_not_called()
+        self.process_handler.start_process.assert_not_called()
+
     def test_concurrent_toggles_serialize_config_and_process_lifecycle(self):
         setup_started = threading.Event()
         release_setup = threading.Event()
@@ -544,7 +576,7 @@ class ServiceUiToggleTests(unittest.TestCase):
         finally:
             release_setup.set()
 
-        self.assertEqual(actions, ["setup-start", "setup-end", "stop", "start", "stop"])
+        self.assertEqual(actions, ["stop", "setup-start", "setup-end", "start", "stop"])
         self.assertEqual([result["enabled"] for result in results], [True, False])
         self.assertFalse(self.config["traefik"]["enabled"])
 

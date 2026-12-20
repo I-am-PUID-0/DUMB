@@ -1660,7 +1660,15 @@ class InfiniDyskV2PostgresManager:
             )
             self._save(job)
             name = self._service().get("process_name", "InfiniDysk")
-            self.process_handler.stop_process(name)
+            stop_result = self.process_handler.stop_process(name)
+            if stop_result is False or (
+                isinstance(stop_result, tuple)
+                and bool(stop_result)
+                and stop_result[0] is False
+            ):
+                raise NativePostgresError(
+                    "InfiniDysk did not stop safely; no database files were changed."
+                )
             if (
                 self.process_handler._prefixed_name(name)
                 in self.process_handler.process_names

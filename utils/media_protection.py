@@ -55,6 +55,26 @@ def _normalize_name(value: Any) -> str:
     return "".join(ch for ch in str(value or "").lower() if ch.isalnum())
 
 
+def _process_stop_error(result: Any) -> str | None:
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and result and result[0] is False:
+        reason = result[1] if len(result) > 1 else None
+        return (
+            str(reason)
+            if reason
+            else "The process handler refused to stop the service."
+        )
+    return None
+
+
+def _request_process_stop(process_handler, process_name: str) -> str | None:
+    try:
+        return _process_stop_error(process_handler.stop_process(process_name))
+    except Exception as error:
+        return str(error) or "The process handler failed to stop the service."
+
+
 def _process_config(process_name: str) -> tuple[str | None, dict | None]:
     key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
     if not key:
@@ -937,13 +957,41 @@ class MediaProtectionManager:
                         entry["process_name"],
                         error,
                     )
-                if override != "keep_running":
-                    state["stopped_by_dumb"] = True
             incident["media_servers"].append(state)
             with self.lock:
                 self._save()
-            if state["stopped_by_dumb"]:
-                self.process_handler.stop_process(entry["process_name"])
+            if entry["running"] and override != "keep_running":
+                stop_error = _request_process_stop(
+                    self.process_handler, entry["process_name"]
+                )
+                if stop_error:
+                    state["stop_error"] = stop_error
+                    preflight_entry = next(
+                        (
+                            candidate
+                            for candidate in preflight["media_servers"]
+                            if candidate.get("process_name") == entry["process_name"]
+                        ),
+                        None,
+                    )
+                    if preflight_entry is not None:
+                        preflight_entry["stop_error"] = stop_error
+                    preflight["blocked"] = True
+                    preflight["stop_failed"] = entry["process_name"]
+                    preflight["stop_error"] = stop_error
+                    self.logger.warning(
+                        "Planned %s was deferred because %s could not be stopped: %s",
+                        action,
+                        entry["process_name"],
+                        stop_error,
+                    )
+                    self.complete_planned(token, success=False)
+                    self._recover(token)
+                    return {"status": "deferred", "token": None, "preflight": preflight}
+                state["stopped_by_dumb"] = True
+                state.pop("stop_error", None)
+                with self.lock:
+                    self._save()
         notify_event(
             "media.protection.activated",
             "warning",
@@ -1014,16 +1062,29 @@ class MediaProtectionManager:
                     ):
                         state["guard_retry_after_at"] = time.time() + retry_after
                 activity = entry.get("activity") or {}
-                if (
+                should_stop = (
                     entry["policy"].get("stop_when_idle_on_outage", True)
                     and activity.get("state") == "idle"
-                ):
-                    state["stopped_by_dumb"] = True
+                )
             incident["media_servers"].append(state)
             with self.lock:
                 self._save()
-            if state["stopped_by_dumb"]:
-                self.process_handler.stop_process(entry["process_name"])
+            if should_stop:
+                stop_error = _request_process_stop(
+                    self.process_handler, entry["process_name"]
+                )
+                if stop_error:
+                    state["stop_error"] = stop_error
+                    self.logger.warning(
+                        "Could not stop idle media server %s during storage outage protection: %s",
+                        entry["process_name"],
+                        stop_error,
+                    )
+                else:
+                    state["stopped_by_dumb"] = True
+                    state.pop("stop_error", None)
+                with self.lock:
+                    self._save()
         notify_event(
             "media.protection.outage",
             "critical",
@@ -1203,7 +1264,20 @@ class MediaProtectionManager:
             ).activity()
             if activity.get("state") != "idle":
                 return False
-            self.process_handler.stop_process(process_name)
+            stop_error = _request_process_stop(self.process_handler, process_name)
+            if stop_error:
+                with self.lock:
+                    current = self.incidents.get(token)
+                    for current_state in (current or {}).get("media_servers", []):
+                        if current_state.get("process_name") == process_name:
+                            current_state["stop_error"] = stop_error
+                    self._save()
+                self.logger.warning(
+                    "Could not stop idle media server %s during storage outage protection: %s",
+                    process_name,
+                    stop_error,
+                )
+                return False
             with self.lock:
                 current = self.incidents.get(token)
                 if not current:
@@ -1211,6 +1285,7 @@ class MediaProtectionManager:
                 for current_state in current.get("media_servers", []):
                     if current_state.get("process_name") == process_name:
                         current_state["stopped_by_dumb"] = True
+                        current_state.pop("stop_error", None)
                 self._save()
             return True
 

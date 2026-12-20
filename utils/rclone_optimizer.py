@@ -1602,7 +1602,20 @@ class RcloneOptimizerManager:
         self, process_name: str, instance: dict[str, Any]
     ) -> None:
         """Restart rclone only after its previous FUSE mount is detached."""
-        self.process_handler.stop_process(process_name)
+        stop_result = self.process_handler.stop_process(process_name)
+        if stop_result is False or (
+            isinstance(stop_result, tuple) and stop_result and stop_result[0] is False
+        ):
+            reason = (
+                stop_result[1]
+                if isinstance(stop_result, tuple) and len(stop_result) > 1
+                else None
+            )
+            detail = f": {reason}" if reason else "."
+            raise RcloneOptimizerError(
+                "rclone could not be stopped safely; its production mount was not "
+                f"detached or restarted{detail}"
+            )
         mount_path = self._mount_path(instance)
         if not self._unmount(mount_path):
             raise RcloneOptimizerError(

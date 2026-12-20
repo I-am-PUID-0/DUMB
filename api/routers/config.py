@@ -1064,18 +1064,18 @@ async def update_config(
                         service_config,
                         merged,
                     )
-            for key, value in updates.items():
-                if (
-                    key in service_config
-                    or key in allowed_schema_keys
-                    or key in allowed_dynamic_keys
-                ):
-                    service_config[key] = value
-                else:
-                    logger.error(f"Invalid configuration key for {process_name}: {key}")
-                    raise HTTPException(
-                        status_code=400, detail=f"Invalid configuration key: {key}"
-                    )
+            valid_keys = (
+                set(service_config) | allowed_schema_keys | allowed_dynamic_keys
+            )
+            invalid_keys = [key for key in updates if key not in valid_keys]
+            if invalid_keys:
+                key = invalid_keys[0]
+                logger.error(f"Invalid configuration key for {process_name}: {key}")
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid configuration key: {key}"
+                )
+
+            service_config.update(updates)
 
             if persist:
                 logger.info(f"Persisting updated config for service '{process_name}'")
@@ -1508,6 +1508,25 @@ def _toggle_service_ui_sync(
         traefik_cfg = CONFIG_MANAGER.config.get("traefik", {})
         process_name = traefik_cfg.get("process_name", "Traefik")
 
+        stop_result = process_handler.stop_process(process_name)
+        stop_refused = stop_result is False or (
+            isinstance(stop_result, tuple)
+            and bool(stop_result)
+            and stop_result[0] is False
+        )
+        if stop_refused:
+            reason = (
+                stop_result[1]
+                if isinstance(stop_result, tuple) and len(stop_result) > 1
+                else None
+            )
+            detail = (
+                f"Failed to stop {process_name}; service UI settings were not changed."
+            )
+            if reason:
+                detail = f"{detail} {reason}"
+            raise HTTPException(status_code=409, detail=detail)
+
         traefik_cfg["enabled"] = enabled
         CONFIG_MANAGER.config["traefik"] = traefik_cfg
         CONFIG_MANAGER.save_config()
@@ -1522,10 +1541,7 @@ def _toggle_service_ui_sync(
 
         if enabled:
             setup_traefik(process_handler)
-            process_handler.stop_process(process_name)
             process_handler.start_process(process_name)
-        else:
-            process_handler.stop_process(process_name)
 
         return {
             "enabled": enabled,
@@ -1556,6 +1572,8 @@ async def toggle_service_ui(
             request_scheme,
             request_host_header,
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to toggle service UI: {e}")
         raise HTTPException(status_code=500, detail="Failed to toggle service UI")

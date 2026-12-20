@@ -961,7 +961,22 @@ def migrate_legacy_role_dmb_to_dumb(
                 "PostgreSQL dump complete. Proceeding with cluster reinitialization..."
             )
 
-            process_handler.stop_process(postgres_process_name)
+            stop_result = process_handler.stop_process(postgres_process_name)
+            if stop_result is False or (
+                isinstance(stop_result, tuple)
+                and bool(stop_result)
+                and stop_result[0] is False
+            ):
+                detail = (
+                    stop_result[1]
+                    if isinstance(stop_result, tuple) and len(stop_result) > 1
+                    else None
+                )
+                return (
+                    False,
+                    "PostgreSQL could not be stopped safely; cluster files were left untouched."
+                    + (f" {detail}" if detail else ""),
+                )
             process_handler.wait(postgres_process_name)
 
             backup_dir = f"{postgres_config_dir}_backup"
@@ -1228,6 +1243,8 @@ def postgres_setup(process_handler=None):
         )
         if not success:
             logger.warning(error)
+            if str(error or "").startswith("PostgreSQL could not be stopped safely;"):
+                return False, error
 
         success, error = initialize_postgres_databases(
             postgres_host,

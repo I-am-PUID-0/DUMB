@@ -41,6 +41,19 @@ from json import dump
 STARTUP_TERMINAL_PHASES = {"ready", "degraded", "recovery_required", "shutting_down"}
 
 
+def _process_stop_error(result):
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and result and result[0] is False:
+        reason = result[1] if len(result) > 1 else None
+        return (
+            str(reason)
+            if reason
+            else "The process handler refused to stop the service."
+        )
+    return None
+
+
 def _atomic_write_running_processes_file(file_path, running_processes):
     directory = os.path.dirname(file_path) or "."
     os.makedirs(directory, exist_ok=True)
@@ -2297,6 +2310,10 @@ class ProcessHandler:
                             process_description,
                             process_group,
                         )
+                        return (
+                            False,
+                            "The process group remained active after forced shutdown.",
+                        )
                     else:
                         self.logger.info(
                             f"{process_description} process forcefully terminated."
@@ -2349,10 +2366,12 @@ class ProcessHandler:
                     )
             if readiness_stop is not None:
                 self._record_readiness_stopped(*readiness_stop)
+            return True
         except Exception as e:
             self.logger.error(
                 f"Error occurred while stopping {process_description}: {e}"
             )
+            return False, "Service shutdown failed; inspect backend logs."
         finally:
             if intentional_pid is not None:
                 self._intentional_stop_pids.discard(intentional_pid)
@@ -2516,6 +2535,7 @@ class ProcessHandler:
         self.logger.info("Shutdown signal received. Cleaning up...")
         processes_to_stop = list(self.process_names.keys())
         self.logger.info("Processes to stop: %s", ", ".join(processes_to_stop))
+        stop_failures = []
 
         by_key = self._collect_enabled_processes_by_key()
         tiers = [
@@ -2584,9 +2604,14 @@ class ProcessHandler:
                 for future in as_completed(futures):
                     name = futures[future]
                     try:
-                        future.result()
-                        self.logger.info("%s has been stopped successfully.", name)
+                        stop_error = _process_stop_error(future.result())
+                        if stop_error:
+                            stop_failures.append((name, stop_error))
+                            self.logger.error("Could not stop %s: %s", name, stop_error)
+                        else:
+                            self.logger.info("%s has been stopped successfully.", name)
                     except Exception as e:
+                        stop_failures.append((name, "shutdown failed"))
                         self.logger.error("Error stopping %s: %s", name, e)
 
         for tier_name, keys in tiers:
@@ -2610,12 +2635,27 @@ class ProcessHandler:
                                 )
                                 for pgagent_name in pgagent_names:
                                     try:
-                                        self.stop_process(pgagent_name)
-                                        self.logger.info(
-                                            "%s has been stopped successfully.",
-                                            pgagent_name,
+                                        stop_error = _process_stop_error(
+                                            self.stop_process(pgagent_name)
                                         )
+                                        if stop_error:
+                                            stop_failures.append(
+                                                (pgagent_name, stop_error)
+                                            )
+                                            self.logger.error(
+                                                "Could not stop %s: %s",
+                                                pgagent_name,
+                                                stop_error,
+                                            )
+                                        else:
+                                            self.logger.info(
+                                                "%s has been stopped successfully.",
+                                                pgagent_name,
+                                            )
                                     except Exception as e:
+                                        stop_failures.append(
+                                            (pgagent_name, "shutdown failed")
+                                        )
                                         self.logger.error(
                                             "Error stopping %s: %s",
                                             pgagent_name,
@@ -2623,9 +2663,18 @@ class ProcessHandler:
                                         )
                             self._log_postgres_connections()
                         try:
-                            self.stop_process(name)
-                            self.logger.info("%s has been stopped successfully.", name)
+                            stop_error = _process_stop_error(self.stop_process(name))
+                            if stop_error:
+                                stop_failures.append((name, stop_error))
+                                self.logger.error(
+                                    "Could not stop %s: %s", name, stop_error
+                                )
+                            else:
+                                self.logger.info(
+                                    "%s has been stopped successfully.", name
+                                )
                         except Exception as e:
+                            stop_failures.append((name, "shutdown failed"))
                             self.logger.error("Error stopping %s: %s", name, e)
                 continue
 
@@ -2651,14 +2700,25 @@ class ProcessHandler:
                 for future in as_completed(futures):
                     name = futures[future]
                     try:
-                        future.result()
-                        self.logger.info("%s has been stopped successfully.", name)
+                        stop_error = _process_stop_error(future.result())
+                        if stop_error:
+                            stop_failures.append((name, stop_error))
+                            self.logger.error("Could not stop %s: %s", name, stop_error)
+                        else:
+                            self.logger.info("%s has been stopped successfully.", name)
                     except Exception as e:
+                        stop_failures.append((name, "shutdown failed"))
                         self.logger.error("Error stopping %s: %s", name, e)
         self._update_running_processes_file()
         self.shutdown_threads()
         time.sleep(5)
-        self.unmount_all()
+        if stop_failures:
+            self.logger.critical(
+                "Skipping mount cleanup because managed services did not stop safely: %s",
+                ", ".join(sorted({name for name, _reason in stop_failures})),
+            )
+        else:
+            self.unmount_all()
         uvicorn.Server.should_exit = True
         self.logger.info("Shutdown complete.")
         sys.exit(exit_code)
@@ -3098,7 +3158,34 @@ class ProcessHandler:
                     self._clear_pending_restart(process_name)
                     return
                 if process_name in self.process_names:
-                    self.stop_process(process_name, disable_restart=False)
+                    try:
+                        stop_error = _process_stop_error(
+                            self.stop_process(process_name, disable_restart=False)
+                        )
+                    except Exception:
+                        stop_error = "Service shutdown failed; inspect backend logs."
+                    if stop_error:
+                        message = (
+                            f"Could not stop {process_name} safely before auto-restart: "
+                            f"{stop_error}"
+                        )
+                        with self.auto_restart_lock:
+                            state = self._get_restart_state(process_name)
+                            state["restart_attempts"] += 1
+                            state["recent_attempts"].append(time.time())
+                            state["restart_failures"] += 1
+                            state["last_failure_reason"] = message
+                            state["pending"] = False
+                            state["next_restart_time"] = None
+                        self.logger.error(message)
+                        notify_event(
+                            "service.auto_restart.failed",
+                            "critical",
+                            f"Auto-restart failed for {process_name}",
+                            redact_sensitive_log_data(message),
+                            service_name=process_name,
+                        )
+                        return
 
                 with self.auto_restart_lock:
                     state = self._get_restart_state(process_name)
