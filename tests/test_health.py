@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import types
 import unittest
 from unittest.mock import patch
@@ -42,6 +43,37 @@ class HealthRouterTests(unittest.TestCase):
 
         called_kwargs = run.call_args.kwargs
         self.assertEqual(called_kwargs["timeout"], 8)
+
+    def test_healthcheck_subprocess_does_not_block_event_loop(self):
+        release_subprocess = threading.Event()
+        result = types.SimpleNamespace(returncode=0, stderr="")
+
+        def wait_for_release(*_args, **_kwargs):
+            release_subprocess.wait()
+            return result
+
+        async def verify_responsiveness():
+            health_request = asyncio.create_task(health_router.health_check())
+            heartbeat = asyncio.create_task(asyncio.sleep(0.02))
+            await heartbeat
+            responsive = not release_subprocess.is_set()
+            release_subprocess.set()
+            response = await health_request
+            return responsive, response
+
+        release_timer = threading.Timer(1, release_subprocess.set)
+        release_timer.start()
+        try:
+            with patch.object(
+                health_router.subprocess, "run", side_effect=wait_for_release
+            ):
+                responsive, response = asyncio.run(verify_responsiveness())
+        finally:
+            release_subprocess.set()
+            release_timer.cancel()
+
+        self.assertTrue(responsive)
+        self.assertEqual(response, {"status": "healthy"})
 
     def test_health_sanitizes_newlines_in_stderr(self):
         result = types.SimpleNamespace(returncode=1, stderr="boom\nline2\nline3")
