@@ -239,6 +239,14 @@ Variables required by DUMB:
 | `PGID`         | `1000`   | Managed-service group ID; must be greater than `0` |
 | `TZ`           | `(null)` | Your time zone listed as `Area/Location` |
 
+DUMB checks and attempts to repair ownership of its managed paths at every
+startup. Keep `PUID` and `PGID` aligned with an existing `DUMB` account.
+Changing them on an installed system requires a controlled account and
+persistent-data ownership migration. Host mount rules can still prevent
+ownership changes, including read-only mounts, network filesystems with root
+squashing, and restrictive ACLs.
+In those cases, align the host-side UID/GID or mount permissions with DUMB.
+
 See the [.env.example](https://github.com/I-am-PUID-0/DUMB/blob/master/.env.example)
 
 ## 🌐 Default Ports Used

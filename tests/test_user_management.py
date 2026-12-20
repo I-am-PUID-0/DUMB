@@ -59,15 +59,117 @@ class UserManagementSecurityTests(unittest.TestCase):
                 user_management.ensure_gpu_group_membership("DUMB")
             run.assert_not_called()
 
-    def test_existing_user_reconciles_gpu_groups_on_startup(self):
+    def test_existing_user_rechecks_config_ownership_on_startup(self):
+        values = {
+            "dumb": {"log_dir": "/log"},
+            "rclone": {
+                "instances": {
+                    "remote": {"enabled": True, "mount_dir": "/rclone"}
+                }
+            },
+        }
         with (
+            patch.object(
+                user_management,
+                "config",
+                types.SimpleNamespace(
+                    get=lambda key, default=None: values.get(key, default)
+                ),
+            ),
             patch.object(user_management.grp, "getgrgid"),
-            patch.object(user_management.pwd, "getpwnam"),
-            patch.object(user_management, "ensure_gpu_group_membership") as reconcile,
-            patch.object(user_management, "migrate_symlinks"),
+            patch.object(
+                user_management.pwd,
+                "getpwnam",
+                return_value=types.SimpleNamespace(pw_uid=1000, pw_gid=1000),
+            ),
+            patch.object(user_management.os.path, "exists", return_value=True),
+            patch.object(user_management.os, "makedirs") as ensure_directory,
+            patch.object(
+                user_management.os,
+                "stat",
+                return_value=types.SimpleNamespace(st_uid=2000, st_gid=2000),
+            ),
+            patch.object(user_management.os, "chown"),
+            patch.object(
+                user_management, "ensure_gpu_group_membership"
+            ) as reconcile_groups,
+            patch.object(
+                user_management, "chown_recursive", return_value=(True, None)
+            ) as recursive_chown,
+            patch.object(
+                user_management, "chown_single", return_value=(True, None)
+            ) as mount_directory_chown,
+            patch.object(
+                user_management,
+                "chown_startup_directory",
+                return_value=(True, None),
+            ) as startup_chown,
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "migrate_symlinks") as migrate,
         ):
             user_management.create_system_user()
-        reconcile.assert_called_once_with("DUMB")
+            user_management.create_system_user()
+
+        self.assertEqual(reconcile_groups.call_count, 2)
+        self.assertEqual(
+            sum(
+                call.args == ("/home/DUMB",) and call.kwargs == {"exist_ok": True}
+                for call in ensure_directory.call_args_list
+            ),
+            2,
+        )
+        self.assertEqual(
+            sum(
+                call.args == ("/log", 1000, 1000)
+                for call in recursive_chown.call_args_list
+            ),
+            2,
+        )
+        self.assertEqual(startup_chown.call_count, 2)
+        self.assertEqual(migrate.call_count, 2)
+        self.assertEqual(mount_directory_chown.call_count, 2)
+        self.assertEqual(
+            [call.args for call in mount_directory_chown.call_args_list],
+            [("/rclone", 1000, 1000), ("/rclone", 1000, 1000)],
+        )
+        self.assertFalse(
+            any(
+                call.args[0] == "/rclone"
+                for call in recursive_chown.call_args_list
+            )
+        )
+
+    def test_existing_user_with_changed_ids_fails_with_actionable_error(self):
+        for puid, pgid in ((1001, 1000), (1000, 1002), (1001, 1002)):
+            with self.subTest(puid=puid, pgid=pgid):
+                with (
+                    patch.object(user_management.grp, "getgrgid") as group_lookup,
+                    patch.object(
+                        user_management.pwd,
+                        "getpwnam",
+                        return_value=types.SimpleNamespace(pw_uid=puid, pw_gid=pgid),
+                    ),
+                    patch.object(user_management, "ensure_gpu_group_membership"),
+                    patch.object(user_management.os, "makedirs") as makedirs,
+                    patch.object(user_management.os, "chown") as os_chown,
+                    patch.object(user_management, "chown_recursive") as recursive_chown,
+                    patch.object(
+                        user_management, "chown_startup_directory"
+                    ) as startup_chown,
+                    patch("builtins.open", mock_open()) as open_file,
+                    self.assertRaisesRegex(
+                        ValueError,
+                        rf"DUMB.*{puid}:{pgid}.*PUID/PGID.*1000:1000",
+                    ),
+                ):
+                    user_management.create_system_user()
+
+                group_lookup.assert_not_called()
+                makedirs.assert_not_called()
+                os_chown.assert_not_called()
+                recursive_chown.assert_not_called()
+                startup_chown.assert_not_called()
+                open_file.assert_not_called()
 
     def _symlink_migration_calls(
         self,
