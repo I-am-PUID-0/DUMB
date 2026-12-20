@@ -38,6 +38,15 @@ def _load_config_manager_class():
 
 
 class EnvExampleGeneratorTests(unittest.TestCase):
+    def test_runtime_only_prometheus_token_is_generated_outside_config_tree(self):
+        config = {"puid": 1000}
+
+        generated = generate_env_example.generate_env_example(config)
+
+        self.assertIn("# Runtime-only Variables", generated)
+        self.assertIn("DUMB_PROMETHEUS_TOKEN=", generated)
+        self.assertNotIn("prometheus_token", json.dumps(config))
+
     def test_generate_env_example_flattens_scalars_and_collections(self):
         generated = generate_env_example.generate_env_example(
             {

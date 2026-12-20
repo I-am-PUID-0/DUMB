@@ -1,4 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+import os
+import secrets
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import Response
+from prometheus_client import CONTENT_TYPE_LATEST
 from fastapi.concurrency import run_in_threadpool
 from utils.dependencies import (
     get_api_state,
@@ -15,9 +22,20 @@ from utils.metrics_postgres import (
     MetricsPostgresActivationError,
     activate_metrics_postgresql,
 )
-import time
+from utils.prometheus_metrics import render_prometheus_system_metrics
 
 metrics_router = APIRouter()
+_PROMETHEUS_TOKEN_SECRET_PATH = Path("/run/secrets/DUMB_PROMETHEUS_TOKEN")
+
+
+def _get_prometheus_token():
+    try:
+        secret = _PROMETHEUS_TOKEN_SECRET_PATH.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        secret = ""
+    except (OSError, UnicodeError):
+        return ""
+    return secret or os.environ.get("DUMB_PROMETHEUS_TOKEN", "").strip()
 
 
 async def _history_request(operation, *args, **kwargs):
@@ -33,6 +51,37 @@ async def get_metrics_snapshot(
     current_user: str = Depends(get_optional_current_user),
 ):
     return await run_in_threadpool(collector.snapshot)
+
+
+@metrics_router.get("/prometheus", summary="Prometheus system metrics")
+async def get_prometheus_metrics(
+    authorization: str | None = Header(default=None),
+    collector=Depends(get_metrics_collector),
+):
+    token = _get_prometheus_token()
+    if not token:
+        raise HTTPException(status_code=404, detail="Prometheus metrics are disabled")
+
+    scheme, separator, supplied_token = (authorization or "").partition(" ")
+    if (
+        scheme.lower() != "bearer"
+        or not separator
+        or not supplied_token.strip()
+        or not secrets.compare_digest(
+            supplied_token.strip().encode("utf-8"), token.encode("utf-8")
+        )
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid Prometheus bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    system = await run_in_threadpool(collector.system_metrics)
+    return Response(
+        content=render_prometheus_system_metrics(system),
+        media_type=CONTENT_TYPE_LATEST,
+    )
 
 
 @metrics_router.get("/filesystems")

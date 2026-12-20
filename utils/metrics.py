@@ -97,6 +97,10 @@ class MetricsCollector:
             ),
         }
 
+    def system_metrics(self):
+        """Collect system metrics without inspecting managed apps or integrations."""
+        return self._collect_system_metrics()
+
     def _collect_system_metrics(self):
         from utils.config_loader import CONFIG_MANAGER
 
