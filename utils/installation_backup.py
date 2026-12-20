@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
+import errno
 import hashlib
 import json
 import os
@@ -91,6 +92,32 @@ _SCHEDULE = {
     "service_ids": [],
 }
 _BLOCKER = "An installation backup or restore owns managed state, or its retained recovery requires review."
+
+
+def _unexpected_failure(error, stage):
+    # Only controlled stage names and OS error codes, never exception text,
+    # filenames, provider URLs, or credentials.
+    phase = (
+        stage
+        if stage
+        in {
+            "classifying",
+            "inventorying",
+            "archiving",
+            "checking_source",
+            "verifying",
+            "publishing",
+            "resuming",
+            "starting",
+            "stopping",
+            "staging",
+            "restoring",
+        }
+        else "the installation operation"
+    )
+    if isinstance(error, OSError) and error.errno in errno.errorcode:
+        return f"Filesystem error during {phase}: {errno.errorcode[error.errno]} ({os.strerror(error.errno)})."
+    return f"An unexpected filesystem or lifecycle error occurred during {phase}."
 
 
 class InstallationBackupError(RuntimeError):
@@ -1978,7 +2005,11 @@ class InstallationBackupManager:
                 "created_at": self.clock(),
                 "compatibility": plan["compatibility"],
                 "roots": [
-                    {k: value for k, value in root.items() if k != "exclusions"}
+                    {
+                        k: value
+                        for k, value in root.items()
+                        if k not in {"exclusions", "controller_logs"}
+                    }
                     for root in plan["roots"]
                 ],
                 "excluded": deepcopy(EXCLUSIONS),
@@ -2152,6 +2183,7 @@ class InstallationBackupManager:
                 cancelled = isinstance(error, InstallationBackupCancelled)
                 with self._lock:
                     self._cancel_closed = True
+                current = self._job(identifier)
                 # Never expose archive payloads, environment values or credentials in API errors.
                 detail = (
                     str(error)
@@ -2163,9 +2195,8 @@ class InstallationBackupManager:
                             BackupStorageError,
                         ),
                     )
-                    else "An unexpected filesystem or lifecycle error occurred."
+                    else _unexpected_failure(error, current.get("stage"))
                 )
-                current = self._job(identifier)
                 if current.get("service_restore_committed"):
                     self._finish(
                         identifier,

@@ -15,6 +15,7 @@ from utils.installation_backup_codec import compression_kind, estimated_stored_b
 from utils.backup_storage import mount_records, paths_overlap, require_local_path
 from utils.installation_backup_archive import (
     InstallationArchiveError,
+    controller_log_only,
     identity,
     source_rows,
     manifest,
@@ -58,6 +59,9 @@ FORBIDDEN_ROOTS = {
 }
 CONTROL_KEYS = {"dumb", "dumb_frontend"}
 EXCLUSIONS = [
+    {
+        "reason": "Dated DUMB controller logs in the configured log folder under configuration are excluded."
+    },
     {"reason": "External services and databases are not copied."},
     {
         "reason": "Silo secret files supplied outside config_dir are excluded; retain their original encryption key and database credentials separately for recovery."
@@ -273,6 +277,44 @@ def _effective_persistence(key, service, data_root):
     return directories, databases
 
 
+def _retain_controller_logs(config, config_path, declared, roots, exclusions):
+    # Restore protects direct children in place. Never exclude a whole config
+    # root, a shared directory, a symlink, or another service's declared state.
+    settings = config.get("dumb") or {}
+    name = settings.get("log_name", "DUMB")
+    configured = Path(settings.get("log_dir") or "/log")
+    parent = Path(config_path).parent
+    root = roots.get(str(parent))
+    if (
+        not root
+        or not isinstance(name, str)
+        or not name
+        or not configured.is_absolute()
+    ):
+        return
+    # A separate /log bind can also be visible as the config tree's log child.
+    path = configured if configured.parent == parent else parent / "log"
+    if (
+        path.is_symlink()
+        or not path.is_dir()
+        or not configured.is_dir()
+        or not path.samefile(configured)
+    ):
+        return
+    if any(path == item or path in item.parents for item in declared):
+        return
+    if any(path == Path(item) or path in Path(item).parents for item in exclusions):
+        return
+    expected = identity(path.lstat())
+    root["controller_logs"] = {
+        "path": str(path),
+        "name": name,
+        "identity": expected,
+    }
+    if controller_log_only(path, name, expected):
+        exclusions.append(str(path))
+
+
 def collect_roots(config, config_path, state_root, storage):
     """All configured persistence, not only currently enabled services."""
     candidates = [(str(Path(config_path).parent), "configuration", False)]
@@ -385,6 +427,7 @@ def collect_roots(config, config_path, state_root, storage):
                     _backup_profile_overlap_message(profile_path, source)
                 )
         exclusions.append(str(profile_path))
+    _retain_controller_logs(config, config_path, declared_paths, roots, exclusions)
     selected = []
     for path, row in sorted(roots.items(), key=lambda x: len(Path(x[0]).parts)):
         if any(

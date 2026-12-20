@@ -23,10 +23,10 @@ from utils.infinidysk_v2_migration import (
     _identity,
     _path,
 )
+from utils.infinidysk_v2_prepared import verified_activation_runtime
 from utils.infinidysk_v2_runtime import (
     AUTH_FILE,
     MARKER,
-    installed_v2_version,
     native_api_request,
     native_auth,
     native_database_dependency_urls,
@@ -42,6 +42,12 @@ from utils.infinidysk_v2_topology import (
 )
 
 _MESSAGES = {
+    "configuration_changed": "The activated InfiniDysk configuration no longer matches the accepted plan.",
+    "runtime_changed": "The InfiniDysk executable or release marker could not be verified.",
+    "storage_changed": "The InfiniDysk data directory or database identity could not be verified.",
+    "mount_changed": "The configured library mount path or owner differs from the accepted plan.",
+    "provider_changed": "The native database provider does not match the accepted local SQLite database.",
+    "credentials_changed": "The native credentials, owner or private file permissions could not be verified.",
     "target_changed": "The accepted generation 2 configuration, runtime or data identity changed; recovery remains held.",
     "receipt_changed": "The accepted generation 2 receipt could not be verified; recovery remains held.",
     "scope_changed": "The exact retained consumer scope or configuration changed; recovery remains held.",
@@ -183,9 +189,10 @@ class InfiniDyskV2ConsumerRecovery:
             or str(runtime_dir(service)) != plan["target"]["runtime_dir"]
             or resolve_v2_data_dir(service, configuration.get("data_root") or "/data")
             != plan["target"]["data_dir"]
-            or not installed_v2_version(service)
         ):
-            raise ConsumerRecoveryError("target_changed")
+            raise ConsumerRecoveryError("configuration_changed")
+        if not verified_activation_runtime(plan, service):
+            raise ConsumerRecoveryError("runtime_changed")
         data = _path(plan["target"]["data_dir"])
         runtime = _path(plan["target"]["runtime_dir"])
         database = _path(data / "infinidysk.sqlite")
@@ -203,7 +210,11 @@ class InfiniDyskV2ConsumerRecovery:
             ("binary", stat.S_IFREG),
         ):
             if not identities[key] or identities[key]["mode"] != required:
-                raise ConsumerRecoveryError("target_changed")
+                raise ConsumerRecoveryError(
+                    "storage_changed"
+                    if key in {"data", "database"}
+                    else "runtime_changed"
+                )
         instances = (configuration.get("rclone") or {}).get("instances") or {}
         topology = selected_topology(service, instances)
         if (
@@ -211,20 +222,30 @@ class InfiniDyskV2ConsumerRecovery:
             or len(topology) != 1
             or topology[0]["path"] != job["plan"]["target"]["mount_path"]
         ):
-            raise ConsumerRecoveryError("target_changed")
+            raise ConsumerRecoveryError("mount_changed")
         data_root = configuration.get("data_root") or "/data"
-        providers = native_database_dependency_urls(service, data_root)
+        try:
+            providers = native_database_dependency_urls(service, data_root)
+        except (OSError, ValueError, TypeError):
+            raise ConsumerRecoveryError("provider_changed") from None
         if providers != (f"sqlite:{database}",):
-            raise ConsumerRecoveryError("target_changed")
-        uid = int(configuration.get("puid") or 1000)
+            raise ConsumerRecoveryError("provider_changed")
+        try:
+            credentials = _credential_binding(
+                service, data_root, int(configuration.get("puid") or 1000)
+            )
+        except (OSError, ValueError, TypeError, ConsumerRecoveryError):
+            raise ConsumerRecoveryError("credentials_changed") from None
+        try:
+            marker = _file_binding(runtime / MARKER, 8192)
+        except (OSError, ConsumerRecoveryError):
+            raise ConsumerRecoveryError("runtime_changed") from None
         return {
             **identities,
             "provider_sha256": _digest(providers),
-            "runtime_provenance": _file_binding(runtime / MARKER, 8192),
+            "runtime_provenance": marker,
             "configuration": job["activation_fingerprint"],
-            "credentials": _credential_binding(
-                service, configuration.get("data_root") or "/data", uid
-            ),
+            "credentials": credentials,
         }
 
     def _receipt_path(self, job):
@@ -281,7 +302,7 @@ class InfiniDyskV2ConsumerRecovery:
             target = self._target_binding(job, service)
             candidate = (job.get("snapshot") or {}).get("candidate_identity")
             if candidate != target["data"]:
-                raise ConsumerRecoveryError("target_changed")
+                raise ConsumerRecoveryError("storage_changed")
             private_receipt = copy.deepcopy(receipt)
             private_receipt.pop("native_report_private", None)
             manager._write(self._receipt_path(job), private_receipt)

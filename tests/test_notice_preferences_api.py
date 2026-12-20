@@ -134,8 +134,9 @@ class NoticePreferenceApiTests(unittest.TestCase):
         )
 
         _manager, token = self.enable_accounts()
+        # PATCH and GET both include server_time in the compared snapshots.
         store = CleanuparrNativeSigninPreferencesStore(
-            self.config, persistence_work=lambda: nullcontext()
+            self.config, clock=lambda: 1000, persistence_work=lambda: nullcontext()
         )
         with self.client() as client:
             client.app.dependency_overrides[

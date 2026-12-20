@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 from pathlib import Path, PurePosixPath
 import sqlite3
@@ -24,7 +25,7 @@ from utils.installation_backup_codec import (
     encoded_output,
 )
 
-from utils.backup_storage import mount_records, require_local_path
+from utils.backup_storage import _directory, mount_records, require_local_path
 from utils.infinidysk_v2_archive import _BoundedTarInfo, ArchiveError as _TarSafetyError
 from utils.infinidysk_v2_inventory import (
     _open_directory,
@@ -332,10 +333,34 @@ def _source_ledger_changes(expected, current):
     )
 
 
+def _controller_log_pattern(name):
+    return re.compile(re.escape(name) + r"-[0-9]{4}-[0-9]{2}-[0-9]{2}(?:_[0-9]+)?\.log")
+
+
+def controller_log_only(path, name, expected):
+    """A retained log directory must not conceal unrelated persistence."""
+    pattern = _controller_log_pattern(name)
+    with _directory(path) as descriptor, os.scandir(descriptor) as entries:
+        return identity(os.fstat(descriptor)) == expected and all(
+            pattern.fullmatch(item.name) and item.is_file(follow_symlinks=False)
+            for item in entries
+        )
+
+
 def source_rows(root, exclusions=(), *, content=False, content_progress=None):
     """Descriptor walk; never follows a link or enters a nested mount."""
     root_path = Path(root["path"])
     excluded = {os.path.normpath(str(x)) for x in exclusions}
+    logs = root.get("controller_logs")
+    if (
+        logs
+        and logs["path"] in excluded
+        and not controller_log_only(logs["path"], logs["name"], logs["identity"])
+    ):
+        raise InstallationArchiveError(
+            "The retained controller log directory changed or contains non-log data."
+        )
+    log_pattern = _controller_log_pattern(logs["name"]) if logs else None
     nested_mounts = {os.path.normpath(x["path"]) for x in mount_records()}
     stack = []
     try:
@@ -380,6 +405,16 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
                     "A persistent tree contains a nested mount; its coverage must be resolved before backup."
                 )
             value = os.stat(entry.name, dir_fd=descriptor, follow_symlinks=False)
+            # Mixed log folders can also hold application state. Ignore only
+            # regular controller logs in the exact directory from the plan.
+            if (
+                log_pattern
+                and log_pattern.fullmatch(entry.name)
+                and stat.S_ISREG(value.st_mode)
+                and str(path.parent) == logs["path"]
+                and identity(os.fstat(descriptor)) == logs["identity"]
+            ):
+                continue
             if os.listxattr(path, follow_symlinks=False):
                 raise InstallationArchiveError(
                     "A persistent entry has extended attributes/ACLs; complete metadata preservation is unsupported."

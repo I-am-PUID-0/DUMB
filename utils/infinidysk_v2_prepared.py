@@ -17,6 +17,13 @@ from utils.infinidysk_v2_runtime import (
 )
 
 
+def verified_activation_runtime(plan, service):
+    """Fresh installs use their verified release; only v1 imports use the fixed pin."""
+    if plan.get("mode") == "fresh":
+        return installed_active_v2_version(service)
+    return installed_v2_version(service)
+
+
 class PreparedMigration:
     def __init__(self, manager):
         self.manager = manager
@@ -57,12 +64,7 @@ class PreparedMigration:
         # Fresh preparation installs its selected official release. Only the
         # v1 importer is pinned to beta.6; the fingerprint below still freezes
         # the exact installed artifact through review and later activation.
-        verified = (
-            installed_active_v2_version(service)
-            if mode == "fresh"
-            else installed_v2_version(service)
-        )
-        if not verified:
+        if not verified_activation_runtime(plan, service):
             self._refuse(
                 "The pinned native runtime changed. Keep the recovery archive and restore v1."
                 if mode == "migrate"

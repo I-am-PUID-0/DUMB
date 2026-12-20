@@ -24,6 +24,13 @@ class PreparedExecutor(fixtures.Executor):
     def prepare(self, plan, workspace, progress):
         self.calls.append("native_conversion")
         workspace["capture_source"]()
+        if plan["mode"] == "fresh":
+            runtime.native_auth(
+                {"v2_data_dir": workspace["candidate_data"]},
+                create=True,
+                uid=os.geteuid() or 1000,
+                gid=os.getegid() or 1000,
+            )
         (Path(workspace["candidate_data"]) / "infinidysk.sqlite").write_bytes(
             b"converted database"
         )
@@ -81,6 +88,7 @@ class PreparedMigrationTests(unittest.TestCase):
         self,
         *,
         mode="migrate",
+        backend="rclone",
         release=runtime.RELEASE,
         selector=None,
         expected_status="prepared",
@@ -98,7 +106,7 @@ class PreparedMigrationTests(unittest.TestCase):
                 release_version_enabled=selected != "latest",
             )
         preview = self.manager.preview(
-            {"mode": mode, "mount_backend": "rclone", "import_strategy": "preserve"}
+            {"mode": mode, "mount_backend": backend, "import_strategy": "preserve"}
         )
         self.assertTrue(preview["ready"], preview["blockers"])
         request = {
@@ -114,6 +122,21 @@ class PreparedMigrationTests(unittest.TestCase):
 
     def activation(self, job):
         return {"job_id": job["job_id"], "confirmation": job["activate_confirmation"]}
+
+    def test_fresh_fuse_activation_binds_selected_release_not_import_pin(self):
+        self.config.config["puid"] = os.geteuid() or 1000
+        job = self.prepare(mode="fresh", release="v2.1.0", backend="fuse")
+        completed = self.wait(self.manager.activate(self.activation(job)))
+        self.assertEqual("completed", completed["status"], completed)
+        saved = self.manager._read(self.manager._job_path(job["job_id"]))
+        service = self.config.config["infinidysk"]
+        binding = self.manager._consumer_recovery()._target_binding(saved, service)
+        self.assertEqual(binding["data"], saved["snapshot"]["candidate_identity"])
+        (Path(service["v2_runtime_dir"]) / "infinidysk").write_bytes(b"replaced")
+        with self.assertRaisesRegex(
+            InfiniDyskV2MigrationError, "executable or release marker"
+        ):
+            self.manager._consumer_recovery()._target_binding(saved, service)
 
     def test_fresh_selected_release_prepares_and_activates_after_restart(self):
         job = self.prepare(mode="fresh", release="v2.1.0", selector="latest")
