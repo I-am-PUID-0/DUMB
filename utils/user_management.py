@@ -368,14 +368,22 @@ def _set_user_password(username, hashed_password):
 
 def chown_single(path, user_id, group_id):
     try:
-        stat_info = os.stat(path)
+        stat_info = os.stat(path, follow_symlinks=False)
         if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
-            return
-        os.chown(path, user_id, group_id)
+            return True, None
+        os.chown(path, user_id, group_id, follow_symlinks=False)
+        updated_stat = os.stat(path, follow_symlinks=False)
+        if updated_stat.st_uid != user_id or updated_stat.st_gid != group_id:
+            raise OSError(
+                f"filesystem kept ownership {updated_stat.st_uid}:{updated_stat.st_gid}"
+            )
+        return True, None
     except FileNotFoundError:
-        pass
-    except Exception as e:
-        logger.error(f"Error changing ownership of '{path}': {e}")
+        return True, None
+    except Exception as error:
+        message = f"Error changing ownership of '{path}': {error}"
+        logger.error(message)
+        return False, message
 
 
 def _decode_mountinfo_path(value):
@@ -432,6 +440,13 @@ def get_dynamic_workers(directory=None):
 
 def chown_recursive(directory, user_id, group_id):
     try:
+        try:
+            root_stat = os.lstat(directory)
+        except FileNotFoundError:
+            return True, None
+        if stat.S_ISLNK(root_stat.st_mode):
+            return chown_single(directory, user_id, group_id)
+
         max_workers = get_dynamic_workers(directory)
         start_time = time.time()
         logger.debug(
@@ -439,21 +454,48 @@ def chown_recursive(directory, user_id, group_id):
             max_workers,
             _filesystem_type(directory) or "unknown filesystem",
         )
+        walk_errors = []
+        futures = []
         submitted = 0
+
+        def record_walk_error(error):
+            walk_errors.append(error)
+
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for root, dirs, files in os.walk(directory):
+            for root, dirs, files in os.walk(
+                directory, followlinks=False, onerror=record_walk_error
+            ):
                 for dir_name in dirs:
-                    executor.submit(
-                        chown_single, os.path.join(root, dir_name), user_id, group_id
+                    path = os.path.join(root, dir_name)
+                    futures.append(
+                        (path, executor.submit(chown_single, path, user_id, group_id))
                     )
                     submitted += 1
                 for file_name in files:
-                    executor.submit(
-                        chown_single, os.path.join(root, file_name), user_id, group_id
+                    path = os.path.join(root, file_name)
+                    futures.append(
+                        (path, executor.submit(chown_single, path, user_id, group_id))
                     )
                     submitted += 1
-            executor.submit(chown_single, directory, user_id, group_id)
+            futures.append(
+                (directory, executor.submit(chown_single, directory, user_id, group_id))
+            )
             submitted += 1
+
+            ownership_errors = list(walk_errors)
+            for path, future in futures:
+                try:
+                    success, error = future.result()
+                except Exception as worker_error:
+                    ownership_errors.append(
+                        f"Error changing ownership of '{path}': {worker_error}"
+                    )
+                    continue
+                if not success:
+                    ownership_errors.append(
+                        error or f"Ownership could not be verified for '{path}'."
+                    )
+
         end_time = time.time()
         logger.debug(
             "chown_recursive for %s checked %s entries in %.2f seconds",
@@ -461,9 +503,19 @@ def chown_recursive(directory, user_id, group_id):
             submitted,
             end_time - start_time,
         )
+        if ownership_errors:
+            details = "; ".join(str(error) for error in ownership_errors[:10])
+            if len(ownership_errors) > 10:
+                details += f"; and {len(ownership_errors) - 10} more error(s)"
+            message = (
+                f"Could not ensure ownership under '{directory}' for "
+                f"{len(ownership_errors)} item(s): {details}"
+            )
+            logger.error(message)
+            return False, message
         return True, None
-    except Exception as e:
-        return False, f"Error changing ownership of '{directory}': {e}"
+    except Exception as error:
+        return False, f"Error changing ownership of '{directory}': {error}"
 
 
 def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
