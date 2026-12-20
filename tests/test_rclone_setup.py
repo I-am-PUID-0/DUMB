@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -33,6 +34,11 @@ class _ConfigManager:
 
 
 class RcloneSetupTests(unittest.TestCase):
+    def setUp(self):
+        # Temporary files belong to the test runner, not the image's default UID/GID.
+        self.enterContext(patch.object(setup, "user_id", os.geteuid()))
+        self.enterContext(patch.object(setup, "group_id", os.getegid()))
+
     def test_postgres_infinidysk_credentials_use_live_config_api(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -87,7 +93,6 @@ class RcloneSetupTests(unittest.TestCase):
                 ),
                 patch.object(setup, "obscure_password", return_value="obscured"),
                 patch.object(setup, "chown_recursive", return_value=(True, None)),
-                patch.object(setup.os, "chown"),
                 patch.object(setup, "_is_rclone_rc_port_available", return_value=True),
             ):
                 success, error = setup.rclone_setup()
@@ -212,7 +217,6 @@ class RcloneSetupTests(unittest.TestCase):
                 ),
                 patch.object(setup, "obscure_password", return_value="obscured"),
                 patch.object(setup, "chown_recursive", return_value=(True, None)),
-                patch.object(setup.os, "chown"),
                 patch.object(setup, "_is_rclone_rc_port_available", return_value=True),
             ):
                 success, error = setup.rclone_setup()
@@ -258,7 +262,6 @@ class RcloneSetupTests(unittest.TestCase):
                     return_value=(True, None),
                 ),
                 patch.object(setup, "chown_recursive", return_value=(True, None)),
-                patch.object(setup.os, "chown"),
                 patch.object(setup, "_is_rclone_rc_port_available", return_value=True),
             ):
                 success, error = setup.rclone_setup()
@@ -305,7 +308,6 @@ class RcloneSetupTests(unittest.TestCase):
                     return_value=(True, None),
                 ) as sync_rc,
                 patch.object(setup, "chown_recursive", return_value=(True, None)),
-                patch.object(setup.os, "chown"),
                 patch.object(setup, "_is_rclone_rc_port_available", return_value=True),
             ):
                 success, error = setup.rclone_setup()

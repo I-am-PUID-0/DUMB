@@ -1,4 +1,4 @@
-"""Synchronize native SAB credentials only for proven DUMB-owned Arr clients."""
+"""Provision Arr media roots and reconcile proven native SAB connections."""
 
 import copy
 from pathlib import Path
@@ -18,6 +18,7 @@ from utils.infinidysk_v2_arr_clients import (
     ArrClientReconciliationError,
     _ALIASES,
     _FAMILIES,
+    _LOOPBACK,
     _call,
     _client_matches,
     _configuration,
@@ -143,8 +144,74 @@ def _record(scope, connection, client):
     }
 
 
+def _ensure_sab_category(config, scope, service, check_cancel):
+    """Arr validates the category against SAB get_config before saving a client."""
+    from utils.infinidysk_v2_runtime import native_api_request
+
+    category = scope["category"]
+
+    def fail(code="category_unverified"):
+        raise ArrClientReconciliationError(code, scope["process_name"])
+
+    def settings(method, payload=None):
+        try:
+            response = native_api_request(
+                service,
+                method,
+                "/api/v1/settings",
+                payload,
+                data_root=config.get("data_root") or "/data",
+            )
+        except (OSError, ValueError):
+            raise ArrClientReconciliationError(
+                "category_unverified", scope["process_name"]
+            ) from None
+        if response.get("status") != 200:
+            fail()
+        body = response.get("body")
+        if not isinstance(body, dict):
+            fail()
+        return body
+
+    def categories(body):
+        native = body.get("settings")
+        sab = native.get("sab") if isinstance(native, dict) else None
+        values = sab.get("categories") if isinstance(sab, dict) else None
+        if not isinstance(values, list) or not all(
+            isinstance(item, str) for item in values
+        ):
+            fail()
+        return values
+
+    current = settings("GET")
+    existing = categories(current)
+    if category in existing:
+        return
+    locked = current.get("locked")
+    revision = current.get("revision")
+    if (
+        not isinstance(locked, list)
+        or not all(isinstance(item, str) for item in locked)
+        or not isinstance(revision, str)
+        or not revision
+    ):
+        fail()
+    if "sab.categories" in locked or "sab" in locked:
+        fail("category_locked")
+    # Never replay the masked full settings document or replace a concurrent edit.
+    desired = [*existing, category]
+    check_cancel()
+    settings(
+        "PATCH", {"revision": revision, "changes": {"sab": {"categories": desired}}}
+    )
+    if categories(settings("GET")) != desired:
+        fail()
+
+
 def _create_client(config, scope, connection, service, key, check_cancel):
     from utils.nzbdav_settings import _arr_req, ensure_nzbdav_download_client
+
+    _ensure_sab_category(config, scope, service, check_cancel)
 
     def request(url, token, method="GET", payload=None):
         if method in {"POST", "PUT", "DELETE"}:
@@ -164,6 +231,43 @@ def _create_client(config, scope, connection, service, key, check_cancel):
     )
 
 
+def _provision_root(config, scope, connection, check_current):
+    from utils.integration_ownership import ensure_media_directory
+    from utils.integration_result import arr_action_result, request_failure
+    from utils.nzbdav_settings import expected_arr_root, _ensure_arr_rootfolder
+
+    path = expected_arr_root(config, scope["service_key"], scope["instance"])
+
+    def before_write():
+        check_current()
+        if _connection(scope) != connection:
+            raise ArrClientReconciliationError("scope_changed", scope["process_name"])
+
+    before_write()
+    try:
+        directory = ensure_media_directory(path, config.get("puid"), config.get("pgid"))
+    except (OSError, ValueError, TypeError) as error:
+        return arr_action_result(
+            "infinidysk", "root_folder", connection[0], config, **request_failure(error)
+        )
+    if directory["ownership_mismatch"]:
+        return arr_action_result(
+            "infinidysk",
+            "root_folder",
+            connection[0],
+            config,
+            execution="waiting_input",
+            detail="Check media root ownership and symlinks. DUMB preserved the existing path.",
+        )
+    return _ensure_arr_rootfolder(
+        *connection,
+        path,
+        scope["api_version"],
+        config_manager=config,
+        before_write=before_write,
+    )
+
+
 def _sync_arr_clients(
     configuration,
     *,
@@ -174,6 +278,7 @@ def _sync_arr_clients(
     check_cancel=None,
     result_collector=None,
     _only_scope=None,
+    root_results=None,
 ):
     """Use configured credentials; unowned broken clients remain review-only."""
     config = _configuration(configuration)
@@ -247,7 +352,7 @@ def _sync_arr_clients(
             continue
         check_current()
         try:
-            connection = _connection(scope)
+            connection = _connection(scope, startup=True)
         except ArrClientReconciliationError:
             if not Path(scope["entry"].get("config_file") or "").is_file():
                 raise ArrClientReconciliationError(
@@ -256,6 +361,17 @@ def _sync_arr_clients(
             raise
         if not arr_target_allowed(connection[0], configuration):
             continue
+        # A manual or conflicting client must not suppress the media root.
+        # Only the admitted startup/setup coordinator requests filesystem work.
+        if root_results is not None:
+            root = _provision_root(config, scope, connection, check_current)
+            root_results.append((scope["process_name"], root))
+            emit_action(root, collector=result_collector)
+            check_current()
+            if _connection(scope) != connection:
+                raise ArrClientReconciliationError(
+                    "scope_changed", scope["process_name"]
+                )
         try:
             with _SIDECAR_LOCK:
                 records = read_ownership(_ledger(scope))
@@ -304,9 +420,12 @@ def _sync_arr_clients(
                     str(client.get("name") or "").lower() in _ALIASES
                     or (
                         str(client.get("implementation") or "").lower() == "sabnzbd"
-                        and _fields(client).get("host")
-                        in {"localhost", "127.0.0.1", "::1"}
-                        and _fields(client).get("port") == service.get("backend_port")
+                        and _fields(client).get("host") in _LOOPBACK
+                        and _fields(client).get("port")
+                        in (
+                            service["backend_port"],
+                            service.get("frontend_port") or 3000,
+                        )
                     )
                 )
             ]
@@ -319,6 +438,8 @@ def _sync_arr_clients(
                         _create_client(
                             config, scope, connection, service, key, check_current
                         )
+                except ArrClientReconciliationError:
+                    raise
                 except Exception:
                     # A successful create followed by a transient/masked readback
                     # must be retried through the same exact saved-client proof.
@@ -411,6 +532,11 @@ def _review_result(scope, error):
         if error.reason_code == "proof_missing"
         else str(error)
     )
+    if error.reason_code == "client_ambiguous":
+        message = (
+            "A download client conflicts with the managed InfiniDysk name, endpoint or category. "
+            "Review Download Clients in this Arr. DUMB did not replace or adopt the connection."
+        )
     return {
         "process_name": scope["process_name"],
         "changed": False,
@@ -421,6 +547,7 @@ def _review_result(scope, error):
         in {
             "native_key_unavailable",
             "client_unverified",
+            "category_unverified",
             "arr_unready",
         },
     }
@@ -547,28 +674,44 @@ class ArrSync:
                     raise ArrClientReconciliationError("scope_changed")
                 assert_infinidysk_external_mutation_reserved(token)
 
+            roots = []
             results = sync_arr_clients(
-                self.configuration, check_cancel=check_owner, continue_on_review=True
+                self.configuration,
+                check_cancel=check_owner,
+                continue_on_review=True,
+                root_results=roots,
             )
             self.last_results = copy.deepcopy(results)
             failures = [
                 result for result in results if not result["connection_verified"]
             ]
+            changed = any(result["changed"] for result in results) or any(
+                root.changed for _, root in roots
+            )
+            failures.extend(
+                {
+                    "process_name": name,
+                    "message": root.detail,
+                    "retryable": root.retryable,
+                }
+                for name, root in roots
+                if root.verification != "passed"
+            )
             if failures:
                 for result in failures:
                     self.handler.logger.warning(
-                        "InfiniDysk connection for %s: %s",
+                        "InfiniDysk integration for %s: %s",
                         result["process_name"],
                         result["message"],
                     )
                 if any(result["retryable"] for result in failures):
                     self.retry.schedule(self.run, self.shutdown)
-                return any(result["changed"] for result in results), " ".join(
+                return changed, " ".join(
                     f"{result['process_name']}: {result['message']}"
                     for result in failures
                 )
             self.retry.reset()
-            return any(result["changed"] for result in results), None
+            return changed, None
         except InfiniDyskMigrationAdmissionError:
             recovery = _admission_recovery_pending()
             message = (
@@ -609,6 +752,7 @@ class ArrSync:
             retryable = error.reason_code in {
                 "native_key_unavailable",
                 "client_unverified",
+                "category_unverified",
                 "arr_unready",
             }
             message = str(error)

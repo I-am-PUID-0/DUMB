@@ -450,7 +450,7 @@ def _get_sab_schema(host: str, key: str, api_version: str = "v3"):
         name = (item.get("implementationName") or "").lower()
         if "sab" in impl or "sab" in name:
             return item
-    return schemas[0] if schemas else None
+    return None
 
 
 def _build_fields_from_schema(schema: dict, overrides: dict) -> list:
@@ -520,14 +520,20 @@ def _get_lidarr_rootfolder_payload(
 
 
 def _ensure_arr_rootfolder(
-    host: str, token: str, path: str, api_version: str = "v3"
+    host: str,
+    token: str,
+    path: str,
+    api_version: str = "v3",
+    *,
+    config_manager=None,
+    before_write=None,
 ) -> ActionResult:
-    def outcome(**kwargs):
-        return arr_action_result(
-            "infinidysk", "root_folder", host, CONFIG_MANAGER, **kwargs
-        )
+    manager = CONFIG_MANAGER if config_manager is None else config_manager
 
-    if not arr_target_allowed(host, CONFIG_MANAGER):
+    def outcome(**kwargs):
+        return arr_action_result("infinidysk", "root_folder", host, manager, **kwargs)
+
+    if not arr_target_allowed(host, manager):
         return outcome(
             execution="skipped",
             detail="This Arr is outside the selected reconciliation scope.",
@@ -561,6 +567,8 @@ def _ensure_arr_rootfolder(
                     execution="waiting_input",
                     detail="Create a Lidarr quality profile and metadata profile, then retry.",
                 )
+        if before_write:
+            before_write()
         _arr_req(url, token, "POST", payload)
         saved = _arr_req(url, token, "GET")
         if not isinstance(saved, list) or not any(

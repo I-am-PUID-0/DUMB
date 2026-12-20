@@ -21,6 +21,39 @@ from utils.cleanuparr_postgres import SQLITE_FILES
 
 
 class CleanuparrMigrationGuards(unittest.TestCase):
+    def test_text_arrays_compare_by_ordered_contents_only(self):
+        def digest(value, source):
+            if source:
+                value = migration._native_source_value(value, "ARRAY")
+            return migration._core()._digest_rows(
+                [(value,)], ["ARRAY"], source_values=source
+            )
+
+        values = ["one", "two", "one", " a,b ", "β", 'a"b', ""]
+        expected = digest(json.dumps(values), True)
+        self.assertEqual(expected, digest(values, False))
+        for other in (values[::-1], values[1:], values + ["extra"], [], None):
+            self.assertNotEqual(expected, digest(other, False))
+        self.assertEqual(digest("[]", True), digest([], False))
+        self.assertEqual(digest(None, True), digest(None, False))
+        self.assertNotEqual(digest(None, True), digest([], False))
+        self.assertEqual(migration._native_source_value("[]", "text"), "[]")
+        for invalid in ("null", "{}", "[1]", "[null]", "[[]]", "not JSON", 1):
+            with self.assertRaises(migration._core().PostgresMigrationError):
+                digest(invalid, True)
+
+    def test_only_safe_validation_failure_reaches_dashboard(self):
+        message = "Cleanuparr full table-content validation failed for data.queue_cleaner_configs; source snapshots remain unchanged."
+        error = migration._core().PostgresMigrationError
+        self.assertEqual(migration._public_failure(error(message)), message)
+        for unsafe in (
+            RuntimeError(message),
+            error(message + " secret"),
+            error(message.replace("queue_cleaner_configs", "secret/path")),
+        ):
+            self.assertNotIn("data.", migration._public_failure(unsafe))
+            self.assertNotIn("secret", migration._public_failure(unsafe))
+
     def test_missing_or_late_native_cli_dispatch_is_refused_before_execution(self):
         source = self.root / "source/code/backend/Cleanuparr.Api"
         (source / "Commands").mkdir(parents=True)
@@ -309,6 +342,14 @@ class CleanuparrNativePostgresQualification(unittest.TestCase):
                 )
                 # A real native account makes user/UUID/password preservation nonempty.
                 self.assertTrue((state / "users.db").is_file())
+                # Empty collections happen to have identical JSON and Python
+                # representations. Exercise a populated native PostgreSQL text[].
+                with sqlite3.connect(state / "cleanuparr.db") as db:
+                    changed = db.execute(
+                        "UPDATE queue_cleaner_configs SET failed_import_patterns = ?",
+                        (json.dumps(["fixture one", "fixture two"]),),
+                    )
+                    self.assertEqual(changed.rowcount, 1)
                 manager = core.ArrPostgresMigrationManager(root / "migration")
                 import logging
 

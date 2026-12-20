@@ -14,6 +14,9 @@ from utils import nzbdav_settings, setup
 
 class InfiniDyskSetupTests(unittest.TestCase):
     def setUp(self):
+        # Temporary files belong to the test runner, not the image's default UID/GID.
+        self.enterContext(patch.object(setup, "user_id", os.geteuid()))
+        self.enterContext(patch.object(setup, "group_id", os.getegid()))
         # These contracts model legacy images without protected origin metadata.
         # Do not inspect the host's /usr hierarchy to choose that fixture mode.
         self.enterContext(
