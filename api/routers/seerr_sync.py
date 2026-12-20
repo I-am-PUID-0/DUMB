@@ -8,15 +8,16 @@ from pydantic import BaseModel
 from utils.dependencies import get_optional_current_user
 from utils.config_loader import CONFIG_MANAGER
 from utils.global_logger import logger
-from utils.seerr_sync import _join_url, _seerr_req
-import json
-import os
+from utils.seerr_sync import (
+    _join_url,
+    _load_sync_state as _load_persistent_sync_state,
+    _seerr_req,
+    clear_failed_sync_requests,
+)
 import time
 import urllib.error
 
 seerr_sync_router = APIRouter()
-
-_SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 
 
 class SeerrSyncTestRequest(BaseModel):
@@ -25,20 +26,8 @@ class SeerrSyncTestRequest(BaseModel):
 
 
 def _load_sync_state() -> dict:
-    """Load sync state from file."""
-    if os.path.exists(_SYNC_STATE_FILE):
-        try:
-            with open(_SYNC_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
-    return {}
-
-
-def _save_sync_state(state: dict) -> None:
-    """Persist sync state from a worker thread."""
-    with open(_SYNC_STATE_FILE, "w") as f:
-        json.dump(state, f, indent=2)
+    """Load sync state while retaining the API's empty initial-state response."""
+    return _load_persistent_sync_state(default_state={})
 
 
 def _get_sync_config() -> dict:
@@ -189,28 +178,14 @@ async def clear_failed_requests(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Clear failed requests to retry them on next sync cycle."""
-    state = await run_in_threadpool(_load_sync_state)
-
-    if not state.get("failed"):
-        return {"message": "No failed requests to clear", "cleared": 0}
-
-    if fingerprint:
-        # Clear specific fingerprint across all subordinates
-        keys_to_remove = [
-            k for k in state["failed"].keys() if k.startswith(f"{fingerprint}||")
-        ]
-        for key in keys_to_remove:
-            state["failed"].pop(key, None)
-        cleared = len(keys_to_remove)
-    else:
-        # Clear all failed requests
-        cleared = len(state["failed"])
-        state["failed"] = {}
-
-    # Save updated state
     try:
-        await run_in_threadpool(_save_sync_state, state)
-        return {"message": f"Cleared {cleared} failed request(s)", "cleared": cleared}
+        cleared = await run_in_threadpool(clear_failed_sync_requests, fingerprint)
+        message = (
+            f"Cleared {cleared} failed request(s)"
+            if cleared
+            else "No failed requests to clear"
+        )
+        return {"message": message, "cleared": cleared}
     except Exception:
         logger.exception("Failed to save sync state")
         raise HTTPException(
