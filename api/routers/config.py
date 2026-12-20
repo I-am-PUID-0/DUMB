@@ -1,7 +1,9 @@
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from typing import Union, Optional, Dict, Any, List
 from pydantic import BaseModel
 import copy
+import threading
 from utils.dependencies import (
     get_logger,
     get_process_handler,
@@ -44,6 +46,7 @@ class ProcessSchemaRequest(BaseModel):
 
 
 config_router = APIRouter()
+_service_ui_toggle_lock = threading.Lock()
 
 
 class ServiceUiToggleRequest(BaseModel):
@@ -76,7 +79,7 @@ def write_to_file(file_path, content):
         )
 
 
-def _normalize_direct_url(service, request: Request):
+def _normalize_direct_url_for_host(service, scheme, host_header):
     direct_url = service.get("direct_url")
     if not direct_url:
         return service
@@ -88,9 +91,6 @@ def _normalize_direct_url(service, request: Request):
     port = service.get("port")
     if not port:
         return service
-    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-    forwarded_host = request.headers.get("x-forwarded-host")
-    host_header = forwarded_host or request.headers.get("host")
     request_host = None
     if host_header:
         request_host = host_header.split(",")[0].split(":")[0].strip()
@@ -98,6 +98,13 @@ def _normalize_direct_url(service, request: Request):
         return service
     service["direct_url"] = f"{scheme}://{request_host}:{port}/"
     return service
+
+
+def _normalize_direct_url(service, request: Request):
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    forwarded_host = request.headers.get("x-forwarded-host")
+    host_header = forwarded_host or request.headers.get("host")
+    return _normalize_direct_url_for_host(service, scheme, host_header)
 
 
 def find_service_config(config, service_name, parent_path=""):
@@ -1493,19 +1500,13 @@ async def get_service_ui_links(
         raise HTTPException(status_code=500, detail="Failed to fetch services")
 
 
-@config_router.post("/service-ui")
-async def toggle_service_ui(
-    request: Request,
-    body: ServiceUiToggleRequest,
-    process_handler=Depends(get_process_handler),
-    logger=Depends(get_logger),
-    current_user: str = Depends(get_optional_current_user),
+def _toggle_service_ui_sync(
+    enabled, process_handler, request_scheme, request_host_header
 ):
-    """Enable or disable embedded service UIs and manage Traefik."""
-    try:
+    """Apply the config write and Traefik lifecycle work off the event loop."""
+    with _service_ui_toggle_lock:
         traefik_cfg = CONFIG_MANAGER.config.get("traefik", {})
         process_name = traefik_cfg.get("process_name", "Traefik")
-        enabled = bool(body.enabled)
 
         traefik_cfg["enabled"] = enabled
         CONFIG_MANAGER.config["traefik"] = traefik_cfg
@@ -1513,7 +1514,10 @@ async def toggle_service_ui(
 
         traefik_config_dir = get_traefik_config_dir()
         services = ensure_ui_services_config(str(traefik_config_dir))
-        services = [_normalize_direct_url(service, request) for service in services]
+        services = [
+            _normalize_direct_url_for_host(service, request_scheme, request_host_header)
+            for service in services
+        ]
         traefik_config_path = get_traefik_dynamic_config_dir() / "services.yaml"
 
         if enabled:
@@ -1528,6 +1532,30 @@ async def toggle_service_ui(
             "services": services,
             "traefik_config": str(traefik_config_path),
         }
+
+
+@config_router.post("/service-ui")
+async def toggle_service_ui(
+    request: Request,
+    body: ServiceUiToggleRequest,
+    process_handler=Depends(get_process_handler),
+    logger=Depends(get_logger),
+    current_user: str = Depends(get_optional_current_user),
+):
+    """Enable or disable embedded service UIs and manage Traefik."""
+    try:
+        request_scheme = (
+            request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+        )
+        forwarded_host = request.headers.get("x-forwarded-host")
+        request_host_header = forwarded_host or request.headers.get("host")
+        return await run_in_threadpool(
+            _toggle_service_ui_sync,
+            bool(body.enabled),
+            process_handler,
+            request_scheme,
+            request_host_header,
+        )
     except Exception as e:
         logger.error(f"Failed to toggle service UI: {e}")
         raise HTTPException(status_code=500, detail="Failed to toggle service UI")

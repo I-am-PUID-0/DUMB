@@ -38,6 +38,14 @@ def _install_runtime_stubs():
     fastapi.Response = object
     sys.modules["fastapi"] = fastapi
 
+    concurrency = types.ModuleType("fastapi.concurrency")
+
+    async def run_in_threadpool(function, *args, **kwargs):
+        return function(*args, **kwargs)
+
+    concurrency.run_in_threadpool = run_in_threadpool
+    sys.modules["fastapi.concurrency"] = concurrency
+
     pydantic = types.ModuleType("pydantic")
     pydantic.BaseModel = type("BaseModel", (), {})
     sys.modules["pydantic"] = pydantic
