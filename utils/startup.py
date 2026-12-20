@@ -1,10 +1,89 @@
+import copy
 import json
 import os
+import re
 import shlex
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from utils.resource_limits import preinstall_worker_count
+
+
+def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> bool:
+    """Align the saved frontend selector with this image's validated source.
+
+    This is deliberately opt-in: deployments that set
+    DUMB_FRONTEND_SYNC_SOURCE=1 declare the built image's frontend commit to
+    be authoritative. Only source selectors are changed; credentials, ports,
+    runtime commands, and other user settings remain intact.
+    """
+    if enabled is None:
+        enabled = os.environ.get("DUMB_FRONTEND_SYNC_SOURCE", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    if not enabled:
+        return False
+
+    dumb_config = config_manager.get("dumb", {}) or {}
+    frontend = dumb_config.get("frontend", {}) if isinstance(dumb_config, dict) else {}
+    if not isinstance(frontend, dict) or not frontend.get("enabled"):
+        return False
+
+    try:
+        from utils.runtime_origins import read_runtime_origin
+
+        origin = read_runtime_origin("dumb_frontend")
+        identity = origin.get("identity") if isinstance(origin, dict) else None
+        repository = identity.get("repository") if isinstance(identity, dict) else None
+        source_kind = identity.get("source_kind") if isinstance(identity, dict) else None
+        requested_ref = identity.get("requested_ref") if isinstance(identity, dict) else None
+        commit_sha = identity.get("source_commit") if isinstance(identity, dict) else None
+        if (
+            not isinstance(repository, str)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)
+            or any(part in {".", ".."} for part in repository.split("/"))
+            or source_kind not in {"release", "branch", "commit"}
+            or not isinstance(requested_ref, str)
+            or not requested_ref
+            or len(requested_ref) > 256
+            or any(not char.isprintable() or char.isspace() for char in requested_ref)
+            or not isinstance(commit_sha, str)
+            or not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
+        ):
+            raise ValueError("Invalid image frontend identity")
+    except (OSError, ValueError, TypeError, KeyError):
+        logger.error(
+            "DUMB Frontend source sync skipped because validated image source metadata is unavailable."
+        )
+        return False
+
+    owner, repo_name = repository.split("/", 1)
+    updated = copy.deepcopy(frontend)
+    selectors = {
+        "repo_owner": owner,
+        "repo_name": repo_name,
+        "commit_sha": commit_sha,
+        "branch_enabled": False,
+        "release_version_enabled": False,
+    }
+    if source_kind == "branch":
+        selectors["branch"] = requested_ref
+    if all(updated.get(key) == value for key, value in selectors.items()):
+        return False
+
+    updated.update(selectors)
+    config_manager.set("dumb", "frontend", updated)
+    config_manager.save_config()
+    logger.info(
+        "Synchronized DUMB Frontend source to %s@%s (commit %s).",
+        repository,
+        requested_ref,
+        commit_sha[:12],
+    )
+    return True
 
 
 def frontend_entrypoint_exists(frontend_config: dict) -> bool:

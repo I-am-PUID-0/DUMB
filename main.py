@@ -15,6 +15,7 @@ from utils.startup import (
     frontend_entrypoint_exists,
     run_migration_aware_preinstall,
     start_control_plane_before_preinstall,
+    sync_frontend_source_from_image,
 )
 from utils.notifications import notify_event
 from utils.plex_dbrepair import start_plex_dbrepair_worker
@@ -1286,6 +1287,7 @@ def _start_recovery_control_plane(
 
 def main():
     log_ascii_art()
+    sync_frontend_source_from_image(config, logger=logger)
 
     process_handler = ProcessHandler(logger)
     updater = Update(process_handler)

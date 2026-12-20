@@ -12,6 +12,7 @@ from utils.startup import (
     run_migration_aware_preinstall,
     run_parallel_preinstall,
     start_control_plane_before_preinstall,
+    sync_frontend_source_from_image,
 )
 from utils import startup
 
@@ -45,6 +46,82 @@ class FrontendStartupTests(unittest.TestCase):
             "branch_enabled": False,
             "release_version_enabled": False,
         }
+
+    def test_image_frontend_sync_is_opt_in(self):
+        manager = Mock()
+        logger = Mock()
+
+        self.assertFalse(
+            sync_frontend_source_from_image(manager, logger=logger, enabled=False)
+        )
+
+        manager.get.assert_not_called()
+        manager.save_config.assert_not_called()
+
+    def test_image_frontend_sync_updates_only_source_selectors(self):
+        current = {
+            "enabled": True,
+            "repo_owner": "divicioso",
+            "repo_name": "dmbdb",
+            "commit_sha": "8d647ca5b57c22ce6a95862f51882063f55f9c2c",
+            "branch_enabled": False,
+            "branch": "main",
+            "release_version_enabled": False,
+            "release_version": "v1.94.0",
+            "port": 3005,
+            "host": "0.0.0.0",
+            "env": {"EXAMPLE": "preserved"},
+        }
+        manager = Mock()
+        manager.get.return_value = {"frontend": current}
+        logger = Mock()
+        origin = {
+            "identity": {
+                "repository": "divicioso/dmbdb",
+                "source_kind": "branch",
+                "requested_ref": "dev",
+                "source_commit": "8686cdb6c027fc932396c4609da17c27f277bc8f",
+            }
+        }
+        with patch("utils.runtime_origins.read_runtime_origin", return_value=origin):
+            self.assertTrue(
+                sync_frontend_source_from_image(manager, logger=logger, enabled=True)
+            )
+
+        expected = {
+            **current,
+            "commit_sha": "8686cdb6c027fc932396c4609da17c27f277bc8f",
+            "branch": "dev",
+        }
+        manager.set.assert_called_once_with("dumb", "frontend", expected)
+        manager.save_config.assert_called_once_with()
+        logger.info.assert_called_once()
+
+    def test_image_frontend_sync_leaves_disabled_frontend_untouched(self):
+        manager = Mock()
+        manager.get.return_value = {"frontend": {"enabled": False}}
+        logger = Mock()
+
+        self.assertFalse(
+            sync_frontend_source_from_image(manager, logger=logger, enabled=True)
+        )
+
+        manager.set.assert_not_called()
+        manager.save_config.assert_not_called()
+
+    def test_invalid_image_frontend_identity_never_rewrites_saved_config(self):
+        manager = Mock()
+        manager.get.return_value = {"frontend": {"enabled": True, "branch": "main"}}
+        logger = Mock()
+        origin = {"identity": {"repository": "divicioso/dmbdb", "source_commit": "bad"}}
+        with patch("utils.runtime_origins.read_runtime_origin", return_value=origin):
+            self.assertFalse(
+                sync_frontend_source_from_image(manager, logger=logger, enabled=True)
+            )
+
+        manager.set.assert_not_called()
+        manager.save_config.assert_not_called()
+        logger.error.assert_called_once()
 
     def test_major_recovery_skips_preinstall_before_any_installer(self):
         installer = Mock()
