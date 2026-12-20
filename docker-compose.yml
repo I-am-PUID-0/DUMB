@@ -10,7 +10,7 @@ services:
       - /home/username/docker/DUMB/config:/config
       - /home/username/docker/DUMB/log:/log
       - /home/username/docker/DUMB/data:/data
-      - /home/username/docker/DUMB/mnt/debrid:/mnt/debrid
+      - /home/username/docker/DUMB/mnt/debrid:/mnt/debrid:rshared
     environment:
       - TZ=
       - PUID=

@@ -310,6 +310,11 @@ class FrontendComposeContractTests(unittest.TestCase):
             r"(?m)^\s*-\s*DUMB_FRONTEND_SYNC_SOURCE=1\s*$",
         )
 
+        self.assertRegex(
+            compose,
+            r"(?m)^\s*-\s*/home/username/docker/DUMB/mnt/debrid:/mnt/debrid:rshared\s*$",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
