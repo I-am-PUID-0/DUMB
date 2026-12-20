@@ -1,16 +1,26 @@
 import asyncio
+import threading
+from collections import deque
 from typing import Dict, Set
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 
 class ConnectionManager:
+    BROADCAST_QUEUE_CAPACITY = 128
+
     def __init__(self):
         self.active_connections: Set[WebSocket] = set()
         self.lock = asyncio.Lock()
         self.broadcast_lock = asyncio.Lock()
         self.send_locks: Dict[WebSocket, asyncio.Lock] = {}
         self.event_loop = None
+        self._pending_broadcasts = deque(maxlen=self.BROADCAST_QUEUE_CAPACITY)
+        self._broadcast_queue_lock = threading.Lock()
+        self._has_active_connections = False
+        self._broadcast_worker_running = False
+        self._broadcast_tasks: Set[asyncio.Task] = set()
+        self.dropped_broadcasts = 0
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -18,11 +28,15 @@ class ConnectionManager:
         async with self.lock:
             self.active_connections.add(websocket)
             self.send_locks[websocket] = asyncio.Lock()
+            with self._broadcast_queue_lock:
+                self._has_active_connections = True
 
     async def disconnect(self, websocket: WebSocket):
         async with self.lock:
             self.active_connections.discard(websocket)
             self.send_locks.pop(websocket, None)
+            with self._broadcast_queue_lock:
+                self._has_active_connections = bool(self.active_connections)
 
     async def send(self, websocket: WebSocket, message: str) -> bool:
         async with self.lock:
@@ -55,20 +69,52 @@ class ConnectionManager:
             running_loop = asyncio.get_running_loop()
         except RuntimeError:
             running_loop = None
-        try:
-            if running_loop is loop:
-                self._create_broadcast_task(message)
-            else:
-                loop.call_soon_threadsafe(self._create_broadcast_task, message)
-        except RuntimeError:
-            return False
+        with self._broadcast_queue_lock:
+            if not self._has_active_connections:
+                return True
+            if len(self._pending_broadcasts) == self._pending_broadcasts.maxlen:
+                self.dropped_broadcasts += 1
+            self._pending_broadcasts.append(message)
+            should_start_worker = not self._broadcast_worker_running
+            if should_start_worker:
+                self._broadcast_worker_running = True
+
+        if should_start_worker:
+            try:
+                if running_loop is loop:
+                    self._start_broadcast_worker()
+                else:
+                    loop.call_soon_threadsafe(self._start_broadcast_worker)
+            except RuntimeError:
+                with self._broadcast_queue_lock:
+                    self._pending_broadcasts.clear()
+                    self._broadcast_worker_running = False
+                return False
         return True
 
-    def _create_broadcast_task(self, message: str):
-        if not self.active_connections:
-            return
-        task = asyncio.create_task(self.broadcast(message))
+    def _start_broadcast_worker(self):
+        task = asyncio.create_task(self._drain_broadcasts())
+        self._broadcast_tasks.add(task)
+        task.add_done_callback(self._broadcast_tasks.discard)
         task.add_done_callback(self._consume_broadcast_result)
+
+    async def _drain_broadcasts(self):
+        while True:
+            with self._broadcast_queue_lock:
+                if not self._pending_broadcasts:
+                    self._broadcast_worker_running = False
+                    return
+                message = self._pending_broadcasts.popleft()
+
+            try:
+                await self.broadcast(message)
+            except asyncio.CancelledError:
+                with self._broadcast_queue_lock:
+                    self._pending_broadcasts.clear()
+                    self._broadcast_worker_running = False
+                raise
+            except Exception:
+                continue
 
     @staticmethod
     def _consume_broadcast_result(task):
@@ -82,6 +128,15 @@ class ConnectionManager:
             connections = list(self.active_connections)
             self.active_connections.clear()
             self.send_locks.clear()
+        with self._broadcast_queue_lock:
+            self._has_active_connections = False
+            self._pending_broadcasts.clear()
+            self._broadcast_worker_running = False
+        broadcast_tasks = list(self._broadcast_tasks)
+        for task in broadcast_tasks:
+            task.cancel()
+        if broadcast_tasks:
+            await asyncio.gather(*broadcast_tasks, return_exceptions=True)
         if connections:
             tasks = [asyncio.create_task(conn.close()) for conn in connections]
             await asyncio.gather(*tasks, return_exceptions=True)

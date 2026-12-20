@@ -7,14 +7,16 @@ from api.connection_manager import ConnectionManager
 
 
 class _FakeWebSocket:
-    def __init__(self, send_error=None, send_delay=0):
+    def __init__(self, send_error=None, send_delay=0, send_gate=None):
         self.client_state = WebSocketState.CONNECTED
         self.application_state = WebSocketState.CONNECTED
         self.send_error = send_error
         self.send_delay = send_delay
+        self.send_gate = send_gate
         self.messages = []
         self.send_loop = None
         self.sent = asyncio.Event()
+        self.send_started = asyncio.Event()
         self.active_sends = 0
         self.max_active_sends = 0
 
@@ -29,6 +31,9 @@ class _FakeWebSocket:
         self.active_sends += 1
         self.max_active_sends = max(self.max_active_sends, self.active_sends)
         try:
+            self.send_started.set()
+            if self.send_gate:
+                await self.send_gate.wait()
             if self.send_delay:
                 await asyncio.sleep(self.send_delay)
             if self.send_error:
@@ -52,6 +57,45 @@ class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(scheduled)
         self.assertIs(websocket.send_loop, owner_loop)
         self.assertEqual(websocket.messages, ["hello"])
+
+    async def test_slow_websocket_drops_oldest_broadcasts_when_queue_is_full(self):
+        manager = ConnectionManager()
+        websocket = _FakeWebSocket(send_gate=asyncio.Event())
+        await manager.connect(websocket)
+        self.addAsyncCleanup(manager.shutdown)
+
+        manager.schedule_broadcast("in-flight")
+        await asyncio.wait_for(websocket.send_started.wait(), timeout=1)
+
+        for index in range(130):
+            manager.schedule_broadcast(f"log-{index}")
+
+        websocket.send_gate.set()
+
+        async def wait_for_last_message():
+            while "log-129" not in websocket.messages:
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait_for_last_message(), timeout=1)
+        await asyncio.sleep(0.05)
+
+        self.assertEqual(
+            websocket.messages,
+            ["in-flight"] + [f"log-{index}" for index in range(2, 130)],
+        )
+        self.assertEqual(manager.dropped_broadcasts, 2)
+
+    async def test_logs_are_not_queued_without_active_websockets(self):
+        manager = ConnectionManager()
+        websocket = _FakeWebSocket()
+        await manager.connect(websocket)
+        await manager.disconnect(websocket)
+
+        scheduled = manager.schedule_broadcast("ignored")
+
+        self.assertTrue(scheduled)
+        self.assertFalse(manager._broadcast_worker_running)
+        self.assertEqual(len(manager._pending_broadcasts), 0)
 
     async def test_broadcast_prunes_disconnected_websocket(self):
         manager = ConnectionManager()
