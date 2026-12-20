@@ -227,6 +227,103 @@ class ServiceResetTests(unittest.TestCase):
         self.assertTrue((original_dir / "keep.txt").exists())
         self.assertTrue((changed_dir / "keep.txt").exists())
 
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths and symlinks")
+    def test_remove_fails_closed_if_managed_config_dir_becomes_symlink(self):
+        defaults = self._arr_defaults()
+        managed_dir = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        managed_dir.mkdir(parents=True)
+        (managed_dir / "managed.txt").write_text("managed", encoding="utf-8")
+        original_dir = managed_dir.with_name("default-original")
+        outside_dir = self.root / "outside"
+        outside_dir.mkdir()
+        outside_marker = outside_dir / "keep.txt"
+        outside_marker.write_text("keep", encoding="utf-8")
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+        public_target = next(
+            target
+            for target in preview["file_targets"]
+            if target["source"] == "config_dir"
+        )
+        self.assertNotIn("device", public_target)
+        self.assertNotIn("inode", public_target)
+
+        def replace_managed_dir_with_symlink():
+            managed_dir.rename(original_dir)
+            managed_dir.symlink_to(outside_dir, target_is_directory=True)
+
+        with self.assertRaises(ServiceResetError):
+            execute_service_reset(
+                manager,
+                FakeProcessHandler(),
+                "Sonarr",
+                "remove",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+                before_stop=replace_managed_dir_with_symlink,
+            )
+
+        self.assertEqual(outside_marker.read_text(encoding="utf-8"), "keep")
+        self.assertEqual(
+            (original_dir / "managed.txt").read_text(encoding="utf-8"), "managed"
+        )
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_remove_fails_closed_if_managed_config_dir_is_replaced(self):
+        defaults = self._arr_defaults()
+        managed_dir = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        managed_dir.mkdir(parents=True)
+        (managed_dir / "managed.txt").write_text("managed", encoding="utf-8")
+        original_dir = managed_dir.with_name("default-original")
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+
+        def replace_managed_dir():
+            managed_dir.rename(original_dir)
+            managed_dir.mkdir()
+            (managed_dir / "keep.txt").write_text("keep", encoding="utf-8")
+
+        with self.assertRaisesRegex(
+            ServiceResetError, "changed after the removal preview"
+        ):
+            execute_service_reset(
+                manager,
+                FakeProcessHandler(),
+                "Sonarr",
+                "remove",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+                before_stop=replace_managed_dir,
+            )
+
+        self.assertEqual((managed_dir / "keep.txt").read_text(encoding="utf-8"), "keep")
+        self.assertEqual(
+            (original_dir / "managed.txt").read_text(encoding="utf-8"), "managed"
+        )
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths and symlinks")
+    def test_remove_unlinks_nested_symlinks_without_clearing_their_targets(self):
+        defaults = self._arr_defaults()
+        managed_dir = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        managed_dir.mkdir(parents=True)
+        outside_dir = self.root / "outside"
+        outside_dir.mkdir()
+        outside_marker = outside_dir / "keep.txt"
+        outside_marker.write_text("keep", encoding="utf-8")
+        (managed_dir / "external").symlink_to(outside_dir, target_is_directory=True)
+        manager = FakeConfigManager(self.root, defaults, defaults)
+
+        _execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Sonarr",
+            "remove",
+            "Sonarr",
+        )
+
+        self.assertEqual(outside_marker.read_text(encoding="utf-8"), "keep")
+        self.assertEqual(list(managed_dir.iterdir()), [])
+
     def test_reset_rejects_a_preview_after_reference_warning_changes(self):
         defaults = self._arr_defaults()
         manager = FakeConfigManager(self.root, defaults, defaults)
