@@ -234,6 +234,7 @@ class Versions:
                 )
             except Exception:
                 config = None
+            is_file = True
             configured_source_marker = isinstance(config, dict) and (
                 str(config.get("commit_sha") or "").strip()
                 or config.get("branch_enabled")
@@ -613,6 +614,10 @@ class Versions:
                     )
                 except Exception as e:
                     return None, f"Error reading Traefik version: {e}"
+
+            # Some services do not expose a local version marker.
+            if not version_path:
+                return None, None
 
             if is_file:
                 try:
