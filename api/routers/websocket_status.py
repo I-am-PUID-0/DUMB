@@ -37,7 +37,7 @@ async def websocket_status(
                 )
                 payload = {"type": "status", "processes": snapshot}
             else:
-                running = api_state.get_running_processes()
+                running = await run_in_threadpool(api_state.get_running_processes)
                 payload = {"type": "status", "running": running}
             if not await status_manager.send(websocket, json.dumps(payload)):
                 break
