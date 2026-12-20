@@ -1004,7 +1004,8 @@
         "env": {
           "NEUTARR_CONFIG_DIR": "/neutarr/default/config",
           "NEUTARR_PORT": "{port}"
-        }
+        },
+        "arr_instances": null
       }
     },
     "arr_instances": null
@@ -1072,7 +1073,8 @@
           "PROFILARR_CONFIG_DIR": "/profilarr/default/config",
           "FLASK_ENV": "production",
           "PYTHONPATH": "/profilarr/default/backend"
-        }
+        },
+        "arr_instances": null
       }
     },
     "arr_instances": null

@@ -2954,6 +2954,17 @@
                 },
                 "env": {
                   "type": "object"
+                },
+                "arr_instances": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  },
+                  "uniqueItems": true,
+                  "description": "Exact family.instance assignments; null preserves legacy workflow selection and an empty list selects none."
                 }
               },
               "required": [
