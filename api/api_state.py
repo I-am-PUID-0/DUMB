@@ -12,11 +12,8 @@ class APIState:
         self.process_handler = process_handler
         self.status_file_path = "/healthcheck/running_processes.json"
         os.makedirs(os.path.dirname(self.status_file_path), exist_ok=True)
-        self._status_cache = {}
-        self._status_mtime = None
-        self.service_status = self._load_status_from_file()
-        self._status_cache = self.service_status
-        self._status_mtime = self._get_status_mtime()
+        self._status_cache = (None, {})
+        self.service_status = self._refresh_status_cache()
         self.shutdown_in_progress = set()
         self._update_cache = {}
         self._update_cache_lock = threading.Lock()
@@ -606,11 +603,13 @@ class APIState:
 
     def _refresh_status_cache(self):
         mtime = self._get_status_mtime()
-        if mtime is not None and mtime == self._status_mtime:
-            return self._status_cache
+        cached_mtime, cached_data = self._status_cache
+        if mtime is not None and mtime == cached_mtime:
+            return cached_data
         data = self._load_status_from_file()
-        self._status_cache = data
-        self._status_mtime = self._get_status_mtime()
+        # Publish an immutable pair. A replacement during the read must not
+        # label older data with the new file's timestamp and suppress refresh.
+        self._status_cache = (mtime, data)
         return data
 
     def get_status(self, process_name):

@@ -17,6 +17,20 @@ from api.api_state import APIState
 
 
 class APIStateHelperTests(unittest.TestCase):
+    def test_replacement_during_read_does_not_cache_old_data_as_current(self):
+        state = self._state()
+        state._status_cache = (None, {})
+        with (
+            patch.object(state, "_get_status_mtime", side_effect=[1, 2, 2]),
+            patch.object(
+                state, "_load_status_from_file", side_effect=[{"old": 1}, {"new": 2}]
+            ) as read,
+        ):
+            self.assertEqual(state._refresh_status_cache(), {"old": 1})
+            self.assertEqual(state._refresh_status_cache(), {"new": 2})
+            self.assertEqual(state._refresh_status_cache(), {"new": 2})
+            self.assertEqual(read.call_count, 2)
+
     def _state(self):
         state = APIState.__new__(APIState)
         state._update_cache = {}

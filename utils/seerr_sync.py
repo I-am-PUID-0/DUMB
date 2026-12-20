@@ -7,6 +7,7 @@ with its own Arr stack configuration.
 """
 
 from utils.global_logger import logger
+from utils.private_files import atomic_write_private_text
 from utils.config_loader import CONFIG_MANAGER
 from utils.url_security import safe_request, safe_urlopen
 from typing import Optional
@@ -14,6 +15,7 @@ import json, os, time, threading, urllib.request, urllib.error
 
 _SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 _SYNC_THREAD = None
+_STATE_LOCK = threading.RLock()
 
 # Request status constants from Seerr API
 REQUEST_STATUS_PENDING = 1
@@ -21,23 +23,57 @@ REQUEST_STATUS_APPROVED = 2
 REQUEST_STATUS_DECLINED = 3
 
 
-def _load_sync_state() -> dict:
-    """Load persistent sync state from file."""
-    if os.path.exists(_SYNC_STATE_FILE):
+def read_sync_state() -> dict:
+    with _STATE_LOCK:
         try:
             with open(_SYNC_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
-    return {"last_poll_ts": None, "requests": {}, "failed": {}}
+                state = json.load(f)
+                if not isinstance(state, dict) or not isinstance(
+                    state.get("failed", {}), dict
+                ):
+                    raise ValueError("Invalid Seerr sync state")
+                return state
+        except FileNotFoundError:
+            return {}
 
 
-def _save_sync_state(state: dict) -> None:
-    """Save sync state to file."""
+def _load_sync_state() -> dict:
+    return read_sync_state() or {"last_poll_ts": None, "requests": {}, "failed": {}}
+
+
+def _write_sync_state(state):
+    atomic_write_private_text(_SYNC_STATE_FILE, json.dumps(state, indent=2))
+
+
+def clear_sync_failures(fingerprint):
+    with _STATE_LOCK:
+        state = read_sync_state()
+        failed = state.get("failed")
+        if not failed:
+            return None
+        keys = [
+            key
+            for key in failed
+            if not fingerprint or key.startswith(f"{fingerprint}||")
+        ]
+        if keys:
+            for key in keys:
+                del failed[key]
+            _write_sync_state(state)
+        return len(keys)
+
+
+def _save_sync_state(state: dict, original_failures: dict) -> None:
+    """The poller owns request state, but the API can clear failures during I/O."""
     try:
-        os.makedirs(os.path.dirname(_SYNC_STATE_FILE), exist_ok=True)
-        with open(_SYNC_STATE_FILE, "w") as f:
-            json.dump(state, f, indent=2)
+        with _STATE_LOCK:
+            if original_failures:
+                current = read_sync_state().get("failed", {})
+                failed = state.get("failed", {})
+                for key, previous in original_failures.items():
+                    if key not in current and key in failed and failed[key] is previous:
+                        del failed[key]
+            _write_sync_state(state)
     except Exception as e:
         logger.warning("Failed to save seerr sync state: %s", e)
 
@@ -463,6 +499,8 @@ def _run_sync_cycle() -> None:
 
     options = sync_cfg.get("options", {})
     state = _load_sync_state()
+    # The cycle replaces (never mutates) each failure record on a fresh failure.
+    original_failures = state.get("failed", {}).copy()
 
     # Get primary connection
     primary_conn = _get_primary_connection(sync_cfg)
@@ -717,7 +755,7 @@ def _run_sync_cycle() -> None:
 
     # Update last poll timestamp
     state["last_poll_ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    _save_sync_state(state)
+    _save_sync_state(state, original_failures)
 
 
 def _sync_loop() -> None:

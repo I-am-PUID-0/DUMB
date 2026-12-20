@@ -68,7 +68,8 @@ async def websocket_metrics(
                 json.dumps(
                     {
                         "type": "bootstrap",
-                        "snapshot": _latest_snapshot or collector.snapshot(),
+                        "snapshot": _latest_snapshot
+                        or await run_in_threadpool(collector.snapshot),
                         "items": items,
                         "series": series,
                         "timestamps": [item.get("timestamp") for item in items],

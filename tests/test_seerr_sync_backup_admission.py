@@ -181,6 +181,37 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
     def test_inflight_state_checkpoint_drains_before_real_backup_admission(self):
         self.assert_inflight_cycle_blocks_backup("_save_sync_state")
 
+    def test_checkpoint_respects_concurrent_clears_and_new_failures(self):
+        for fingerprint in ("one", None):
+            with self.subTest(fingerprint=fingerprint):
+                original = {"one||a": {}, "one||b": {}, "two||a": {}}
+                self.state_file.write_text(json.dumps({"failed": original}))
+                cycle = sync._load_sync_state()
+                baseline = cycle["failed"].copy()
+                sync.clear_sync_failures(fingerprint)
+                cycle["failed"]["one||b"] = {}
+                cycle["failed"]["new||a"] = {}
+                cycle["requests"] = {"updated": {}}
+                sync._save_sync_state(cycle, baseline)
+                saved = sync.read_sync_state()
+                expected = {"one||b", "new||a"}
+                if fingerprint:
+                    expected.add("two||a")
+                self.assertEqual(set(saved["failed"]), expected)
+                self.assertEqual(saved["requests"], {"updated": {}})
+
+    def test_failed_atomic_replace_preserves_previous_checkpoint(self):
+        before = self.state_file.read_bytes()
+        with patch("utils.private_files.os.replace", side_effect=OSError("busy")):
+            sync._save_sync_state({"failed": {}}, {})
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_unreadable_checkpoint_is_not_overwritten_as_empty(self):
+        self.state_file.write_text("{")
+        with self.assertRaises(ValueError):
+            sync.run_sync_cycle()
+        self.assertEqual(self.state_file.read_text(), "{")
+
     def test_cycle_exception_releases_reservation_and_next_cycle_writes(self):
         before = self.state_identity()
         self.poll.side_effect = RuntimeError("reserved fixture request failure")

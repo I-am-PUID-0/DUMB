@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, WebSocket
+from fastapi.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
 from utils.dependencies import (
     get_api_state,
@@ -31,10 +32,12 @@ async def websocket_status(
     try:
         while True:
             if include_health:
-                snapshot = api_state.get_running_status_snapshot(include_health=True)
+                snapshot = await run_in_threadpool(
+                    api_state.get_running_status_snapshot, include_health=True
+                )
                 payload = {"type": "status", "processes": snapshot}
             else:
-                running = api_state.get_running_processes()
+                running = await run_in_threadpool(api_state.get_running_processes)
                 payload = {"type": "status", "running": running}
             if not await status_manager.send(websocket, json.dumps(payload)):
                 break

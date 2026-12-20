@@ -243,6 +243,20 @@ class SubprocessLogger:
         log_level = None
         message = None
 
+        # Accept native severity only at a record boundary, never from payload
+        # text such as "last ERROR count". Preserve the original line for redaction.
+        header = re.match(
+            r"^\s*(?:\[?\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:\d\d)?\]?\s*(?:[-|]\s*)?)?"
+            r"(?:level=|\[)(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERROR|FATAL|CRITICAL)(?:\]|\s|$)",
+            _ANSI_CSI_PATTERN.sub("", line),
+            re.IGNORECASE,
+        )
+        if header and identity not in _INFINIDYSK_LOG_IDENTITIES:
+            level = header.group(1).upper()
+            return {"TRACE": "DEBUG", "WARN": "WARNING", "FATAL": "CRITICAL"}.get(
+                level, level
+            ), line
+
         if "Zurg" in process_name:
             log_level_pattern = re.compile(
                 r"({})\s*(.*)".format("|".join(alt_log_levels))
@@ -252,7 +266,7 @@ class SubprocessLogger:
                 log_level = match.group(1)
                 message = match.group(2).strip()
                 message_parts = message.split()
-                if len(message_parts) > 0:
+                if len(message_parts) > 1:
                     first_word = message_parts[1].strip()
                     rest_of_message = " ".join(message_parts[2:]).strip()
                     if rest_of_message:

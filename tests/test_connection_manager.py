@@ -40,6 +40,57 @@ class _FakeWebSocket:
 
 
 class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_consumer_keeps_only_recent_logs_and_stops_cleanly(self):
+        manager = ConnectionManager()
+        websocket = _FakeWebSocket()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        finished = asyncio.Event()
+
+        async def slow_send(message):
+            started.set()
+            await release.wait()
+            websocket.messages.append(message)
+            if message == "299":
+                finished.set()
+
+        websocket.send_text = slow_send
+        self.assertFalse(manager.schedule_broadcast("no listeners"))
+        await manager.connect(websocket)
+        manager.schedule_broadcast("first")
+        await asyncio.wait_for(started.wait(), 2)
+        for index in range(300):
+            manager.schedule_broadcast(str(index))
+        self.assertEqual(manager.dropped_broadcasts, 172)
+        release.set()
+        await asyncio.wait_for(finished.wait(), 5)
+        self.assertEqual(
+            websocket.messages, ["first"] + list(map(str, range(172, 300)))
+        )
+        started.clear()
+        release.clear()
+        manager.schedule_broadcast("blocked")
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(manager.shutdown(), 2)
+        self.assertFalse(manager.schedule_broadcast("late"))
+        self.assertNotIn("blocked", websocket.messages)
+
+    async def test_blocked_listener_does_not_delay_healthy_listener(self):
+        manager = ConnectionManager()
+        slow = _FakeWebSocket(send_delay=60)
+        fast = _FakeWebSocket()
+        await manager.connect(slow)
+        await manager.connect(fast)
+        try:
+            for message in ("one", "two"):
+                fast.sent.clear()
+                manager.schedule_broadcast(message)
+                await asyncio.wait_for(fast.sent.wait(), 2)
+            self.assertEqual(fast.messages, ["one", "two"])
+            self.assertFalse(slow.messages)
+        finally:
+            await manager.shutdown()
+
     async def test_threaded_broadcast_runs_on_websocket_owner_loop(self):
         manager = ConnectionManager()
         websocket = _FakeWebSocket()

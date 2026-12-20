@@ -1,4 +1,5 @@
 from fastapi import APIRouter, HTTPException
+from fastapi.concurrency import run_in_threadpool
 import subprocess
 import sys
 from utils.runtime_paths import healthcheck_script
@@ -16,7 +17,8 @@ def _sanitize_health_output(details: str) -> str:
 @health_router.get("")
 async def health_check():
     try:
-        result = subprocess.run(
+        result = await run_in_threadpool(
+            subprocess.run,
             [sys.executable, healthcheck_script()],
             capture_output=True,
             text=True,

@@ -1,4 +1,6 @@
 import asyncio
+from collections import deque
+from threading import Lock
 from typing import Dict, Set
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect, WebSocketState
@@ -11,18 +13,33 @@ class ConnectionManager:
         self.broadcast_lock = asyncio.Lock()
         self.send_locks: Dict[WebSocket, asyncio.Lock] = {}
         self.event_loop = None
+        self._pending = {}
+        self._pending_lock = Lock()
+        self._drain_scheduled = False
+        self._workers = {}
+        self.dropped_broadcasts = 0
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
-        self.event_loop = asyncio.get_running_loop()
         async with self.lock:
             self.active_connections.add(websocket)
             self.send_locks[websocket] = asyncio.Lock()
+            with self._pending_lock:
+                self.event_loop = asyncio.get_running_loop()
+                self._pending[websocket] = deque(maxlen=128)
 
     async def disconnect(self, websocket: WebSocket):
         async with self.lock:
             self.active_connections.discard(websocket)
             self.send_locks.pop(websocket, None)
+            with self._pending_lock:
+                self._pending.pop(websocket, None)
+                worker = self._workers.pop(websocket, None)
+                if not self.active_connections:
+                    self.event_loop = None
+        if worker is not None and worker is not asyncio.current_task():
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
 
     async def send(self, websocket: WebSocket, message: str) -> bool:
         async with self.lock:
@@ -48,40 +65,72 @@ class ConnectionManager:
             await asyncio.gather(*tasks)
 
     def schedule_broadcast(self, message: str) -> bool:
-        loop = self.event_loop
-        if loop is None or loop.is_closed():
-            return False
-        try:
-            running_loop = asyncio.get_running_loop()
-        except RuntimeError:
-            running_loop = None
-        try:
-            if running_loop is loop:
-                self._create_broadcast_task(message)
-            else:
-                loop.call_soon_threadsafe(self._create_broadcast_task, message)
-        except RuntimeError:
-            return False
-        return True
+        # Bound the producer side too: one callback per log line can overwhelm
+        # the event loop before a consumer-side queue even sees the messages.
+        with self._pending_lock:
+            loop = self.event_loop
+            if loop is None or loop.is_closed():
+                return False
+            if not self._drain_scheduled and len(self._workers) < len(self._pending):
+                try:
+                    loop.call_soon_threadsafe(self._start_drain)
+                except RuntimeError:
+                    return False
+                self._drain_scheduled = True
+            for queue in self._pending.values():
+                if len(queue) == queue.maxlen:
+                    self.dropped_broadcasts += 1
+                queue.append(message)
+            return True
 
-    def _create_broadcast_task(self, message: str):
-        if not self.active_connections:
-            return
-        task = asyncio.create_task(self.broadcast(message))
-        task.add_done_callback(self._consume_broadcast_result)
+    def _start_drain(self):
+        with self._pending_lock:
+            self._drain_scheduled = False
+            for socket, queue in self._pending.items():
+                if queue and socket not in self._workers:
+                    self._workers[socket] = asyncio.create_task(
+                        self._drain(socket, queue)
+                    )
 
-    @staticmethod
-    def _consume_broadcast_result(task):
-        try:
-            task.result()
-        except (asyncio.CancelledError, Exception):
-            pass
+    async def _timed_send(self, socket, message):
+        async with asyncio.timeout(10):
+            return await self.send(socket, message)
+
+    async def _drain(self, socket, queue):
+        while True:
+            with self._pending_lock:
+                if self._pending.get(socket) is not queue:
+                    return
+                if not queue:
+                    self._workers.pop(socket, None)
+                    return
+                message = queue.popleft()
+            try:
+                if not await self._timed_send(socket, message):
+                    return
+            except Exception:
+                # Never log a delivery error through this same log handler.
+                await self.disconnect(socket)
+                try:
+                    await asyncio.wait_for(socket.close(), timeout=1)
+                except Exception:
+                    pass
+                return
 
     async def shutdown(self):
         async with self.lock:
+            with self._pending_lock:
+                self.event_loop = None
+                self._pending.clear()
+                self._drain_scheduled = False
+                workers = list(self._workers.values())
+                self._workers.clear()
             connections = list(self.active_connections)
             self.active_connections.clear()
             self.send_locks.clear()
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
         if connections:
             tasks = [asyncio.create_task(conn.close()) for conn in connections]
             await asyncio.gather(*tasks, return_exceptions=True)

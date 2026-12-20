@@ -3,35 +3,21 @@ Seerr Sync API Router - Exposes sync status and details.
 """
 
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from utils.dependencies import get_optional_current_user
 from utils.config_loader import CONFIG_MANAGER
 from utils.global_logger import logger
-from utils.seerr_sync import _join_url, _seerr_req
-import json
-import os
+from utils.seerr_sync import _join_url, _seerr_req, read_sync_state, clear_sync_failures
 import time
 import urllib.error
 
 seerr_sync_router = APIRouter()
 
-_SYNC_STATE_FILE = "/config/seerr_sync_state.json"
-
 
 class SeerrSyncTestRequest(BaseModel):
     url: str
     api_key: str
-
-
-def _load_sync_state() -> dict:
-    """Load sync state from file."""
-    if os.path.exists(_SYNC_STATE_FILE):
-        try:
-            with open(_SYNC_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
-    return {}
 
 
 def _get_sync_config() -> dict:
@@ -74,7 +60,7 @@ async def get_seerr_sync_status(
             "status": "disabled",
         }
 
-    state = _load_sync_state()
+    state = await run_in_threadpool(read_sync_state)
     if not state:
         return {
             "enabled": True,
@@ -117,7 +103,7 @@ async def get_seerr_sync_failed(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get list of failed sync requests with details."""
-    state = _load_sync_state()
+    state = await run_in_threadpool(read_sync_state)
     failed = state.get("failed", {})
 
     # Transform to more readable format
@@ -149,8 +135,7 @@ async def get_seerr_sync_state(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get full raw sync state (for debugging)."""
-    state = _load_sync_state()
-    return state
+    return await run_in_threadpool(read_sync_state)
 
 
 @seerr_sync_router.post("/test")
@@ -164,7 +149,9 @@ async def test_seerr_sync_connection(
 
     test_url = _join_url(payload.url, "/api/v1/status")
     try:
-        status = _seerr_req(test_url, payload.api_key, method="GET")
+        status = await run_in_threadpool(
+            _seerr_req, test_url, payload.api_key, method="GET"
+        )
         return {"ok": True, "status": status}
     except urllib.error.HTTPError as e:
         detail = f"Seerr responded with HTTP {e.code}"
@@ -180,29 +167,21 @@ async def clear_failed_requests(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Clear failed requests to retry them on next sync cycle."""
-    state = _load_sync_state()
+    from utils.installation_backup import installation_persistence_work
 
-    if not state.get("failed"):
-        return {"message": "No failed requests to clear", "cleared": 0}
-
-    if fingerprint:
-        # Clear specific fingerprint across all subordinates
-        keys_to_remove = [
-            k for k in state["failed"].keys() if k.startswith(f"{fingerprint}||")
-        ]
-        for key in keys_to_remove:
-            state["failed"].pop(key, None)
-        cleared = len(keys_to_remove)
-    else:
-        # Clear all failed requests
-        cleared = len(state["failed"])
-        state["failed"] = {}
-
-    # Save updated state
     try:
-        with open(_SYNC_STATE_FILE, "w") as f:
-            json.dump(state, f, indent=2)
+        with installation_persistence_work("Clear Seerr sync failures") as admitted:
+            if not admitted:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Seerr sync state is paused during backup or recovery.",
+                )
+            cleared = await run_in_threadpool(clear_sync_failures, fingerprint)
+        if cleared is None:
+            return {"message": "No failed requests to clear", "cleared": 0}
         return {"message": f"Cleared {cleared} failed request(s)", "cleared": cleared}
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Failed to save sync state")
         raise HTTPException(
