@@ -195,6 +195,69 @@ class DecypharrSettingsTests(unittest.TestCase):
                 self.assertTrue(upsert.call_args.kwargs["test_connection"])
                 self.assertEqual([], desired["tags"])
 
+    def test_arr_test_passes_empty_json_text_but_rejects_error_payloads(self):
+        self.assertTrue(decypharr_settings._arr_test_passed("{}"))
+        self.assertTrue(decypharr_settings._arr_test_passed("[]"))
+        self.assertTrue(decypharr_settings._arr_test_passed("  "))
+        self.assertFalse(
+            decypharr_settings._arr_test_passed('{"error":"Authentication Failure"}')
+        )
+        self.assertFalse(decypharr_settings._arr_test_passed("Authentication Failure"))
+
+    def test_sab_clients_manage_service_specific_category_fields(self):
+        cases = (
+            ("radarr", "movieCategory"),
+            ("sonarr", "tvCategory"),
+            ("lidarr", "musicCategory"),
+            ("whisparr", "tvCategory"),
+        )
+        for service, category_field in cases:
+            with self.subTest(service=service):
+                schema = {
+                    "implementation": "Sabnzbd",
+                    "implementationName": "SABnzbd",
+                    "configContract": "SabnzbdSettings",
+                    "fields": [
+                        {"name": key, "value": None}
+                        for key in (
+                            "host",
+                            "port",
+                            "useSsl",
+                            "urlBase",
+                            "apiKey",
+                            category_field,
+                        )
+                    ],
+                }
+                with (
+                    mock.patch.object(
+                        decypharr_settings, "_get_sab_schema", return_value=schema
+                    ),
+                    mock.patch.object(
+                        decypharr_settings,
+                        "_upsert_managed_download_client",
+                        return_value=(True, 12),
+                    ) as upsert,
+                ):
+                    decypharr_settings.ensure_decypharr_sabnzbd_client(
+                        "http://arr.example.com",
+                        "arr-key",
+                        8088,
+                        "provider-key",
+                        service,
+                        name="altmount",
+                        category=f"{service}:Default",
+                    )
+                desired = upsert.call_args.args[2]
+                fields = {row["name"]: row["value"] for row in desired["fields"]}
+                managed = {
+                    str(name).lower()
+                    for name in upsert.call_args.kwargs["managed_fields"]
+                }
+                self.assertEqual(f"{service}:Default", fields[category_field])
+                self.assertIn(category_field.lower(), managed)
+                self.assertNotIn("category", managed)
+
     def test_provider_api_defaults_cover_all_bootstrap_and_append_modes(self):
         modes = [
             ("v2.5", "dfs"),

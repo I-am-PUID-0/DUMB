@@ -12,11 +12,17 @@ import shutil
 import stat
 import subprocess
 
-from utils.runtime_artifacts import canonical_digest
+from utils.runtime_artifacts import (
+    canonical_digest,
+    is_protected_riven_python_link,
+)
 
 
 def python_compatibility(interpreter, runtime, *, builder):
-    executable = Path(interpreter).resolve(strict=True)
+    # Execute through the supplied path instead of its resolved target. Some
+    # image Python builds use the invocation alias to locate their stdlib.
+    invocation = Path(os.path.abspath(interpreter))
+    executable = invocation.resolve(strict=True)
     info = executable.stat()
     if (
         not stat.S_ISREG(info.st_mode)
@@ -26,7 +32,7 @@ def python_compatibility(interpreter, runtime, *, builder):
         raise ValueError("The selected image Python is not a protected executable.")
     result = subprocess.run(
         [
-            str(executable),
+            str(invocation),
             "-I",
             "-c",
             "import json,sys,sysconfig;print(json.dumps({'version':sys.version,'abi':sysconfig.get_config_var('SOABI'),'prefix':sys.base_prefix}))",
@@ -90,6 +96,8 @@ def prepare_python_payload(candidate, runtime, *, venv_name):
                 raise ValueError(
                     "Python interpreter link does not reference the protected image."
                 )
+            if is_protected_riven_python_link(candidate, entry):
+                continue
             temporary = entry.with_name("." + entry.name + ".materialized")
             with target.open("rb") as source, temporary.open("xb") as destination:
                 shutil.copyfileobj(source, destination)

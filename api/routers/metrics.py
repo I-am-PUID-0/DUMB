@@ -4,9 +4,9 @@ import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from prometheus_client import CONTENT_TYPE_LATEST
-from fastapi.concurrency import run_in_threadpool
 from utils.dependencies import (
     get_api_state,
     get_logger,

@@ -34,6 +34,21 @@ def _is_dumb_api_process(process_name: str) -> bool:
     return normalized in DUMB_API_PROCESS_NAMES
 
 
+def _normalize_jellyfin_process_name(process_name: str) -> str:
+    """Resolve Jellyfin's service-key alias and case variants to its configured name."""
+    candidate = " ".join(
+        str(process_name or "").replace("_", " ").split()
+    ).casefold()
+    jellyfin_config = CONFIG_MANAGER.get("jellyfin") or {}
+    configured_name = str(jellyfin_config.get("process_name") or "").strip()
+    configured = " ".join(
+        configured_name.replace("_", " ").split()
+    ).casefold()
+    if candidate == "jellyfin" or (configured and candidate == configured):
+        return configured_name or str(process_name or "")
+    return process_name
+
+
 def find_log_file(process_name: str, logger):
     logger.debug(f"Looking up process: {process_name}")
 
@@ -61,6 +76,7 @@ def find_log_file(process_name: str, logger):
         if access_log.exists():
             return access_log
 
+    process_name = _normalize_jellyfin_process_name(process_name)
     key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
     logger.debug(f"Found key: {key}, instance: {instance_name}")
     if not key:
@@ -85,7 +101,13 @@ def find_log_file(process_name: str, logger):
                 if jellyfin_logs:
                     logger.debug(f"Selected latest Jellyfin log: {jellyfin_logs[0]}")
                     return jellyfin_logs[0]
-        return configured_log
+        if configured_log.exists():
+            return configured_log
+        logger.debug(
+            "Configured log file is missing for %s: %s",
+            process_name,
+            configured_log,
+        )
 
     if "config_file" in service_config:
         log_dir = resolve_path(service_config["config_file"]).parent / "logs"

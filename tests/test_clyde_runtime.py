@@ -97,6 +97,18 @@ class ClydeRuntimeTests(unittest.TestCase):
             self.assertEqual(path.stat().st_uid, os.geteuid())
             self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0)
 
+    def test_missing_data_root_uses_container_default(self):
+        command, env = prepare_clyde_launch(
+            self.config,
+            None,
+            os.geteuid(),
+            os.getegid(),
+            control_root=self.control,
+        )
+
+        self.assertIn("supervisor.supervisord", command)
+        self.assertEqual(env["CLID_ENGINE_BIN"], str(self.source / "bin/clid-engine"))
+
     def test_explicit_native_identity_environment_is_preserved(self):
         self.config["env"].update(PUID="1234", PGID="2345")
         _command, env = self.prepare()
@@ -344,6 +356,37 @@ class ClydeRuntimeTests(unittest.TestCase):
             self.prepare()
         self.assertFalse((cache / "new").exists())
         cache.chmod(0o755)
+
+    def test_persistent_engine_fallback_replaces_missing_source_default(self):
+        source_engine = self.source / "bin/clid-engine"
+        self.config["env"]["CLID_ENGINE_BIN"] = str(source_engine)
+        source_engine.unlink()
+        persistent_engine = self.root / "data/cli_debrid/bin/clid-engine"
+        persistent_engine.parent.mkdir(parents=True)
+        persistent_engine.write_text("#!/bin/sh\nexit 0\n")
+        persistent_engine.chmod(0o755)
+
+        _command, env = self.prepare()
+
+        self.assertEqual(env["CLID_ENGINE_BIN"], str(persistent_engine))
+
+    def test_disabled_native_engine_does_not_require_missing_binary(self):
+        (self.source / "bin/clid-engine").unlink()
+        native = Path(self.config["env"]["USER_CONFIG"]) / "config.json"
+        native.parent.mkdir(parents=True)
+        native.write_text(
+            json.dumps(
+                {
+                    "Built-in Mount": {"enabled": False},
+                    "Usenet Provider": {"enabled": False, "provider": "builtin"},
+                }
+            )
+        )
+
+        command, _env = self.prepare()
+
+        self.assertIn("supervisor.supervisord", command)
+        self.assertFalse((self.root / "data/cli_debrid/bin/clid-engine").exists())
 
     def test_disabled_native_engine_does_not_prepare_unused_upstream_cache(self):
         native = Path(self.config["env"]["USER_CONFIG"]) / "config.json"

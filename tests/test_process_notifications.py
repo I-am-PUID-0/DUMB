@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import json
+import psutil
 import tempfile
 import threading
 import unittest
@@ -254,6 +255,54 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertFalse(starter.is_alive())
         self.assertEqual(0, handler._service_start_inflight)
+
+    def test_service_reset_guard_rejects_external_process_with_same_uid(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+        external_process = Mock()
+        external_process.uids.return_value.effective = 1000
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process", return_value=external_process
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "external helper"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("same-UID external process must block cleanup")
+
+    def test_service_reset_guard_ignores_missing_external_pids(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process",
+                side_effect=psutil.NoSuchProcess(4242),
+            ),
+        ):
+            with handler.service_reset_guard("Sonarr"):
+                self.assertTrue(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_fails_closed_when_external_uid_is_unknown(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process",
+                side_effect=psutil.AccessDenied(4242),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "external helper"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("unknown external identity must block cleanup")
 
     def test_immediate_exit_summary_prefers_fatal_line_over_earlier_warning(self):
         summary = _immediate_exit_summary(

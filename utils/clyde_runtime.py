@@ -36,6 +36,10 @@ def _absolute(value, label):
     return path
 
 
+def _safe_executable(path):
+    return path.is_file() and not path.is_symlink() and os.access(path, os.X_OK)
+
+
 def _own_directory(path, uid, gid, *, private=False):
     missing = []
     current = path
@@ -405,21 +409,6 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
     databases = _absolute(
         env.get("USER_DB_CONTENT") or root / "data/db_content", "database directory"
     )
-    engine = _absolute(
-        env.get("CLID_ENGINE_BIN") or root / "bin/clid-engine", "mount binary"
-    )
-    if not engine.is_file() or engine.is_symlink() or not os.access(engine, os.X_OK):
-        raise ValueError(
-            "Clyde's built-in mount binary is missing or unsafe; reinstall its selected source before starting."
-        )
-    for directory in (config_dir, logs, databases):
-        _own_directory(directory, uid, gid)
-    # Keep native cache contents on persistent storage, never in the extracted
-    # source tree or the container's writable /user/cache layer.
-    cache = _absolute(
-        env.get("CLID_ENGINE_CACHE_DIR") or databases / "engine-cache",
-        "mount cache directory",
-    )
     native_value = cli_native_config(config)
     native = native_value or {}
     builtin = native.get("Built-in Mount") or {}
@@ -436,6 +425,36 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
             and str(usenet.get("provider") or "").lower() == "builtin"
         )
         or (native_value is None and cli_mount_backend(config) == "builtin")
+    )
+    bundled_engine = _absolute(root / "bin/clid-engine", "mount binary")
+    persistent_engine = (
+        _absolute(data_root or "/data", "data directory") / "cli_debrid/bin/clid-engine"
+    )
+    engine_override = env.get("CLID_ENGINE_BIN")
+    if engine_override:
+        configured_engine = _absolute(engine_override, "mount binary")
+        if _safe_executable(configured_engine):
+            engine = configured_engine
+        elif configured_engine == bundled_engine and _safe_executable(persistent_engine):
+            # Older DUMB process settings pin Clyde's source-tree default. If
+            # an updater omits that binary, prefer our persistent same-source
+            # build instead of rejecting an otherwise valid configuration.
+            engine = persistent_engine
+        else:
+            engine = configured_engine
+    else:
+        engine = bundled_engine if _safe_executable(bundled_engine) else persistent_engine
+    if prepare_storage and not _safe_executable(engine):
+        raise ValueError(
+            "Clyde's built-in mount binary is missing or unsafe while the feature is enabled; build or install the engine before starting."
+        )
+    for directory in (config_dir, logs, databases):
+        _own_directory(directory, uid, gid)
+    # Keep native cache contents on persistent storage, never in the extracted
+    # source tree or the container's writable /user/cache layer.
+    cache = _absolute(
+        env.get("CLID_ENGINE_CACHE_DIR") or databases / "engine-cache",
+        "mount cache directory",
     )
     if prepare_storage and str(builtin.get("cache_dir") or "").strip():
         cache = _absolute(builtin["cache_dir"], "configured mount cache directory")

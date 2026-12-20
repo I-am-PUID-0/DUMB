@@ -92,6 +92,50 @@ class LogChunkRedactionTests(unittest.TestCase):
                 "latest output\n",
             )
 
+    def test_jellyfin_key_and_case_aliases_resolve_latest_rotating_log(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_dir = Path(temp_dir)
+            stale_configured_log = log_dir / "jellyfin.log"
+            earlier_log = log_dir / "log_20261218.log"
+            latest_log = log_dir / "log_20261219.log"
+            earlier_log.write_text("earlier\n")
+            latest_log.write_text("latest\n")
+            os.utime(earlier_log, (1, 1))
+            os.utime(latest_log, (2, 2))
+            service_config = {
+                "process_name": "Jellyfin Media Server",
+                "log_file": str(stale_configured_log),
+            }
+
+            with (
+                patch(
+                    "api.routers.logs.CONFIG_MANAGER.get",
+                    return_value={"process_name": "Jellyfin Media Server"},
+                ),
+                patch(
+                    "api.routers.logs.CONFIG_MANAGER.find_key_for_process",
+                    return_value=("jellyfin", None),
+                ) as find_process,
+                patch(
+                    "api.routers.logs.CONFIG_MANAGER.get_instance",
+                    return_value=service_config,
+                ),
+                patch("api.routers.logs.resolve_path", side_effect=Path),
+            ):
+                for process_name in (
+                    "jellyfin",
+                    "JELLYFIN",
+                    "JELLYFIN_MEDIA_SERVER",
+                    "jElLyFiN mEdIa sErVeR",
+                ):
+                    with self.subTest(process_name=process_name):
+                        resolved = find_log_file(process_name, Mock())
+                        self.assertEqual(resolved, latest_log)
+                        self.assertEqual(
+                            find_process.call_args.args[0],
+                            "Jellyfin Media Server",
+                        )
+
     def test_bounds_a_large_incremental_backlog(self):
         self.assertEqual(_bounded_log_start(10_000, 1_000, 2_000), (8_000, True))
 

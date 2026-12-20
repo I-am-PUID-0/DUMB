@@ -1425,7 +1425,7 @@ class ProcessHandler:
                 }
                 success, error = prepare_cli_debrid_runtime(
                     launch_config,
-                    CONFIG_MANAGER.get("data_root", "/data"),
+                    CONFIG_MANAGER.get("data_root") or "/data",
                     user_id,
                     group_id,
                 )
@@ -1514,7 +1514,7 @@ class ProcessHandler:
                             "command": command,
                             "env": env or {},
                         },
-                        CONFIG_MANAGER.get("data_root", "/data"),
+                        CONFIG_MANAGER.get("data_root") or "/data",
                         user_id,
                         group_id,
                     )

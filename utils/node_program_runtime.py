@@ -31,6 +31,7 @@ from utils.runtime_artifacts import (
     qualified_artifact_key,
     runtime_install_state,
     validate_program_boundary,
+    is_protected_riven_python_link,
 )
 from utils.transactional_install import DirectoryReleaseTransaction
 from utils.python_runtime_cache import python_compatibility, prepare_python_payload
@@ -572,6 +573,9 @@ def _build(service, root, env):
             "--package-import-method=copy",
         ]
         _run(command, root, env)
+        if service == "phalanx_db":
+            _pin_phalanx_storage_compatibility(root, env, "pnpm")
+            _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
             _run(
                 [
@@ -585,6 +589,9 @@ def _build(service, root, env):
             )
     elif (root / "package-lock.json").is_file():
         _run(["npm", "ci", "--include=dev", "--no-audit", "--no-fund"], root, env)
+        if service == "phalanx_db":
+            _pin_phalanx_storage_compatibility(root, env, "npm")
+            _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
             _run(["npm", "run", "build"], root, env)
     else:
@@ -592,6 +599,105 @@ def _build(service, root, env):
             "A committed npm or pnpm lockfile is required for reusable Node programs."
         )
     _entry(service, root)
+
+
+def _pin_phalanx_storage_compatibility(root, env, package_manager):
+    """Pin and validate the Hypercore storage format used by Phalanx."""
+    root = Path(root)
+    if package_manager == "npm":
+        command = [
+            "npm",
+            "install",
+            "--save-exact",
+            "--no-audit",
+            "--no-fund",
+            "hypercore@11.42.1",
+            "hypercore-storage@3.3.2",
+        ]
+    elif package_manager == "pnpm":
+        command = [
+            "pnpm",
+            "--config.manage-package-manager-versions=true",
+            "add",
+            "--save-exact",
+            "hypercore@11.42.1",
+            "hypercore-storage@3.3.2",
+        ]
+    else:
+        raise NodeProgramError("Phalanx storage format compatibility is unavailable.")
+
+    _run(command, root, env)
+
+    try:
+        package = _json(root / "package.json")
+        dependencies = package.get("dependencies") or {}
+        if (
+            dependencies.get("hypercore") != "11.42.1"
+            or dependencies.get("hypercore-storage") != "3.3.2"
+        ):
+            raise NodeProgramError(
+                "Phalanx storage format compatibility is unavailable."
+            )
+
+        hypercore_package = root / "node_modules/hypercore/package.json"
+        hypercore_metadata = _json(hypercore_package)
+        if hypercore_metadata.get("version") != "11.42.1":
+            raise NodeProgramError(
+                "Phalanx storage format compatibility is unavailable."
+            )
+        hypercore_root = hypercore_package.parent
+        nested_storage = (
+            hypercore_root / "node_modules/hypercore-storage/package.json"
+        )
+        storage_package = (
+            nested_storage
+            if nested_storage.exists()
+            else root / "node_modules/hypercore-storage/package.json"
+        )
+        storage_metadata = _json(storage_package)
+        if storage_metadata.get("version") != "3.3.2":
+            raise NodeProgramError(
+                "Phalanx storage format compatibility is unavailable."
+            )
+
+        storage_source = storage_package.parent / "index.js"
+        info = storage_source.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+            raise NodeProgramError(
+                "Phalanx storage format compatibility is unavailable."
+            )
+        source = storage_source.read_text(encoding="utf-8")
+        if not re.search(r"\bconst\s+VERSION\s*=\s*2\b", source):
+            raise NodeProgramError(
+                "Phalanx storage format compatibility is unavailable."
+            )
+    except (OSError, ValueError, TypeError) as error:
+        raise NodeProgramError(
+            "Phalanx storage format compatibility is unavailable."
+        ) from error
+
+
+def _patch_phalanx_corestore_storage_api(root):
+    """Adapt Phalanx's locked Corestore to the Hypercore 11 storage API."""
+    path = Path(root) / "node_modules/corestore/index.js"
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+            raise NodeProgramError("Phalanx Corestore source is unsafe or oversized.")
+        source = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise NodeProgramError("Phalanx Corestore source is unavailable.") from error
+
+    legacy_call = "this.storage.has("
+    current_call = "this.storage.hasCore("
+    if legacy_call not in source:
+        if current_call in source:
+            return False
+        raise NodeProgramError("Phalanx Corestore has an unsupported storage API.")
+
+    patched = source.replace(legacy_call, current_call)
+    path.write_text(patched, encoding="utf-8")
+    return True
 
 
 def _project(service, source, destination, *, fresh=False):
@@ -613,7 +719,15 @@ def _project(service, source, destination, *, fresh=False):
     def walk(current, target, relative, ancestors):
         nonlocal count, total
         actual = current.resolve(strict=True)
-        if actual != source and source not in actual.parents:
+        protected_python_link = (
+            service == "riven_backend"
+            and is_protected_riven_python_link(source, current)
+        )
+        if (
+            actual != source
+            and source not in actual.parents
+            and not protected_python_link
+        ):
             raise NodeProgramError("A program link points outside its source tree.")
         info = actual.lstat()
         if info.st_uid != os.geteuid() or (not fresh and info.st_mode & 0o022):
@@ -622,8 +736,11 @@ def _project(service, source, destination, *, fresh=False):
         if count > _MAX_FILES:
             raise NodeProgramError("Node program projection exceeds its entry budget.")
         if current.is_symlink() and actual.is_file():
-            counterpart = destination / actual.relative_to(source)
-            target.symlink_to(os.path.relpath(counterpart, target.parent))
+            if protected_python_link:
+                target.symlink_to(os.readlink(current))
+            else:
+                counterpart = destination / actual.relative_to(source)
+                target.symlink_to(os.path.relpath(counterpart, target.parent))
         elif actual.is_dir():
             identity = (info.st_dev, info.st_ino)
             if identity in ancestors:
