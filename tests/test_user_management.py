@@ -127,9 +127,14 @@ class UserManagementSecurityTests(unittest.TestCase):
         )
         self.assertEqual(startup_chown.call_count, 2)
         self.assertEqual(migrate.call_count, 2)
-        self.assertEqual(mount_directory_chown.call_count, 2)
+        rclone_calls = [
+            call
+            for call in mount_directory_chown.call_args_list
+            if call.args[0] == "/rclone"
+        ]
+        self.assertEqual(len(rclone_calls), 2)
         self.assertEqual(
-            [call.args for call in mount_directory_chown.call_args_list],
+            [call.args for call in rclone_calls],
             [("/rclone", 1000, 1000), ("/rclone", 1000, 1000)],
         )
         self.assertFalse(
@@ -170,6 +175,89 @@ class UserManagementSecurityTests(unittest.TestCase):
                 recursive_chown.assert_not_called()
                 startup_chown.assert_not_called()
                 open_file.assert_not_called()
+
+    def test_config_ownership_failure_aborts_user_startup(self):
+        values = {"dumb": {"log_dir": "/log"}, "rclone": {"instances": {}}}
+        with (
+            patch.object(
+                user_management,
+                "config",
+                types.SimpleNamespace(
+                    get=lambda key, default=None: values.get(key, default)
+                ),
+            ),
+            patch.object(user_management.grp, "getgrgid"),
+            patch.object(
+                user_management.pwd,
+                "getpwnam",
+                return_value=types.SimpleNamespace(pw_uid=1000, pw_gid=1000),
+            ),
+            patch.object(user_management.os, "makedirs"),
+            patch.object(user_management.os, "chown"),
+            patch.object(
+                user_management.os,
+                "stat",
+                return_value=types.SimpleNamespace(st_uid=1000, st_gid=1000),
+            ),
+            patch.object(user_management, "ensure_gpu_group_membership"),
+            patch.object(
+                user_management, "chown_recursive", return_value=(True, None)
+            ),
+            patch.object(
+                user_management,
+                "chown_startup_directory",
+                return_value=(False, "config ownership denied"),
+            ),
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "migrate_symlinks") as migrate,
+            self.assertRaisesRegex(RuntimeError, "config ownership denied"),
+        ):
+            user_management.create_system_user()
+
+        migrate.assert_not_called()
+
+    def test_required_managed_directory_ownership_failure_aborts_startup(self):
+        values = {"dumb": {"log_dir": "/log"}, "rclone": {"instances": {}}}
+        with (
+            patch.object(
+                user_management,
+                "config",
+                types.SimpleNamespace(
+                    get=lambda key, default=None: values.get(key, default)
+                ),
+            ),
+            patch.object(user_management.grp, "getgrgid"),
+            patch.object(
+                user_management.pwd,
+                "getpwnam",
+                return_value=types.SimpleNamespace(pw_uid=1000, pw_gid=1000),
+            ),
+            patch.object(user_management.os, "makedirs"),
+            patch.object(user_management.os, "chown"),
+            patch.object(
+                user_management.os,
+                "stat",
+                return_value=types.SimpleNamespace(st_uid=1000, st_gid=1000),
+            ),
+            patch.object(user_management, "ensure_gpu_group_membership"),
+            patch.object(
+                user_management,
+                "chown_recursive",
+                return_value=(False, "log ownership denied"),
+            ),
+            patch.object(
+                user_management,
+                "chown_startup_directory",
+                return_value=(True, None),
+            ) as config_chown,
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "migrate_symlinks") as migrate,
+            self.assertRaisesRegex(RuntimeError, "log ownership denied"),
+        ):
+            user_management.create_system_user()
+
+        config_chown.assert_not_called()
+        migrate.assert_not_called()
 
     def _symlink_migration_calls(
         self,
@@ -532,7 +620,7 @@ class UserManagementSecurityTests(unittest.TestCase):
         self.assertGreaterEqual(len(first), 16)
         self.assertNotEqual(first, second)
 
-    def test_startup_ownership_skips_healthy_top_level_tree(self):
+    def test_startup_ownership_rechecks_healthy_top_level_tree(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             healthy = os.path.join(temp_dir, "healthy")
             os.makedirs(healthy)
@@ -540,17 +628,76 @@ class UserManagementSecurityTests(unittest.TestCase):
                 handle.write("data")
             stat_info = os.stat(temp_dir)
 
-            with patch.object(
-                user_management,
-                "chown_recursive",
-                wraps=user_management.chown_recursive,
-            ) as recursive:
+            with (
+                patch.object(
+                    user_management,
+                    "_controller_state_mount_id",
+                    return_value=42,
+                ),
+                patch.object(
+                    user_management,
+                    "_reconcile_managed_config_tree",
+                    return_value=(True, None),
+                ) as recursive,
+            ):
                 success, error = user_management.chown_startup_directory(
                     temp_dir, stat_info.st_uid, stat_info.st_gid
                 )
 
             self.assertTrue(success, error)
-            recursive.assert_not_called()
+            recursive.assert_called_once_with(
+                healthy, stat_info.st_uid, stat_info.st_gid, 42
+            )
+
+    def test_startup_ownership_does_not_traverse_nested_mounts(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_root = Path(temp_dir) / "config"
+            managed = config_root / "service"
+            nested_mount = managed / "external"
+            nested_mount.mkdir(parents=True)
+            (nested_mount / "state.json").write_text("{}", encoding="utf-8")
+            uid, gid = os.geteuid(), os.getegid()
+
+            with patch.object(
+                user_management,
+                "_controller_state_mount_id",
+                side_effect=(10, 10, 10, 11),
+            ) as mount_id:
+                success, error = user_management.chown_startup_directory(
+                    str(config_root), uid, gid
+                )
+
+            self.assertTrue(success, error)
+            self.assertEqual(mount_id.call_count, 4)
+
+    @unittest.skipUnless(
+        os.geteuid() == 0,
+        "Requires root to create a nested owner mismatch",
+    )
+    def test_startup_ownership_repairs_nested_mismatch_in_healthy_tree(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "config"
+            root.mkdir()
+            healthy = root / "healthy"
+            healthy.mkdir()
+            nested = healthy / "nested"
+            nested.mkdir()
+            record = nested / "settings.json"
+            record.write_text("{}")
+            target_uid = os.geteuid() + 1
+            target_gid = os.getegid() + 1
+            os.chown(healthy, target_uid, target_gid)
+            os.chown(nested, target_uid, target_gid)
+            os.chown(record, os.geteuid(), os.getegid())
+
+            success, error = user_management.chown_startup_directory(
+                str(root), target_uid, target_gid
+            )
+
+            self.assertTrue(success, error)
+            self.assertEqual(
+                (record.stat().st_uid, record.stat().st_gid), (target_uid, target_gid)
+            )
 
     def test_startup_ownership_reports_root_chown_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
