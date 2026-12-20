@@ -829,7 +829,7 @@ class ServiceResetTests(unittest.TestCase):
         handler.stop_process = lambda process_name: stopped.append(process_name)
 
         with self.assertRaisesRegex(ServiceResetError, "Stop the other DUMB-managed"):
-            execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
+            _execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
 
         self.assertEqual([], stopped)
         self.assertEqual(original_config, manager.config)
@@ -847,7 +847,7 @@ class ServiceResetTests(unittest.TestCase):
         (managed_dir / "external").symlink_to(outside_dir, target_is_directory=True)
         manager = FakeConfigManager(self.root, defaults, defaults)
 
-        execute_service_reset(
+        _execute_service_reset(
             manager, FakeProcessHandler(), "Sonarr", "remove", "Sonarr"
         )
 
