@@ -93,6 +93,13 @@ class ConnectionManager:
         return True
 
     def _start_broadcast_worker(self):
+        with self._broadcast_queue_lock:
+            if (
+                not self._has_active_connections
+                or not self._broadcast_worker_running
+                or not self._pending_broadcasts
+            ):
+                return
         task = asyncio.create_task(self._drain_broadcasts())
         self._broadcast_tasks.add(task)
         task.add_done_callback(self._broadcast_tasks.discard)
@@ -128,10 +135,10 @@ class ConnectionManager:
             connections = list(self.active_connections)
             self.active_connections.clear()
             self.send_locks.clear()
-        with self._broadcast_queue_lock:
-            self._has_active_connections = False
-            self._pending_broadcasts.clear()
-            self._broadcast_worker_running = False
+            with self._broadcast_queue_lock:
+                self._has_active_connections = False
+                self._pending_broadcasts.clear()
+                self._broadcast_worker_running = False
         broadcast_tasks = list(self._broadcast_tasks)
         for task in broadcast_tasks:
             task.cancel()

@@ -97,6 +97,15 @@ class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(manager._broadcast_worker_running)
         self.assertEqual(len(manager._pending_broadcasts), 0)
 
+    async def test_shutdown_ignores_a_delayed_broadcast_worker_start(self):
+        manager = ConnectionManager()
+        await manager.connect(_FakeWebSocket())
+        await manager.shutdown()
+
+        manager._start_broadcast_worker()
+
+        self.assertEqual(len(manager._broadcast_tasks), 0)
+
     async def test_broadcast_prunes_disconnected_websocket(self):
         manager = ConnectionManager()
         websocket = _FakeWebSocket()
