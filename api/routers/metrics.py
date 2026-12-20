@@ -32,7 +32,7 @@ async def get_metrics_snapshot(
     collector=Depends(get_metrics_collector),
     current_user: str = Depends(get_optional_current_user),
 ):
-    return collector.snapshot()
+    return await run_in_threadpool(collector.snapshot)
 
 
 @metrics_router.get("/filesystems")
@@ -84,13 +84,13 @@ async def get_database_health(
         )
         if not process_name or service_id:
             collector.database_health.invalidate(service_id)
-    result = collector.database_health.snapshot(
+    return await run_in_threadpool(
+        collector.database_health.snapshot,
         CONFIG_MANAGER.config,
         details=True,
         refresh_if_stale=True,
         process_name=process_name,
     )
-    return result
 
 
 @metrics_router.get("/plex-status")
