@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from utils.lifecycle_guard import refused
 import copy
 import hashlib
 import hmac
@@ -4351,13 +4352,8 @@ class InfiniDyskMigrationManager:
         ]
         stopped = []
         for process_name in reversed(running):
-            stop_result = process_handler.stop_process(process_name)
-            stop_refused = stop_result is False or (
-                isinstance(stop_result, tuple)
-                and bool(stop_result)
-                and stop_result[0] is False
-            )
-            if stop_refused or InfiniDyskMigrationManager._process_running(
+            result = process_handler.stop_process(process_name)
+            if refused(result) or InfiniDyskMigrationManager._process_running(
                 process_handler, process_name
             ):
                 restart_errors = []

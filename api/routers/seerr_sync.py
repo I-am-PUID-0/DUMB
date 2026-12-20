@@ -178,14 +178,24 @@ async def clear_failed_requests(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Clear failed requests to retry them on next sync cycle."""
+    from utils.installation_backup import installation_persistence_work
+
     try:
-        cleared = await run_in_threadpool(clear_failed_sync_requests, fingerprint)
+        with installation_persistence_work("Clear Seerr sync failures") as admitted:
+            if not admitted:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Seerr sync state is paused during backup or recovery.",
+                )
+            cleared = await run_in_threadpool(clear_failed_sync_requests, fingerprint)
         message = (
             f"Cleared {cleared} failed request(s)"
             if cleared
             else "No failed requests to clear"
         )
         return {"message": message, "cleared": cleared}
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Failed to save sync state")
         raise HTTPException(

@@ -1,9 +1,11 @@
+import threading
+from functools import wraps
+from starlette.concurrency import run_in_threadpool
+from utils.lifecycle_guard import require_stopped, StopRefused
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
-from fastapi.concurrency import run_in_threadpool
 from typing import Union, Optional, Dict, Any, List
 from pydantic import BaseModel
 import copy
-import threading
 from utils.dependencies import (
     get_logger,
     get_process_handler,
@@ -29,6 +31,25 @@ from jsonschema import validate, ValidationError
 from ruamel.yaml import YAML
 import os, json, configparser, xmltodict, ast, re, stat, tempfile
 
+_config_write_lock = threading.RLock()
+
+
+def _worker(function):
+    @wraps(function)
+    async def dispatch(*args, **kwargs):
+        return await run_in_threadpool(function, *args, **kwargs)
+
+    return dispatch
+
+
+def _serialized_write(function):
+    @wraps(function)
+    def write(*args, **kwargs):
+        with _config_write_lock:
+            return function(*args, **kwargs)
+
+    return _worker(write)
+
 
 class ConfigUpdateRequest(BaseModel):
     process_name: Optional[str] = None
@@ -46,7 +67,6 @@ class ProcessSchemaRequest(BaseModel):
 
 
 config_router = APIRouter()
-_service_ui_toggle_lock = threading.Lock()
 
 
 class ServiceUiToggleRequest(BaseModel):
@@ -79,7 +99,7 @@ def write_to_file(file_path, content):
         )
 
 
-def _normalize_direct_url_for_host(service, scheme, host_header):
+def _normalize_direct_url(service, request: Request):
     direct_url = service.get("direct_url")
     if not direct_url:
         return service
@@ -91,6 +111,9 @@ def _normalize_direct_url_for_host(service, scheme, host_header):
     port = service.get("port")
     if not port:
         return service
+    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+    forwarded_host = request.headers.get("x-forwarded-host")
+    host_header = forwarded_host or request.headers.get("host")
     request_host = None
     if host_header:
         request_host = host_header.split(",")[0].split(":")[0].strip()
@@ -98,13 +121,6 @@ def _normalize_direct_url_for_host(service, scheme, host_header):
         return service
     service["direct_url"] = f"{scheme}://{request_host}:{port}/"
     return service
-
-
-def _normalize_direct_url(service, request: Request):
-    scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-    forwarded_host = request.headers.get("x-forwarded-host")
-    host_header = forwarded_host or request.headers.get("host")
-    return _normalize_direct_url_for_host(service, scheme, host_header)
 
 
 def find_service_config(config, service_name, parent_path=""):
@@ -938,7 +954,8 @@ def _validate_whisparr_update(
 
 
 @config_router.get("/")
-async def get_config(
+@_worker
+def get_config(
     process_name: Optional[str] = Query(
         None, description="If set, return only that service's config"
     ),
@@ -956,7 +973,8 @@ async def get_config(
 
 
 @config_router.post("/")
-async def update_config(
+@_serialized_write
+def update_config(
     request: ConfigUpdateRequest,
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
@@ -1064,22 +1082,31 @@ async def update_config(
                         service_config,
                         merged,
                     )
-            valid_keys = (
-                set(service_config) | allowed_schema_keys | allowed_dynamic_keys
-            )
-            invalid_keys = [key for key in updates if key not in valid_keys]
-            if invalid_keys:
-                key = invalid_keys[0]
-                logger.error(f"Invalid configuration key for {process_name}: {key}")
+            if service_config != before_service_config:
                 raise HTTPException(
-                    status_code=400, detail=f"Invalid configuration key: {key}"
+                    status_code=409,
+                    detail="Configuration changed. Reload and try again.",
                 )
+            for key in updates:
+                if (
+                    key not in service_config
+                    and key not in allowed_schema_keys
+                    and key not in allowed_dynamic_keys
+                ):
+                    logger.error(f"Invalid configuration key for {process_name}: {key}")
+                    raise HTTPException(
+                        status_code=400, detail=f"Invalid configuration key: {key}"
+                    )
 
             service_config.update(updates)
-
             if persist:
                 logger.info(f"Persisting updated config for service '{process_name}'")
-                CONFIG_MANAGER.save_config(process_name=process_name)
+                try:
+                    CONFIG_MANAGER.save_config(process_name=process_name)
+                except Exception:
+                    service_config.clear()
+                    service_config.update(before_service_config)
+                    raise
                 if config_key == "infinidysk":
                     try:
                         from utils.nzbdav_settings import patch_nzbdav_config
@@ -1214,9 +1241,18 @@ async def update_config(
                     merged_config.get("postgres", {}) or {},
                 )
 
-        _deep_merge_dict(CONFIG_MANAGER.config, updates)
-        _normalize_legacy_global_config(CONFIG_MANAGER.config)
-        CONFIG_MANAGER.save_config()
+        if CONFIG_MANAGER.config != before_global_config:
+            raise HTTPException(
+                status_code=409, detail="Configuration changed. Reload and try again."
+            )
+        try:
+            _deep_merge_dict(CONFIG_MANAGER.config, updates)
+            _normalize_legacy_global_config(CONFIG_MANAGER.config)
+            CONFIG_MANAGER.save_config()
+        except Exception:
+            CONFIG_MANAGER.config.clear()
+            CONFIG_MANAGER.config.update(before_global_config)
+            raise
         if isinstance(infinidysk_updates, dict):
             try:
                 from utils.nzbdav_settings import patch_nzbdav_config
@@ -1295,7 +1331,8 @@ def get_service_config_schema(
 
 
 @config_router.post("/service-config")
-async def handle_service_config(
+@_serialized_write
+def handle_service_config(
     request: ServiceConfigRequest,
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
@@ -1383,7 +1420,8 @@ async def handle_service_config(
 
 
 @config_router.get("/service-ui-map")
-async def get_service_ui_map(
+@_worker
+def get_service_ui_map(
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
 ):
@@ -1422,6 +1460,8 @@ async def get_embedded_ui_routing(
     does not grant access to the service; its own authentication still applies.
     The full service inventory remains protected by dashboard authentication.
     """
+    from starlette.concurrency import run_in_threadpool
+
     response.headers["Cache-Control"] = "no-store"
     if service_name in {".", ".."} or not re.fullmatch(
         r"[a-z0-9_.-]{1,128}", service_name
@@ -1434,7 +1474,7 @@ async def get_embedded_ui_routing(
     try:
         services = [
             service
-            for service in build_ui_services()
+            for service in await run_in_threadpool(build_ui_services)
             if service.get("config_key") in {"infinidysk", "nzbdav", "silo"}
             and str(service.get("name") or "")
             .replace(" ", "_")
@@ -1478,12 +1518,16 @@ async def get_service_ui_links(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Retrieve service UI links and generate Traefik configs dynamically."""
+    from starlette.concurrency import run_in_threadpool
+
     try:
         if metadata_only:
-            services = build_ui_services()
+            services = await run_in_threadpool(build_ui_services)
         else:
             traefik_config_dir = get_traefik_config_dir()
-            services = ensure_ui_services_config(str(traefik_config_dir))
+            services = await run_in_threadpool(
+                ensure_ui_services_config, str(traefik_config_dir)
+            )
         services = [_normalize_direct_url(service, request) for service in services]
         traefik_config_path = get_traefik_dynamic_config_dir() / "services.yaml"
 
@@ -1500,58 +1544,9 @@ async def get_service_ui_links(
         raise HTTPException(status_code=500, detail="Failed to fetch services")
 
 
-def _toggle_service_ui_sync(
-    enabled, process_handler, request_scheme, request_host_header
-):
-    """Apply the config write and Traefik lifecycle work off the event loop."""
-    with _service_ui_toggle_lock:
-        traefik_cfg = CONFIG_MANAGER.config.get("traefik", {})
-        process_name = traefik_cfg.get("process_name", "Traefik")
-
-        stop_result = process_handler.stop_process(process_name)
-        stop_refused = stop_result is False or (
-            isinstance(stop_result, tuple)
-            and bool(stop_result)
-            and stop_result[0] is False
-        )
-        if stop_refused:
-            reason = (
-                stop_result[1]
-                if isinstance(stop_result, tuple) and len(stop_result) > 1
-                else None
-            )
-            detail = (
-                f"Failed to stop {process_name}; service UI settings were not changed."
-            )
-            if reason:
-                detail = f"{detail} {reason}"
-            raise HTTPException(status_code=409, detail=detail)
-
-        traefik_cfg["enabled"] = enabled
-        CONFIG_MANAGER.config["traefik"] = traefik_cfg
-        CONFIG_MANAGER.save_config()
-
-        traefik_config_dir = get_traefik_config_dir()
-        services = ensure_ui_services_config(str(traefik_config_dir))
-        services = [
-            _normalize_direct_url_for_host(service, request_scheme, request_host_header)
-            for service in services
-        ]
-        traefik_config_path = get_traefik_dynamic_config_dir() / "services.yaml"
-
-        if enabled:
-            setup_traefik(process_handler)
-            process_handler.start_process(process_name)
-
-        return {
-            "enabled": enabled,
-            "services": services,
-            "traefik_config": str(traefik_config_path),
-        }
-
-
 @config_router.post("/service-ui")
-async def toggle_service_ui(
+@_serialized_write
+def toggle_service_ui(
     request: Request,
     body: ServiceUiToggleRequest,
     process_handler=Depends(get_process_handler),
@@ -1559,24 +1554,49 @@ async def toggle_service_ui(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Enable or disable embedded service UIs and manage Traefik."""
+    traefik_cfg = CONFIG_MANAGER.config.setdefault("traefik", {})
+    process_name = traefik_cfg.get("process_name", "Traefik")
+    enabled = bool(body.enabled)
+    previous = traefik_cfg.get("enabled", False)
+    processes = getattr(process_handler, "process_names", {})
+    was_running = isinstance(processes, dict) and process_name in processes
+    stopped = started = False
     try:
-        request_scheme = (
-            request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-        )
-        forwarded_host = request.headers.get("x-forwarded-host")
-        request_host_header = forwarded_host or request.headers.get("host")
-        return await run_in_threadpool(
-            _toggle_service_ui_sync,
-            bool(body.enabled),
-            process_handler,
-            request_scheme,
-            request_host_header,
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Failed to toggle service UI: {e}")
-        raise HTTPException(status_code=500, detail="Failed to toggle service UI")
+        require_stopped(process_handler.stop_process(process_name))
+        stopped = True
+        traefik_cfg["enabled"] = enabled
+        services = ensure_ui_services_config(str(get_traefik_config_dir()))
+        services = [_normalize_direct_url(service, request) for service in services]
+        if enabled:
+            require_stopped(setup_traefik(process_handler))
+            require_stopped(process_handler.start_process(process_name))
+            started = True
+        CONFIG_MANAGER.save_config(process_name=process_name)
+        return {
+            "enabled": enabled,
+            "services": services,
+            "traefik_config": str(get_traefik_dynamic_config_dir() / "services.yaml"),
+        }
+    except Exception as error:
+        traefik_cfg["enabled"] = previous
+        logger.error("Failed to toggle service UI: %s", error)
+        if stopped:
+            try:
+                if started:
+                    require_stopped(process_handler.stop_process(process_name))
+                if was_running:
+                    require_stopped(setup_traefik(process_handler))
+                    require_stopped(process_handler.start_process(process_name))
+            except Exception:
+                logger.exception("Service UI recovery failed")
+                raise HTTPException(
+                    status_code=500,
+                    detail="Service UI recovery failed. Check Traefik before retrying.",
+                ) from None
+        raise HTTPException(
+            status_code=409 if isinstance(error, StopRefused) else 500,
+            detail="Service UI change failed. Check Traefik and the service logs.",
+        ) from None
 
 
 @config_router.get("/onboarding-status")
@@ -1587,23 +1607,38 @@ async def onboarding_status(current_user: str = Depends(get_optional_current_use
     }
 
 
+def _persist_onboarding(completed):
+    with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+        section = CONFIG_MANAGER.config["dumb"]
+        key = "onboarding_completed"
+        previous = section.get(key)
+        existed = key in section
+        section[key] = completed
+        try:
+            CONFIG_MANAGER.save_config()
+        except Exception:
+            if existed:
+                section[key] = previous
+            else:
+                section.pop(key, None)
+            raise
+
+
 @config_router.post("/onboarding-completed")
-async def onboarding_completed(
+@_serialized_write
+def onboarding_completed(
     logger=Depends(get_logger), current_user: str = Depends(get_optional_current_user)
 ):
-    cfg = CONFIG_MANAGER.config
-    cfg["dumb"]["onboarding_completed"] = True
+    _persist_onboarding(True)
     logger.info("Onboarding completed successfully.")
-    CONFIG_MANAGER.save_config()
     return {"status": "Onboarding completed successfully"}
 
 
 @config_router.post("/reset-onboarding")
-async def reset_onboarding(
+@_serialized_write
+def reset_onboarding(
     logger=Depends(get_logger), current_user: str = Depends(get_optional_current_user)
 ):
-    cfg = CONFIG_MANAGER.config
-    cfg["dumb"]["onboarding_completed"] = False
+    _persist_onboarding(False)
     logger.info("Onboarding status reset to false.")
-    CONFIG_MANAGER.save_config()
     return {"status": "Onboarding status reset to false"}

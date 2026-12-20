@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import track_start, refused
 from utils.logger import (
     SubprocessLogger,
     get_subprocess_file_logger,
@@ -977,6 +978,7 @@ class ProcessHandler:
             return self.start_process(battery_name)
         return True, None
 
+    @track_start
     def start_process(
         self,
         process_name,
@@ -2298,7 +2300,7 @@ class ProcessHandler:
                         process, signal.SIGKILL, process_group=process_group
                     )
                     if process.poll() is None:
-                        process.wait()
+                        process.wait(timeout=5)
                     group_deadline = time.monotonic() + 5
                     while self._process_group_alive(process_group):
                         if time.monotonic() >= group_deadline:

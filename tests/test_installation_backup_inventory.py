@@ -73,6 +73,45 @@ class InstallationPersistenceTests(unittest.TestCase):
                 storage,
             )
 
+    def test_controller_logs_are_retained_outside_cold_archive(self):
+        logs = self.config_root / "log"
+        logs.mkdir()
+        self.config["dumb"] = {"log_dir": str(logs)}
+        for name in ("DUMB-2026-12-18.log", "DUMB-2026-12-17_1.log"):
+            (logs / name).write_text("login")
+        roots, exclusions = self.collect()
+        self.assertIn(str(logs), exclusions)
+        members = self.archive_members(roots, exclusions)
+        self.assertFalse(any("/log/" in item.name for item in members))
+        self.assertTrue(any(item.name.endswith("/dumb.json") for item in members))
+
+    def test_log_exclusion_rechecked_before_accepting_archive(self):
+        logs = self.config_root / "log"
+        logs.mkdir()
+        self.config["dumb"] = {"log_dir": str(logs)}
+        roots, exclusions = self.collect()
+        (logs / "new.sqlite").write_text("must not disappear")
+        with self.assertRaisesRegex(InstallationArchiveError, "non-log data"):
+            self.archive_members(roots, exclusions)
+
+    def test_shared_log_directory_cannot_hide_persistence(self):
+        logs = self.config_root / "log"
+        logs.mkdir()
+        self.config["dumb"] = {"log_dir": str(logs)}
+        (logs / "service.sqlite").write_text("persistent")
+        (logs / "DUMB-2026-12-18.log").write_text("login")
+        (logs / "app.log").write_text("other")
+        (logs / "DUMB-2026-12-17.log").symlink_to("service.sqlite")
+        roots, exclusions = self.collect()
+        self.assertNotIn(str(logs), exclusions)
+        names = {
+            Path(item.name).name for item in self.archive_members(roots, exclusions)
+        }
+        self.assertIn("service.sqlite", names)
+        self.assertIn("app.log", names)
+        self.assertIn("DUMB-2026-12-17.log", names)
+        self.assertNotIn("DUMB-2026-12-18.log", names)
+
     def test_default_dbrepair_path_matches_literal_native_fallback(self):
         directories, _databases = _effective_persistence(
             "plex", {"config_dir": "/fixture/plex", "enabled": False}, "/custom-data"

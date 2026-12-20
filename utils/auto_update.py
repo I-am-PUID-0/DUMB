@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import StopRefused
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     read_whisparr_version,
@@ -3154,7 +3155,13 @@ class Update:
             if not success and not (
                 key == "infinidysk" and infinidysk_v2_runtime.is_v2(config)
             ):
-                self._recover_pending_snapshot(process_name)
+                try:
+                    self._recover_pending_snapshot(process_name)
+                except StopRefused:
+                    self.logger.error(
+                        "Rollback blocked for %s; retained snapshot for recovery.",
+                        process_name,
+                    )
             if timing_started:
                 self._finish_update_timing(process_name, payload)
             self._active_install_operation = None
@@ -3573,6 +3580,9 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({source_identity}).",
             )
+        except StopRefused:
+            # No activation took place. Never try to roll back over a live process.
+            raise
         except Exception as error:
             process_was_tracked = process_name in self.process_handler.process_names
             stop_error = _process_stop_error(
@@ -3785,6 +3795,9 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({artifact_identity}).",
             )
+        except StopRefused:
+            # No activation took place. Never try to roll back over a live process.
+            raise
         except Exception as error:
             process_was_tracked = process_name in self.process_handler.process_names
             stop_error = _process_stop_error(
@@ -7175,6 +7188,7 @@ class Update:
         return process, None
 
     def stop_process(self, process_name):
+        existing = process_name in self._rollback_snapshots
         self._capture_rollback_snapshot(process_name)
         try:
             stop_error = _process_stop_error(

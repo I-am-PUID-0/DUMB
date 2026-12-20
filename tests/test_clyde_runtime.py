@@ -419,6 +419,20 @@ class ClydeRuntimeTests(unittest.TestCase):
             self.prepare()
         self.assertEqual(stat.S_IMODE(self.control.stat().st_mode), 0o755)
 
+    def test_live_socket_is_preserved_and_closed_socket_recovered(self):
+        import socket
+
+        self.prepare()
+        path = self.control / "supervisor.sock"
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(path))
+            listener.listen(1)
+            with self.assertRaisesRegex(ValueError, "already running"):
+                self.prepare()
+            self.assertTrue(path.exists())
+        self.prepare()
+        self.assertFalse(path.exists())
+
     def test_active_controller_is_not_reconfigured_or_duplicated(self):
         self.prepare()
         content = (self.control / "supervisord.conf").read_bytes()

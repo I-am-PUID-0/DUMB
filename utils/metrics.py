@@ -57,6 +57,7 @@ class MetricsCollector:
         self._proc_cache = {}
         self.container_start_time = self._get_container_start_time()
         self._cgroup_last_cpu_usage = None
+        self._cgroup_cpu_lock = threading.Lock()
         self._cgroup_last_cpu_time = None
         self._cgroup_cpu_lock = threading.Lock()
         self.database_health = DatabaseHealthCollector(
@@ -174,27 +175,36 @@ class MetricsCollector:
             "container_start_time": self.container_start_time,
         }
 
-    def _collect_system_metrics_cgroup(
-        self, scope_label, filesystems=None, net_io=None, network_interfaces=None
-    ):
+    def _sample_cgroup_cpu(self):
         cpu_limit = self._read_cgroup_cpu_limit()
         with self._cgroup_cpu_lock:
             cpu_usage = self._read_cgroup_cpu_usage()
             if cpu_usage is None:
                 return None
 
-            now = time.time()
-            cpu_percent = None
-            if (
-                self._cgroup_last_cpu_usage is not None
-                and self._cgroup_last_cpu_time is not None
-            ):
-                delta_usage = cpu_usage - self._cgroup_last_cpu_usage
-                delta_time = now - self._cgroup_last_cpu_time
-                if delta_time > 0 and delta_usage >= 0 and cpu_limit > 0:
-                    cpu_percent = (delta_usage / delta_time) / cpu_limit * 100.0
-            self._cgroup_last_cpu_usage = cpu_usage
-            self._cgroup_last_cpu_time = now
+        now = time.time()
+        cpu_percent = None
+        if (
+            self._cgroup_last_cpu_usage is not None
+            and self._cgroup_last_cpu_time is not None
+        ):
+            delta_usage = cpu_usage - self._cgroup_last_cpu_usage
+            delta_time = now - self._cgroup_last_cpu_time
+            if delta_time > 0 and delta_usage >= 0 and cpu_limit > 0:
+                cpu_percent = (delta_usage / delta_time) / cpu_limit * 100.0
+        self._cgroup_last_cpu_usage = cpu_usage
+        self._cgroup_last_cpu_time = now
+        return cpu_limit, cpu_percent
+
+    def _collect_system_metrics_cgroup(
+        self, scope_label, filesystems=None, net_io=None, network_interfaces=None
+    ):
+        # Read the counter and advance its baseline as one ordered sample.
+        with self._cgroup_cpu_lock:
+            sample = self._sample_cgroup_cpu()
+        if sample is None:
+            return None
+        cpu_limit, cpu_percent = sample
 
         mem_current, mem_max = self._read_cgroup_memory()
         if mem_max is None or mem_max <= 0:

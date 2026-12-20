@@ -164,6 +164,53 @@ class DirectBackupTests(unittest.TestCase):
         self.assertEqual(current["status"], "failed", current)
         self.assertEqual(current["capacity"]["status"], "insufficient")
 
+    def test_login_and_rollover_during_archive_preserve_live_logs_on_restore(self):
+        from utils.installation_backup_inventory import capacity_from_census
+
+        logs = self.root / "config" / "log"
+        logs.mkdir()
+        active = logs / "DUMB-2026-12-18.log"
+        active.write_text("before")
+        self.config.config["dumb"] = {"log_dir": str(logs)}
+        self.config.save_config()
+
+        def rotate(*args, **kwargs):
+            active.rename(logs / "DUMB-2026-12-18_1.log")
+            active.write_text("login")
+            return capacity_from_census(*args, **kwargs)
+
+        with patch(
+            "utils.installation_backup.capacity_from_census", side_effect=rotate
+        ):
+            self.manager.start_direct(self.request())
+            self.join_worker()
+        job = self.manager.status()["job"]
+        self.assertEqual(job["status"], "completed", job)
+        self.assertTrue(job["archive_verified"])
+        active.write_text("after backup")
+        request = fixtures.ManagerTests.restore_request(
+            self, job["result"]["archive"]["reference"]
+        )
+        response = self.manager.restore_start(request)
+        self.join_worker()
+        restored = self.manager.get_job(response["job"]["job_id"])["job"]
+        self.assertEqual(restored["status"], "completed", restored)
+        self.assertEqual(active.read_text(), "after backup")
+
+    def test_filesystem_failure_identifies_stage_and_errno_without_private_text(self):
+        with patch(
+            "utils.installation_backup.capacity_from_census",
+            side_effect=OSError(5, "private payload", "/private/path"),
+        ):
+            result = self.manager.start_direct(self.request())
+            self.join_worker()
+        job = self.manager.get_job(result["job"]["job_id"])["job"]
+        self.assertEqual(job["status"], "failed")
+        self.assertIn("EIO", job["errors"][0])
+        self.assertIn("inventorying", job["errors"][0])
+        self.assertNotIn("private", job["errors"][0])
+        self.assertEqual(self.handler.events, [("stop", "App"), ("start", "App")])
+
     def test_cold_capacity_failure_emits_no_archive_and_resumes_without_restore(self):
         with patch(
             "utils.installation_backup.capacity_from_census",

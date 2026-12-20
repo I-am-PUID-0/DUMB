@@ -7,6 +7,7 @@ with its own Arr stack configuration.
 """
 
 from utils.global_logger import logger
+from utils.private_files import atomic_write_private_text
 from utils.config_loader import CONFIG_MANAGER
 from utils.url_security import safe_request, safe_urlopen
 from typing import Optional
@@ -22,6 +23,7 @@ import urllib.error
 _SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 _SYNC_THREAD = None
 _SYNC_STATE_LOCK = threading.RLock()
+_STATE_LOCK = _SYNC_STATE_LOCK
 
 # Request status constants from Seerr API
 REQUEST_STATUS_PENDING = 1
@@ -88,23 +90,7 @@ def _merge_sync_state(latest: dict, baseline: dict, updated: dict) -> dict:
 
 
 def _write_sync_state_unlocked(state: dict) -> None:
-    state_dir = os.path.dirname(_SYNC_STATE_FILE) or "."
-    os.makedirs(state_dir, exist_ok=True)
-    descriptor, temporary_path = tempfile.mkstemp(
-        prefix=".seerr_sync_state.", suffix=".tmp", dir=state_dir
-    )
-    try:
-        with os.fdopen(descriptor, "w") as f:
-            json.dump(state, f, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temporary_path, _SYNC_STATE_FILE)
-    except Exception:
-        try:
-            os.unlink(temporary_path)
-        except OSError:
-            pass
-        raise
+    atomic_write_private_text(_SYNC_STATE_FILE, json.dumps(state, indent=2))
 
 
 def _save_sync_state(state: dict, baseline_state: Optional[dict] = None) -> None:

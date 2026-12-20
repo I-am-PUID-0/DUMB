@@ -752,7 +752,9 @@ def native_api_request(
     ):
         raise ValueError("Unsupported native API path")
     method = str(method).upper()
-    if method not in {"GET", "POST", "PUT", "DELETE"}:
+    if method not in {"GET", "POST", "PUT", "DELETE"} and not (
+        method == "PATCH" and path == "/api/v1/settings"
+    ):
         raise ValueError("Unsupported native API method")
     auth = native_auth(service, data_root)
     port = int(service.get("frontend_port") or 3000)

@@ -13,6 +13,7 @@ from datetime import datetime
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -652,13 +653,21 @@ def _validate_import(directory, postgres, database):
                         )
                     for table in sorted(tables):
                         cursor.execute(
-                            "SELECT column_name,data_type FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position",
+                            "SELECT column_name,data_type,udt_schema,udt_name FROM information_schema.columns WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position",
                             [schema, table],
                         )
                         columns = cursor.fetchall()
                         names, types = [row[0] for row in columns], [
                             row[1] for row in columns
                         ]
+                        if any(
+                            kind == "ARRAY"
+                            and (namespace, udt) != ("pg_catalog", "_text")
+                            for _, kind, namespace, udt in columns
+                        ):
+                            raise core.PostgresMigrationError(
+                                "Unsupported Cleanuparr array column type."
+                            )
                         escaped_table = table.replace('"', '""')
                         escaped_columns = ",".join(
                             '"' + value.replace('"', '""') + '"' for value in names
@@ -753,9 +762,34 @@ def _validate_import(directory, postgres, database):
         connection.close()
 
 
+def _public_failure(error):
+    # Only disclose our own bounded validation diagnostic, never native output,
+    # connection strings, SQL, or arbitrary identifiers from a source database.
+    if isinstance(error, _core().PostgresMigrationError) and re.fullmatch(
+        r"Cleanuparr full table-content validation failed for (?:data|events|users)\.[a-z_][a-z0-9_]{0,62}; source snapshots remain unchanged\.",
+        str(error),
+    ):
+        return str(error)
+    return "Cleanuparr PostgreSQL migration did not complete. Original SQLite and private recovery evidence were retained."
+
+
 def _native_source_value(value, kind):
     if value is None:
         return None
+    if kind == "ARRAY":
+        # EF stores string collections as JSON in SQLite. psycopg2 returns
+        # PostgreSQL text[] as a list. Preserve order, duplicates and whitespace.
+        try:
+            items = json.loads(value) if isinstance(value, str) else None
+        except (ValueError, RecursionError):
+            items = None
+        if not isinstance(items, list) or not all(
+            isinstance(item, str) for item in items
+        ):
+            raise _core().PostgresMigrationError(
+                "Invalid Cleanuparr SQLite text array; source snapshots remain unchanged."
+            )
+        return items
     if kind == "uuid":
         return str(uuid.UUID(str(value)))
     if kind.startswith("timestamp") and isinstance(value, str):
@@ -1097,9 +1131,7 @@ def run_cleanuparr_job(
         payload.update(
             status="failed",
             finished_at=int(time.time()),
-            error={
-                "message": "Cleanuparr PostgreSQL migration did not complete. Original SQLite and private recovery evidence were retained."
-            },
+            error={"message": _public_failure(error)},
         )
         if stopped and not attempted_launch and not configuration_conflict:
             try:

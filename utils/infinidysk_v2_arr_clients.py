@@ -33,6 +33,8 @@ _MESSAGES = {
     "proof_missing": "This managed Arr has no verified pre-migration client binding. Review its existing download client before retrying consumer recovery.",
     "native_key_unavailable": "The effective native download-client key could not be read or changed during reconciliation. Review it before retrying consumer recovery.",
     "ownership_unverified": "The saved DUMB ownership record for this Arr connection needs review. Existing client settings were preserved.",
+    "category_locked": "The required Arr category is missing from InfiniDysk's environment-managed SAB categories. Add it to the configured list and restart InfiniDysk.",
+    "category_unverified": "DUMB could not verify the required SAB category in InfiniDysk. Check native category settings and retry.",
     "arr_unready": "The managed Arr API configuration is not ready yet. DUMB will retry its connection after startup.",
     "native_recovery_pending": "A native InfiniDysk runtime update needs recovery review. Arr credential synchronization is paused to preserve its recorded settings.",
 }
@@ -112,7 +114,7 @@ def _scopes(configuration, consumers, retained_names):
     return result
 
 
-def _connection(scope):
+def _connection(scope, *, startup=False):
     """Read only the known managed XML file, never an arbitrary remote Arr URL."""
     try:
         path = Path(scope["entry"]["config_file"])
@@ -133,8 +135,17 @@ def _connection(scope):
                 after.st_ctime_ns,
             ):
                 raise ValueError
-        root = ET.fromstring(raw)
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            if startup:
+                raise ArrClientReconciliationError(
+                    "arr_unready", scope["process_name"]
+                ) from None
+            raise
         key = (root.findtext("ApiKey") or "").strip()
+        if startup and not key:
+            raise ArrClientReconciliationError("arr_unready", scope["process_name"])
         port = scope["entry"].get("port") or scope["entry"].get("host_port")
         if isinstance(port, bool) or not 1 <= int(port) <= 65535 or not key:
             raise ValueError
@@ -147,6 +158,8 @@ def _connection(scope):
             raise ValueError
         origin = f"http://127.0.0.1:{int(port)}{base.rstrip('/')}"
         return origin, key
+    except ArrClientReconciliationError:
+        raise
     except (
         OSError,
         KeyError,

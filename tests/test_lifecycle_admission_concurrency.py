@@ -263,7 +263,7 @@ class LifecycleAdmissionConcurrencyTests(unittest.TestCase):
             asgi=True,
         )
 
-    def test_original_lifecycle_lock_still_serializes_same_target(self):
+    def test_same_target_conflicts_immediately_and_releases_after_completion(self):
         self.run_proof(r"""
             import threading
             from unittest.mock import Mock, patch
@@ -289,12 +289,17 @@ class LifecycleAdmissionConcurrencyTests(unittest.TestCase):
                     assert first.wait(1)
                     threads.append(threading.Thread(target=run, args=(second.set,)))
                     threads[1].start()
-                    assert not second.wait(.05), 'same-target lifecycle overlapped'
+                    threads[1].join(timeout=1)
+                    assert not threads[1].is_alive(), 'duplicate queued behind the first action'
+                    assert not second.is_set(), 'same-target lifecycle overlapped'
+                    assert len(errors) == 1 and isinstance(errors[0], routes.HTTPException), errors
+                    assert errors[0].status_code == 409
                     release.set()
                     for thread in threads:
                         thread.join(timeout=2)
                         assert not thread.is_alive()
-                    assert second.is_set() and not errors, errors
+                    routes._run_migration_lifecycle_admitted('Native', 'restart', second.set)
+                    assert second.is_set() and len(errors) == 1, errors
                     failure = Mock(side_effect=RuntimeError('bounded lifecycle error'))
                     with fixture.assertRaisesRegex(RuntimeError, 'bounded lifecycle error'):
                         routes._run_migration_lifecycle_admitted('Native', 'restart', failure)

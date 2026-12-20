@@ -263,10 +263,13 @@ class RecoveryBootTests(unittest.TestCase):
             "Example Arr": "radarr",
             "Traefik": "traefik",
         }
+        from utils.lifecycle_guard import track_start
+
         method_namespace = {
+            "track_start": track_start,
             "CONFIG_MANAGER": SimpleNamespace(
                 find_key_for_process=lambda name: (keys.get(name), None)
-            )
+            ),
         }
         exec(  # noqa: S102
             compile(

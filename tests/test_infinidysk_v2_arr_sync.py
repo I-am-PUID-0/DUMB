@@ -548,6 +548,277 @@ class RecurringArrTests(unittest.TestCase):
         self.adopt.assert_not_called()
         self.assertEqual(self.fixture.requests, [])
 
+    def test_incomplete_arr_xml_retries_without_creating_a_client(self):
+        for raw in ("<Config>", "<Config><ApiKey /></Config>"):
+            (self.fixture.root / "config.xml").write_text(raw)
+            result = self.run_sync(continue_on_review=True, root_results=[])[0]
+            self.assertEqual(result["reason_code"], "arr_unready")
+            self.assertTrue(result["retryable"])
+        self.assertFalse(self.fixture.requests)
+        self.create.assert_not_called()
+
+    def test_manual_client_does_not_block_root_or_get_adopted(self):
+        from utils import nzbdav_settings as settings
+
+        self.fixture.field("tvCategory")["value"] = "tv"
+        self.fixture.field("host")["value"] = "localhost"
+        path = self.fixture.root / "media" / "sonarr-infinidysk"
+        saved = [{"path": "/existing"}]
+
+        def request(url, token, method, payload=None):
+            self.assertTrue(url.endswith("/api/v3/rootfolder"))
+            if method == "POST":
+                self.assertTrue(path.is_dir())
+                saved.append(payload)
+            return saved
+
+        with (
+            patch.object(
+                settings, "_infinidysk_symlink_root", return_value=str(path.parent)
+            ),
+            patch.object(settings, "_arr_req", side_effect=request),
+        ):
+            roots = []
+            for _ in range(2):
+                result = self.run_sync(continue_on_review=True, root_results=roots)[0]
+                self.assertEqual(result["reason_code"], "client_ambiguous")
+        self.assertEqual(
+            [root.execution for _, root in roots], ["applied", "already_present"]
+        )
+        self.assertEqual(saved, [{"path": "/existing"}, {"path": str(path)}])
+        self.assertFalse(self.ledger().exists())
+        self.assertEqual(self.fixture.puts, [])
+        self.create.assert_not_called()
+
+    def test_root_scope_paths_profiles_and_readback(self):
+        from utils import nzbdav_settings as settings
+
+        config = self.fixture.config
+        for family, version in (
+            ("radarr", "v3"),
+            ("sonarr", "v3"),
+            ("whisparr", "v3"),
+            ("lidarr", "v1"),
+        ):
+            config.pop("sonarr", None)
+            config[family] = {
+                "instances": {
+                    "Usenet": dict(
+                        self.fixture.entry, instance_name="Usenet", process_name=family
+                    )
+                }
+            }
+            scope = sync._all_scopes(config)[0]
+            connection = sync._connection(scope)
+            path = f"/mnt/debrid/infinidysk-symlinks/{family}-usenet"
+            responses = [[]]
+            if family == "lidarr":
+                responses.extend([[{"id": 3}], [{"id": 5}]])
+            responses.extend([{}, [{"path": path}]])
+            with (
+                patch(
+                    "utils.integration_ownership.ensure_media_directory",
+                    return_value={"ownership_mismatch": False},
+                ) as mkdir,
+                patch.object(settings, "_arr_req", side_effect=responses) as api,
+            ):
+                result = sync._provision_root(config, scope, connection, lambda: None)
+                self.assertEqual(result.execution, "applied")
+                mkdir.assert_called_once_with(path, None, None)
+                post = api.call_args_list[-2].args
+                self.assertTrue(post[0].endswith(f"/api/{version}/rootfolder"))
+                self.assertEqual(post[2], "POST")
+                self.assertEqual(post[3]["path"], path)
+                if family == "lidarr":
+                    self.assertEqual(post[3]["defaultQualityProfileId"], 3)
+                    self.assertEqual(post[3]["defaultMetadataProfileId"], 5)
+            config.pop(family)
+
+    def test_root_failure_and_retry_do_not_duplicate_a_client(self):
+        from utils import nzbdav_settings as settings
+
+        self.fixture.entry["core_services"] = ["decypharr", "infinidysk"]
+        roots = []
+        with (
+            patch(
+                "utils.integration_ownership.ensure_media_directory",
+                return_value={"ownership_mismatch": False},
+            ) as mkdir,
+            patch.object(settings, "_arr_req", side_effect=[[], {}, []]),
+        ):
+            self.assertTrue(self.run_sync(root_results=roots)[0]["connection_verified"])
+        mkdir.assert_called_once_with(
+            "/mnt/debrid/combined_symlinks/sonarr-infinidysk", None, None
+        )
+        self.assertTrue(roots[0][1].retryable)
+        self.assertEqual(roots[0][1].verification, "failed")
+        self.create.assert_not_called()
+
+    def test_unselected_and_symlinked_roots_are_not_written(self):
+        from utils import nzbdav_settings as settings
+
+        blocked = self.fixture.root / "blocked"
+        blocked.symlink_to(self.fixture.root, target_is_directory=True)
+        roots = []
+        with (
+            patch.object(
+                settings, "_infinidysk_symlink_root", return_value=str(blocked)
+            ),
+            patch.object(settings, "_arr_req") as api,
+        ):
+            with integration_targets([]):
+                self.assertEqual(self.run_sync(root_results=roots), [])
+            self.assertEqual(roots, [])
+            self.run_sync(root_results=roots)
+            api.assert_not_called()
+        self.assertEqual(roots[0][1].execution, "waiting_input")
+        self.assertFalse((self.fixture.root / "sonarr-infinidysk").exists())
+
+    def test_fresh_schema_client_creation_and_readback_without_duplicate(self):
+        from utils import nzbdav_settings as settings
+
+        created = []
+        schema = {
+            "implementation": "Sabnzbd",
+            "configContract": "SabnzbdSettings",
+            "fields": [
+                {"name": key}
+                for key in ("host", "port", "useSsl", "apiKey", "urlBase", "tvCategory")
+            ],
+        }
+
+        def api(origin, token, version, path, method="GET", payload=None):
+            if path == "downloadclient/schema":
+                return [schema]
+            if path == "downloadclient":
+                if method == "POST":
+                    created.append(copy.deepcopy(payload))
+                    self.fixture.client = {**payload, "id": 4}
+                    return self.fixture.client
+                return [self.fixture.client] if created else []
+            return self.fixture.request(origin, token, version, path, method, payload)
+
+        def shared(url, token, method="GET", payload=None):
+            return api(
+                "http://127.0.0.1:8990",
+                token,
+                "v3",
+                url.split("/api/v3/")[1],
+                method,
+                payload,
+            )
+
+        native = {
+            "settings": {"sab": {"categories": ["tv", "custom"]}},
+            "locked": [],
+            "revision": "revision-one",
+        }
+
+        def settings_request(service, method, path, payload, **kwargs):
+            self.assertEqual(path, "/api/v1/settings")
+            if method == "PATCH":
+                self.assertEqual(
+                    payload,
+                    {
+                        "revision": "revision-one",
+                        "changes": {
+                            "sab": {"categories": ["tv", "custom", "sonarr-infinidysk"]}
+                        },
+                    },
+                )
+                native["settings"].update(payload["changes"])
+            return {"status": 200, "body": copy.deepcopy(native)}
+
+        with (
+            patch.object(settings, "_arr_req", side_effect=shared),
+            patch(
+                "utils.infinidysk_v2_runtime.native_api_request",
+                side_effect=settings_request,
+            ) as native_api,
+        ):
+            for _ in range(2):
+                result = sync.sync_arr_clients(
+                    self.fixture.config,
+                    request=api,
+                    native_key=lambda *_: self.key,
+                    adopt_key=self.adopt,
+                )
+                self.assertTrue(result[0]["connection_verified"])
+        self.assertEqual(
+            [call.args[1] for call in native_api.call_args_list],
+            ["GET", "PATCH", "GET"],
+        )
+        self.assertEqual(len(created), 1)
+        self.assertEqual(self.fixture.field("tvCategory")["value"], "sonarr-infinidysk")
+        self.assertEqual(self.fixture.field("port")["value"], 8181)
+        self.assertEqual(self.fixture.puts, [])
+
+    def test_category_failures_do_not_save_client_or_disclose_responses(self):
+        native = {
+            "settings": {"sab": {"categories": ["tv"]}},
+            "locked": [],
+            "revision": "rev",
+        }
+        ok = {"status": 200, "body": native}
+        for responses, reason in (
+            (
+                [{"status": 200, "body": dict(native, locked=["sab.categories"])}],
+                "category_locked",
+            ),
+            (
+                [{"status": 200, "body": dict(native, revision=None)}],
+                "category_unverified",
+            ),
+            (
+                [ok, {"status": 409, "body": {"error": "private-value"}}],
+                "category_unverified",
+            ),
+            ([ok, ok, ok], "category_unverified"),
+        ):
+            with (
+                patch(
+                    "utils.infinidysk_v2_runtime.native_api_request",
+                    side_effect=responses,
+                ) as api,
+                patch("utils.nzbdav_settings.ensure_nzbdav_download_client") as save,
+            ):
+                result = sync.sync_arr_clients(
+                    self.fixture.config,
+                    request=lambda *_: [],
+                    native_key=lambda *_: self.key,
+                    adopt_key=self.adopt,
+                    continue_on_review=True,
+                )[0]
+                self.assertEqual(result["reason_code"], reason)
+                self.assertEqual(result["retryable"], reason != "category_locked")
+                self.assertNotIn("private-value", result["message"])
+                self.assertEqual(api.call_count, len(responses))
+                save.assert_not_called()
+
+    def test_existing_or_locked_category_needs_no_write(self):
+        scope = sync._all_scopes(self.fixture.config)[0]
+        current = {
+            "settings": {"sab": {"categories": [scope["category"]]}},
+            "locked": ["sab.categories"],
+        }
+        with patch(
+            "utils.infinidysk_v2_runtime.native_api_request",
+            return_value={"status": 200, "body": current},
+        ) as api:
+            sync._ensure_sab_category(
+                self.fixture.config, scope, self.fixture.config["infinidysk"], self.fail
+            )
+            self.assertEqual(api.call_count, 1)
+
+    def test_manual_native_listener_also_blocks_duplicate_creation(self):
+        self.fixture.client["name"] = "Custom"
+        self.fixture.field("port")["value"] = self.fixture.config["infinidysk"][
+            "frontend_port"
+        ]
+        result = self.run_sync(continue_on_review=True)[0]
+        self.assertEqual(result["reason_code"], "client_ambiguous")
+        self.create.assert_not_called()
+
     def test_missing_arr_xml_is_a_bounded_readiness_dependency(self):
         (self.fixture.root / "config.xml").unlink()
         with self.assertRaises(ArrClientReconciliationError) as caught:

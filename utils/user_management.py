@@ -371,9 +371,15 @@ def chown_single(path, user_id, group_id):
         stat_info = os.stat(path, follow_symlinks=False)
         if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
             return True, None
+        if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
+            raise ValueError(f"Refusing to change shared file ownership: {path}")
         os.chown(path, user_id, group_id, follow_symlinks=False)
         updated_stat = os.stat(path, follow_symlinks=False)
-        if updated_stat.st_uid != user_id or updated_stat.st_gid != group_id:
+        if (
+            not os.path.samestat(stat_info, updated_stat)
+            or updated_stat.st_uid != user_id
+            or updated_stat.st_gid != group_id
+        ):
             raise OSError(
                 f"filesystem kept ownership {updated_stat.st_uid}:{updated_stat.st_gid}"
             )
@@ -438,6 +444,26 @@ def get_dynamic_workers(directory=None):
     return available
 
 
+def _mounted_paths():
+    with open("/proc/self/mountinfo", encoding="utf-8") as mounts:
+        return {_decode_mountinfo_path(line.split()[4]) for line in mounts}
+
+
+def _chown_discovered_entry(path, user_id, group_id):
+    try:
+        success, error = chown_single(path, user_id, group_id)
+        if not success:
+            raise OSError(error or f"Ownership could not be verified for {path}.")
+    except FileNotFoundError:
+        # SQLite can unlink WAL/SHM sidecars between enumeration and repair.
+        # A replacement, inaccessible path or missing required root is not OK.
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return
+        raise
+
+
 def chown_recursive(directory, user_id, group_id):
     try:
         try:
@@ -447,6 +473,18 @@ def chown_recursive(directory, user_id, group_id):
         if stat.S_ISLNK(root_stat.st_mode):
             return chown_single(directory, user_id, group_id)
 
+        root_path = os.path.normpath(os.path.abspath(directory))
+        mounted_paths = {
+            os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
+        }
+        if root_path in mounted_paths:
+            if (root_stat.st_uid, root_stat.st_gid) == (user_id, group_id):
+                return True, None
+            return False, (
+                f"Mounted path '{directory}' must be owned on the host by "
+                f"{user_id}:{group_id}; no ownership change was attempted."
+            )
+
         max_workers = get_dynamic_workers(directory)
         start_time = time.time()
         logger.debug(
@@ -454,47 +492,65 @@ def chown_recursive(directory, user_id, group_id):
             max_workers,
             _filesystem_type(directory) or "unknown filesystem",
         )
-        walk_errors = []
-        futures = []
+        ownership_errors = []
         submitted = 0
+        pending = []
+
+        def finish_pending():
+            nonlocal pending
+            for entry_path, future in pending:
+                try:
+                    success, error = future.result()
+                except Exception as worker_error:
+                    ownership_errors.append(
+                        f"Error changing ownership of '{entry_path}': {worker_error}"
+                    )
+                    continue
+                if not success:
+                    ownership_errors.append(
+                        error or f"Ownership could not be verified for '{entry_path}'."
+                    )
+            pending = []
 
         def record_walk_error(error):
-            walk_errors.append(error)
+            ownership_errors.append(str(error))
 
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             for root, dirs, files in os.walk(
                 directory, followlinks=False, onerror=record_walk_error
             ):
-                for dir_name in dirs:
-                    path = os.path.join(root, dir_name)
-                    futures.append(
-                        (path, executor.submit(chown_single, path, user_id, group_id))
+                root_abs = os.path.normpath(os.path.abspath(root))
+                if root_abs in mounted_paths:
+                    dirs[:] = []
+                    continue
+                safe_dirs = []
+                for name in dirs:
+                    entry_path = os.path.join(root, name)
+                    entry_abs = os.path.normpath(os.path.abspath(entry_path))
+                    if entry_abs in mounted_paths:
+                        continue
+                    safe_dirs.append(name)
+                    pending.append(
+                        (entry_path, executor.submit(chown_single, entry_path, user_id, group_id))
                     )
                     submitted += 1
-                for file_name in files:
-                    path = os.path.join(root, file_name)
-                    futures.append(
-                        (path, executor.submit(chown_single, path, user_id, group_id))
+                dirs[:] = safe_dirs
+                for name in files:
+                    entry_path = os.path.join(root, name)
+                    if os.path.normpath(os.path.abspath(entry_path)) in mounted_paths:
+                        continue
+                    pending.append(
+                        (entry_path, executor.submit(chown_single, entry_path, user_id, group_id))
                     )
                     submitted += 1
-            futures.append(
+                if len(pending) >= max_workers * 4:
+                    finish_pending()
+
+            pending.append(
                 (directory, executor.submit(chown_single, directory, user_id, group_id))
             )
             submitted += 1
-
-            ownership_errors = list(walk_errors)
-            for path, future in futures:
-                try:
-                    success, error = future.result()
-                except Exception as worker_error:
-                    ownership_errors.append(
-                        f"Error changing ownership of '{path}': {worker_error}"
-                    )
-                    continue
-                if not success:
-                    ownership_errors.append(
-                        error or f"Ownership could not be verified for '{path}'."
-                    )
+            finish_pending()
 
         end_time = time.time()
         logger.debug(
@@ -787,6 +843,7 @@ def chown_startup_directory(
         controller_gid = os.getegid() if controller_gid is None else controller_gid
         repaired = []
         skipped = 0
+        mounted_paths = _mounted_paths()
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
@@ -1245,6 +1302,20 @@ def create_system_user(username="DUMB"):
             f"Group check/creation took {group_check_end - group_check_start:.2f} seconds"
         )
 
+        if existing_user is not None:
+            ensure_gpu_group_membership(username)
+            ok, error = chown_startup_directory(
+                "/config",
+                user_id,
+                group_id,
+                controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            if not ok:
+                raise RuntimeError(error or "Could not repair managed config ownership.")
+            _prepare_managed_cli_runtime()
+            migrate_symlinks()
+            return
+
         home_dir = f"/home/{username}"
         os.makedirs(home_dir, exist_ok=True)
         if existing_user is not None:
@@ -1313,13 +1384,18 @@ def create_system_user(username="DUMB"):
             if instance_config.get("enabled", False):
                 rclone_dir = instance_config.get("mount_dir")
                 if rclone_dir and os.path.exists(rclone_dir):
-                    success, ownership_error = chown_single(
-                        rclone_dir, user_id, group_id
-                    )
-                    _require_ownership(
-                        (success, ownership_error),
-                        f"rclone mount directory '{rclone_dir}' for {instance_name}",
-                    )
+                    if is_mount(rclone_dir) or os.path.realpath(rclone_dir) in _mounted_paths():
+                        stat_info = os.stat(rclone_dir, follow_symlinks=False)
+                        if stat_info.st_uid != user_id or stat_info.st_gid != group_id:
+                            raise RuntimeError(
+                                f"Mounted Rclone path '{rclone_dir}' for {instance_name} "
+                                f"must be owned on the host by {user_id}:{group_id}."
+                            )
+                    else:
+                        _require_ownership(
+                            chown_single(rclone_dir, user_id, group_id),
+                            f"rclone mount directory '{rclone_dir}' for {instance_name}",
+                        )
                 else:
                     logger.warning(
                         f"Mount directory for {instance_name} does not exist or is not set: {rclone_dir}"

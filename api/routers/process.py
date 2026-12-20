@@ -1,3 +1,4 @@
+from utils.lifecycle_guard import reserve_action, refused
 import json
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -2378,7 +2379,10 @@ def _run_migration_lifecycle_admitted(
 ):
     """Serialize mutable lifecycle actions against both InfiniDysk migrations."""
 
-    with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
+    with (
+        reserve_action(process_name, HTTPException),
+        INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+    ):
         try:
             service_key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
         except Exception:
@@ -2686,6 +2690,7 @@ async def restart_service(
                 )
                 raise HTTPException(status_code=400, detail=detail) from None
 
+        success = False
         try:
             with startup_attempt_scope(process_handler, process_name):
                 stop_error = _stop_process_error(
@@ -2918,6 +2923,9 @@ async def reset_or_remove_service(
                 before_stop=cancel_service_schedules,
                 _token_secret=token_secret,
             )
+            if updater:
+                updater.cancel_service_schedules(request.process_name)
+            return result
 
     try:
         result = await run_in_threadpool(

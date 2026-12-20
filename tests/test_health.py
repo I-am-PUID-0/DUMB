@@ -7,9 +7,6 @@ from unittest.mock import patch
 from api.routers import health as health_router
 
 
-from fastapi import HTTPException
-
-
 class HealthRouterTests(unittest.TestCase):
     def test_health_returns_healthy_when_healthcheck_succeeds(self):
         result = types.SimpleNamespace(returncode=0, stderr="")
@@ -96,7 +93,7 @@ class HealthRouterTests(unittest.TestCase):
                 timeout=8,
             ),
         ):
-            with self.assertRaises(HTTPException) as exc:
+            with self.assertRaises(health_router.HTTPException) as exc:
                 asyncio.run(health_router.health_check())
 
         self.assertEqual(exc.exception.status_code, 504)

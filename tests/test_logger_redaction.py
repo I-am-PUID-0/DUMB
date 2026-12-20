@@ -37,6 +37,17 @@ redact_sensitive_log_data = _logger.redact_sensitive_log_data
 
 
 class LoggerRedactionTests(unittest.TestCase):
+    def test_header_takes_precedence_over_payload_and_short_zurg_line(self):
+        line = "2026-01-01T00:00:00Z [warn] previous ERROR cleared"
+        self.assertEqual(
+            SubprocessLogger.parse_log_level_and_message(line, "Example"),
+            ("WARNING", line),
+        )
+        self.assertEqual(
+            SubprocessLogger.parse_log_level_and_message("INFO ready", "Zurg")[0],
+            "INFO",
+        )
+
     def test_silo_json_uses_native_level_and_preserves_record_and_event_time(self):
         for native, expected in (
             ("DEBUG", "DEBUG"),

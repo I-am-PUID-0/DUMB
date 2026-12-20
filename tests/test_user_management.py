@@ -252,6 +252,28 @@ class UserManagementSecurityTests(unittest.TestCase):
         config_chown.assert_not_called()
         migrate.assert_not_called()
 
+
+    def test_existing_user_reconciles_gpu_groups_on_startup(self):
+        with (
+            patch.object(user_management.grp, "getgrgid"),
+            patch.object(
+                user_management.pwd,
+                "getpwnam",
+                return_value=Mock(
+                    pw_uid=user_management.user_id, pw_gid=user_management.group_id
+                ),
+            ),
+            patch.object(
+                user_management, "chown_startup_directory", return_value=(True, None)
+            ) as ownership,
+            patch.object(user_management, "ensure_gpu_group_membership") as reconcile,
+            patch.object(user_management, "_prepare_managed_cli_runtime"),
+            patch.object(user_management, "migrate_symlinks"),
+        ):
+            user_management.create_system_user()
+        reconcile.assert_called_once_with("DUMB")
+        ownership.assert_called_once()
+
     def _symlink_migration_calls(
         self,
         *,
