@@ -405,7 +405,7 @@ class FrontendImageWorkflowTests(unittest.TestCase):
         self.assertEqual(inputs["frontend_source"]["default"], "Exact commit")
         self.assertEqual(
             resolver.PINNED_FRONTEND_SHA,
-            "9675d5962c29b5eb46ee98c38b7ac2ed552396c2",
+            "93a7c113be7fe4fbada907cd703e5395ccb1a0fa",
         )
         frontend_config = json.loads((ROOT / "utils/dumb_config.json").read_text())[
             "dumb"
