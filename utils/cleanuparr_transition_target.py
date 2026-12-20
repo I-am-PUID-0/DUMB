@@ -11,6 +11,7 @@ import socket
 import stat
 import time
 
+from utils.setup_storage import setup_directory
 from utils.arrangement_http import ApiClient, ApiError
 from utils.cleanuparr_settings import CleanuparrSetupError, _state_path, instance_url
 from utils.core_services import get_core_services
@@ -73,8 +74,7 @@ def save_owned_configuration(manager, allowed_paths, *, guard, journal=None):
 
 def _receipt_path(target_instance, directory, *, create=False):
     parent = Path(directory)
-    if create:
-        parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    setup_directory(parent, create=create)
     if parent.exists():
         info = parent.lstat()
         if (

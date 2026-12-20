@@ -866,6 +866,108 @@ class UserManagementSecurityTests(unittest.TestCase):
             self.assertEqual(original_uid, record.stat().st_uid)
             self.assertEqual(0o644, record.stat().st_mode & 0o777)
 
+    def test_setup_legacy_intermediate_repair_preserves_records_across_boots(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / ".dumb-setup"
+            root.mkdir(mode=0o700)
+            records = {}
+            for name in ("connections", "transitions"):
+                parent = root / name
+                parent.mkdir()
+                parent.chmod(0o777)
+                leaf = parent / "cleanuparr"
+                leaf.mkdir(mode=0o700)
+                if name == "transitions":
+                    leaf = leaf / "targets"
+                    leaf.mkdir(mode=0o700)
+                record = leaf / ("a" * 64 + ".json")
+                record.write_bytes(b'{"retained":true}')
+                record.chmod(0o600)
+                records[record] = record.stat().st_ino
+            for _ in range(2):
+                ok, error = user_management._repair_private_controller_tree(
+                    root, os.geteuid(), os.getegid(), 1000, 1000
+                )
+                self.assertTrue(ok, error)
+                for parent in root.iterdir():
+                    self.assertEqual(parent.stat().st_mode & 0o7777, 0o700)
+                for record, inode in records.items():
+                    self.assertEqual(record.stat().st_ino, inode)
+                    self.assertEqual(record.read_bytes(), b'{"retained":true}')
+                    self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
+    def test_unsafe_setup_is_preserved_and_unavailable_without_blocking_service_chown(
+        self,
+    ):
+        from utils.private_files import atomic_write_private_text, read_private_text
+        from utils.setup_storage import setup_directory
+
+        for unsafe in ("root", "unknown", "nested", "payload", "link"):
+            with self.subTest(unsafe=unsafe), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / ".dumb-setup"
+                root.mkdir(mode=0o700)
+                parent = root / "connections"
+                parent.mkdir()
+                parent.chmod(0o777)
+                record = root / "retained.json"
+                record.write_text("{}")
+                record.chmod(0o600)
+                if unsafe == "root":
+                    root.chmod(0o755)
+                elif unsafe == "payload":
+                    record.chmod(0o644)
+                elif unsafe == "link":
+                    (parent / "link").symlink_to(record)
+                else:
+                    bad = (
+                        parent / "cleanuparr"
+                        if unsafe == "nested"
+                        else root / "unknown"
+                    )
+                    bad.mkdir()
+                    bad.chmod(0o777)
+                with patch.object(user_management, "chown_recursive") as recursive:
+                    ok, error = user_management.chown_startup_directory(
+                        temp,
+                        os.geteuid(),
+                        os.getegid(),
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                    )
+                self.assertTrue(ok, error)
+                recursive.assert_not_called()
+                self.assertEqual(parent.stat().st_mode & 0o777, 0o777)
+                with self.assertRaises(PermissionError):
+                    setup_directory(root / "workflows", create=True)
+                with self.assertRaises(PermissionError):
+                    read_private_text(record)
+                with self.assertRaises(PermissionError):
+                    atomic_write_private_text(record, "replaced")
+                self.assertEqual(record.read_text(), "{}")
+
+    def test_setup_creates_every_private_parent_without_following_links(self):
+        from utils.private_files import atomic_write_private_text
+        from utils.setup_storage import setup_directory
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / ".dumb-setup"
+            setup_directory(root / "connections")
+            self.assertFalse(root.exists())
+            mask = os.umask(0)
+            try:
+                setup_directory(root / "transitions" / "cleanuparr", create=True)
+                atomic_write_private_text(
+                    root / "connections" / "neutarr" / "record.json", "{}"
+                )
+            finally:
+                os.umask(mask)
+            for directory in [root, *root.rglob("*")]:
+                if directory.is_dir():
+                    self.assertEqual(directory.stat().st_mode & 0o7777, 0o700)
+            (root / "workflows").symlink_to(temp)
+            with self.assertRaises(OSError):
+                setup_directory(root / "workflows" / "outside", create=True)
+            self.assertFalse((Path(temp) / "outside").exists())
+
     def test_private_controller_state_names_are_preserved(self):
         self.assertTrue(
             {".dumb-setup", "installation-backups", "backup-storage"}

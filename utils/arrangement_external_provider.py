@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import threading
 
+from utils.setup_storage import setup_directory
 from utils.arrangement_http import ApiClient, ApiError
 from utils.arrangement_providers import (
     _client,
@@ -803,7 +804,7 @@ def _reconcile(
     if provider in {"infinidysk", "altmount"} and apply and authorized:
         _protocol_version(factory, cfg, provider, fields)
     if apply and authorized and (changed or category_changed):
-        ledger.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        setup_directory(ledger.parent, create=True)
         write_ownership(
             ledger,
             {"scope": scope, "registration": {"fingerprint": fingerprint(desired)}},

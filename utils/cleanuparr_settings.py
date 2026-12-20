@@ -18,6 +18,7 @@ import threading
 
 import defusedxml.ElementTree as ET
 
+from utils.setup_storage import setup_directory
 from utils.arrangement_http import ApiClient, ApiError
 from utils.config_loader import CONFIG_MANAGER
 from utils.core_services import get_core_services
@@ -48,8 +49,7 @@ class CleanuparrAssignmentError(CleanuparrSetupError):
 
 def _state_path(instance, *, directory=None, write=False):
     root = Path(directory or _DIRECTORY)
-    if write:
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    setup_directory(root, create=write)
     if not root.exists():
         if root.is_symlink():
             raise CleanuparrSetupError(

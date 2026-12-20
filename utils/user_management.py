@@ -1,5 +1,6 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
+from utils.setup_storage import block_setup_storage
 from utils.resource_limits import available_cpu_count
 from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
 from utils.runtime_install_state import validate_runtime_installations
@@ -179,7 +180,10 @@ def _repair_private_controller_tree(
     allowed_uids = {owner_uid, managed_uid}
     allowed_gids = {owner_gid, managed_gid}
 
-    def inspect(descriptor, mount_id):
+    setup = Path(directory).name == ".dumb-setup"
+    legacy_parents = set()
+
+    def inspect(descriptor, mount_id, relative=()):
         info = os.fstat(descriptor)
         kind = "Directory" if stat.S_ISDIR(info.st_mode) else "State file"
         if info.st_uid not in allowed_uids:
@@ -191,7 +195,28 @@ def _repair_private_controller_tree(
                 f"{kind} owner GID {info.st_gid} is not an eligible controller or configured service group."
             )
         mode = stat.S_IMODE(info.st_mode)
-        if mode & 0o077 and (not stat.S_ISDIR(info.st_mode) or mode & 0o022):
+        # Path.mkdir(parents=True) previously used 0777 for these implicit
+        # parents. Only a private controller root shields them from other users.
+        if (
+            setup
+            and relative in {("connections",), ("transitions",)}
+            and stat.S_ISDIR(info.st_mode)
+            and mode & 0o022
+            and mode & 0o700 == 0o700
+            and (root_identity.st_uid, root_identity.st_gid) == (owner_uid, owner_gid)
+            and root_identity.st_mode & 0o777 == 0o700
+        ):
+            legacy_parents.add(relative)
+        if relative[:1] in legacy_parents and (info.st_uid, info.st_gid) != (
+            owner_uid,
+            owner_gid,
+        ):
+            raise ValueError("Legacy setup storage must be controller-owned.")
+        if (
+            relative not in legacy_parents
+            and mode & 0o077
+            and (not stat.S_ISDIR(info.st_mode) or mode & 0o022)
+        ):
             raise ValueError(
                 f"{kind} mode {mode:04o} grants group or other access; private controller state must remain private."
             )
@@ -214,7 +239,7 @@ def _repair_private_controller_tree(
     def walk(descriptor, relative, depth, mount_id):
         if depth > 64 or len(rows) >= 10000:
             raise ValueError("Private state exceeds the supported traversal bound.")
-        info = inspect(descriptor, mount_id)
+        info = inspect(descriptor, mount_id, relative)
         if silo_receipts and relative:
             _validate_silo_receipt_record(descriptor, relative)
         rows.append((relative, _controller_state_stamp(info)))
@@ -268,7 +293,7 @@ def _repair_private_controller_tree(
         for relative, expected in rows:
             descriptor = open_relative(relative, mount_id)
             try:
-                info = inspect(descriptor, mount_id)
+                info = inspect(descriptor, mount_id, relative)
                 if _controller_state_stamp(info) != expected:
                     raise ValueError("Private state changed before ownership repair.")
                 if (info.st_uid, info.st_gid) != (owner_uid, owner_gid):
@@ -312,6 +337,8 @@ def _repair_private_controller_tree(
             os.close(bound)
         return True, None
     except (OSError, ValueError) as error:
+        if setup:
+            block_setup_storage(directory)
         reason = str(error) if isinstance(error, ValueError) else type(error).__name__
         message = (
             f"Private controller state {Path(directory).name} requires review "
@@ -875,8 +902,10 @@ def chown_startup_directory(
                         success, error = _repair_controller_owned_tree(
                             entry.path, controller_uid, controller_gid
                         )
-                    if not success:
+                    if not success and entry.name != ".dumb-setup":
                         return False, error
+                    # Failed setup preflight already blocked its readers and
+                    # writers. Never pass that tree to ordinary service chown.
                     skipped += 1
                     continue
                 try:
