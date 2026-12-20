@@ -5377,6 +5377,7 @@ def _startup_requires_migration_admission(request: UnifiedStartRequest) -> bool:
 
 def _run_startup(request: UnifiedStartRequest, updater, api_state, logger):
     postgres_sensitive = _startup_requires_migration_admission(request)
+    mutation_token = None
     with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
         namespace_blocked = infinidysk_namespace_migration_active()
         postgres_blocked = postgres_sensitive and infinidysk_postgres_migration_active()
@@ -5392,7 +5393,19 @@ def _run_startup(request: UnifiedStartRequest, updater, api_state, logger):
                     "also owns its consumers until it is complete."
                 ),
             )
+        try:
+            # Reserve startup atomically with preflight, then release the lock.
+            # The reservation blocks competing migrations while onboarding can
+            # safely wait for long installs, mounts, and health checks.
+            mutation_token = reserve_infinidysk_external_mutation(
+                "service onboarding startup"
+            )
+        except InfiniDyskMigrationAdmissionError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+    try:
         return _run_startup_admitted(request, updater, api_state, logger)
+    finally:
+        release_infinidysk_external_mutation(mutation_token)
 
 
 def _materialize_onboarding_resources(request: UnifiedStartRequest, logger):
