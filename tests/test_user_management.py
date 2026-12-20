@@ -61,12 +61,73 @@ class UserManagementSecurityTests(unittest.TestCase):
     def test_existing_user_reconciles_gpu_groups_on_startup(self):
         with (
             patch.object(user_management.grp, "getgrgid"),
-            patch.object(user_management.pwd, "getpwnam"),
+            patch.object(
+                user_management.pwd,
+                "getpwnam",
+                return_value=Mock(
+                    pw_uid=user_management.user_id, pw_gid=user_management.group_id
+                ),
+            ),
+            patch.object(
+                user_management, "chown_startup_directory", return_value=(True, None)
+            ) as ownership,
             patch.object(user_management, "ensure_gpu_group_membership") as reconcile,
             patch.object(user_management, "migrate_symlinks"),
         ):
             user_management.create_system_user()
         reconcile.assert_called_once_with("DUMB")
+        ownership.assert_called_once()
+
+    def test_mismatched_account_stops_before_ownership(self):
+        with (
+            patch.object(
+                user_management.pwd, "getpwnam", return_value=Mock(pw_uid=-1, pw_gid=-1)
+            ),
+            patch.object(user_management, "chown_startup_directory") as repair,
+        ):
+            with self.assertRaisesRegex(ValueError, "UID/GID mismatch"):
+                user_management.create_system_user()
+            repair.assert_not_called()
+
+    def test_disappearing_sqlite_sidecar_does_not_abort_startup(self):
+        with tempfile.TemporaryDirectory() as root:
+            sidecar = Path(root) / "notifications.sqlite-wal"
+            sidecar.touch()
+            original = user_management.chown_single
+
+            def close_database(path, uid, gid):
+                if Path(path) == sidecar:
+                    sidecar.unlink()
+                original(path, uid, gid)
+
+            with patch.object(
+                user_management, "chown_single", side_effect=close_database
+            ):
+                self.assertEqual(
+                    user_management.chown_recursive(root, os.getuid(), os.getgid()),
+                    (True, None),
+                )
+            sidecar.touch()
+            with patch.object(
+                user_management, "chown_single", side_effect=FileNotFoundError()
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    user_management._chown_discovered_entry(
+                        sidecar, os.getuid(), os.getgid()
+                    )
+
+    def test_worker_failure_is_not_a_successful_repair(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "example").touch()
+            with patch.object(
+                user_management, "chown_single", side_effect=OSError("read-only mount")
+            ):
+                ok, error = user_management.chown_recursive(directory, 123, 456)
+            self.assertFalse(ok)
+            self.assertIn("read-only mount", error)
 
     def _symlink_migration_calls(
         self,

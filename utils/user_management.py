@@ -367,15 +367,20 @@ def _set_user_password(username, hashed_password):
 
 
 def chown_single(path, user_id, group_id):
-    try:
-        stat_info = os.stat(path)
-        if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
-            return
-        os.chown(path, user_id, group_id)
-    except FileNotFoundError:
-        pass
-    except Exception as e:
-        logger.error(f"Error changing ownership of '{path}': {e}")
+    info = os.stat(path, follow_symlinks=False)
+    if (info.st_uid, info.st_gid) == (user_id, group_id):
+        return
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Refusing to change shared file ownership: {path}")
+    os.chown(path, user_id, group_id, follow_symlinks=False)
+    after = os.stat(path, follow_symlinks=False)
+    if not os.path.samestat(info, after) or (after.st_uid, after.st_gid) != (
+        user_id,
+        group_id,
+    ):
+        raise OSError(
+            f"Ownership change could not be verified for {path}; check host mount permissions."
+        )
 
 
 def _decode_mountinfo_path(value):
@@ -430,6 +435,24 @@ def get_dynamic_workers(directory=None):
     return available
 
 
+def _mounted_paths():
+    with open("/proc/self/mountinfo", encoding="utf-8") as mounts:
+        return {_decode_mountinfo_path(line.split()[4]) for line in mounts}
+
+
+def _chown_discovered_entry(path, user_id, group_id):
+    try:
+        chown_single(path, user_id, group_id)
+    except FileNotFoundError:
+        # SQLite can unlink WAL/SHM sidecars between enumeration and repair.
+        # A replacement, inaccessible path or missing required root is not OK.
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return
+        raise
+
+
 def chown_recursive(directory, user_id, group_id):
     try:
         max_workers = get_dynamic_workers(directory)
@@ -439,20 +462,42 @@ def chown_recursive(directory, user_id, group_id):
             max_workers,
             _filesystem_type(directory) or "unknown filesystem",
         )
+        if not os.path.lexists(directory):
+            return True, None
+        if os.path.islink(directory):
+            chown_single(directory, user_id, group_id)
+            return True, None
+
+        def fail(error):
+            raise error
+
+        mounts = _mounted_paths()
         submitted = 0
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            for root, dirs, files in os.walk(directory):
-                for dir_name in dirs:
-                    executor.submit(
-                        chown_single, os.path.join(root, dir_name), user_id, group_id
+            pending = []
+            for root, dirs, files in os.walk(directory, onerror=fail):
+                dirs[:] = [
+                    name for name in dirs if os.path.join(root, name) not in mounts
+                ]
+                for name in dirs + files:
+                    if os.path.join(root, name) in mounts:
+                        continue
+                    pending.append(
+                        executor.submit(
+                            _chown_discovered_entry,
+                            os.path.join(root, name),
+                            user_id,
+                            group_id,
+                        )
                     )
                     submitted += 1
-                for file_name in files:
-                    executor.submit(
-                        chown_single, os.path.join(root, file_name), user_id, group_id
-                    )
-                    submitted += 1
-            executor.submit(chown_single, directory, user_id, group_id)
+                    if len(pending) >= max_workers * 4:
+                        for future in pending:
+                            future.result()
+                        pending.clear()
+            for future in pending:
+                future.result()
+            chown_single(directory, user_id, group_id)
             submitted += 1
         end_time = time.time()
         logger.debug(
@@ -543,6 +588,7 @@ def chown_startup_directory(
         controller_gid = os.getegid() if controller_gid is None else controller_gid
         repaired = []
         skipped = 0
+        mounted_paths = _mounted_paths()
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
@@ -585,13 +631,17 @@ def chown_startup_directory(
                 if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
                     skipped += 1
                     continue
+                if entry.path in mounted_paths:
+                    raise ValueError(
+                        f"Check host ownership of mounted path {entry.path}; expected {user_id}:{group_id}."
+                    )
                 repaired.append(entry.path)
                 if entry.is_dir(follow_symlinks=False):
                     success, error = chown_recursive(entry.path, user_id, group_id)
                     if not success:
                         return False, error
                 else:
-                    chown_single(entry.path, user_id, group_id)
+                    _chown_discovered_entry(entry.path, user_id, group_id)
         logger.debug(
             "Startup ownership check for %s skipped %s healthy top-level trees and repaired %s.",
             directory,
@@ -967,6 +1017,17 @@ def create_system_user(username="DUMB"):
 
     try:
         start_time = time.time()
+        try:
+            account = pwd.getpwnam(username)
+        except KeyError:
+            account = None
+        if account is not None and (account.pw_uid, account.pw_gid) != (
+            user_id,
+            group_id,
+        ):
+            raise ValueError(
+                "Managed account UID/GID mismatch; verify PUID and PGID before starting."
+            )
         group_check_start = time.time()
         try:
             grp.getgrgid(group_id)
@@ -981,14 +1042,19 @@ def create_system_user(username="DUMB"):
         )
 
         user_check_start = time.time()
-        try:
-            pwd.getpwnam(username)
-            logger.debug(f"User '{username}' with UID {user_id} already exists.")
+        if account is not None:
             ensure_gpu_group_membership(username)
+            ok, error = chown_startup_directory(
+                "/config",
+                user_id,
+                group_id,
+                controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            if not ok:
+                raise RuntimeError(error)
             migrate_symlinks()
             return
-        except KeyError:
-            logger.info(f"User '{username}' does not exist. Creating user...")
+        logger.info(f"User '{username}' does not exist. Creating user...")
         user_check_end = time.time()
         logger.debug(f"User check took {user_check_end - user_check_start:.2f} seconds")
 
@@ -1050,7 +1116,7 @@ def create_system_user(username="DUMB"):
             controller_gid=os.getegid(),
         )
         if not config_ownership_ok:
-            logger.warning("%s", config_ownership_error)
+            raise RuntimeError(config_ownership_error)
         chown_recursive(riven_dir, user_id, group_id)
         chown_recursive(home_dir, user_id, group_id)
         chown_recursive(zilean_dir, user_id, group_id)
@@ -1072,7 +1138,11 @@ def create_system_user(username="DUMB"):
                         logger.debug(
                             f"Changing ownership of {rclone_dir} for {instance_name}"
                         )
-                        chown_recursive(rclone_dir, user_id, group_id)
+                        if (
+                            not is_mount(rclone_dir)
+                            and os.path.realpath(rclone_dir) not in _mounted_paths()
+                        ):
+                            chown_single(rclone_dir, user_id, group_id)
                 else:
                     logger.warning(
                         f"Mount directory for {instance_name} does not exist or is not set: {rclone_dir}"

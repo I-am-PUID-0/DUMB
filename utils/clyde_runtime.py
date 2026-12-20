@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import shlex
+import socket as unix_socket
 import stat
 
 from utils.cli_debrid_runtime import (
@@ -142,6 +143,31 @@ def _prepare_storage_directory(path, uid, gid, *, mount=False, canonical=False):
     if path.exists():
         if not path.is_dir():
             raise ValueError("Clyde's selected storage path is not a directory.")
+        if (
+            mount
+            and canonical
+            and path == Path("/mnt/clid")
+            and not _writable_directory(path.stat(), uid, gid)
+        ):
+            # Only an empty controller-owned default leaf, never an operator
+            # selection or a mounted filesystem (including same-device binds).
+            from utils.user_management import _controller_state_mount_id
+
+            parent = os.open("/mnt", os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                leaf = os.open("clid", os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                try:
+                    if (
+                        os.fstat(leaf).st_uid == os.geteuid()
+                        and _controller_state_mount_id(leaf)
+                        == _controller_state_mount_id(parent)
+                        and not os.listdir(leaf)
+                    ):
+                        os.fchown(leaf, uid, gid)
+                finally:
+                    os.close(leaf)
+            finally:
+                os.close(parent)
         if not _writable_directory(path.stat(), uid, gid):
             raise ValueError(
                 "Clyde's selected storage directory must be writable by its running service; existing ownership was preserved."
@@ -310,15 +336,40 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
             ):
                 raise ValueError("Clyde's saved supervisor socket requires review.")
     pid = private / "supervisor.pid"
+    stale = []
+    if socket.exists():
+        original = socket.lstat()
+        with unix_socket.socket(unix_socket.AF_UNIX, unix_socket.SOCK_STREAM) as probe:
+            probe.settimeout(0.25)
+            try:
+                probe.connect(str(socket))
+            except ConnectionRefusedError:
+                stale.append((socket, original))
+            except OSError as error:
+                raise ValueError(
+                    "Clyde's supervisor socket requires review."
+                ) from error
+            else:
+                raise ValueError("Clyde's private supervisor is already running.")
     if pid.exists():
+        original = pid.lstat()
+        saved_pid = _pid_value(pid, uid)
         try:
-            os.kill(_pid_value(pid, uid), 0)
+            os.kill(saved_pid, 0)
         except ProcessLookupError:
-            pass
+            stale.append((pid, original))
         else:
             raise ValueError(
                 "Clyde's private supervisor is already running; stop it before preparing another launch."
             )
+    for candidate, original in stale:
+        current = candidate.lstat()
+        if (
+            not os.path.samestat(original, current)
+            or current.st_ctime_ns != original.st_ctime_ns
+        ):
+            raise ValueError("Clyde's control state changed during recovery.")
+        candidate.unlink()
     launcher = private / "launch.py"
     ctl = private / "control.py"
     configuration = private / "supervisord.conf"
