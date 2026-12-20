@@ -1025,6 +1025,26 @@ def create_system_user(username="DUMB"):
 
     try:
         start_time = time.time()
+        user_check_start = time.time()
+        existing_user = None
+        try:
+            existing_user = pwd.getpwnam(username)
+        except KeyError:
+            logger.info(f"User '{username}' does not exist. Creating user...")
+        user_check_end = time.time()
+        logger.debug(f"User check took {user_check_end - user_check_start:.2f} seconds")
+
+        if existing_user is not None and (
+            existing_user.pw_uid != user_id or existing_user.pw_gid != group_id
+        ):
+            raise ValueError(
+                f"Existing user '{username}' has UID:GID "
+                f"{existing_user.pw_uid}:{existing_user.pw_gid}, but "
+                f"configured PUID/PGID are {user_id}:{group_id}. Align the "
+                "configured IDs with the existing account or perform a "
+                "controlled account and persistent-data ownership migration."
+            )
+
         group_check_start = time.time()
         try:
             grp.getgrgid(group_id)
@@ -1038,37 +1058,34 @@ def create_system_user(username="DUMB"):
             f"Group check/creation took {group_check_end - group_check_start:.2f} seconds"
         )
 
-        user_check_start = time.time()
-        try:
-            pwd.getpwnam(username)
-            logger.debug(f"User '{username}' with UID {user_id} already exists.")
-            ensure_gpu_group_membership(username)
-            migrate_symlinks()
-            return
-        except KeyError:
-            logger.info(f"User '{username}' does not exist. Creating user...")
-        user_check_end = time.time()
-        logger.debug(f"User check took {user_check_end - user_check_start:.2f} seconds")
-
         home_dir = f"/home/{username}"
-        if not os.path.exists(home_dir):
-            os.makedirs(home_dir)
-
-        passwd_write_start = time.time()
-        with open("/etc/passwd", "a") as passwd_file:
-            passwd_file.write(
-                f"{username}:x:{user_id}:{group_id}::/home/{username}:/bin/bash\n"
+        os.makedirs(home_dir, exist_ok=True)
+        if existing_user is not None:
+            logger.debug(
+                "User '%s' already exists with configured UID:GID %s:%s.",
+                username,
+                user_id,
+                group_id,
             )
-        passwd_write_end = time.time()
-        logger.debug(
-            f"Writing to /etc/passwd took {passwd_write_end - passwd_write_start:.2f} seconds"
-        )
+        else:
+            passwd_write_start = time.time()
+            with open("/etc/passwd", "a") as passwd_file:
+                passwd_file.write(
+                    f"{username}:x:{user_id}:{group_id}::/home/{username}:/bin/bash\n"
+                )
+            passwd_write_end = time.time()
+            logger.debug(
+                "Writing to /etc/passwd took %.2f seconds",
+                passwd_write_end - passwd_write_start,
+            )
+            user_password = _generate_user_password()
+            hashed_password = _hash_user_password(user_password)
+            _set_user_password(username, hashed_password)
+            logger.info(
+                "Password set for user '%s'. Stored securely in memory.", username
+            )
 
         ensure_gpu_group_membership(username)
-        user_password = _generate_user_password()
-        hashed_password = _hash_user_password(user_password)
-        _set_user_password(username, hashed_password)
-        logger.info(f"Password set for user '{username}'. Stored securely in memory.")
 
         zurg_dir = "/zurg"
         log_dir = config.get("dumb").get("log_dir")
@@ -1118,19 +1135,17 @@ def create_system_user(username="DUMB"):
             if instance_config.get("enabled", False):
                 rclone_dir = instance_config.get("mount_dir")
                 if rclone_dir and os.path.exists(rclone_dir):
-                    stat_info = os.stat(rclone_dir)
-                    if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
-                        logger.debug(
-                            f"Directory {rclone_dir} is already owned by {user_id}:{group_id}"
+                    success, ownership_error = chown_single(
+                        rclone_dir, user_id, group_id
+                    )
+                    if not success:
+                        logger.warning(
+                            "Could not ensure ownership of rclone mount directory %s "
+                            "for %s: %s",
+                            rclone_dir,
+                            instance_name,
+                            ownership_error,
                         )
-                    else:
-                        logger.debug(
-                            f"Directory {rclone_dir} is not owned by {user_id}:{group_id}, changing ownership"
-                        )
-                        logger.debug(
-                            f"Changing ownership of {rclone_dir} for {instance_name}"
-                        )
-                        chown_recursive(rclone_dir, user_id, group_id)
                 else:
                     logger.warning(
                         f"Mount directory for {instance_name} does not exist or is not set: {rclone_dir}"
