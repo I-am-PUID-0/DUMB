@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.44">
+    <meta name="dumb-docs-package-version" content="1.26.45">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9d77e7140a1870266ae709735340f2616153c3f4">
-    <meta name="dumb-docs-release-tag" content="1.26.44">
+    <meta name="dumb-docs-build-commit" content="b35e0386632a8581b7f56d8ea16feb5377a558a1">
+    <meta name="dumb-docs-release-tag" content="1.26.45">
   
 
     
@@ -6516,7 +6516,12 @@ existing Plex database coverage; see the
 working directory alone does not add its contents to the archive.</p>
 <p>Media content, mounted remote libraries, external services and databases,
 container images, host deployment files and separate log/cache stores are outside
-the installation archive. Application-owned logs, artwork, blob stores and caches
+the installation archive. If DUMB's own log directory sits directly under the
+configuration directory and contains only its dated controller logs, DUMB leaves
+it in place during backup and restore. A login or log rotation there won't
+invalidate the archive. In a shared log folder, only DUMB's dated log files are
+skipped. Other files and the directory itself still undergo consistency checks.
+Application-owned logs, artwork, blob stores and caches
 inside an included data root may still be included. Preserve your Compose/Portainer deployment, bind mounts
 and external systems separately. A symlink's target text is preserved without
 copying the referenced media. Recognized STRM, subtitle, metadata and artwork
@@ -6696,6 +6701,10 @@ not its filename; existing uncompressed archives remain supported.</p>
 </tbody>
 </table>
 <p>DUMB resumes only applications that were running before the backup, in dependency order, with storage mounts ready before their consumers. Previously stopped services remain stopped. A failed resume does not invalidate an already verified and catalogued archive.</p>
+<p>If a backup reports a filesystem error, note the phase and operating-system
+code. For example, <code>ENOSPC</code> means a filesystem ran out of space, while <code>EIO</code>
+indicates an input/output failure. Check both the local verification filesystem
+and the archive destination. The capacity estimate does not reserve space.</p>
 <details class="geek-details">
 <summary>Technical details: progress phases and consistency checks</summary>
 <pre class="mermaid"><code>flowchart LR
@@ -7058,11 +7067,11 @@ has its own job, cancellation and rollback flow.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.44</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.44">Release notes</a>
+              <span>Documentation release 1.26.45</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.45">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9d77e7140a1870266ae709735340f2616153c3f4" title="Documentation source commit 9d77e7140a1870266ae709735340f2616153c3f4">Source 9d77e714</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b35e0386632a8581b7f56d8ea16feb5377a558a1" title="Documentation source commit b35e0386632a8581b7f56d8ea16feb5377a558a1">Source b35e0386</a>
             
             
           </div>
