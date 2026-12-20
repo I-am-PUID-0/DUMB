@@ -1,9 +1,13 @@
 import asyncio
+import json
 import threading
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from api.routers import seerr_sync as seerr_sync_router
+from utils import seerr_sync
 
 
 class SeerrSyncRouterConcurrencyTests(unittest.TestCase):
@@ -71,21 +75,88 @@ class SeerrSyncRouterConcurrencyTests(unittest.TestCase):
 
     def test_failed_request_state_write_does_not_block_the_event_loop(self):
         release_write = threading.Event()
-        state = {"failed": {"fixture||subordinate": {"error": "temporary"}}}
 
-        def held_write(_state):
+        def held_clear(_fingerprint=None):
             release_write.wait()
+            return 0
 
         with (
-            patch.object(seerr_sync_router, "_load_sync_state", return_value=state),
-            patch.object(seerr_sync_router, "_save_sync_state", side_effect=held_write),
+            patch.object(
+                seerr_sync_router,
+                "clear_failed_sync_requests",
+                side_effect=held_clear,
+            ),
         ):
             response = self.assert_event_loop_responsive(
                 lambda: seerr_sync_router.clear_failed_requests(None, None),
                 release_write,
             )
 
-        self.assertEqual(response["cleared"], 1)
+        self.assertEqual(response["cleared"], 0)
+
+
+class SeerrSyncPersistentStateTests(unittest.TestCase):
+    def test_clear_all_failed_requests_preserves_other_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "seerr_sync_state.json"
+            initial = {
+                "last_poll_ts": "before-clear",
+                "requests": {"movie:42:False": {"primary_id": 42}},
+                "failed": {
+                    "movie:42:False||first": {"error": "temporary"},
+                    "tv:101:False||second": {"error": "unavailable"},
+                },
+            }
+            with patch.object(seerr_sync, "_SYNC_STATE_FILE", str(state_path)):
+                seerr_sync._save_sync_state(initial)
+                cleared = seerr_sync.clear_failed_sync_requests()
+                saved = seerr_sync._load_sync_state()
+
+            self.assertEqual(cleared, 2)
+            self.assertEqual(saved["failed"], {})
+            self.assertEqual(saved["last_poll_ts"], "before-clear")
+            self.assertIn("movie:42:False", saved["requests"])
+
+    def test_cycle_save_does_not_restore_failures_cleared_during_remote_work(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "seerr_sync_state.json"
+            initial = {
+                "last_poll_ts": "before-cycle",
+                "requests": {},
+                "failed": {
+                    "movie:42:False||subordinate": {
+                        "error": "temporary",
+                        "failed_at": "2026-12-20T07:00:00Z",
+                    }
+                },
+            }
+            with patch.object(seerr_sync, "_SYNC_STATE_FILE", str(state_path)):
+                seerr_sync._save_sync_state(initial)
+                cycle_state = seerr_sync._load_sync_state()
+
+                cleared = seerr_sync.clear_failed_sync_requests("movie:42:False")
+                cycle_state["last_poll_ts"] = "after-cycle"
+                cycle_state["requests"]["movie:99:False"] = {
+                    "primary_id": 99,
+                    "subordinates": {},
+                }
+                cycle_state["failed"]["tv:101:False||subordinate"] = {
+                    "error": "new failure",
+                    "failed_at": "2026-12-20T08:00:00Z",
+                }
+                seerr_sync._save_sync_state(cycle_state, initial)
+
+                saved = seerr_sync._load_sync_state()
+
+            self.assertEqual(cleared, 1)
+            self.assertEqual(saved["last_poll_ts"], "after-cycle")
+            self.assertIn("movie:99:False", saved["requests"])
+            self.assertNotIn("movie:42:False||subordinate", saved["failed"])
+            self.assertEqual(
+                saved["failed"]["tv:101:False||subordinate"]["error"],
+                "new failure",
+            )
+            self.assertEqual(json.loads(state_path.read_text()), saved)
 
 
 if __name__ == "__main__":

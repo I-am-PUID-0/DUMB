@@ -10,10 +10,18 @@ from utils.global_logger import logger
 from utils.config_loader import CONFIG_MANAGER
 from utils.url_security import safe_request, safe_urlopen
 from typing import Optional
-import json, os, time, threading, urllib.request, urllib.error
+import copy
+import json
+import os
+import tempfile
+import time
+import threading
+import urllib.request
+import urllib.error
 
 _SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 _SYNC_THREAD = None
+_SYNC_STATE_LOCK = threading.RLock()
 
 # Request status constants from Seerr API
 REQUEST_STATUS_PENDING = 1
@@ -21,25 +29,114 @@ REQUEST_STATUS_APPROVED = 2
 REQUEST_STATUS_DECLINED = 3
 
 
-def _load_sync_state() -> dict:
-    """Load persistent sync state from file."""
-    if os.path.exists(_SYNC_STATE_FILE):
-        try:
-            with open(_SYNC_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
+def _empty_sync_state() -> dict:
     return {"last_poll_ts": None, "requests": {}, "failed": {}}
 
 
-def _save_sync_state(state: dict) -> None:
-    """Save sync state to file."""
+def _load_sync_state_unlocked(default_state: Optional[dict] = None) -> dict:
+    fallback = _empty_sync_state() if default_state is None else default_state
+    if os.path.exists(_SYNC_STATE_FILE):
+        try:
+            with open(_SYNC_STATE_FILE, "r") as f:
+                state = json.load(f)
+                if isinstance(state, dict):
+                    return state
+                logger.warning("Invalid Seerr sync state format; using empty state")
+        except Exception as e:
+            logger.warning("Failed to load seerr sync state: %s", e)
+    return copy.deepcopy(fallback)
+
+
+def _load_sync_state(default_state: Optional[dict] = None) -> dict:
+    """Load persistent sync state while excluding concurrent state writers."""
+    with _SYNC_STATE_LOCK:
+        return _load_sync_state_unlocked(default_state)
+
+
+_MISSING = object()
+
+
+def _merge_sync_state(latest: dict, baseline: dict, updated: dict) -> dict:
+    """Apply only this sync cycle's state changes to the latest file state."""
+    merged = copy.deepcopy(latest)
+    for key in baseline.keys() | updated.keys():
+        old_value = baseline.get(key, _MISSING)
+        new_value = updated.get(key, _MISSING)
+        if old_value == new_value:
+            continue
+
+        if isinstance(old_value, dict) and isinstance(new_value, dict):
+            current_value = latest.get(key)
+            merged_value = (
+                copy.deepcopy(current_value) if isinstance(current_value, dict) else {}
+            )
+            for item_key in old_value.keys() | new_value.keys():
+                old_item = old_value.get(item_key, _MISSING)
+                new_item = new_value.get(item_key, _MISSING)
+                if old_item == new_item:
+                    continue
+                if new_item is _MISSING:
+                    merged_value.pop(item_key, None)
+                else:
+                    merged_value[item_key] = copy.deepcopy(new_item)
+            merged[key] = merged_value
+        elif new_value is _MISSING:
+            merged.pop(key, None)
+        else:
+            merged[key] = copy.deepcopy(new_value)
+    return merged
+
+
+def _write_sync_state_unlocked(state: dict) -> None:
+    state_dir = os.path.dirname(_SYNC_STATE_FILE) or "."
+    os.makedirs(state_dir, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=".seerr_sync_state.", suffix=".tmp", dir=state_dir
+    )
     try:
-        os.makedirs(os.path.dirname(_SYNC_STATE_FILE), exist_ok=True)
-        with open(_SYNC_STATE_FILE, "w") as f:
+        with os.fdopen(descriptor, "w") as f:
             json.dump(state, f, indent=2)
-    except Exception as e:
-        logger.warning("Failed to save seerr sync state: %s", e)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temporary_path, _SYNC_STATE_FILE)
+    except Exception:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise
+
+
+def _save_sync_state(state: dict, baseline_state: Optional[dict] = None) -> None:
+    """Persist state atomically and merge cycle changes with concurrent edits."""
+    with _SYNC_STATE_LOCK:
+        state_to_save = state
+        if baseline_state is not None:
+            latest = _load_sync_state_unlocked()
+            state_to_save = _merge_sync_state(latest, baseline_state, state)
+        _write_sync_state_unlocked(state_to_save)
+
+
+def clear_failed_sync_requests(fingerprint: Optional[str] = None) -> int:
+    """Remove failed entries atomically so a running cycle cannot lose the edit."""
+    with _SYNC_STATE_LOCK:
+        state = _load_sync_state_unlocked()
+        failed = state.get("failed", {})
+        if not isinstance(failed, dict) or not failed:
+            return 0
+
+        if fingerprint:
+            keys_to_remove = [
+                key for key in failed if key.startswith(f"{fingerprint}||")
+            ]
+        else:
+            keys_to_remove = list(failed)
+
+        for key in keys_to_remove:
+            failed.pop(key, None)
+        if keys_to_remove:
+            _write_sync_state_unlocked(state)
+        return len(keys_to_remove)
 
 
 def _seerr_req(
@@ -463,6 +560,7 @@ def _run_sync_cycle() -> None:
 
     options = sync_cfg.get("options", {})
     state = _load_sync_state()
+    state_before_cycle = copy.deepcopy(state)
 
     # Get primary connection
     primary_conn = _get_primary_connection(sync_cfg)
@@ -717,7 +815,7 @@ def _run_sync_cycle() -> None:
 
     # Update last poll timestamp
     state["last_poll_ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    _save_sync_state(state)
+    _save_sync_state(state, state_before_cycle)
 
 
 def _sync_loop() -> None:
