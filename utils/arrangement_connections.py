@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import defusedxml.ElementTree as ET
 import yaml
 
+from utils.setup_storage import setup_directory
 from utils.arrangement_http import ApiClient, ApiError
 from utils.arrangement_adoption import preview as adoption_preview
 from utils.arrangement_external import (
@@ -492,8 +493,7 @@ def _outcome(
 
 def _ledger_path(directory, source, *, write=False):
     root = Path(directory)
-    if write:
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    setup_directory(root, create=write)
     if root.exists():
         info = root.lstat()
         if (

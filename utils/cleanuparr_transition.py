@@ -19,6 +19,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 
+from utils.setup_storage import setup_directory
 from utils.cleanuparr_settings import (
     CleanuparrSetupError,
     NATIVE_SECRET_PLACEHOLDER,
@@ -105,8 +106,7 @@ def _path(identifier, *, directory=None, create=False):
     if not re.fullmatch(r"[a-f0-9]{32}", identifier or ""):
         raise TransitionConflict("The transition identity is invalid.")
     root = Path(directory or _DIRECTORY)
-    if create:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    setup_directory(root, create=create)
     if root.exists():
         info = root.lstat()
         if (

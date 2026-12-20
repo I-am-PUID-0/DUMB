@@ -7,6 +7,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from utils.setup_storage import setup_directory
+
 
 def read_private_text(
     path: str | os.PathLike[str],
@@ -22,6 +24,7 @@ def read_private_text(
     supplied service UID; unsafe records are errors, never missing ownership.
     """
     target = Path(path)
+    setup_directory(target.parent)
     try:
         parent_owner = target.parent.stat().st_uid
     except FileNotFoundError:
@@ -94,7 +97,10 @@ def atomic_write_private_text(
     """
 
     target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if ".dumb-setup" in target.parent.parts:
+        setup_directory(target.parent, create=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
 
     if owner is None:
         try:

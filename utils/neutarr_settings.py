@@ -1,6 +1,7 @@
 from __future__ import annotations
 from contextvars import ContextVar
 
+from utils.setup_storage import setup_directory
 from utils.config_loader import CONFIG_MANAGER
 from utils.core_services import get_core_services
 from utils.global_logger import logger
@@ -31,8 +32,7 @@ def _entry_fingerprint(entry):
 
 def _ownership_path(instance_name, *, write=False):
     root = Path(_OWNERSHIP_DIRECTORY)
-    if write:
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    setup_directory(root, create=write)
     if root.exists():
         info = root.lstat()
         if (

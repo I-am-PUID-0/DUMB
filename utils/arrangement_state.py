@@ -21,6 +21,7 @@ import hashlib
 import time
 from pathlib import Path
 
+from utils.setup_storage import setup_directory
 from utils.arrangement_plan import (
     build_plan,
     coverage,
@@ -256,7 +257,7 @@ class SetupStore:
 
     def __init__(self, directory):
         self.path = Path(directory)
-        self.path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        setup_directory(self.path, create=True)
         self.fd = os.open(
             self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
         )
