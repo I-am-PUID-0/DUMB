@@ -19,7 +19,7 @@ DEFAULT_REPOSITORY = "divicioso/dmbdb"
 # Kept as a compatibility alias for callers that inspect the default API root.
 API_ROOT = f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/"
 REPOSITORY_PART_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-PINNED_FRONTEND_SHA = "9675d5962c29b5eb46ee98c38b7ac2ed552396c2"
+PINNED_FRONTEND_SHA = "93a7c113be7fe4fbada907cd703e5395ccb1a0fa"
 SOURCE_CHOICES = {
     "Latest release": "release",
     "dmbdb dev": "dev",
