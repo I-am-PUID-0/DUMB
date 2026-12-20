@@ -3,6 +3,7 @@ Seerr Sync API Router - Exposes sync status and details.
 """
 
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from utils.dependencies import get_optional_current_user
 from utils.config_loader import CONFIG_MANAGER
@@ -32,6 +33,12 @@ def _load_sync_state() -> dict:
         except Exception as e:
             logger.warning("Failed to load seerr sync state: %s", e)
     return {}
+
+
+def _save_sync_state(state: dict) -> None:
+    """Persist sync state from a worker thread."""
+    with open(_SYNC_STATE_FILE, "w") as f:
+        json.dump(state, f, indent=2)
 
 
 def _get_sync_config() -> dict:
@@ -74,7 +81,7 @@ async def get_seerr_sync_status(
             "status": "disabled",
         }
 
-    state = _load_sync_state()
+    state = await run_in_threadpool(_load_sync_state)
     if not state:
         return {
             "enabled": True,
@@ -117,7 +124,7 @@ async def get_seerr_sync_failed(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get list of failed sync requests with details."""
-    state = _load_sync_state()
+    state = await run_in_threadpool(_load_sync_state)
     failed = state.get("failed", {})
 
     # Transform to more readable format
@@ -149,7 +156,7 @@ async def get_seerr_sync_state(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get full raw sync state (for debugging)."""
-    state = _load_sync_state()
+    state = await run_in_threadpool(_load_sync_state)
     return state
 
 
@@ -164,7 +171,9 @@ async def test_seerr_sync_connection(
 
     test_url = _join_url(payload.url, "/api/v1/status")
     try:
-        status = _seerr_req(test_url, payload.api_key, method="GET")
+        status = await run_in_threadpool(
+            _seerr_req, test_url, payload.api_key, method="GET"
+        )
         return {"ok": True, "status": status}
     except urllib.error.HTTPError as e:
         detail = f"Seerr responded with HTTP {e.code}"
@@ -180,7 +189,7 @@ async def clear_failed_requests(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Clear failed requests to retry them on next sync cycle."""
-    state = _load_sync_state()
+    state = await run_in_threadpool(_load_sync_state)
 
     if not state.get("failed"):
         return {"message": "No failed requests to clear", "cleared": 0}
@@ -200,8 +209,7 @@ async def clear_failed_requests(
 
     # Save updated state
     try:
-        with open(_SYNC_STATE_FILE, "w") as f:
-            json.dump(state, f, indent=2)
+        await run_in_threadpool(_save_sync_state, state)
         return {"message": f"Cleared {cleared} failed request(s)", "cleared": cleared}
     except Exception:
         logger.exception("Failed to save sync state")
