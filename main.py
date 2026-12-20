@@ -1454,6 +1454,7 @@ def main():
             "bazarr",
             "pulsarr",
             "maintainerr",
+            "kometa",
             "aiostreams",
             "audiobookshelf",
             "navidrome",

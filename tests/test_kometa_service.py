@@ -1,0 +1,234 @@
+import asyncio
+import importlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from jsonschema import validate
+
+from utils import setup, user_management
+from utils.kometa_settings import prepare_kometa_config
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class KometaServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.defaults = json.loads((ROOT / "utils/dumb_config.json").read_text())
+        self.schema = json.loads((ROOT / "utils/dumb_config_schema.json").read_text())
+
+    def test_defaults_validate_and_kometa_is_optional(self):
+        validate(self.defaults, self.schema)
+        config = self.defaults["kometa"]
+
+        self.assertFalse(config["enabled"])
+        self.assertEqual(config["process_name"], "Kometa")
+        self.assertEqual(config["config_file"], "/kometa/config/config.yml")
+        self.assertEqual(config["platforms"], ["python"])
+        self.assertNotIn("port", config)
+        validate(config, self.schema["properties"]["kometa"])
+        self.assertIn("kometa", setup.COMMIT_PIN_SERVICE_KEYS)
+
+    def test_startup_persists_kometa_runtime_under_data_root(self):
+        manager = SimpleNamespace(
+            get=lambda key, default=None: {
+                "data_root": "/data",
+                "infinidysk": {"config_dir": "/infinidysk", "runtime_generation": "2"},
+                "cli_debrid": {},
+                "cli_battery": {},
+            }.get(key, default),
+            uses_legacy_infinidysk_identity=lambda: False,
+        )
+        migrate = Mock()
+        with (
+            patch.object(user_management, "config", manager),
+            patch.object(user_management, "is_mount", return_value=True),
+            patch.object(user_management, "cleanup_broken_symlinks"),
+            patch.object(
+                user_management, "_major_migration_recovery_pending", return_value=False
+            ),
+            patch.object(user_management, "migrate_and_symlink", migrate),
+            patch.object(user_management.os.path, "lexists", return_value=False),
+            patch.object(user_management.os.path, "exists", return_value=False),
+        ):
+            user_management.migrate_symlinks()
+
+        self.assertIn(
+            ("/kometa", "/data/kometa"), [call.args for call in migrate.call_args_list]
+        )
+
+    def test_optional_service_catalog_exposes_kometa_without_a_web_port(self):
+        fixture = importlib.import_module("tests.test_process_update_notices")
+        router = fixture.process_router
+        manager = SimpleNamespace(
+            default_config_path=str(ROOT / "utils/dumb_config.json"), config={}
+        )
+        with patch.object(router, "CONFIG_MANAGER", manager):
+            response = asyncio.run(
+                router.get_optional_services(
+                    logger=Mock(), core_service=None, optional_services=[]
+                )
+            )
+
+        service = next(
+            item for item in response["optional_services"] if item["key"] == "kometa"
+        )
+        self.assertEqual(service["name"], "Kometa")
+        self.assertFalse(service["supports_instances"])
+        self.assertNotIn("port", service["service_options"])
+        self.assertIn("first scheduled run", service["description"].lower())
+
+    def test_prepare_config_copies_official_template_with_private_permissions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kometa"
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            template = config_dir / "config.yml.template"
+            template.write_text("plex:\n  url: http://plex:32400\n", encoding="utf-8")
+            config_file = config_dir / "config.yml"
+            config = {
+                "config_dir": str(root),
+                "config_file": str(config_file),
+            }
+
+            success, error = prepare_kometa_config(config)
+
+            self.assertTrue(success, error)
+            self.assertEqual(
+                config_file.read_text(encoding="utf-8"), template.read_text()
+            )
+            self.assertEqual(config_file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(config_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_prepare_config_preserves_existing_user_yaml(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kometa"
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.yml.template").write_text("template: true\n")
+            config_file = config_dir / "config.yml"
+            config_file.write_text("plex:\n  token: user-value\n")
+
+            success, error = prepare_kometa_config(
+                {"config_dir": str(root), "config_file": str(config_file)}
+            )
+
+            self.assertTrue(success, error)
+            self.assertEqual(config_file.read_text(), "plex:\n  token: user-value\n")
+            self.assertEqual(config_file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(config_dir.stat().st_mode & 0o777, 0o700)
+
+    def test_prepare_config_never_replaces_concurrently_created_user_yaml(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kometa"
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.yml.template").write_text("template: true\n")
+            config_file = config_dir / "config.yml"
+
+            def create_user_config_then_conflict(source, target):
+                Path(target).write_text("plex:\n  token: concurrent-user-value\n")
+                raise FileExistsError(target)
+
+            with patch(
+                "utils.kometa_settings.os.link",
+                side_effect=create_user_config_then_conflict,
+            ):
+                success, error = prepare_kometa_config(
+                    {"config_dir": str(root), "config_file": str(config_file)}
+                )
+
+            self.assertFalse(success)
+            self.assertIn("appeared during setup", error)
+            self.assertEqual(
+                config_file.read_text(), "plex:\n  token: concurrent-user-value\n"
+            )
+            self.assertEqual(list(config_dir.glob(".config.yml.*.tmp")), [])
+
+    def test_prepare_config_rejects_symlink_and_path_outside_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kometa"
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.yml.template").write_text("template: true\n")
+            outside = Path(temporary) / "external.yml"
+            outside.write_text("keep: true\n")
+            link = config_dir / "config.yml"
+            try:
+                link.symlink_to(outside)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable in this environment")
+
+            success, error = prepare_kometa_config(
+                {"config_dir": str(root), "config_file": str(link)}
+            )
+
+            self.assertFalse(success)
+            self.assertIn("symlink", error.lower())
+            self.assertEqual(outside.read_text(), "keep: true\n")
+
+            success, error = prepare_kometa_config(
+                {"config_dir": str(root), "config_file": str(outside)}
+            )
+            self.assertFalse(success)
+            self.assertIn("inside", error.lower())
+
+    def test_additional_setup_prepares_config_after_python_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kometa"
+            config_dir = root / "config"
+            config_dir.mkdir(parents=True)
+            (config_dir / "config.yml.template").write_text("libraries: {}\n")
+            config = {
+                "enabled": True,
+                "platforms": ["python"],
+                "config_dir": str(root),
+                "config_file": str(config_dir / "config.yml"),
+            }
+            manager = SimpleNamespace(
+                get=lambda key: {"puid": os.geteuid(), "pgid": os.getegid()}.get(key)
+            )
+            handler = Mock()
+            with (
+                patch.object(setup, "CONFIG_MANAGER", manager),
+                patch.object(
+                    setup, "setup_environment", return_value=(True, None)
+                ) as env_setup,
+            ):
+                success, error = setup.additional_setup(
+                    handler, "Kometa", config, "kometa"
+                )
+
+            self.assertTrue(success, error)
+            env_setup.assert_called_once_with(handler, "kometa", ["python"], str(root))
+            self.assertTrue(Path(config["config_file"]).is_file())
+
+    def test_python_environment_uses_python_312_for_kometa(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            handler = Mock()
+            handler.start_process.return_value = (True, None)
+            handler.returncode = 0
+            cache = root / "cache"
+            with (
+                patch.object(setup, "shared_cache_path", return_value=str(cache)),
+                patch.object(setup, "_prepare_shared_build_cache"),
+                patch.object(setup.shutil, "which", return_value="/usr/bin/python3.12"),
+                patch.object(setup, "run_locked"),
+            ):
+                success, error = setup.setup_python_environment(
+                    handler, "kometa", str(root)
+                )
+
+        self.assertTrue(success, error)
+        venv_setup = handler.start_process.call_args_list[0]
+        self.assertEqual(venv_setup.args[0], "python_env_setup")
+        self.assertEqual(venv_setup.args[2][0], "python3.12")
+
+
+if __name__ == "__main__":
+    unittest.main()

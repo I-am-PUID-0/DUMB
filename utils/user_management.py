@@ -521,14 +521,10 @@ def chown_recursive(directory, user_id, group_id):
 def _require_ownership(operation_result, path):
     success, error = operation_result
     if not success:
-        raise RuntimeError(
-            error or f"Could not ensure managed ownership of '{path}'."
-        )
+        raise RuntimeError(error or f"Could not ensure managed ownership of '{path}'.")
 
 
-def _chown_config_entry_at(
-    directory_fd, name, user_id, group_id, config_mount_id
-):
+def _chown_config_entry_at(directory_fd, name, user_id, group_id, config_mount_id):
     try:
         entry_fd = os.open(
             name,
@@ -550,8 +546,7 @@ def _chown_config_entry_at(
                 f"set its ownership on the host to {user_id}:{group_id}."
             )
         logger.debug(
-            "Skipping nested config mount %s; "
-            "its ownership is managed by the host.",
+            "Skipping nested config mount %s; " "its ownership is managed by the host.",
             name,
         )
         return
@@ -566,9 +561,7 @@ def _chown_config_entry_at(
     )
     updated = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     if updated.st_uid != user_id or updated.st_gid != group_id:
-        raise OSError(
-            f"filesystem kept ownership {updated.st_uid}:{updated.st_gid}"
-        )
+        raise OSError(f"filesystem kept ownership {updated.st_uid}:{updated.st_gid}")
 
 
 def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id):
@@ -658,9 +651,7 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                 repaired += 1
 
             for name in tuple(directories):
-                child_info = os.stat(
-                    name, dir_fd=directory_fd, follow_symlinks=False
-                )
+                child_info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                 if stat.S_ISLNK(child_info.st_mode) or not stat.S_ISDIR(
                     child_info.st_mode
                 ):
@@ -1125,6 +1116,7 @@ def migrate_symlinks():
                 ("/profilarr", os.path.join(data_root, "profilarr")),
                 ("/pulsarr", os.path.join(data_root, "pulsarr")),
                 ("/maintainerr", os.path.join(data_root, "maintainerr")),
+                ("/kometa", os.path.join(data_root, "kometa")),
                 ("/aiostreams", os.path.join(data_root, "aiostreams")),
                 ("/audiobookshelf", os.path.join(data_root, "audiobookshelf")),
                 ("/chaptarr", os.path.join(data_root, "chaptarr")),

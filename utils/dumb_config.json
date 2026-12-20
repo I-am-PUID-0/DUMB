@@ -824,6 +824,41 @@
       "UV_USE_IO_URING": "0"
     }
   },
+  "kometa": {
+    "enabled": false,
+    "process_name": "Kometa",
+    "repo_owner": "Kometa-Team",
+    "repo_name": "Kometa",
+    "release_version_enabled": false,
+    "release_version": "latest",
+    "commit_sha": "",
+    "branch_enabled": false,
+    "branch": "master",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "clear_on_update": true,
+    "exclude_dirs": [
+      "/kometa/config",
+      "/kometa/venv"
+    ],
+    "platforms": [
+      "python"
+    ],
+    "command": [
+      "/kometa/venv/bin/python",
+      "kometa.py"
+    ],
+    "config_dir": "/kometa",
+    "config_file": "/kometa/config/config.yml",
+    "log_file": "/log/kometa.log",
+    "env": {
+      "PYTHONUNBUFFERED": "1"
+    }
+  },
   "aiostreams": {
     "enabled": false,
     "process_name": "AIOStreams",

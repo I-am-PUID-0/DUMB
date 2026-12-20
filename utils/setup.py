@@ -283,6 +283,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "tautulli",
         "pulsarr",
         "maintainerr",
+        "kometa",
         "audiobookshelf",
         "chaptarr",
         "sabnzbd",
@@ -2543,6 +2544,13 @@ def additional_setup(process_handler, process_name, config, key):
         success, error = build_decypharr_dev(process_handler, config)
         if not success:
             return False, f"Failed to build Decypharr development environment: {error}"
+
+    if key == "kometa":
+        from utils.kometa_settings import prepare_kometa_config
+
+        success, error = prepare_kometa_config(config, owner=(user_id, group_id))
+        if not success:
+            return False, error
 
     return True, None
 
@@ -12675,10 +12683,11 @@ def setup_python_environment(process_handler, key, config_dir):
             return True, None
 
         def _resolve_python_venv_command():
-            if key not in ("riven_backend", "neutarr"):
+            if key not in ("riven_backend", "neutarr", "kometa"):
                 return ["python", "-m", "venv", "--clear", "venv"], None
 
-            if key == "neutarr":
+            if key in ("neutarr", "kometa"):
+                runtime_name = "NeutArr" if key == "neutarr" else "Kometa"
                 preferred_python = "python3.12"
                 if shutil.which(preferred_python):
                     # python3.12-venv is a separate package on Debian/Ubuntu;
@@ -12719,7 +12728,8 @@ def setup_python_environment(process_handler, key, config_dir):
 
                         if existing_ver != "3.12":
                             logger.info(
-                                "Existing NeutArr venv uses Python %s; recreating with python3.12.",
+                                "Existing %s venv uses Python %s; recreating with python3.12.",
+                                runtime_name,
                                 existing_ver or "unknown",
                             )
                             return [
@@ -12739,7 +12749,8 @@ def setup_python_environment(process_handler, key, config_dir):
                     ], None
 
                 logger.info(
-                    "NeutArr requires Python ~=3.12.0; attempting to install python3.12."
+                    "%s requires Python 3.12; attempting to install python3.12.",
+                    runtime_name,
                 )
                 apt_prefix = ["apt"] if os.geteuid() == 0 else ["sudo", "apt"]
                 try:
@@ -12766,7 +12777,7 @@ def setup_python_environment(process_handler, key, config_dir):
                     details = stderr or stdout or str(exc)
                     return (
                         None,
-                        f"Failed to install python3.12 for NeutArr setup: {details}",
+                        f"Failed to install python3.12 for {runtime_name} setup: {details}",
                     )
 
                 if not shutil.which(preferred_python):

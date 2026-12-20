@@ -410,6 +410,7 @@ STATIC_URLS_BY_KEY = {
     "profilarr": "https://github.com/Dictionarry-Hub/profilarr",
     "pulsarr": "https://github.com/jamcalli/Pulsarr",
     "maintainerr": "https://github.com/Maintainerr/Maintainerr",
+    "kometa": "https://github.com/Kometa-Team/Kometa",
     "aiostreams": "https://github.com/Viren070/AIOStreams",
     "audiobookshelf": "https://www.audiobookshelf.org",
     "navidrome": "https://www.navidrome.org",
@@ -672,6 +673,7 @@ CORE_SERVICE_NAMES = {
     "cleanuparr": "Cleanuparr",
     "profilarr": "Profilarr",
     "maintainerr": "Maintainerr",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
     "navidrome": "Navidrome",
@@ -857,6 +859,7 @@ OPTIONAL_POST_CORE = [
     "riven_frontend",
     "bazarr",
     "maintainerr",
+    "kometa",
     "aiostreams",
     "audiobookshelf",
     "navidrome",
@@ -876,6 +879,7 @@ OPTIONAL_SERVICES = {
     "bazarr": "Bazarr",
     "pulsarr": "Pulsarr",
     "maintainerr": "Maintainerr",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
     "navidrome": "Navidrome",
@@ -960,6 +964,15 @@ Maintainerr
 - Can unmonitor or delete Arr media, clear Seerr requests, and remove files after a configurable delay.
 
 Documentation: https://dumbarr.com/services/optional/maintainerr""",
+    "kometa": """\
+Kometa
+- Schedules metadata updates and builds Plex collections, overlays, playlists, artwork and labels.
+- Can use Plex, TMDb, Sonarr, Radarr and other services configured in Kometa's YAML file.
+- DUMB manages its isolated Python 3.12 runtime, persistent config and process controls; there is no web UI or service port.
+- DUMB creates the YAML on first install. Edit it in Kometa's Service Config tab
+  before its first scheduled run; the default daily run is at 05:00.
+
+Documentation: https://kometa.wiki/en/latest/""",
     "aiostreams": """\
 AIOStreams
 - Self-hosted Stremio addon manager and stream aggregator for debrid and Usenet sources.

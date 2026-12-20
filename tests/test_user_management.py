@@ -63,9 +63,7 @@ class UserManagementSecurityTests(unittest.TestCase):
         values = {
             "dumb": {"log_dir": "/log"},
             "rclone": {
-                "instances": {
-                    "remote": {"enabled": True, "mount_dir": "/rclone"}
-                }
+                "instances": {"remote": {"enabled": True, "mount_dir": "/rclone"}}
             },
         }
         with (
@@ -138,10 +136,7 @@ class UserManagementSecurityTests(unittest.TestCase):
             [("/rclone", 1000, 1000), ("/rclone", 1000, 1000)],
         )
         self.assertFalse(
-            any(
-                call.args[0] == "/rclone"
-                for call in recursive_chown.call_args_list
-            )
+            any(call.args[0] == "/rclone" for call in recursive_chown.call_args_list)
         )
 
     def test_existing_user_with_changed_ids_fails_with_actionable_error(self):
@@ -200,9 +195,7 @@ class UserManagementSecurityTests(unittest.TestCase):
                 return_value=types.SimpleNamespace(st_uid=1000, st_gid=1000),
             ),
             patch.object(user_management, "ensure_gpu_group_membership"),
-            patch.object(
-                user_management, "chown_recursive", return_value=(True, None)
-            ),
+            patch.object(user_management, "chown_recursive", return_value=(True, None)),
             patch.object(
                 user_management,
                 "chown_startup_directory",
