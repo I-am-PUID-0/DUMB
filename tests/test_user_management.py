@@ -1,5 +1,6 @@
 import importlib
 import os
+import stat
 import sys
 import tempfile
 import types
@@ -263,6 +264,98 @@ class UserManagementSecurityTests(unittest.TestCase):
                         user_management.get_dynamic_workers("/mnt/media"), 16
                     )
 
+    def test_chown_single_changes_symlink_ownership_without_following_target(self):
+        path = "/managed/link"
+        original = types.SimpleNamespace(
+            st_uid=10, st_gid=20, st_mode=stat.S_IFLNK | 0o777
+        )
+        repaired = types.SimpleNamespace(
+            st_uid=1000, st_gid=1001, st_mode=stat.S_IFLNK | 0o777
+        )
+
+        with (
+            patch.object(user_management.os, "stat", side_effect=[original, repaired]),
+            patch.object(user_management.os, "chown") as chown,
+        ):
+            result = user_management.chown_single(path, 1000, 1001)
+
+        self.assertEqual(result, (True, None))
+        chown.assert_called_once_with(path, 1000, 1001, follow_symlinks=False)
+
+    def test_chown_single_verifies_requested_ownership_was_applied(self):
+        path = "/managed/file"
+        original = types.SimpleNamespace(st_uid=10, st_gid=20)
+
+        with (
+            patch.object(user_management.os, "stat", side_effect=[original, original]),
+            patch.object(user_management.os, "chown"),
+        ):
+            success, error = user_management.chown_single(path, 1000, 1001)
+
+        self.assertFalse(success)
+        self.assertIn("filesystem kept ownership 10:20", error)
+
+    def test_chown_recursive_does_not_walk_a_symlink_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            target = Path(temp_dir, "target")
+            target.mkdir()
+            link = Path(temp_dir, "link")
+            link.symlink_to(target, target_is_directory=True)
+
+            with (
+                patch.object(
+                    user_management, "chown_single", return_value=(True, None)
+                ) as single,
+                patch.object(user_management.os, "walk") as walk,
+            ):
+                result = user_management.chown_recursive(str(link), 1000, 1001)
+
+        self.assertEqual(result, (True, None))
+        single.assert_called_once_with(str(link), 1000, 1001)
+        walk.assert_not_called()
+
+    def test_chown_recursive_reports_worker_permission_failures(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            Path(temp_dir, "managed.txt").write_text("managed", encoding="utf-8")
+            user_id = os.geteuid() + 1000
+            group_id = os.getegid() + 1000
+
+            with (
+                patch.object(user_management, "get_dynamic_workers", return_value=1),
+                patch.object(
+                    user_management.os,
+                    "chown",
+                    side_effect=PermissionError("read-only filesystem"),
+                ),
+            ):
+                success, error = user_management.chown_recursive(
+                    temp_dir, user_id, group_id
+                )
+
+        self.assertFalse(success)
+        self.assertIn("managed.txt", error)
+        self.assertIn("read-only filesystem", error)
+
+    def test_chown_recursive_reports_directory_walk_errors(self):
+        walk_error = PermissionError("cannot scan managed directory")
+
+        def fail_walk(_directory, followlinks=False, onerror=None):
+            onerror(walk_error)
+            return iter(())
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch.object(user_management, "get_dynamic_workers", return_value=1),
+                patch.object(user_management.os, "walk", side_effect=fail_walk),
+                patch.object(
+                    user_management, "chown_single", return_value=(True, None)
+                ),
+            ):
+                success, error = user_management.chown_recursive(temp_dir, 1000, 1001)
+
+        self.assertFalse(success)
+        self.assertIn("cannot scan managed directory", error)
+
     def test_validate_managed_user_ids_accepts_positive_ids(self):
         user_management.validate_managed_user_ids(1000, 1000)
 
@@ -356,6 +449,36 @@ class UserManagementSecurityTests(unittest.TestCase):
 
             self.assertTrue(success, error)
             recursive.assert_not_called()
+
+    def test_startup_ownership_reports_root_chown_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(
+                user_management,
+                "chown_single",
+                return_value=(False, "root ownership denied"),
+            ):
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, 1000, 1001
+                )
+
+        self.assertFalse(success)
+        self.assertEqual(error, "root ownership denied")
+
+    def test_startup_ownership_reports_top_level_file_chown_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            Path(temp_dir, "service-state.json").write_text("{}", encoding="utf-8")
+
+            with patch.object(
+                user_management,
+                "chown_single",
+                side_effect=[(True, None), (False, "file ownership denied")],
+            ):
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, os.geteuid() + 1000, os.getegid() + 1000
+                )
+
+        self.assertFalse(success)
+        self.assertEqual(error, "file ownership denied")
 
     def test_startup_ownership_repairs_controller_owned_entry_separately(self):
         with tempfile.TemporaryDirectory() as temp_dir:
