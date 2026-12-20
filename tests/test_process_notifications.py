@@ -162,7 +162,7 @@ class ProcessNotificationTests(unittest.TestCase):
         }
 
         with patch("utils.processes.CONFIG_MANAGER.get", return_value=1000):
-            with self.assertRaisesRegex(RuntimeError, "shared PUID 1000: Radarr"):
+            with self.assertRaisesRegex(RuntimeError, "share PUID 1000: Radarr"):
                 with handler.service_reset_guard("Sonarr"):
                     self.fail("service cleanup must reject a running sibling")
 
