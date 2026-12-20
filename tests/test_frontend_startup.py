@@ -300,5 +300,16 @@ class FrontendStartupTests(unittest.TestCase):
         self.assertEqual(attempted, [("infinidysk", "InfiniDysk")])
 
 
+class FrontendComposeContractTests(unittest.TestCase):
+    def test_shipped_compose_keeps_the_image_frontend_source_authoritative(self):
+        compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+        compose = compose_path.read_text(encoding="utf-8")
+
+        self.assertRegex(
+            compose,
+            r"(?m)^\s*-\s*DUMB_FRONTEND_SYNC_SOURCE=1\s*$",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
