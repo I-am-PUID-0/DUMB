@@ -450,6 +450,36 @@ class UserManagementSecurityTests(unittest.TestCase):
             self.assertTrue(success, error)
             recursive.assert_not_called()
 
+    def test_startup_ownership_reports_root_chown_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(
+                user_management,
+                "chown_single",
+                return_value=(False, "root ownership denied"),
+            ):
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, 1000, 1001
+                )
+
+        self.assertFalse(success)
+        self.assertEqual(error, "root ownership denied")
+
+    def test_startup_ownership_reports_top_level_file_chown_failure(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            Path(temp_dir, "service-state.json").write_text("{}", encoding="utf-8")
+
+            with patch.object(
+                user_management,
+                "chown_single",
+                side_effect=[(True, None), (False, "file ownership denied")],
+            ):
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, os.geteuid() + 1000, os.getegid() + 1000
+                )
+
+        self.assertFalse(success)
+        self.assertEqual(error, "file ownership denied")
+
     def test_startup_ownership_repairs_controller_owned_entry_separately(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             protected = os.path.join(temp_dir, "arr-postgres-migration")

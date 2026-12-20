@@ -589,7 +589,9 @@ def chown_startup_directory(
     """Repair mismatched top-level ownership without walking healthy subtrees."""
     try:
         os.makedirs(directory, exist_ok=True)
-        chown_single(directory, user_id, group_id)
+        root_owned, ownership_error = chown_single(directory, user_id, group_id)
+        if not root_owned:
+            return False, ownership_error
         controller_owned_entries = frozenset(controller_owned_entries or ())
         controller_uid = os.geteuid() if controller_uid is None else controller_uid
         controller_gid = os.getegid() if controller_gid is None else controller_gid
@@ -643,7 +645,11 @@ def chown_startup_directory(
                     if not success:
                         return False, error
                 else:
-                    chown_single(entry.path, user_id, group_id)
+                    entry_owned, ownership_error = chown_single(
+                        entry.path, user_id, group_id
+                    )
+                    if not entry_owned:
+                        return False, ownership_error
         logger.debug(
             "Startup ownership check for %s skipped %s healthy top-level trees and repaired %s.",
             directory,
