@@ -41,3 +41,15 @@ dist/
 *.tmp
 *.bak
 *Ubuntu*
+
+# The final COPY must not ship test fixtures, developer caches or local mounts.
+/tests/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.ruff_cache/
+/mnt/
+/app/
+/app_types/
+/services/
+.env.*
