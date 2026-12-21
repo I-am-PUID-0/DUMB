@@ -36,8 +36,16 @@ class Native:
                             {
                                 "ID": "prowlarr",
                                 "OPTIONS": [
-                                    {"id": "name", "required": True, "default": "Prowlarr"},
-                                    {"id": "timeout", "required": False, "default": 7000},
+                                    {
+                                        "id": "name",
+                                        "required": True,
+                                        "default": "Prowlarr",
+                                    },
+                                    {
+                                        "id": "timeout",
+                                        "required": False,
+                                        "default": 7000,
+                                    },
                                 ],
                                 "SUPPORTED_SERVICES": [
                                     "nzbdav",
@@ -48,8 +56,16 @@ class Native:
                             {
                                 "ID": "zilean",
                                 "OPTIONS": [
-                                    {"id": "name", "required": True, "default": "Zilean"},
-                                    {"id": "timeout", "required": True, "default": 7000},
+                                    {
+                                        "id": "name",
+                                        "required": True,
+                                        "default": "Zilean",
+                                    },
+                                    {
+                                        "id": "timeout",
+                                        "required": True,
+                                        "default": 7000,
+                                    },
                                 ],
                                 "SUPPORTED_SERVICES": ["realdebrid"],
                             },

@@ -4372,9 +4372,7 @@ class InfiniDyskMigrationManager:
                     else ""
                 )
                 detail = (
-                    stop_result[1]
-                    if isinstance(stop_result, tuple) and len(stop_result) > 1
-                    else None
+                    result[1] if isinstance(result, tuple) and len(result) > 1 else None
                 )
                 reason = f": {detail}" if detail else ""
                 raise RuntimeError(

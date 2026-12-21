@@ -207,7 +207,10 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
         cfg = resource_config(proposed, resource["id"])
         fields = ("config_dir", "data_dir", "cache_dir", "mount_dir", "mount_path")
         if resource["service_key"] in {
-            "cli_debrid", "zilean", "riven_backend", "riven_frontend"
+            "cli_debrid",
+            "zilean",
+            "riven_backend",
+            "riven_frontend",
         }:
             key = resource["service_key"]
             application = cfg.get("config_dir") or f"/{key}"

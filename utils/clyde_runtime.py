@@ -435,7 +435,9 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
         configured_engine = _absolute(engine_override, "mount binary")
         if _safe_executable(configured_engine):
             engine = configured_engine
-        elif configured_engine == bundled_engine and _safe_executable(persistent_engine):
+        elif configured_engine == bundled_engine and _safe_executable(
+            persistent_engine
+        ):
             # Older DUMB process settings pin Clyde's source-tree default. If
             # an updater omits that binary, prefer our persistent same-source
             # build instead of rejecting an otherwise valid configuration.
@@ -443,7 +445,9 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
         else:
             engine = configured_engine
     else:
-        engine = bundled_engine if _safe_executable(bundled_engine) else persistent_engine
+        engine = (
+            bundled_engine if _safe_executable(bundled_engine) else persistent_engine
+        )
     if prepare_storage and not _safe_executable(engine):
         raise ValueError(
             "Clyde's built-in mount binary is missing or unsafe while the feature is enabled; build or install the engine before starting."
