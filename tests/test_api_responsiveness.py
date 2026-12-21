@@ -9,6 +9,31 @@ from utils.metrics import MetricsCollector
 
 
 class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_history_reads_share_only_identical_inflight_work(self):
+        manager = Mock()
+        gate = asyncio.Event()
+
+        async def read(*args, **kwargs):
+            await gate.wait()
+            return [], False
+
+        with patch.object(metrics, "_history_request", side_effect=read) as request:
+            tasks = [
+                asyncio.create_task(
+                    metrics._shared_history_read(manager, None, False, n)
+                )
+                for n in (10, 10, 20)
+            ]
+            await asyncio.sleep(0)
+            tasks[0].cancel()
+            gate.set()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self.assertIsInstance(results[0], asyncio.CancelledError)
+            self.assertEqual(results[1:], [([], False), ([], False)])
+            self.assertEqual(request.await_count, 2)
+            await metrics._shared_history_read(manager, None, False, 10)
+            self.assertEqual(request.await_count, 3)
+
     async def test_dashboard_burst_shares_one_sample_until_expiry_or_backup(self):
         collector = MetricsCollector(Mock(), Mock())
         with (

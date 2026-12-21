@@ -337,8 +337,9 @@ def _series_stats(values):
 def compute_history_stats(items):
     if not items:
         return None
-    compacted = compact_history_items(items)
-    series = build_history_series(compacted)
+    # Statistics use system counters from the full range, not process details.
+    # Only compact process rows for points actually returned to the client.
+    series = build_history_series(items)
     return {
         "cpu": _series_stats(series.get("cpu", [])),
         "mem": _series_stats(series.get("mem", [])),
