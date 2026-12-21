@@ -59,6 +59,41 @@
         "ui": {
           "type": "object",
           "properties": {
+            "appearance_theme": {
+              "type": "string",
+              "enum": [
+                "system",
+                "light",
+                "retro",
+                "cupcake",
+                "bumblebee",
+                "emerald",
+                "corporate",
+                "garden",
+                "lofi",
+                "pastel",
+                "fantasy",
+                "wireframe",
+                "cmyk",
+                "autumn",
+                "lemonade",
+                "winter",
+                "nord",
+                "caramellatte",
+                "dark",
+                "forest",
+                "dim",
+                "dracula",
+                "synthwave",
+                "halloween",
+                "luxury",
+                "night",
+                "coffee",
+                "business",
+                "sunset",
+                "abyss"
+              ]
+            },
             "log_timestamp": {
               "type": "object",
               "properties": {

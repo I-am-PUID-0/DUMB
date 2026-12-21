@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -157,6 +158,29 @@ class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(sample())
             self.assertEqual(sample(), 25.0)
         self.assertFalse(collector._cgroup_cpu_lock.locked())
+
+    async def test_status_shares_only_the_theme_from_ui_config(self):
+        manager = AsyncMock()
+        manager.send.return_value = False
+        state = SimpleNamespace(get_running_processes=lambda: [])
+        config = {
+            "dumb": {
+                "ui": {
+                    "appearance_theme": "forest",
+                    "sidebar": {"service_search": "private"},
+                }
+            }
+        }
+        with patch.object(
+            websocket_status, "CONFIG_MANAGER", SimpleNamespace(config=config)
+        ):
+            await websocket_status.websocket_status(
+                SimpleNamespace(query_params={}), state, manager
+            )
+        self.assertEqual(
+            json.loads(manager.send.await_args.args[1]),
+            {"type": "status", "running": [], "appearance_theme": "forest"},
+        )
 
     async def test_blocking_probes_run_outside_the_event_loop(self):
         owner = threading.get_ident()
