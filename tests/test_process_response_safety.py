@@ -315,6 +315,37 @@ class ProcessResponseSanitizerTests(unittest.TestCase):
             )
         self.assertIs(previous, getattr(routers, "process", missing))
 
+    def test_metadata_inventory_and_notices_skip_version_discovery(self):
+        manager = types.SimpleNamespace(
+            config={
+                "dumb": {"frontend": {"process_name": "DUMB Frontend"}},
+                "sonarr": {"instances": {"TV": {"process_name": "Custom"}}},
+                "duplicate": {"process_name": "Custom"},
+            }
+        )
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router.versions, "version_check", create=True
+            ) as check,
+            patch.object(
+                process_router.versions, "frontend_installed_source", create=True
+            ) as source,
+        ):
+            rows = process_router._collect_process_entries(include_versions=False)
+            self.assertEqual(
+                [(r["config_key"], r["instance_name"]) for r in rows],
+                [("dumb_frontend", None), ("sonarr", "TV"), ("sonarr", "TV")],
+            )
+            state = MagicMock()
+            state.get_update_statuses.return_value = [
+                {"process_name": "DUMB Frontend", "status": "update_available"}
+            ]
+            result = process_router.update_notices(scope="project", api_state=state)
+            self.assertEqual(len(result["available"]), 1)
+            check.assert_not_called()
+            source.assert_not_called()
+
     def test_nzbdav_project_links_include_maintained_fork_sponsor(self):
         repo_url, sponsorship_url = process_router._service_project_urls(
             "infinidysk",
