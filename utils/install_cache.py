@@ -770,9 +770,14 @@ class InstallCache:
                         os.path.isabs(symlink_target)
                         or resolved_target == ".."
                         or resolved_target.startswith(f"..{os.sep}")
-                        or not source.is_symlink()
-                        or os.readlink(source) != symlink_target
+                    ) and not (
+                        service_key == "riven_backend"
+                        and is_protected_riven_python_link(files_dir, source)
                     ):
+                        raise ValueError(
+                            f"artifact contains an escaping symlink: {relative}"
+                        )
+                    if not source.is_symlink() or os.readlink(source) != symlink_target:
                         raise ValueError(f"artifact symlink mismatch: {relative}")
                 else:
                     raise ValueError("artifact manifest contains an unknown entry")

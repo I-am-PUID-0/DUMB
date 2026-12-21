@@ -121,6 +121,7 @@ class RecoveryBootTests(unittest.TestCase):
                     )
                 ),
                 "frontend_entrypoint_exists": Mock(return_value=True),
+                "sync_frontend_source_from_image": Mock(),
                 "start_fastapi_process": Mock(),
             },
         )

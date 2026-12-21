@@ -206,7 +206,8 @@ RUN python3 -c 'import os,re; repo=os.environ.get("DUMB_FRONTEND_REPOSITORY", ""
       "https://github.com/${DUMB_FRONTEND_REPOSITORY}/archive/${DUMB_FRONTEND_SHA}.zip" -o /tmp/dumb-frontend.zip && \
     mkdir -p /tmp/dumb-frontend-source /dumb/frontend && \
     unzip -q /tmp/dumb-frontend.zip -d /tmp/dumb-frontend-source && \
-    cp -a "/tmp/dumb-frontend-source/dmbdb-${DUMB_FRONTEND_SHA}/." /dumb/frontend/ && \
+    frontend_repo_name="${DUMB_FRONTEND_REPOSITORY##*/}" && \
+    cp -a "/tmp/dumb-frontend-source/${frontend_repo_name}-${DUMB_FRONTEND_SHA}/." /dumb/frontend/ && \
     rm -rf /tmp/dumb-frontend.zip /tmp/dumb-frontend-source
 WORKDIR /dumb/frontend
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \

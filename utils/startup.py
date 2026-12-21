@@ -32,9 +32,9 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
     if not isinstance(frontend, dict) or not frontend.get("enabled"):
         return False
 
-    try:
-        from utils.runtime_origins import read_runtime_origin
+    from utils.runtime_origins import RuntimeOriginError, read_runtime_origin
 
+    try:
         origin = read_runtime_origin("dumb_frontend")
         identity = origin.get("identity") if isinstance(origin, dict) else None
         repository = identity.get("repository") if isinstance(identity, dict) else None
@@ -60,7 +60,7 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
             or not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
         ):
             raise ValueError("Invalid image frontend identity")
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RuntimeOriginError):
         logger.error(
             "DUMB Frontend source sync skipped because validated image source metadata is unavailable."
         )

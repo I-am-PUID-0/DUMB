@@ -255,6 +255,89 @@ class IndexerTests(unittest.TestCase):
                 ownership_directory=self.temp.name,
             )
 
+    def test_generic_enable_field_remains_authoritative_when_present(self):
+        self.assertTrue(indexers._indexer_is_enabled({"enable": True}))
+        self.assertFalse(
+            indexers._indexer_is_enabled(
+                {
+                    "enable": False,
+                    "enableRss": True,
+                    "enableAutomaticSearch": True,
+                    "enableInteractiveSearch": True,
+                }
+            )
+        )
+
+    def test_native_arr_indexer_operation_flags_count_as_enabled(self):
+        self.action = {
+            "source": "radarr.Main",
+            "service_key": "radarr",
+            "action": "indexers",
+        }
+        self.api.rows = [
+            {
+                "id": 4,
+                "name": "Native Newznab",
+                "enableRss": False,
+                "enableAutomaticSearch": True,
+                "enableInteractiveSearch": False,
+            }
+        ]
+        with (
+            patch.object(indexers, "validate_endpoint"),
+            patch.object(
+                indexers,
+                "_endpoint",
+                return_value=(self.api.factory("https://example.invalid"), "/api/v3"),
+            ),
+        ):
+            result = indexers.apply_indexers(
+                self.action,
+                self.config,
+                {"arrangement": {"values": {}}},
+                "inspect",
+                client_factory=self.api.factory,
+                ownership_directory=self.temp.name,
+            )
+        self.assertEqual("already_present", result["execution"], result)
+        self.assertEqual(1, result["evidence"]["enabled_count"])
+        self.assertEqual(0, result["evidence"]["disabled_count"])
+
+    def test_native_arr_indexer_with_all_operation_flags_disabled_waits_for_input(self):
+        self.action = {
+            "source": "radarr.Main",
+            "service_key": "radarr",
+            "action": "indexers",
+        }
+        self.api.rows = [
+            {
+                "id": 4,
+                "name": "Native Newznab",
+                "enableRss": False,
+                "enableAutomaticSearch": False,
+                "enableInteractiveSearch": False,
+            }
+        ]
+        with (
+            patch.object(indexers, "validate_endpoint"),
+            patch.object(
+                indexers,
+                "_endpoint",
+                return_value=(self.api.factory("https://example.invalid"), "/api/v3"),
+            ),
+        ):
+            result = indexers.apply_indexers(
+                self.action,
+                self.config,
+                {"arrangement": {"values": {}}},
+                "inspect",
+                client_factory=self.api.factory,
+                ownership_directory=self.temp.name,
+            )
+        self.assertEqual("waiting_input", result["execution"], result)
+        self.assertEqual(0, result["evidence"]["enabled_count"])
+        self.assertEqual(1, result["evidence"]["disabled_count"])
+
     def test_dynamic_schema_marks_keys_private_and_normalizes_browser_numbers(self):
         fields = indexers.discover_fields(
             self.action, self.config, self.payload, client_factory=self.api.factory

@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import json
 import os
+import threading
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,6 +33,114 @@ class KometaServiceTests(unittest.TestCase):
         self.assertNotIn("port", config)
         validate(config, self.schema["properties"]["kometa"])
         self.assertIn("kometa", setup.COMMIT_PIN_SERVICE_KEYS)
+
+    def test_default_kometa_setup_bootstraps_missing_runtime_artifacts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = dict(self.defaults["kometa"])
+            config.update(enabled=True, config_dir=str(root))
+            manager = SimpleNamespace(
+                find_key_for_process=lambda _process_name: ("kometa", None),
+                get_instance=lambda _instance_name, _key: config,
+                get=lambda _key, default=None: default,
+            )
+            handler = SimpleNamespace(
+                setup_tracker_lock=threading.Lock(), setup_tracker=set()
+            )
+
+            with (
+                patch.object(setup, "CONFIG_MANAGER", manager),
+                patch.object(
+                    setup, "setup_release_version", return_value=(True, None)
+                ) as install,
+            ):
+                result = setup._setup_project_inner(
+                    handler, "Kometa", install_phase=True, configure_phase=False
+                )
+
+            self.assertEqual(result, (True, None))
+            install.assert_called_once_with(handler, config, "Kometa", "kometa")
+
+            (root / "kometa.py").write_text("# Kometa entrypoint\n")
+            python = root / "venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("#!/usr/bin/env python\n")
+            self.assertTrue(setup._kometa_runtime_artifacts_ready(str(root)))
+
+    def test_commit_pinned_kometa_runtime_is_recognized_and_reused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sha = "a" * 40
+            (root / "kometa.py").write_text("# Kometa entrypoint\n")
+            (root / "version.txt").write_text(f"commit-{sha[:12]}\n")
+            python = root / "venv" / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("#!/usr/bin/env python\n")
+            (root / ".dumb_branch_state.json").write_text(
+                json.dumps(
+                    {
+                        "repo_owner": "Kometa-Team",
+                        "repo_name": "Kometa",
+                        "source_kind": "commit",
+                        "source_ref": sha,
+                        "commit_sha": sha,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            config = {
+                "config_dir": str(root),
+                "repo_owner": "Kometa-Team",
+                "repo_name": "Kometa",
+                "commit_sha": sha,
+            }
+            handler = Mock()
+
+            with (
+                patch.object(
+                    setup.downloader,
+                    "get_commit",
+                    return_value=("https://example.test/kometa.zip", "Kometa-sha"),
+                ) as get_commit,
+                patch.object(setup, "clear_directory") as clear_directory,
+                patch.object(setup, "additional_setup") as additional_setup,
+            ):
+                result = setup.setup_branch_version(handler, config, "Kometa", "kometa")
+
+            self.assertEqual(result, (True, None))
+            get_commit.assert_called_once_with("Kometa-Team", "Kometa", sha)
+            clear_directory.assert_not_called()
+            additional_setup.assert_not_called()
+
+    def test_kometa_persistent_yaml_is_excluded_without_skipping_template(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = dict(self.defaults["kometa"])
+            config.update(
+                config_dir=str(root),
+                config_file=str(root / "config" / "config.yml"),
+                # Include the legacy directory exclusion to ensure an
+                # existing config still allows the bundled template through.
+                exclude_dirs=[str(root / "config"), str(root / "venv")],
+            )
+
+            excludes = setup._update_persistent_excludes(
+                config, str(root), service_key="kometa"
+            )
+            normalized = setup.downloader._normalized_archive_excludes(
+                str(root), excludes
+            )
+            template = "config/config.yml.template"
+
+            self.assertIn("config/config.yml", normalized)
+            self.assertNotIn("config", normalized)
+            self.assertNotIn("/kometa/config", self.defaults["kometa"]["exclude_dirs"])
+            self.assertFalse(
+                any(
+                    template == excluded or template.startswith(f"{excluded}/")
+                    for excluded in normalized
+                )
+            )
 
     def test_startup_persists_kometa_runtime_under_data_root(self):
         manager = SimpleNamespace(

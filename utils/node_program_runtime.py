@@ -680,8 +680,16 @@ def _patch_phalanx_corestore_storage_api(root):
     path = Path(root) / "node_modules/corestore/index.js"
     try:
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
-            raise NodeProgramError("Phalanx Corestore source is unsafe or oversized.")
+    except FileNotFoundError:
+        # Some locked Phalanx revisions do not depend on Corestore. The
+        # compatibility patch is only relevant when the installed artifact
+        # actually contains the package entry point.
+        return False
+    except OSError as error:
+        raise NodeProgramError("Phalanx Corestore source is unavailable.") from error
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+        raise NodeProgramError("Phalanx Corestore source is unsafe or oversized.")
+    try:
         source = path.read_text(encoding="utf-8")
     except OSError as error:
         raise NodeProgramError("Phalanx Corestore source is unavailable.") from error

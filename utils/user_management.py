@@ -1397,6 +1397,11 @@ def create_system_user(username="DUMB"):
                 else chown_single(path, user_id, group_id)
             )
             _require_ownership(ownership, path)
+        normalized_log_dir = os.path.normpath(os.path.abspath(log_dir))
+        if normalized_log_dir in mounted_paths:
+            # Repair the exact managed log mount root before recursive ownership
+            # traversal skips mounted roots. Nested mounts remain untouched.
+            _require_ownership(chown_single(log_dir, user_id, group_id), log_dir)
         _require_ownership(chown_recursive(log_dir, user_id, group_id), log_dir)
         config_ownership_ok, config_ownership_error = chown_startup_directory(
             config_dir,

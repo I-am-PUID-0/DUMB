@@ -96,6 +96,7 @@ class OsPackageSetupRestoreTests(unittest.TestCase):
             process_handler=handler,
             start_process=Mock(return_value=(object(), None)),
             stop_process=Mock(),
+            _stop_service_for_update=Mock(return_value=None),
             get_emby_latest_version=Mock(return_value=("4.10.4.0", None)),
             get_jellyfin_latest_version=Mock(return_value=("12.4+ubu2604", None)),
         )

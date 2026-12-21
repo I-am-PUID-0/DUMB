@@ -43,9 +43,14 @@ def _load_sync_state_unlocked(default_state: Optional[dict] = None) -> dict:
                 state = json.load(f)
                 if isinstance(state, dict):
                     return state
-                logger.warning("Invalid Seerr sync state format; using empty state")
+                raise ValueError("Seerr sync state must contain a JSON object.")
         except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
+            logger.error(
+                "Seerr sync state could not be loaded; refusing to replace it."
+            )
+            raise ValueError(
+                "Seerr sync state is unreadable; refusing to replace it."
+            ) from e
     return copy.deepcopy(fallback)
 
 

@@ -741,7 +741,16 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
-        if service_key in {"navidrome", "kavita"} and source == "runtime_dir":
+        runtime_dir = current.get("runtime_dir")
+        is_runtime_alias = (
+            service_key in {"navidrome", "kavita"}
+            and isinstance(runtime_dir, str)
+            and runtime_dir.startswith("/")
+            and os.path.realpath(path) == os.path.realpath(runtime_dir)
+        )
+        if service_key in {"navidrome", "kavita"} and (
+            source == "runtime_dir" or is_runtime_alias
+        ):
             warning = _managed_runtime_cleanup_warning(path, service_key)
             if warning:
                 warnings.append(warning)

@@ -659,7 +659,7 @@ class RuntimeInstallStateTests(unittest.TestCase):
         self.write()
         original = self.record.read_bytes()
         with (
-            patch.object(managed, "chown_single"),
+            patch.object(managed, "chown_single", return_value=(True, None)),
             patch.object(
                 managed, "chown_recursive", return_value=(True, None)
             ) as service,

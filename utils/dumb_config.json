@@ -843,7 +843,6 @@
     "auto_update_start_time": "04:00",
     "clear_on_update": true,
     "exclude_dirs": [
-      "/kometa/config",
       "/kometa/venv"
     ],
     "platforms": [

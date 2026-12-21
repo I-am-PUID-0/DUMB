@@ -831,7 +831,11 @@ def ensure_decypharr_sabnzbd_client(
         arr_api_key,
         desired,
         provider="altmount" if name == "altmount" else "decypharr",
-        managed_fields=set(overrides),
+        # Keep the complete historical alias projection even when the current
+        # Arr schema advertises only one category field. Existing ownership
+        # ledger records may contain the other aliases, and dropping them would
+        # make an otherwise unchanged managed client fail ownership proof.
+        managed_fields=set(overrides) | set(category_aliases),
         api_version=api_version,
         test_connection=test_before_save,
     )

@@ -83,6 +83,26 @@ def _rows(source, payload):
     return entries
 
 
+def _indexer_is_enabled(row):
+    """Return the enabled state across Prowlarr and native Arr indexers.
+
+    Prowlarr exposes a generic ``enable`` field. Native Radarr/Sonarr/Lidarr/
+    Whisparr indexers may omit it and instead expose the three operation flags.
+    Preserve the generic field's explicit state when present, and otherwise
+    treat an indexer as usable when it enables at least one operation.
+    """
+    if "enable" in row:
+        return row.get("enable") is True
+    return any(
+        row.get(key) is True
+        for key in (
+            "enableRss",
+            "enableAutomaticSearch",
+            "enableInteractiveSearch",
+        )
+    )
+
+
 def _definition(row):
     identity = {
         key: row.get(key)
@@ -352,7 +372,7 @@ def apply_indexers(
         native = _list(_request(client, "GET", prefix + "/indexer"))
         if not entries:
             if native:
-                enabled = sum(row.get("enable") is True for row in native)
+                enabled = sum(_indexer_is_enabled(row) for row in native)
                 if enabled == 0:
                     return {
                         "execution": "waiting_input",

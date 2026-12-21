@@ -1598,7 +1598,7 @@ class SetupCoordinator:
             record["status"] = "interrupted"
         elif all(
             item.get("execution") in {"applied", "already_present", "not_applicable"}
-            and item.get("verification") != "failed"
+            and item.get("verification") not in {"failed", "stale"}
             for item in required
         ):
             record["status"] = "complete"
@@ -1622,7 +1622,7 @@ class SetupCoordinator:
             item.get("verification") == "passed"
             or (
                 item.get("execution") == "not_applicable"
-                and item.get("verification") != "failed"
+                and item.get("verification") not in {"failed", "stale"}
             )
             for item in required
         )

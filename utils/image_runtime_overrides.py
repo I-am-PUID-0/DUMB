@@ -838,12 +838,7 @@ def ensure_image_runtime_override(
             raise ImageRuntimeOverrideError(
                 "An untracked legacy program cannot be safely replaced as an image override; preserve its code and private files and start from the managed baked program."
             )
-        if (
-            not force
-            and receipt is None
-            and json.loads(selector)["kind"] == "default"
-            and _baked_satisfies(selector, origin)
-        ):
+        if not force and receipt is None and _baked_satisfies(selector, origin):
             return {"runtime_cache_status": "baked", "identity": None}
         cache = cache or InstallCache(root=install_cache_root())
         profile = compatibility

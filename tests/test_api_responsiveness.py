@@ -121,7 +121,7 @@ class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
                 "utils.installation_backup.installation_persistence_work",
                 return_value=nullcontext(False),
             ),
-            patch.object(seerr_sync, "clear_sync_failures") as clear,
+            patch.object(seerr_sync, "clear_failed_sync_requests") as clear,
             self.assertRaises(seerr_sync.HTTPException) as caught,
         ):
             await seerr_sync.clear_failed_requests(None)

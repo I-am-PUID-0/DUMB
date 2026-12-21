@@ -364,6 +364,25 @@ class InfiniDyskTracingLogTests(unittest.TestCase):
                     ("WARNING", line),
                 )
 
+    def test_log_level_is_not_consumed_as_a_timezone(self):
+        for timestamp in (
+            "2026-01-02T03:04:05",
+            "2026-01-02T03:04:05 UTC",
+        ):
+            with self.subTest(timestamp=timestamp):
+                line = f"{timestamp} INFO ERROR is only payload text"
+                self.assertEqual(
+                    SubprocessLogger.parse_log_level_and_message(line, "Other"),
+                    ("INFO", line),
+                )
+
+    def test_logfmt_parser_handles_long_quoted_fields_without_overlap(self):
+        line = 'message="' + ("x" * 300) + '" level=INFO'
+        self.assertEqual(
+            SubprocessLogger.parse_log_level_and_message(line, "Other"),
+            ("INFO", line),
+        )
+
     def test_literal_sql_newlines_and_level_words_are_preserved(self):
         line = (
             "2026-01-02T03:04:05.123456Z  WARN sqlx::query: "

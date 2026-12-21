@@ -321,9 +321,7 @@ class CurrentReadinessRosterTests(unittest.TestCase):
         with patch(
             "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning", return_value=True
         ):
-            self.assertIsNone(
-                self.handler.stop_process("Source", readiness_intent=True)
-            )
+            self.assertTrue(self.handler.stop_process("Source", readiness_intent=True))
         status = self.handler.get_startup_status()
         self.assertEqual(status["inactive_services"]["Source"]["state"], "stopped")
         self.assertEqual(status["current_readiness"]["state"], "ready")

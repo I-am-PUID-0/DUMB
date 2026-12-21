@@ -1568,6 +1568,51 @@ class ServiceResetTests(unittest.TestCase):
 
         handler.stop_process.assert_called_once_with("Sonarr")
 
+    def test_kavita_config_alias_cannot_bypass_unrecognized_runtime_guard(self):
+        if os.name == "nt":
+            self.skipTest("Service reset paths use POSIX absolute paths")
+        runtime = self.root / "kavita"
+        runtime.mkdir()
+        retained = runtime / "unrecognized-file"
+        retained.write_text("keep")
+        service = {
+            "enabled": True,
+            "process_name": "Kavita",
+            "runtime_dir": str(runtime),
+            "config_dir": str(runtime),
+            "data_dir": str(self.data_root / "kavita"),
+            "log_file": str(self.root / "logs" / "kavita.log"),
+            "command": [str(runtime / "Kavita")],
+        }
+        defaults = {"data_root": str(self.data_root), "kavita": service}
+        manager = FakeConfigManager(self.root, defaults, defaults)
+
+        with mock.patch.object(
+            service_reset_module,
+            "_managed_runtime_cleanup_warning",
+            return_value="Retained unrecognized controller-owned Kavita runtime.",
+        ) as runtime_guard:
+            preview = build_service_reset_preview(manager, "Kavita", "remove")
+
+        planned_directories = {
+            target["resolved_path"]
+            for target in preview["file_targets"]
+            if target["kind"] == "directory"
+        }
+        self.assertNotIn(os.path.realpath(runtime), planned_directories)
+        self.assertTrue(
+            any(
+                "unrecognized controller-owned Kavita runtime" in item
+                for item in preview["warnings"]
+            )
+        )
+        self.assertEqual(runtime_guard.call_count, 2)
+        self.assertEqual(
+            [call.args[0] for call in runtime_guard.call_args_list],
+            [str(runtime), str(runtime)],
+        )
+        self.assertTrue(retained.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

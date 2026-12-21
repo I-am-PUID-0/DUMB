@@ -188,7 +188,7 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
                 self.state_file.write_text(json.dumps({"failed": original}))
                 cycle = sync._load_sync_state()
                 baseline = cycle["failed"].copy()
-                sync.clear_sync_failures(fingerprint)
+                sync.clear_failed_sync_requests(fingerprint)
                 cycle["failed"]["one||b"] = {}
                 cycle["failed"]["new||a"] = {}
                 cycle["requests"] = {"updated": {}}
@@ -203,7 +203,8 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
     def test_failed_atomic_replace_preserves_previous_checkpoint(self):
         before = self.state_file.read_bytes()
         with patch("utils.private_files.os.replace", side_effect=OSError("busy")):
-            sync._save_sync_state({"failed": {}}, {})
+            with self.assertRaisesRegex(OSError, "busy"):
+                sync._save_sync_state({"failed": {}}, {})
         self.assertEqual(self.state_file.read_bytes(), before)
 
     def test_unreadable_checkpoint_is_not_overwritten_as_empty(self):

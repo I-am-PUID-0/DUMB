@@ -184,19 +184,20 @@ _LOG_LEVEL_NAMES = (
     "TRACE|VERBOSE|DEBUG|INFORMATION|INFO|NOTICE|WARNING|WARN|ERROR|ERR|"
     "FATAL|CRITICAL|PANIC|TRC|VRB|DBG|INF|WRN|FTL|CRT|LOG"
 )
+_LOG_TIMEZONE = rf"(?!(?:{_LOG_LEVEL_NAMES})\b)[A-Z]{{2,6}}"
 _LOG_TIMESTAMP = (
     r"(?:"
     r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
-    r"(?:Z|[+-]\d{2}:?\d{2}|\s+[A-Z]{2,6})?"
+    rf"(?:Z|[+-]\d{{2}}:?\d{{2}}|\s+{_LOG_TIMEZONE})?"
     r"|\d{4}/\d{2}/\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
-    r"(?:Z|[+-]\d{2}:?\d{2}|\s+[A-Z]{2,6})?"
+    rf"(?:Z|[+-]\d{{2}}:?\d{{2}}|\s+{_LOG_TIMEZONE})?"
     r"|\d{2}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"
     r")"
 )
 _LOG_TIMESTAMP_PREFIX = rf"(?:{_LOG_TIMESTAMP}\s*(?:-\s*)?)?"
 _LOGFMT_LEVEL = re.compile(
     rf"^\s*{_LOG_TIMESTAMP_PREFIX}"
-    rf"(?:[A-Za-z0-9_.-]+=(?:\"[^\"]*\"|'[^']*'|\S+)\s+)*"
+    rf"(?:[A-Za-z0-9_.-]+=(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^ \t\r\n\"']+)\s+)*"
     rf"(?:level|severity)\s*[:=]\s*[\"']?({_LOG_LEVEL_NAMES})\b",
     re.IGNORECASE,
 )
@@ -217,8 +218,9 @@ _LEGACY_LOG_TIMESTAMP = (
 )
 _LEGACY_TIMESTAMPED_LOG_LEVEL = re.compile(
     rf"^\s*{_LEGACY_LOG_TIMESTAMP}\s*"
-    r"(?:Z|[+-]\d{2}:?\d{2}|[A-Z]{2,6})?\s*(?:-\s*)?"
-    r"(?:[A-Z]{2,6}\s+)?(?:\[\d+\]\s*)?"
+    rf"(?:Z|[+-]\d{{2}}:?\d{{2}}|{_LOG_TIMEZONE})?\s*(?:-\s*)?"
+    rf"(?:(?!(?:{_LOG_LEVEL_NAMES})\b)[A-Z]{{2,6}}\s+)?"
+    r"(?:\[\d+\]\s*)?"
     rf"(?P<level>{_LOG_LEVEL_NAMES})\b(?P<message>.*)$",
     re.IGNORECASE,
 )

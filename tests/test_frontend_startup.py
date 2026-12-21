@@ -125,6 +125,24 @@ class FrontendStartupTests(unittest.TestCase):
         manager.save_config.assert_not_called()
         logger.error.assert_called_once()
 
+    def test_unsafe_image_origin_metadata_does_not_abort_startup_sync(self):
+        from utils.runtime_origins import RuntimeOriginError
+
+        manager = Mock()
+        manager.get.return_value = {"frontend": {"enabled": True}}
+        logger = Mock()
+        with patch(
+            "utils.runtime_origins.read_runtime_origin",
+            side_effect=RuntimeOriginError("unsafe origin metadata"),
+        ):
+            self.assertFalse(
+                sync_frontend_source_from_image(manager, logger=logger, enabled=True)
+            )
+
+        manager.set.assert_not_called()
+        manager.save_config.assert_not_called()
+        logger.error.assert_called_once()
+
     def test_major_recovery_skips_preinstall_before_any_installer(self):
         installer = Mock()
         with patch(

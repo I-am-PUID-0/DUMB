@@ -2,7 +2,7 @@ import asyncio
 import json
 import threading
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from starlette.websockets import WebSocketDisconnect
 
@@ -67,10 +67,6 @@ class WebSocketMetricsConcurrencyTests(unittest.TestCase):
         release_timer.start()
         try:
             with (
-                patch.object(websocket_metrics_router, "_latest_snapshot", None),
-                patch.object(
-                    websocket_metrics_router, "_ensure_publisher", new=AsyncMock()
-                ),
                 patch.object(
                     websocket_metrics_router,
                     "prepare_history_series",

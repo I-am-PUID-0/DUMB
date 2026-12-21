@@ -745,6 +745,18 @@ def _source_build_enabled(config: dict) -> bool:
     )
 
 
+def _kometa_runtime_artifacts_ready(target_dir: str) -> bool:
+    if not isinstance(target_dir, str) or not target_dir:
+        return False
+    return all(
+        os.path.isfile(path)
+        for path in (
+            os.path.join(target_dir, "kometa.py"),
+            os.path.join(target_dir, "venv", "bin", "python"),
+        )
+    )
+
+
 def _nzbdav_source_build_is_current(config_dir: str) -> bool:
     for marker_name in (
         _NZBDAV_SOURCE_BUILD_MARKER,
@@ -1112,7 +1124,23 @@ def _update_persistent_excludes(
         if candidate != target:
             protected.add(str(candidate))
 
+    kometa_config_dir = None
+    if service_key == "kometa" and config.get("config_file"):
+        config_file = Path(str(config["config_file"]))
+        if not config_file.is_absolute():
+            config_file = target / config_file
+        kometa_config_dir = Path(os.path.abspath(config_file.parent))
+
     for path in config.get("exclude_dirs") or []:
+        if service_key == "kometa" and kometa_config_dir is not None:
+            excluded_path = Path(str(path))
+            if not excluded_path.is_absolute():
+                excluded_path = target / excluded_path
+            if Path(os.path.abspath(excluded_path)) == kometa_config_dir:
+                # Older configs excluded the full Kometa config directory.
+                # Preserve config_file below while allowing the archive's
+                # config.yml.template to be restored during runtime updates.
+                continue
         protect(path)
     for path in extra_paths or []:
         protect(path)
@@ -2188,6 +2216,8 @@ def setup_branch_version(process_handler, config, process_name, key):
             return _maintainerr_runtime_ready(target_dir) and os.path.isfile(
                 os.path.join(target_dir, "version.txt")
             )
+        if service_key == "kometa":
+            return _kometa_runtime_artifacts_ready(target_dir)
         if service_key == "dumb_frontend":
             return os.path.isfile(
                 os.path.join(target_dir, ".output", "server", "index.mjs")
@@ -2558,6 +2588,8 @@ def additional_setup(process_handler, process_name, config, key):
 def _needs_riven_bootstrap(key, config_dir):
     if not config_dir:
         return False
+    if key == "kometa":
+        return not _kometa_runtime_artifacts_ready(config_dir)
     if key == "dumb_frontend":
         return not os.path.isfile(
             os.path.join(config_dir, ".output", "server", "index.mjs")

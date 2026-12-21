@@ -171,6 +171,12 @@ class NodeProgramRuntimeTests(unittest.TestCase):
             installer._patch_phalanx_corestore_storage_api(corestore.parents[1])
         )
 
+    def test_phalanx_corestore_patch_is_skipped_when_package_is_absent(self):
+        root = self.root / "phalanx-without-corestore"
+        root.mkdir()
+
+        self.assertFalse(installer._patch_phalanx_corestore_storage_api(root))
+
     def test_phalanx_corestore_storage_compatibility_rejects_unknown_api(self):
         corestore = self.root / "unsupported-compat/node_modules/corestore"
         corestore.mkdir(parents=True)

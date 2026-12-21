@@ -264,6 +264,10 @@ class UserManagementSecurityTests(unittest.TestCase):
             ownership_events.append(("chown", path))
             return True, None
 
+        def record_recursive_chown(path, user_id, group_id):
+            ownership_events.append(("recursive", path))
+            return True, None
+
         with (
             patch.object(user_management.grp, "getgrgid"),
             patch.object(
@@ -279,7 +283,9 @@ class UserManagementSecurityTests(unittest.TestCase):
             patch.object(
                 user_management, "chown_single", side_effect=record_single_chown
             ),
-            patch.object(user_management, "chown_recursive", return_value=(True, None)),
+            patch.object(
+                user_management, "chown_recursive", side_effect=record_recursive_chown
+            ),
             patch.object(
                 user_management, "chown_startup_directory", return_value=(True, None)
             ) as ownership,
@@ -296,7 +302,10 @@ class UserManagementSecurityTests(unittest.TestCase):
             ownership_events.index(("chown", "/mnt/debrid")),
         )
         self.assertNotIn(("chown", "/zurg"), ownership_events)
-        self.assertNotIn(("chown", "/log"), ownership_events)
+        self.assertLess(
+            ownership_events.index(("chown", "/log")),
+            ownership_events.index(("recursive", "/log")),
+        )
 
     def _symlink_migration_calls(
         self,
