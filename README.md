@@ -250,6 +250,10 @@ mount rules can prevent ownership changes, including read-only mounts, network
 filesystems with root squashing, and restrictive ACLs. In those cases, align
 the host-side UID/GID or mount permissions with DUMB.
 
+To keep startup work bounded, the ownership check examines at most 100,000
+entries and skips branches deeper than 64 directory levels. DUMB logs a warning
+when either limit is reached and leaves the unexamined entries unchanged.
+
 See the [.env.example](https://github.com/I-am-PUID-0/DUMB/blob/master/.env.example)
 
 ## 🌐 Default Ports Used

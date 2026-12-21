@@ -143,14 +143,45 @@ class Versions:
         return latest_tuple >= base_tuple, latest_tag, None
 
     @staticmethod
-    def version_marker_path(config_dir: str) -> str:
-        return os.path.join(config_dir, "version.txt")
+    def version_marker_path(config_dir: str, config_file: str | None = None) -> str:
+        marker = os.path.join(config_dir, "version.txt")
+        if not config_file:
+            return marker
+
+        configured_file = os.path.abspath(os.path.expanduser(str(config_file)))
+        marker_index = 0
+        while True:
+            candidate = (
+                marker
+                if marker_index == 0
+                else os.path.join(config_dir, f".dumb-version-{marker_index}.txt")
+            )
+            marker_index += 1
+            if os.path.normcase(os.path.abspath(candidate)) == os.path.normcase(
+                configured_file
+            ):
+                continue
+            try:
+                if os.path.exists(candidate) and os.path.exists(configured_file):
+                    if os.path.samefile(candidate, configured_file):
+                        continue
+            except OSError as error:
+                # Avoid choosing a path whose identity cannot be distinguished
+                # from the operator-owned configuration file.
+                raise OSError(
+                    "Could not safely select a version marker path."
+                ) from error
+            return candidate
 
     @staticmethod
-    def read_version_marker(config_dir: str) -> str | None:
+    def read_version_marker(
+        config_dir: str, config_file: str | None = None
+    ) -> str | None:
         try:
             with open(
-                Versions.version_marker_path(config_dir), "r", encoding="utf-8"
+                Versions.version_marker_path(config_dir, config_file),
+                "r",
+                encoding="utf-8",
             ) as handle:
                 return handle.read().strip() or None
         except OSError:
@@ -240,7 +271,10 @@ class Versions:
                 or config.get("branch_enabled")
             )
             if configured_source_marker and key != "sabnzbd":
-                source_marker = self.read_version_marker(config.get("config_dir") or "")
+                source_marker = self.read_version_marker(
+                    config.get("config_dir") or "",
+                    config.get("config_file") if key == "kometa" else None,
+                )
                 if source_marker:
                     return source_marker, None
 
@@ -258,8 +292,8 @@ class Versions:
                 is_file = True
             elif key == "kometa":
                 config = config or CONFIG_MANAGER.get("kometa") or {}
-                version_path = os.path.join(
-                    config.get("config_dir") or "/kometa", "version.txt"
+                version_path = self.version_marker_path(
+                    config.get("config_dir") or "/kometa", config.get("config_file")
                 )
                 is_file = True
             elif key == "infinidysk":
@@ -782,8 +816,18 @@ class Versions:
                     f.write(version)
             elif key == "kometa":
                 config = CONFIG_MANAGER.get("kometa") or {}
-                version_path = version_path or os.path.join(
-                    config.get("config_dir") or "/kometa", "version.txt"
+                if not config:
+                    try:
+                        config = CONFIG_MANAGER.get_instance(None, "kometa") or {}
+                    except Exception:
+                        config = {}
+                marker_dir = (
+                    os.path.dirname(version_path)
+                    if version_path
+                    else config.get("config_dir") or "/kometa"
+                )
+                version_path = self.version_marker_path(
+                    marker_dir, config.get("config_file")
                 )
                 with open(version_path, "w") as f:
                     f.write(version)

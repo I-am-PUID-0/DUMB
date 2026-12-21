@@ -773,6 +773,63 @@ class UserManagementSecurityTests(unittest.TestCase):
             self.assertTrue(success, error)
             self.assertEqual(mount_id.call_count, 4)
 
+    def test_config_ownership_entry_limit_warns_and_returns_success(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "config"
+            root.mkdir()
+            for name in ("one", "two", "three"):
+                (root / f"{name}.json").write_text("{}", encoding="utf-8")
+            uid, gid = os.geteuid(), os.getegid()
+
+            with (
+                patch.object(user_management, "MANAGED_CONFIG_MAX_ENTRIES", 2),
+                patch.object(
+                    user_management, "_controller_state_mount_id", return_value=42
+                ),
+                patch.object(user_management.logger, "warning") as warning,
+            ):
+                success, error = user_management._reconcile_managed_config_tree(
+                    str(root), uid, gid, 42
+                )
+
+        self.assertTrue(success, error)
+        warning.assert_called_once()
+        self.assertIn("stopped after 2 entries", warning.call_args.args[0])
+
+    def test_config_ownership_depth_limit_skips_branch_and_checks_sibling(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "config"
+            deep = root / "one" / "two" / "three"
+            deep.mkdir(parents=True)
+            deep_file = deep / "nested.json"
+            deep_file.write_text("{}", encoding="utf-8")
+            sibling = root / "sibling.json"
+            sibling.write_text("{}", encoding="utf-8")
+            uid, gid = os.geteuid(), os.getegid()
+            changed = []
+
+            with (
+                patch.object(user_management, "MANAGED_CONFIG_MAX_DEPTH", 2),
+                patch.object(
+                    user_management, "_controller_state_mount_id", return_value=42
+                ),
+                patch.object(
+                    user_management,
+                    "_chown_config_entry_at",
+                    side_effect=lambda _fd, name, *_args: changed.append(name),
+                ),
+                patch.object(user_management.logger, "warning") as warning,
+            ):
+                success, error = user_management._reconcile_managed_config_tree(
+                    str(root), uid, gid, 42
+                )
+
+        self.assertTrue(success, error)
+        self.assertIn(sibling.name, changed)
+        self.assertNotIn(deep_file.name, changed)
+        warning.assert_called_once()
+        self.assertIn("skipped 1 branch(es) deeper than 2", warning.call_args.args[0])
+
     @unittest.skipUnless(
         os.geteuid() == 0,
         "Requires root to create a nested owner mismatch",

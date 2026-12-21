@@ -117,8 +117,13 @@ class KometaServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             marker_path = root / "version.txt"
+            marker_path.write_text("operator configuration\n", encoding="utf-8")
             commit = "a" * 40
-            config = {"config_dir": str(root), "commit_sha": commit}
+            config = {
+                "config_dir": str(root),
+                "config_file": str(marker_path),
+                "commit_sha": commit,
+            }
             manager = SimpleNamespace(
                 get=lambda _key, default=None: default,
                 get_instance=lambda _instance_name, _key: config,
@@ -139,6 +144,13 @@ class KometaServiceTests(unittest.TestCase):
         self.assertTrue(success, error)
         self.assertIsNone(read_error)
         self.assertEqual(observed, f"commit-{commit[:12]}")
+        self.assertEqual(
+            marker_path.read_text(encoding="utf-8"), "operator configuration\n"
+        )
+        self.assertEqual(
+            version_manager.version_marker_path(str(root), str(marker_path)),
+            str(root / ".dumb-version-1.txt"),
+        )
 
     def test_kometa_persistent_yaml_is_excluded_without_skipping_template(self):
         with tempfile.TemporaryDirectory() as temporary:

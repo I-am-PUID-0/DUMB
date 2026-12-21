@@ -729,9 +729,11 @@ def _normalize_commit_sha(value) -> tuple[str | None, str | None]:
     return commit_sha, None
 
 
-def _commit_version_marker_matches(target_dir: str, commit_sha: str) -> bool:
+def _commit_version_marker_matches(
+    target_dir: str, commit_sha: str, config_file: str | None = None
+) -> bool:
     expected = f"commit-{commit_sha[:12]}"
-    version_path = os.path.join(target_dir, "version.txt")
+    version_path = Versions.version_marker_path(target_dir, config_file)
     try:
         with open(version_path, "r", encoding="utf-8") as handle:
             return handle.read().strip() == expected
@@ -2462,7 +2464,9 @@ def setup_branch_version(process_handler, config, process_name, key):
                     and _has_branch_runtime_artifacts(target_dir, key)
                 )
                 marker_matches = not commit_sha or _commit_version_marker_matches(
-                    target_dir, commit_sha
+                    target_dir,
+                    commit_sha,
+                    config.get("config_file") if key == "kometa" else None,
                 )
                 if state_matches and marker_matches:
                     if (

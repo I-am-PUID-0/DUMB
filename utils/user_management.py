@@ -35,6 +35,8 @@ NETWORK_FILESYSTEM_TYPES = {
     "sshfs",
 }
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
+MANAGED_CONFIG_MAX_ENTRIES = 100000
+MANAGED_CONFIG_MAX_DEPTH = 64
 PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
     {
         ".dumb-setup",
@@ -719,14 +721,8 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
 
         checked = 0
         repaired = 0
-
-        def record_checked():
-            nonlocal checked
-            checked += 1
-            if checked > 100000:
-                raise ValueError(
-                    "Managed config tree exceeds the 100000-entry startup repair limit."
-                )
+        depth_skipped = 0
+        entry_limit_reached = False
 
         for current_root, directories, files, directory_fd in os.fwalk(
             directory, topdown=True, follow_symlinks=False
@@ -735,12 +731,19 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                 raise ValueError("Config mount changed during ownership repair.")
             relative_root = os.path.relpath(current_root, directory)
             depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
-            if depth > 64:
-                raise ValueError(
-                    "Managed config tree exceeds the 64-level depth limit."
-                )
+            if depth > MANAGED_CONFIG_MAX_DEPTH:
+                # Bound one startup's work without making a large but otherwise
+                # usable installation fail to start. fwalk will not descend
+                # further into this branch; other siblings remain checkable.
+                directories[:] = []
+                depth_skipped += 1
+                continue
+            if relative_root == ".":
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
             info = os.fstat(directory_fd)
-            record_checked()
             if info.st_uid != user_id or info.st_gid != group_id:
                 os.fchown(directory_fd, user_id, group_id)
                 updated = os.fstat(directory_fd)
@@ -751,6 +754,10 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                 repaired += 1
 
             for name in tuple(directories):
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
                 child_info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                 if stat.S_ISLNK(child_info.st_mode) or not stat.S_ISDIR(
                     child_info.st_mode
@@ -759,7 +766,6 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                     _chown_config_entry_at(
                         directory_fd, name, user_id, group_id, config_mount_id
                     )
-                    record_checked()
                     continue
 
                 child_fd = os.open(name, flags, dir_fd=directory_fd)
@@ -781,13 +787,37 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                         "its ownership is managed by the host.",
                         os.path.join(current_root, name),
                     )
-                    record_checked()
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
 
             for name in files:
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
                 _chown_config_entry_at(
                     directory_fd, name, user_id, group_id, config_mount_id
                 )
-                record_checked()
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
+
+        if depth_skipped:
+            logger.warning(
+                "Config ownership check for %s skipped %s branch(es) deeper than %s levels.",
+                directory,
+                depth_skipped,
+                MANAGED_CONFIG_MAX_DEPTH,
+            )
+        if entry_limit_reached:
+            logger.warning(
+                "Config ownership check for %s stopped after %s entries; remaining entries were left unchanged.",
+                directory,
+                checked,
+            )
 
         logger.debug(
             "Config ownership check for %s checked %s entries and repaired %s.",

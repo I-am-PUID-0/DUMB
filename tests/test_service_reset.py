@@ -1213,6 +1213,45 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(Path(f"{database_path}-journal").exists())
         self.assertFalse(key_path.exists())
 
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_remove_aborts_when_sqlite_sidecar_appears_after_stop(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        database_path.write_bytes(b"navidrome data")
+        wal_path = Path(f"{database_path}-wal")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        class CreateWalOnStop(FakeProcessHandler):
+            def stop_process(self, process_name):
+                result = super().stop_process(process_name)
+                wal_path.write_bytes(b"late SQLite WAL")
+                return result
+
+        handler = CreateWalOnStop()
+        with self.assertRaisesRegex(
+            ServiceResetError, "appeared after the removal preview"
+        ):
+            execute_service_reset(
+                manager,
+                handler,
+                "Navidrome",
+                "remove",
+                "Navidrome",
+                preview_token=preview["preview_token"],
+            )
+
+        self.assertEqual(handler.stopped, ["Navidrome"])
+        self.assertEqual(database_path.read_bytes(), b"navidrome data")
+        self.assertEqual(wal_path.read_bytes(), b"late SQLite WAL")
+        self.assertTrue(key_path.exists())
+        self.assertFalse((self.root / "service-reset-backups").exists())
+
     @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
     def test_navidrome_config_mount_is_not_accepted_as_database_coverage(self):
         defaults = self._navidrome_defaults()

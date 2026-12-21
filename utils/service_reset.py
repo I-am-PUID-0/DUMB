@@ -1581,7 +1581,7 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
                 or mount_id != target["parent_mount_id"]
             ):
                 raise ServiceResetError(
-                "The managed file changed after the removal preview or is a separate mountpoint. Refresh before confirming."
+                    "The managed file changed after the removal preview or is a separate mountpoint. Refresh before confirming."
                 )
             if not dry_run:
                 os.unlink(os.path.basename(path), dir_fd=parent_fd)
@@ -1685,6 +1685,76 @@ def _apply_config_reset(
     config_manager.save_config()
 
 
+def _validate_navidrome_database_target_set(
+    config_manager, preview: dict[str, Any], *, after_cleanup=False
+) -> None:
+    """Reject SQLite companions that appeared outside planned directory clears."""
+    if preview.get("service_key") != "navidrome":
+        return
+
+    from utils.navidrome_settings import (
+        NavidromeConfigurationError,
+        navidrome_database_path,
+    )
+
+    try:
+        resolved = _resolve_service(config_manager, preview["process_name"])
+        database_path = navidrome_database_path(resolved["current"])
+    except (KeyError, NavidromeConfigurationError, OSError, ValueError) as error:
+        raise ServiceResetError(
+            "Navidrome's SQLite location could not be revalidated after stopping; no service paths were removed."
+        ) from error
+    if database_path is None:
+        return
+
+    try:
+        database_path = _normalized_absolute(str(database_path))
+    except ServiceResetError as error:
+        raise ServiceResetError(
+            "Navidrome's SQLite location could not be revalidated after stopping; no service paths were removed."
+        ) from error
+
+    planned_files = {
+        target["path"]
+        for target in preview.get("file_targets", [])
+        if str(target.get("source", "")).startswith("navidrome_database")
+    }
+    clearing_directories = [
+        target["path"]
+        for target in preview.get("file_targets", [])
+        if target.get("operation") == "clear_directory"
+    ]
+    for candidate in (
+        f"{database_path}-wal",
+        f"{database_path}-shm",
+        f"{database_path}-journal",
+        database_path,
+    ):
+        try:
+            os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise ServiceResetError(
+                "A Navidrome SQLite file could not be inspected after stopping; no service paths were removed."
+            ) from error
+
+        if not after_cleanup and (
+            candidate in planned_files
+            or any(
+                _is_within(candidate, directory) for directory in clearing_directories
+            )
+        ):
+            continue
+        if after_cleanup:
+            raise ServiceResetError(
+                "A Navidrome SQLite file remains or appeared after cleanup; the configuration reset was aborted."
+            )
+        raise ServiceResetError(
+            "A Navidrome SQLite file appeared after the removal preview; refresh the preview before confirming."
+        )
+
+
 def _execute_service_reset_after_admission(
     config_manager,
     process_handler,
@@ -1698,6 +1768,7 @@ def _execute_service_reset_after_admission(
         before_stop()
     _stop_and_verify(process_handler, preview["process_name"])
     if preview["action"] == "remove":
+        _validate_navidrome_database_target_set(config_manager, preview)
         for target in preview["file_targets"]:
             _delete_target(target, dry_run=True)
     config_before = copy.deepcopy(config_manager.config)
@@ -1706,8 +1777,13 @@ def _execute_service_reset_after_admission(
     try:
         if preview["action"] == "remove":
             for target in preview["file_targets"]:
+                if str(target.get("source", "")).startswith("navidrome_database"):
+                    _validate_navidrome_database_target_set(config_manager, preview)
                 if _delete_target(target):
                     removed_paths.append(target["path"])
+            _validate_navidrome_database_target_set(
+                config_manager, preview, after_cleanup=True
+            )
         defaults = _load_defaults(config_manager)
         _apply_config_reset(config_manager, preview, defaults)
     except Exception:
