@@ -1,6 +1,7 @@
 """Real bidirectional admission between Seerr's daemon and cold installation work."""
 
 import json
+import copy
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -187,13 +188,13 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
                 original = {"one||a": {}, "one||b": {}, "two||a": {}}
                 self.state_file.write_text(json.dumps({"failed": original}))
                 cycle = sync._load_sync_state()
-                baseline = cycle["failed"].copy()
+                baseline = copy.deepcopy(cycle)
                 sync.clear_failed_sync_requests(fingerprint)
-                cycle["failed"]["one||b"] = {}
+                cycle["failed"]["one||b"] = {"attempt": 2}
                 cycle["failed"]["new||a"] = {}
                 cycle["requests"] = {"updated": {}}
                 sync._save_sync_state(cycle, baseline)
-                saved = sync.read_sync_state()
+                saved = json.loads(self.state_file.read_text())
                 expected = {"one||b", "new||a"}
                 if fingerprint:
                     expected.add("two||a")
