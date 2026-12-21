@@ -557,6 +557,34 @@ class ServiceResetTests(unittest.TestCase):
 
         self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
 
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_remove_preflights_file_mounts_before_unlinking_anything(self):
+        managed_dir = self.root / "managed"
+        managed_dir.mkdir()
+        first = managed_dir / "first.txt"
+        mounted = managed_dir / "mounted.txt"
+        first.write_text("keep", encoding="utf-8")
+        mounted.write_text("mounted", encoding="utf-8")
+        root_fd = os.open(managed_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        mounted_inode = mounted.stat().st_ino
+
+        def fake_mount_id(open_fd):
+            return 322 if os.fstat(open_fd).st_ino == mounted_inode else 321
+
+        try:
+            with mock.patch.object(
+                service_reset_module,
+                "_mount_id_for_fd",
+                side_effect=fake_mount_id,
+            ):
+                with self.assertRaisesRegex(ServiceResetError, "nested mountpoint"):
+                    service_reset_module._clear_directory_contents(root_fd, 321)
+        finally:
+            os.close(root_fd)
+
+        self.assertEqual("keep", first.read_text(encoding="utf-8"))
+        self.assertEqual("mounted", mounted.read_text(encoding="utf-8"))
+
     def test_reset_rejects_a_preview_after_reference_warning_changes(self):
         defaults = self._arr_defaults()
         manager = FakeConfigManager(self.root, defaults, defaults)
@@ -1100,6 +1128,145 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(Path(f"{database_path}-shm").exists())
         self.assertFalse(Path(f"{database_path}-journal").exists())
         self.assertFalse(key_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_navidrome_config_mount_is_not_accepted_as_database_coverage(self):
+        defaults = self._navidrome_defaults()
+        config = copy.deepcopy(defaults)
+        service = config["navidrome"]
+        service["enabled"] = True
+        config_dir = Path(service["config_dir"])
+        database_path = config_dir / "navidrome.db"
+        database_path.write_bytes(b"database")
+        service["env"] = {"ND_DBPATH": str(database_path)}
+        key_path = self._write_navidrome_private_key(service["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        config_inode = config_dir.stat().st_ino
+
+        def fake_mount_id(open_fd):
+            return 902 if os.fstat(open_fd).st_ino == config_inode else 901
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=fake_mount_id
+        ):
+            preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        targets = {target["path"] for target in preview["file_targets"]}
+        self.assertNotIn(service["config_dir"], targets)
+        self.assertNotIn(str(database_path), targets)
+        self.assertTrue(
+            any(
+                "inside a directory that was retained" in item
+                for item in preview["warnings"]
+            )
+        )
+        self.assertTrue(key_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_navidrome_preview_retains_database_on_a_separate_mount(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        database_path.write_bytes(b"database")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        manager = FakeConfigManager(self.root, defaults, config)
+        original_mount_id = service_reset_module._mount_id_for_fd
+        file_inode = database_path.stat().st_ino
+
+        def separate_mount(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1 if os.fstat(open_fd).st_ino == file_inode else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=separate_mount
+        ):
+            preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        self.assertNotIn(
+            str(database_path), {target["path"] for target in preview["file_targets"]}
+        )
+        self.assertTrue(
+            any(
+                "mounted separately from its parent" in warning
+                for warning in preview["warnings"]
+            )
+        )
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_remove_rejects_file_that_becomes_a_separate_mount(self):
+        defaults = self._arr_defaults()
+        file_path = self.root / "sonarr.log"
+        file_path.write_text("keep", encoding="utf-8")
+        defaults["sonarr"]["instances"]["Default"]["log_file"] = str(file_path)
+        config = copy.deepcopy(defaults)
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(
+            manager,
+            "Sonarr",
+            "remove",
+            _include_private_target_metadata=True,
+        )
+        target = next(
+            item for item in preview["file_targets"] if item["path"] == str(file_path)
+        )
+        original_mount_id = service_reset_module._mount_id_for_fd
+        file_inode = file_path.stat().st_ino
+
+        def newly_mounted(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1 if os.fstat(open_fd).st_ino == file_inode else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=newly_mounted
+        ):
+            with self.assertRaisesRegex(ServiceResetError, "separate mountpoint"):
+                service_reset_module._delete_target(target)
+
+        self.assertEqual("keep", file_path.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_navidrome_database_unlink_rejects_separate_mount(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        database_path.write_bytes(b"database")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(
+            manager,
+            "Navidrome",
+            "remove",
+            _include_private_target_metadata=True,
+        )
+        target = next(
+            item
+            for item in preview["file_targets"]
+            if item["path"] == str(database_path)
+        )
+        original_mount_id = service_reset_module._mount_id_for_fd
+        file_inode = database_path.stat().st_ino
+
+        def newly_mounted(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1 if os.fstat(open_fd).st_ino == file_inode else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=newly_mounted
+        ):
+            with self.assertRaisesRegex(
+                ServiceResetError, "changed after the removal preview"
+            ):
+                service_reset_module._delete_target(target)
+
+        self.assertEqual(b"database", database_path.read_bytes())
 
     @unittest.skipIf(os.name == "nt", "uses POSIX service paths and symlinks")
     def test_navidrome_remove_fails_closed_if_managed_root_becomes_symlink(self):

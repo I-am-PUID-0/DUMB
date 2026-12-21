@@ -573,7 +573,7 @@ def _build(service, root, env):
             "--package-import-method=copy",
         ]
         _run(command, root, env)
-        if service == "phalanx_db":
+        if service == "phalanx_db" and _phalanx_uses_corestore(package):
             _pin_phalanx_storage_compatibility(root, env, "pnpm")
             _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
@@ -589,7 +589,7 @@ def _build(service, root, env):
             )
     elif (root / "package-lock.json").is_file():
         _run(["npm", "ci", "--include=dev", "--no-audit", "--no-fund"], root, env)
-        if service == "phalanx_db":
+        if service == "phalanx_db" and _phalanx_uses_corestore(package):
             _pin_phalanx_storage_compatibility(root, env, "npm")
             _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
@@ -599,6 +599,14 @@ def _build(service, root, env):
             "A committed npm or pnpm lockfile is required for reusable Node programs."
         )
     _entry(service, root)
+
+
+def _phalanx_uses_corestore(package):
+    """Return whether authored runtime dependencies select Corestore."""
+    return any(
+        isinstance(package.get(section), dict) and "corestore" in package[section]
+        for section in ("dependencies", "optionalDependencies")
+    )
 
 
 def _pin_phalanx_storage_compatibility(root, env, package_manager):

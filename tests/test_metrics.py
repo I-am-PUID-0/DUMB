@@ -295,8 +295,11 @@ class MetricsCollectorHelperTests(unittest.TestCase):
             except Exception as error:
                 errors.append(error)
 
-        first_worker = threading.Thread(target=collect)
-        second_worker = threading.Thread(target=collect, args=(second_worker_started,))
+        first_worker = threading.Thread(target=collect, daemon=True)
+        second_worker = threading.Thread(
+            target=collect, args=(second_worker_started,), daemon=True
+        )
+        self.assertTrue(first_worker.daemon and second_worker.daemon)
 
         with (
             patch.object(self.collector, "_read_cgroup_cpu_limit", return_value=2),

@@ -13,6 +13,7 @@ from jsonschema import validate
 
 from utils import setup, user_management
 from utils.kometa_settings import prepare_kometa_config
+from utils.versions import Versions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -111,6 +112,33 @@ class KometaServiceTests(unittest.TestCase):
             get_commit.assert_called_once_with("Kometa-Team", "Kometa", sha)
             clear_directory.assert_not_called()
             additional_setup.assert_not_called()
+
+    def test_commit_pinned_kometa_version_marker_is_written_and_read(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker_path = root / "version.txt"
+            commit = "a" * 40
+            config = {"config_dir": str(root), "commit_sha": commit}
+            manager = SimpleNamespace(
+                get=lambda _key, default=None: default,
+                get_instance=lambda _instance_name, _key: config,
+            )
+            version_manager = Versions()
+
+            with patch("utils.versions.CONFIG_MANAGER", manager):
+                success, error = version_manager.version_write(
+                    "Kometa",
+                    key="kometa",
+                    version_path=str(marker_path),
+                    version=f"commit-{commit[:12]}",
+                )
+                observed, read_error = version_manager.version_check(
+                    "Kometa", key="kometa"
+                )
+
+        self.assertTrue(success, error)
+        self.assertIsNone(read_error)
+        self.assertEqual(observed, f"commit-{commit[:12]}")
 
     def test_kometa_persistent_yaml_is_excluded_without_skipping_template(self):
         with tempfile.TemporaryDirectory() as temporary:

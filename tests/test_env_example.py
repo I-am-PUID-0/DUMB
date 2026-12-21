@@ -4,6 +4,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts import generate_env_example
 
@@ -171,6 +172,50 @@ class ConfigLoaderEnvParsingTests(unittest.TestCase):
                 schema_path=["neutarr", "instances", "Automation", "api_key"],
             ),
             '["still a string"]',
+        )
+        path = ["neutarr", "instances", "Automation", "arr_instances"]
+        self.assertEqual(
+            self.manager._normalize_value("arr_instances", "[]", None, path), []
+        )
+        self.assertEqual(
+            self.manager._normalize_value("arr_instances", "null", None, path), None
+        )
+        for invalid in ("not-json", "{}", '"radarr.Movies"', "1"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "must be a JSON array"):
+                    self.manager._normalize_value(
+                        "arr_instances", invalid, None, schema_path=path
+                    )
+
+    def test_invalid_nullable_array_env_override_stops_config_merge(self):
+        self.manager.schema = {
+            "type": "object",
+            "properties": {
+                "neutarr": {
+                    "type": "object",
+                    "properties": {
+                        "instances": {
+                            "type": "object",
+                            "patternProperties": {
+                                "^.+$": {
+                                    "type": "object",
+                                    "properties": {
+                                        "arr_instances": {"type": ["array", "null"]}
+                                    },
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+        config = {"neutarr": {"instances": {"Automation": {"arr_instances": None}}}}
+        with patch.object(self.manager, "_get_env_var", return_value="not-json"):
+            with self.assertRaisesRegex(ValueError, "must be a JSON array"):
+                self.manager._merge_with_env(config)
+
+        self.assertEqual(
+            config["neutarr"]["instances"]["Automation"]["arr_instances"], None
         )
 
     def test_explicit_property_does_not_inherit_additional_property_array_type(self):

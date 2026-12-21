@@ -774,6 +774,13 @@ class Versions:
                 version_path = version_path or "/profilarr/default/version.txt"
                 with open(version_path, "w") as f:
                     f.write(version)
+            elif key == "kometa":
+                config = CONFIG_MANAGER.get("kometa") or {}
+                version_path = version_path or os.path.join(
+                    config.get("config_dir") or "/kometa", "version.txt"
+                )
+                with open(version_path, "w") as f:
+                    f.write(version)
             elif key == "emby":
                 version_path = version_path or "/emby/version.txt"
                 with open(version_path, "w") as f:

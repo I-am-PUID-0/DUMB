@@ -7228,7 +7228,10 @@ class Update:
         if process_name not in self.process_handler.process_names:
             return None
         if self.stop_process(process_name) is False:
-            return f"Could not stop {process_name} safely; runtime update was refused."
+            return (
+                f"Could not stop {process_name} safely; runtime update failed "
+                "because shutdown was refused."
+            )
         return None
 
     def start_process(self, process_name, config, key, instance_name):

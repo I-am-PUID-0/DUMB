@@ -538,6 +538,44 @@ def _navidrome_external_database_targets(
                 ],
                 True,
             )
+        parent_fd = None
+        file_fd = None
+        try:
+            parent_fd = _open_directory_without_symlinks(os.path.dirname(candidate))
+            file_fd = _open_path_at(parent_fd, os.path.basename(candidate))
+            pinned_info = os.fstat(file_fd)
+            if (pinned_info.st_dev, pinned_info.st_ino, pinned_info.st_mode) != (
+                info.st_dev,
+                info.st_ino,
+                info.st_mode,
+            ):
+                raise ServiceResetError(
+                    "Navidrome's SQLite file changed during preview."
+                )
+            parent_info = os.fstat(parent_fd)
+            parent_mount_id = _mount_id_for_fd(parent_fd)
+            mount_id = _mount_id_for_fd(file_fd)
+            if mount_id != parent_mount_id:
+                return (
+                    [],
+                    [
+                        f"Navidrome's SQLite file {candidate} is mounted separately from its parent; its config directory and private encryption key will be retained."
+                    ],
+                    True,
+                )
+        except (OSError, ServiceResetError):
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} could not be safely pinned; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        finally:
+            if file_fd is not None:
+                os.close(file_fd)
+            if parent_fd is not None:
+                os.close(parent_fd)
         targets.append(
             {
                 "path": candidate,
@@ -549,6 +587,10 @@ def _navidrome_external_database_targets(
                 "managed_root": managed_database_root,
                 "device": info.st_dev,
                 "inode": info.st_ino,
+                "parent_device": parent_info.st_dev,
+                "parent_inode": parent_info.st_ino,
+                "parent_mount_id": parent_mount_id,
+                "mount_id": mount_id,
             }
         )
     return targets, [], False
@@ -778,7 +820,6 @@ def _candidate_targets(
         if resolved_path in seen_resolved:
             continue
         seen_resolved.add(resolved_path)
-        accepted_directories.append(path)
         target = {
             "path": path,
             "resolved_path": resolved_path,
@@ -789,8 +830,15 @@ def _candidate_targets(
         }
         try:
             directory_info = os.stat(resolved_path, follow_symlinks=False)
-        except OSError:
+        except FileNotFoundError:
+            # A missing managed directory may still authorize its exact future
+            # path, but it cannot hide an existing external SQLite target.
             pass
+        except OSError:
+            warnings.append(
+                f"Retained {path}: its directory identity and mount could not be pinned safely."
+            )
+            continue
         else:
             if not stat.S_ISDIR(directory_info.st_mode):
                 warnings.append(
@@ -835,6 +883,7 @@ def _candidate_targets(
                 if parent_fd is not None:
                     os.close(parent_fd)
         targets.append(target)
+        accepted_directories.append(path)
 
     _, default_template = _default_template(defaults, resolved)
     rclone_shared_config = service_key == "rclone"
@@ -877,11 +926,14 @@ def _candidate_targets(
             try:
                 parent_fd = _open_directory_without_symlinks(os.path.dirname(path))
                 pinned_parent = os.fstat(parent_fd)
-                info = os.stat(
-                    os.path.basename(path),
-                    dir_fd=parent_fd,
-                    follow_symlinks=False,
-                )
+                filename = os.path.basename(path)
+                file_fd = _open_path_at(parent_fd, filename)
+                try:
+                    info = os.fstat(file_fd)
+                    parent_mount_id = _mount_id_for_fd(parent_fd)
+                    mount_id = _mount_id_for_fd(file_fd)
+                finally:
+                    os.close(file_fd)
                 if stat.S_ISDIR(info.st_mode):
                     warnings.append(
                         f"Retained {path}: the configured cleanup target is not a file."
@@ -894,10 +946,16 @@ def _candidate_targets(
                         "mode": info.st_mode,
                         "parent_device": pinned_parent.st_dev,
                         "parent_inode": pinned_parent.st_ino,
-                        "parent_mount_id": _mount_id_for_fd(parent_fd),
+                        "parent_mount_id": parent_mount_id,
+                        "mount_id": mount_id,
                     }
                 )
-            except OSError:
+                if mount_id != parent_mount_id:
+                    warnings.append(
+                        f"Retained {path}: it is mounted separately from its parent."
+                    )
+                    continue
+            except (OSError, ServiceResetError):
                 warnings.append(
                     f"Retained {path}: its file identity could not be pinned safely."
                 )
@@ -1111,7 +1169,7 @@ def _write_private_config_backup(config_manager, process_name: str) -> str:
 
 
 def _mount_id_for_fd(directory_fd: int) -> int:
-    """Return Linux's mount ID for an open directory descriptor."""
+    """Return Linux's mount ID for an open file or directory descriptor."""
     try:
         with open(f"/proc/self/fdinfo/{directory_fd}", "r", encoding="ascii") as handle:
             for line in handle:
@@ -1126,11 +1184,25 @@ def _mount_id_for_fd(directory_fd: int) -> int:
     )
 
 
+def _open_path_at(directory_fd: int, name: str) -> int:
+    """Open a child without following it, including FIFOs and symlinks safely."""
+    path_flag = getattr(os, "O_PATH", None)
+    if path_flag is None or not hasattr(os, "O_NOFOLLOW"):
+        raise ServiceResetError(
+            "This platform cannot safely verify managed file mount boundaries."
+        )
+    return os.open(name, path_flag | os.O_NOFOLLOW, dir_fd=directory_fd)
+
+
 def _clear_directory_contents(
     directory_fd: int, expected_mount_id: int | None = None, *, dry_run=False
 ) -> None:
     if expected_mount_id is None:
         expected_mount_id = _mount_id_for_fd(directory_fd)
+    if not dry_run:
+        # Inspect the complete tree before removing the first entry. This avoids
+        # partial cleanup when a nested mount appears later in directory order.
+        _clear_directory_contents(directory_fd, expected_mount_id, dry_run=True)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     for name in os.listdir(directory_fd):
         try:
@@ -1176,6 +1248,31 @@ def _clear_directory_contents(
                 except FileNotFoundError:
                     continue
         else:
+            file_fd = None
+            try:
+                file_fd = _open_path_at(directory_fd, name)
+                current = os.fstat(file_fd)
+                if (current.st_dev, current.st_ino, current.st_mode) != (
+                    entry.st_dev,
+                    entry.st_ino,
+                    entry.st_mode,
+                ):
+                    raise ServiceResetError(
+                        "A managed file changed while its directory was being cleaned."
+                    )
+                if _mount_id_for_fd(file_fd) != expected_mount_id:
+                    raise ServiceResetError(
+                        "A managed directory contains a nested mountpoint and cannot be cleaned safely."
+                    )
+            except ServiceResetError:
+                raise
+            except OSError as error:
+                raise ServiceResetError(
+                    "A managed file's mount could not be verified safely."
+                ) from error
+            finally:
+                if file_fd is not None:
+                    os.close(file_fd)
             if not dry_run:
                 try:
                     os.unlink(name, dir_fd=directory_fd)
@@ -1318,6 +1415,20 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
     components = relative_path.split(os.path.sep)
     if not components or any(part in {"", ".", ".."} for part in components):
         raise ServiceResetError("Navidrome's SQLite path is invalid.")
+    if any(
+        target.get(key) is None
+        for key in (
+            "device",
+            "inode",
+            "parent_device",
+            "parent_inode",
+            "parent_mount_id",
+            "mount_id",
+        )
+    ):
+        raise ServiceResetError(
+            "Navidrome's SQLite file changed after the removal preview. Refresh before confirming."
+        )
 
     try:
         parent_fd = _open_directory_without_symlinks(root)
@@ -1327,6 +1438,7 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
         raise ServiceResetError(
             "Navidrome's managed database root could not be opened safely."
         ) from error
+    file_fd = None
     try:
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         for component in components[:-1]:
@@ -1336,14 +1448,30 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
 
         filename = components[-1]
         try:
-            info = os.stat(filename, dir_fd=parent_fd, follow_symlinks=False)
+            file_fd = _open_path_at(parent_fd, filename)
         except FileNotFoundError:
             return False
+        info = os.fstat(file_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
             raise ServiceResetError(
                 "Navidrome's SQLite file is no longer a regular, uniquely linked file."
             )
-        if (info.st_dev, info.st_ino) != (target["device"], target["inode"]):
+        parent_info = os.fstat(parent_fd)
+        parent_mount_id = _mount_id_for_fd(parent_fd)
+        mount_id = _mount_id_for_fd(file_fd)
+        if (parent_info.st_dev, parent_info.st_ino, parent_mount_id) != (
+            target["parent_device"],
+            target["parent_inode"],
+            target["parent_mount_id"],
+        ):
+            raise ServiceResetError(
+                "Navidrome's SQLite parent changed after the removal preview. Refresh before confirming."
+            )
+        if (info.st_dev, info.st_ino, mount_id) != (
+            target["device"],
+            target["inode"],
+            target["mount_id"],
+        ) or mount_id != parent_mount_id:
             raise ServiceResetError(
                 "Navidrome's SQLite file changed after the removal preview. Refresh the preview before confirming."
             )
@@ -1358,6 +1486,8 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
             "Navidrome's SQLite file could not be safely removed."
         ) from error
     finally:
+        if file_fd is not None:
+            os.close(file_fd)
         os.close(parent_fd)
 
 
@@ -1383,12 +1513,14 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
                 "parent_device",
                 "parent_inode",
                 "parent_mount_id",
+                "mount_id",
             )
         ):
             raise ServiceResetError(
                 "The managed file changed after the removal preview."
             )
         parent_fd = None
+        file_fd = None
         try:
             parent_fd = _open_directory_without_symlinks(os.path.dirname(path))
             parent_info = os.fstat(parent_fd)
@@ -1399,16 +1531,21 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
                 raise ServiceResetError(
                     "The managed file changed after the removal preview."
                 )
-            info = os.stat(
-                os.path.basename(path), dir_fd=parent_fd, follow_symlinks=False
-            )
-            if (info.st_dev, info.st_ino, info.st_mode) != (
-                target["device"],
-                target["inode"],
-                target["mode"],
+            file_fd = _open_path_at(parent_fd, os.path.basename(path))
+            info = os.fstat(file_fd)
+            mount_id = _mount_id_for_fd(file_fd)
+            if (
+                (info.st_dev, info.st_ino, info.st_mode)
+                != (
+                    target["device"],
+                    target["inode"],
+                    target["mode"],
+                )
+                or mount_id != target["mount_id"]
+                or mount_id != target["parent_mount_id"]
             ):
                 raise ServiceResetError(
-                    "The managed file changed after the removal preview. Refresh before confirming."
+                    "The managed file changed or is a separate mountpoint. Refresh before confirming."
                 )
             if not dry_run:
                 os.unlink(os.path.basename(path), dir_fd=parent_fd)
@@ -1421,6 +1558,8 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
                 "The managed file changed or could not be removed safely."
             ) from error
         finally:
+            if file_fd is not None:
+                os.close(file_fd)
             if parent_fd is not None:
                 os.close(parent_fd)
         return True

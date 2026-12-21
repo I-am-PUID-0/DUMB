@@ -894,6 +894,31 @@ class UpdateNotificationTests(unittest.TestCase):
             "DUMB Frontend", payload
         )
 
+    def test_shutdown_refusal_is_recorded_as_update_error(self):
+        updater = self._updater()
+        config_manager = Mock()
+        config_manager.find_key_for_process.return_value = ("example", None)
+        config_manager.get_instance.return_value = {
+            "pinned_version": "",
+            "commit_sha": "",
+            "release_version_enabled": False,
+            "release_version": "latest",
+            "branch_enabled": False,
+            "branch": "main",
+        }
+        updater.update_check = Mock(
+            return_value=(
+                False,
+                "Could not stop Example safely; runtime update failed because shutdown was refused.",
+            )
+        )
+
+        with patch("utils.auto_update.CONFIG_MANAGER", config_manager):
+            payload = updater._manual_update_install_unprotected("Example")
+
+        self.assertEqual(payload["status"], "error")
+        updater._safe_record_update_status.assert_called_once_with("Example", payload)
+
     def test_commit_sha_blocks_moving_update_target(self):
         updater = self._updater()
 

@@ -519,12 +519,27 @@ class ConfigManager:
             return self._parse_collection_value(value, default, dict)
 
         if default is None and self._schema_declares_array(schema_path or [key]):
-            return self._parse_collection_value(value, [], list)
+            path = schema_path or [key]
+            try:
+                parsed = json.loads(value)
+            except (TypeError, json.JSONDecodeError) as error:
+                raise ValueError(
+                    f"Environment override for '{key}' must be a JSON array."
+                ) from error
+            if isinstance(parsed, list):
+                return parsed
+            if parsed is None and self._schema_declares_type(path, "null"):
+                return None
+            raise ValueError(f"Environment override for '{key}' must be a JSON array.")
 
         return self._cast_value(value, default)
 
     def _schema_declares_array(self, schema_path):
         """Check the exact config path for an array declaration in the schema."""
+        return self._schema_declares_type(schema_path, "array")
+
+    def _schema_declares_type(self, schema_path, expected_type):
+        """Check a config path for a JSON schema type, including type unions."""
         schema = getattr(self, "schema", {})
         candidates = [schema]
 
@@ -587,8 +602,8 @@ class ConfigManager:
 
         for candidate in candidates:
             declared = candidate.get("type") if isinstance(candidate, dict) else None
-            if declared == "array" or (
-                isinstance(declared, list) and "array" in declared
+            if declared == expected_type or (
+                isinstance(declared, list) and expected_type in declared
             ):
                 return True
             for keyword in ("allOf", "anyOf", "oneOf"):
@@ -598,10 +613,10 @@ class ConfigManager:
                 if any(
                     isinstance(branch, dict)
                     and (
-                        branch.get("type") == "array"
+                        branch.get("type") == expected_type
                         or (
                             isinstance(branch.get("type"), list)
-                            and "array" in branch["type"]
+                            and expected_type in branch["type"]
                         )
                     )
                     for branch in branches
