@@ -96,7 +96,7 @@ class ProwlarrWaitLifecycleTests(unittest.TestCase):
         updater._finalize_runtime_snapshot = Mock(return_value=(process, None))
         with (
             patch("utils.auto_update.CONFIG_MANAGER", self.manager),
-            patch("utils.auto_update.time.sleep"),
+            patch("utils.auto_update.time.sleep") as sleep,
             patch(
                 "utils.auto_update.wait_for_urls", return_value=(True, None)
             ) as waits,
@@ -111,6 +111,7 @@ class ProwlarrWaitLifecycleTests(unittest.TestCase):
                 (process, None),
             )
             self.assertEqual(waits.call_args.args[0], [self.enabled, self.custom])
+            self.assertNotIn((5,), [call.args for call in sleep.call_args_list])
         self.assertEqual(self.current, before)
 
     def test_all_arrs_disabled_skips_waits_during_prepared_recovery(self):

@@ -7278,7 +7278,6 @@ class Update:
                 wait_url_entries, CONFIG_MANAGER.get
             )
         if wait_url_entries:
-            time.sleep(5)
             result, error = wait_for_urls(
                 wait_url_entries,
                 process_name,

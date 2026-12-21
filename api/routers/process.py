@@ -432,6 +432,13 @@ SPONSORSHIP_URLS_BY_KEY = {
     "pgadmin": "https://www.pgadmin.org/donate/",
     "postgres": "https://www.postgresql.org/about/donate/",
     "dumb_api_service": "https://github.com/sponsors/I-am-PUID-0",
+    "cleanuparr": "https://github.com/sponsors/Cleanuparr",
+    "sabnzbd": "https://sabnzbd.org/donate/",
+    "silo": "https://github.com/sponsors/Quick104",
+    "chaptarr": "https://ko-fi.com/chaptarr",
+    "audiobookshelf": "https://github.com/sponsors/advplyr",
+    "altmount": "https://www.buymeacoffee.com/qbt52hh7sjd",
+    "dumb_frontend": "https://github.com/sponsors/I-am-PUID-0",
     "cli_debrid": "https://github.com/sponsors/godver3",
     "cli_battery": "https://github.com/sponsors/godver3",
     "phalanx_db": "https://github.com/sponsors/godver3",
@@ -442,7 +449,7 @@ SPONSORSHIP_URLS_BY_KEY = {
     "sonarr": "https://opencollective.com/sonarr",
     "radarr": "https://github.com/sponsors/Radarr",
     "riven_backend": "https://github.com/sponsors/dreulavelle/",
-    "riven_frontend": "https://github.com/sponsors/dreulavelle/",
+    "riven_frontend": "https://github.com/sponsors/AyushSehrawat",
     "lidarr": "https://github.com/sponsors/Lidarr",
     "bazarr": "https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XHHRWXT9YB7WE&source=url",
     "prowlarr": "https://github.com/sponsors/Prowlarr",
@@ -460,7 +467,7 @@ SPONSORSHIP_URLS_BY_KEY = {
     "infinidysk": "https://buymeacoffee.com/hoivikaj",
     "traefik": "https://github.com/sponsors/traefik",
     "traefik_proxy_admin": "https://github.com/sponsors/I-am-PUID-0",
-    "authelia": "https://github.com/sponsors/authelia",
+    "authelia": "https://opencollective.com/authelia-sponsors",
     "cloudflared": "https://github.com/sponsors/cloudflare",
     "neutarr": "https://github.com/sponsors/I-am-PUID-0",
     "zilean": "https://ko-fi.com/W7W616IBNG",
@@ -1336,7 +1343,7 @@ def dependency_graph(
                 status_code=400, detail="scope must be 'runtime' or 'all'"
             )
 
-        processes = _collect_process_entries()
+        processes = _collect_process_entries(include_versions=False)
         conditional_deps = build_conditional_dependency_map(
             lambda key: CONFIG_MANAGER.config.get(key, {})
         )
@@ -3223,10 +3230,16 @@ def update_notices(
     if scope_mode not in {"project", "all"}:
         raise HTTPException(status_code=400, detail="scope must be 'project' or 'all'")
 
-    process_entries = _collect_process_entries()
-    by_name = {
-        str(entry.get("process_name") or "").strip(): entry for entry in process_entries
-    }
+    by_name = None
+
+    def notice(status, name):
+        nonlocal by_name
+        if by_name is None:
+            by_name = {
+                str(row.get("process_name") or "").strip(): row
+                for row in _collect_process_entries(include_versions=False)
+            }
+        return _build_update_notice_entry(status, by_name.get(name))
 
     def include_entry(process_name: str) -> bool:
         if scope_mode == "all":
@@ -3242,7 +3255,7 @@ def update_notices(
             continue
         if status.get("status") not in {"update_available", "blocked"}:
             continue
-        available.append(_build_update_notice_entry(status, by_name.get(process_name)))
+        available.append(notice(status, process_name))
 
     persisted = (
         api_state.get_update_notices() if api_state else {"applied": [], "info": []}
@@ -3252,14 +3265,14 @@ def update_notices(
         process_name = str(status.get("process_name") or "").strip()
         if not process_name or not include_entry(process_name):
             continue
-        info.append(_build_update_notice_entry(status, by_name.get(process_name)))
+        info.append(notice(status, process_name))
 
     applied = []
     for status in persisted.get("applied", []):
         process_name = str(status.get("process_name") or "").strip()
         if not process_name or not include_entry(process_name):
             continue
-        applied.append(_build_update_notice_entry(status, by_name.get(process_name)))
+        applied.append(notice(status, process_name))
 
     return _safe_api_response(
         {
@@ -4969,9 +4982,26 @@ def _dep_extract_wait_dirs(wait_value: Any) -> list[str]:
     return sorted(set([path for path in paths if path]))
 
 
-def _collect_process_entries() -> list[dict]:
+def _collect_process_entries(*, include_versions=True) -> list[dict]:
     processes: list[dict] = []
     config = CONFIG_MANAGER.config
+
+    # Preserve first-match semantics for duplicate display names.
+    identities = {}
+    for key, service in config.items():
+        if not isinstance(service, dict):
+            continue
+        if "process_name" in service:
+            identities.setdefault(service["process_name"], (key, None))
+        for instance, child in (service.get("instances") or {}).items():
+            if isinstance(child, dict) and "process_name" in child:
+                identities.setdefault(child["process_name"], (key, instance))
+        if key == "dumb":
+            for subkey, child in service.items():
+                if isinstance(child, dict) and "process_name" in child:
+                    identities.setdefault(
+                        child["process_name"], (f"dumb_{subkey}", None)
+                    )
 
     def find_processes(data, parent_key=""):
         if not isinstance(data, dict):
@@ -4981,14 +5011,15 @@ def _collect_process_entries() -> list[dict]:
                 process_name = value.get("process_name")
                 enabled = value.get("enabled", False)
                 display_name = f"{parent_key} {key}".strip()
-                config_key, instance_name = CONFIG_MANAGER.find_key_for_process(
-                    process_name
-                )
-                version, _ = versions.version_check(
-                    process_name=value.get("process_name"),
-                    instance_name=instance_name,
-                    key=config_key,
-                )
+                config_key, instance_name = identities.get(process_name, (None, None))
+                version = None
+                if include_versions:
+                    installed, _ = versions.version_check(
+                        process_name=process_name,
+                        instance_name=instance_name,
+                        key=config_key,
+                    )
+                    version = versions.display_version(config_key, installed)
                 repo_url, sponsorship_url = _service_project_urls(config_key, value)
                 processes.append(
                     {
@@ -4996,10 +5027,10 @@ def _collect_process_entries() -> list[dict]:
                         "process_name": process_name,
                         "enabled": enabled,
                         "config": value,
-                        "version": versions.display_version(config_key, version),
+                        "version": version,
                         "installed_source": (
                             versions.frontend_installed_source(value)
-                            if config_key == "dumb_frontend"
+                            if include_versions and config_key == "dumb_frontend"
                             else None
                         ),
                         "key": key,

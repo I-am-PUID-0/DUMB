@@ -20,6 +20,27 @@ from api.api_state import APIState
 
 
 class APIStateHelperTests(unittest.TestCase):
+    def test_health_batch_expires_and_invalidates_on_process_replacement(self):
+        state = self._state()
+        state._health_snapshot_lock = threading.Lock()
+        state._health_snapshot = (None, 0.0, [])
+        running = {"worker": 1}
+        state._refresh_status_cache = lambda: running
+        with (
+            patch.object(
+                state,
+                "_build_health_snapshot",
+                side_effect=lambda rows: list(rows.values()),
+            ) as build,
+            patch("api.api_state.time.monotonic", side_effect=[0, 0.1, 0.2, 0.8, 0.8]),
+        ):
+            self.assertEqual(state.get_running_status_snapshot(True), [1])
+            self.assertEqual(state.get_running_status_snapshot(True), [1])
+            running = {"worker": 2}
+            self.assertEqual(state.get_running_status_snapshot(True), [2])
+            self.assertEqual(state.get_running_status_snapshot(True), [2])
+            self.assertEqual(build.call_count, 3)
+
     def test_replacement_during_read_does_not_cache_old_data_as_current(self):
         state = self._state()
         state._status_cache = (None, {})

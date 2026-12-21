@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -9,6 +10,109 @@ from utils.metrics import MetricsCollector
 
 
 class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_history_reads_share_only_identical_inflight_work(self):
+        manager = Mock()
+        gate = asyncio.Event()
+
+        async def read(*args, **kwargs):
+            await gate.wait()
+            return [], False
+
+        with patch.object(metrics, "_history_request", side_effect=read) as request:
+            tasks = [
+                asyncio.create_task(
+                    metrics._shared_history_read(manager, None, False, n)
+                )
+                for n in (10, 10, 20)
+            ]
+            await asyncio.sleep(0)
+            tasks[0].cancel()
+            gate.set()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+            self.assertIsInstance(results[0], asyncio.CancelledError)
+            self.assertEqual(results[1:], [([], False), ([], False)])
+            self.assertEqual(request.await_count, 2)
+            await metrics._shared_history_read(manager, None, False, 10)
+            self.assertEqual(request.await_count, 3)
+
+    async def test_dashboard_burst_shares_one_sample_until_expiry_or_backup(self):
+        collector = MetricsCollector(Mock(), Mock())
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ) as hold,
+            patch("utils.metrics.time", Mock(monotonic=Mock(return_value=10))) as clock,
+            patch.object(
+                collector,
+                "_collect_snapshot",
+                side_effect=lambda *args: {"paused": args[-1]},
+            ) as scan,
+        ):
+            results = await asyncio.gather(
+                *(metrics.get_metrics_snapshot(collector) for _ in range(4))
+            )
+            scan.assert_called_once()
+            self.assertTrue(all(item is results[0] for item in results))
+            collector.snapshot(database_details=False, database_refresh=True)
+            collector.snapshot(external_limit=0, database_refresh=True)
+            self.assertEqual(scan.call_count, 3)
+            self.assertIs(collector.snapshot(), results[0])
+            clock.monotonic.return_value = 10.5
+            fresh = collector.snapshot()
+            self.assertIsNot(fresh, results[0])
+            hold.return_value = "backup"
+            self.assertTrue(collector.snapshot()["paused"])
+            hold.return_value = None
+            self.assertIsNot(collector.snapshot(), fresh)
+            self.assertEqual(scan.call_count, 6)
+
+    async def test_snapshot_failure_releases_collection_lock(self):
+        collector = MetricsCollector(Mock(), Mock())
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch.object(
+                collector,
+                "_collect_snapshot",
+                side_effect=[RuntimeError(), {"ok": True}],
+            ),
+        ):
+            with self.assertRaises(RuntimeError):
+                collector.snapshot()
+            self.assertFalse(collector._snapshot_lock.locked())
+            self.assertEqual(collector.snapshot(), {"ok": True})
+
+    async def test_publisher_tracks_active_intervals_and_stops_when_empty(self):
+        ws = websocket_metrics
+        slow, fast = object(), object()
+        manager = Mock()
+        collector = Mock()
+        collector.snapshot.return_value = {}
+        with (
+            patch.object(ws, "_intervals", {}),
+            patch.object(ws, "_publisher_task", None),
+            patch.object(ws, "_publisher_wake", None),
+        ):
+            ws._subscribe(collector, manager, slow, 10)
+            ws._subscribe(collector, manager, fast, 0.5)
+            self.assertEqual(min(ws._intervals.values()), 0.5)
+            ws._unsubscribe(fast)
+            self.assertEqual(min(ws._intervals.values()), 10)
+            try:
+                async with asyncio.timeout(3):
+                    while not manager.schedule_broadcast.called:
+                        await asyncio.sleep(0.01)
+                manager.schedule_broadcast.assert_called_once_with(
+                    '{"type": "snapshot", "data": {}}', latest_only=True
+                )
+            finally:
+                ws._unsubscribe(slow)
+                await asyncio.wait_for(ws._publisher_task, 2)
+            self.assertFalse(ws._intervals)
+
     async def test_clear_cannot_mutate_state_during_backup(self):
         from contextlib import nullcontext
 
@@ -55,6 +159,29 @@ class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sample(), 25.0)
         self.assertFalse(collector._cgroup_cpu_lock.locked())
 
+    async def test_status_shares_only_the_theme_from_ui_config(self):
+        manager = AsyncMock()
+        manager.send.return_value = False
+        state = SimpleNamespace(get_running_processes=lambda: [])
+        config = {
+            "dumb": {
+                "ui": {
+                    "appearance_theme": "forest",
+                    "sidebar": {"service_search": "private"},
+                }
+            }
+        }
+        with patch.object(
+            websocket_status, "CONFIG_MANAGER", SimpleNamespace(config=config)
+        ):
+            await websocket_status.websocket_status(
+                SimpleNamespace(query_params={}), state, manager
+            )
+        self.assertEqual(
+            json.loads(manager.send.await_args.args[1]),
+            {"type": "status", "running": [], "appearance_theme": "forest"},
+        )
+
     async def test_blocking_probes_run_outside_the_event_loop(self):
         owner = threading.get_ident()
         calls = {}
@@ -80,7 +207,6 @@ class ApiResponsivenessTests(unittest.IsolatedAsyncioTestCase):
             ),
             patch.object(seerr_sync, "_seerr_req", probe("seerr", {})),
             patch.object(metrics, "CONFIG_MANAGER", SimpleNamespace(config={})),
-            patch.object(websocket_metrics, "_latest_snapshot", None),
         ):
             await health.health_check()
             await metrics.get_metrics_snapshot(collector)

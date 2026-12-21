@@ -256,6 +256,9 @@ class ProcessResponseSanitizerTests(unittest.TestCase):
         ):
             rows = process_router._collect_process_entries()
         self.assertEqual(len(rows), 1)
+        self.assertEqual(
+            rows[0]["sponsorship_url"], "https://github.com/sponsors/I-am-PUID-0"
+        )
         self.assertEqual(rows[0]["instance_name"], "InfiniDysk")
         self.assertEqual(rows[0]["process_name"], "Custom search helper")
         self.assertNotIn("instance_name", rows[0]["config"])
@@ -285,6 +288,9 @@ class ProcessResponseSanitizerTests(unittest.TestCase):
                 updater=None,
                 current_user="operator",
             )
+        self.assertEqual(
+            result["sponsorship_url"], "https://github.com/sponsors/I-am-PUID-0"
+        )
         self.assertEqual(result["instance_name"], "InfiniDysk")
         self.assertEqual(result["process_name"], "Custom search helper")
 
@@ -314,6 +320,57 @@ class ProcessResponseSanitizerTests(unittest.TestCase):
                 before.get(name, missing), sys.modules.get(name, missing), name
             )
         self.assertIs(previous, getattr(routers, "process", missing))
+
+    def test_metadata_inventory_and_notices_skip_version_discovery(self):
+        manager = types.SimpleNamespace(
+            config={
+                "dumb": {"frontend": {"process_name": "DUMB Frontend"}},
+                "sonarr": {"instances": {"TV": {"process_name": "Custom"}}},
+                "duplicate": {"process_name": "Custom"},
+            }
+        )
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router.versions, "version_check", create=True
+            ) as check,
+            patch.object(
+                process_router.versions, "frontend_installed_source", create=True
+            ) as source,
+        ):
+            rows = process_router._collect_process_entries(include_versions=False)
+            self.assertEqual(
+                [(r["config_key"], r["instance_name"]) for r in rows],
+                [("dumb_frontend", None), ("sonarr", "TV"), ("sonarr", "TV")],
+            )
+            state = MagicMock()
+            state.get_update_statuses.return_value = [
+                {"process_name": "DUMB Frontend", "status": "update_available"}
+            ]
+            result = process_router.update_notices(scope="project", api_state=state)
+            self.assertEqual(len(result["available"]), 1)
+            check.assert_not_called()
+            source.assert_not_called()
+
+    def test_project_sponsors_use_service_keys_not_display_names(self):
+        expected = {
+            "dumb_frontend": "https://github.com/sponsors/I-am-PUID-0",
+            "altmount": "https://www.buymeacoffee.com/qbt52hh7sjd",
+            "audiobookshelf": "https://github.com/sponsors/advplyr",
+            "chaptarr": "https://ko-fi.com/chaptarr",
+            "silo": "https://github.com/sponsors/Quick104",
+            "sabnzbd": "https://sabnzbd.org/donate/",
+            "cleanuparr": "https://github.com/sponsors/Cleanuparr",
+            "riven_frontend": "https://github.com/sponsors/AyushSehrawat",
+            "authelia": "https://opencollective.com/authelia-sponsors",
+        }
+        for key, url in expected.items():
+            with self.subTest(key=key):
+                _, sponsor = process_router._service_project_urls(
+                    key, {"process_name": "Custom display name"}
+                )
+                self.assertEqual(sponsor, url)
+        self.assertIsNone(process_router._service_project_urls("unknown", {})[1])
 
     def test_nzbdav_project_links_include_maintained_fork_sponsor(self):
         repo_url, sponsorship_url = process_router._service_project_urls(

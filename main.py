@@ -551,7 +551,9 @@ def _run_profilarr_sync_retries(start_key: str) -> None:
         if start_key != "profilarr" and not any_arr_uses_profilarr():
             return
         ok, err = patch_profilarr_config()
-        if not ok and err:
+        if ok:
+            return
+        if err:
             logger.warning("Profilarr config sync failed: %s", err)
         if start_key in {"profilarr", "sonarr", "radarr"}:
             for attempt in range(2):

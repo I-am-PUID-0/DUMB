@@ -12,11 +12,10 @@ class APIState:
         self.process_handler = process_handler
         self.status_file_path = "/healthcheck/running_processes.json"
         os.makedirs(os.path.dirname(self.status_file_path), exist_ok=True)
-        self._status_cache = {}
-        self._status_mtime = None
-        self.service_status = self._load_status_from_file()
-        self._status_cache = self.service_status
-        self._status_mtime = self._get_status_mtime()
+        self._status_cache = (None, {})
+        self._health_snapshot_lock = threading.Lock()
+        self._health_snapshot = (None, 0.0, [])
+        self.service_status = self._refresh_status_cache()
         self.shutdown_in_progress = set()
         self._update_cache = {}
         self._update_cache_lock = threading.Lock()
@@ -604,18 +603,20 @@ class APIState:
             return {}
         except Exception as e:
             self.logger.error(f"Error loading status file: {e}")
-            cached = getattr(self, "_status_cache", {})
+            cached = getattr(self, "_status_cache", (None, {}))
+            if isinstance(cached, tuple) and len(cached) == 2:
+                cached = cached[1]
             return cached if isinstance(cached, dict) else {}
 
     def _refresh_status_cache(self):
         mtime = self._get_status_mtime()
-        if mtime is not None and mtime == self._status_mtime:
-            return self._status_cache
+        cached_mtime, cached_data = self._status_cache
+        if mtime is not None and mtime == cached_mtime:
+            return cached_data
         data = self._load_status_from_file()
-        self._status_cache = data
-        # Bind the parsed data to the version observed before reading. If an
-        # atomic replace races with the read, the next poll sees the new mtime.
-        self._status_mtime = mtime
+        # Bind parsed data to the mtime observed before reading. If an atomic
+        # replace races with the read, the next poll sees the new mtime.
+        self._status_cache = (mtime, data)
         return data
 
     def get_status(self, process_name):
@@ -686,11 +687,26 @@ class APIState:
         }
 
     def get_running_status_snapshot(self, include_health=False):
-        running_processes = self._refresh_status_cache()
-        if not isinstance(running_processes, dict):
-            return []
         if not include_health:
-            return list(running_processes.keys())
+            running = self._refresh_status_cache()
+            return list(running) if isinstance(running, dict) else []
+        with self._health_snapshot_lock:
+            running_processes = self._refresh_status_cache()
+            if not isinstance(running_processes, dict):
+                return []
+            previous, until, snapshot = self._health_snapshot
+            # A replaced status file invalidates the batch immediately.
+            if running_processes is previous and time.monotonic() < until:
+                return snapshot
+            snapshot = self._build_health_snapshot(running_processes)
+            self._health_snapshot = (
+                running_processes,
+                time.monotonic() + 0.5,
+                snapshot,
+            )
+            return snapshot
+
+    def _build_health_snapshot(self, running_processes):
         snapshot = []
         for name, pid in running_processes.items():
             health = self._get_health_details(name, pid, "running")

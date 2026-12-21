@@ -1420,7 +1420,6 @@ class ProcessHandler:
                             process_name,
                             ", ".join(url_list),
                         )
-                    time.sleep(5)
                     result, error = wait_for_urls(
                         wait_urls,
                         process_name,

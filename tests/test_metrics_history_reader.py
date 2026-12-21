@@ -2,11 +2,34 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from utils import metrics_history_reader
 
 
 class MetricsHistoryReaderTests(unittest.TestCase):
+    def test_stats_keep_raw_extremes_without_copying_discarded_processes(self):
+        items = [
+            {
+                "timestamp": ts,
+                "system": {"cpu_percent": value, "net_io": {"recv_bytes": ts * 10}},
+                "external": [{"pid": 1}],
+            }
+            for ts, value in enumerate([99, 1, 3, 5], start=1)
+        ]
+        with patch.object(
+            metrics_history_reader,
+            "compact_history_items",
+            wraps=metrics_history_reader.compact_history_items,
+        ) as compact:
+            selected, _, _, stats, _ = metrics_history_reader.prepare_history_series(
+                items, full=True, bucket_seconds=10
+            )
+        compact.assert_called_once_with([items[-1]])
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(stats["cpu"], {"min": 1, "max": 99})
+        self.assertEqual(stats["net_recv_rate"], {"min": 10, "max": 10})
+
     def test_parse_history_date_accepts_only_expected_metric_names(self):
         self.assertEqual(
             metrics_history_reader._parse_history_date("metrics-20260529-000.jsonl"),

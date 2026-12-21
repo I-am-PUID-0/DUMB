@@ -18,6 +18,7 @@ from utils import wait_for_url
 
 def main_functions():
     names = {
+        "_run_profilarr_sync_retries",
         "_service_has_enabled_instance",
         "_set_wait_for_urls",
         "_build_plex_wait_entries",
@@ -47,6 +48,20 @@ def main_functions():
 
 
 class MediaDependencyStartupTests(unittest.TestCase):
+    def test_profilarr_only_waits_after_incomplete_sync(self):
+        scope = main_functions()
+        scope["time"] = Mock()
+        with patch(
+            "utils.profilarr_settings.patch_profilarr_config",
+            side_effect=[(True, None), (False, "waiting"), (True, None)],
+        ) as sync:
+            scope["_run_profilarr_sync_retries"]("profilarr")
+            scope["time"].sleep.assert_not_called()
+            self.assertEqual(sync.call_count, 1)
+            scope["_run_profilarr_sync_retries"]("profilarr")
+            scope["time"].sleep.assert_called_once_with(10)
+            self.assertEqual(sync.call_count, 3)
+
     def setUp(self):
         self.config = {
             "puid": 1000,

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, WebSocket
 from fastapi.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect
+from utils.config_loader import CONFIG_MANAGER
 from utils.dependencies import (
     get_api_state,
     get_status_manager,
@@ -39,6 +40,13 @@ async def websocket_status(
             else:
                 running = await run_in_threadpool(api_state.get_running_processes)
                 payload = {"type": "status", "running": running}
+            theme = (
+                CONFIG_MANAGER.config.get("dumb", {})
+                .get("ui", {})
+                .get("appearance_theme")
+            )
+            if isinstance(theme, str):
+                payload["appearance_theme"] = theme
             if not await status_manager.send(websocket, json.dumps(payload)):
                 break
             try:

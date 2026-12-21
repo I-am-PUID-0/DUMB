@@ -45,6 +45,16 @@ class _FakeWebSocket:
 
 
 class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_metrics_consumer_receives_only_latest_pending_sample(self):
+        manager = ConnectionManager()
+        socket = _FakeWebSocket()
+        await manager.connect(socket)
+        for n in range(100):
+            manager.schedule_broadcast(str(n), latest_only=True)
+        await asyncio.wait_for(socket.sent.wait(), 2)
+        self.assertEqual(socket.messages, ["99"])
+        await manager.shutdown()
+
     async def test_slow_consumer_keeps_only_recent_logs_and_stops_cleanly(self):
         manager = ConnectionManager()
         websocket = _FakeWebSocket()

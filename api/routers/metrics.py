@@ -1,3 +1,4 @@
+import asyncio
 import os
 import secrets
 import time
@@ -158,6 +159,32 @@ async def get_plex_status(
     )
 
 
+# Share only concurrent reads. Never retain snapshots across requests or restores.
+_history_reads = {}
+
+
+async def _shared_history_read(manager, since, full, limit):
+    key = (asyncio.get_running_loop(), id(manager), since, full, limit)
+    task = _history_reads.get(key)
+    if task is None:
+
+        async def read():
+            try:
+                return await _history_request(
+                    manager.read, since=since, full=full, limit=limit, default_hours=6
+                )
+            finally:
+                _history_reads.pop(key, None)
+
+        task = asyncio.create_task(read())
+        _history_reads[key] = task
+        # Retrieve exceptions even if every waiting client disconnects.
+        task.add_done_callback(
+            lambda done: None if done.cancelled() else done.exception()
+        )
+    return await asyncio.shield(task)
+
+
 @metrics_router.get("/history")
 async def get_metrics_history(
     since: float | None = Query(default=None),
@@ -166,16 +193,7 @@ async def get_metrics_history(
     history_manager=Depends(get_metrics_history_manager),
     current_user: str = Depends(get_optional_current_user),
 ):
-    if since is None and not full:
-        since = time.time() - (6 * 60 * 60)
-
-    items, truncated = await _history_request(
-        history_manager.read,
-        since=since,
-        full=full,
-        limit=limit,
-        default_hours=6,
-    )
+    items, truncated = await _shared_history_read(history_manager, since, full, limit)
     return {"items": items, "truncated": truncated}
 
 
@@ -189,16 +207,7 @@ async def get_metrics_history_series(
     history_manager=Depends(get_metrics_history_manager),
     current_user: str = Depends(get_optional_current_user),
 ):
-    if since is None and not full:
-        since = time.time() - (6 * 60 * 60)
-
-    items, truncated = await _history_request(
-        history_manager.read,
-        since=since,
-        full=full,
-        limit=limit,
-        default_hours=6,
-    )
+    items, truncated = await _shared_history_read(history_manager, since, full, limit)
     items, series, truncated, stats, bucket_seconds = await run_in_threadpool(
         prepare_history_series,
         items,

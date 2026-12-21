@@ -17,6 +17,7 @@
     "github_username": "",
     "onboarding_completed": false,
     "ui": {
+      "appearance_theme": "system",
       "log_timestamp": {
         "dateOrder": "MDY",
         "hourFormat": "12",
