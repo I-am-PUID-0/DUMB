@@ -1,0 +1,35 @@
+name: Sync upstream dev
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-dev
+  cancel-in-progress: false
+
+jobs:
+  merge-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the fork's dev branch
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Configure sync identity
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+      - name: Merge upstream dev and push without rewriting history
+        run: |
+          git remote add upstream https://github.com/I-am-PUID-0/DUMB.git
+          git fetch --no-tags upstream dev
+          git merge --no-edit upstream/dev
+          git push origin HEAD:dev
