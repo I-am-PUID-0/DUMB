@@ -69,6 +69,80 @@ class LoggerRedactionTests(unittest.TestCase):
                 self.assertIn('"time":"2026-01-02T03:04:05Z"', message)
                 self.assertNotIn("fixture-secret", redact_sensitive_log_data(message))
 
+    def test_normalizes_native_subprocess_severity_labels(self):
+        cases = (
+            ("[Error] playback failed", "Jellyfin", "ERROR"),
+            ("2026-12-18T12:30:45Z [Warn] retrying", "Sonarr", "WARNING"),
+            ("[trace] request details", "Prowlarr", "DEBUG"),
+            ("error: database unavailable", "Riven", "ERROR"),
+            ('{"level":"fatal","message":"process stopped"}', "Silo", "CRITICAL"),
+            ("time=12:30:45 level=warning msg=retrying", "Service", "WARNING"),
+        )
+
+        for line, process_name, expected_level in cases:
+            with self.subTest(line=line):
+                level, message = SubprocessLogger.parse_log_level_and_message(
+                    line, process_name
+                )
+                self.assertEqual(level, expected_level)
+                self.assertEqual(message, line)
+
+    def test_native_error_inside_dumb_info_wrapper_controls_severity(self):
+        line = (
+            "2026-12-19 13:15:01 - INFO - Riven subprocess: "
+            "[ERROR] playback source failed"
+        )
+
+        level, message = SubprocessLogger.parse_log_level_and_message(line, "Riven")
+
+        self.assertEqual(level, "ERROR")
+        self.assertEqual(message, line)
+
+    def test_message_body_severity_words_do_not_override_the_record_level(self):
+        line = "Startup note: [Error] is the service's sample label"
+
+        level, message = SubprocessLogger.parse_log_level_and_message(line, "Other")
+
+        self.assertEqual(level, "UNKNOWN")
+        self.assertEqual(message, line)
+
+    def test_legacy_prefixes_are_anchored_and_keep_service_message_formatting(self):
+        cases = (
+            (
+                "2026-12-19 13:15:01 UTC [123] ERROR: invalid record length",
+                "PostgreSQL",
+                "ERROR",
+                "invalid record length",
+            ),
+            (
+                "[12:30:45] | error | Zilean.Api startup failed",
+                "Zilean",
+                "ERROR",
+                "Zilean.Api startup failed",
+            ),
+            (
+                "2026/12/19 13:15:01 INFO : mount ready",
+                "rclone",
+                "INFO",
+                "mount ready",
+            ),
+        )
+
+        for line, process_name, expected_level, expected_message in cases:
+            with self.subTest(process_name=process_name):
+                self.assertEqual(
+                    SubprocessLogger.parse_log_level_and_message(line, process_name),
+                    (expected_level, expected_message),
+                )
+
+        for process_name in ("Other", "Zurg w/ RealDebrid", "PostgreSQL", "Zilean"):
+            with self.subTest(process_name=process_name):
+                level, message = SubprocessLogger.parse_log_level_and_message(
+                    "Startup note: ERROR is a service label", process_name
+                )
+                self.assertEqual(level, "UNKNOWN")
+                self.assertEqual(message, "Startup note: ERROR is a service label")
+
     def test_redacts_cloudflared_tunnel_tokens(self):
         line = "CLOUDFLARED_TUNNEL_TOKEN=super-secret-token"
 

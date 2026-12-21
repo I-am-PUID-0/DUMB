@@ -144,7 +144,7 @@ SERVICE_NAMES = {
     "authelia": "Authelia",
     "bazarr": "Bazarr",
     "cli_battery": "CLI Battery",
-    "cli_debrid": "Clyde (formerly CLI Debrid)",
+    "cli_debrid": "CLI Debrid",
     "cloudflared": "Cloudflared",
     "decypharr": "Decypharr",
     "emby": "Emby",
@@ -308,9 +308,9 @@ MANUAL_TASKS = {
     "decypharr": (
         (
             "indexers",
-            "Choose and authenticate indexers",
-            "Review the selected Prowlarr feeds and add any required private indexer credentials. Conditional Zilean/StremThru feeds do not configure your Usenet indexer accounts.",
-            True,
+            "Use the existing Prowlarr and Arr indexers",
+            "Decypharr has no direct Prowlarr/indexer settings in the managed setup. Keep indexer accounts in Prowlarr and use the connected Arr apps; do not duplicate them in Decypharr.",
+            False,
         ),
     ),
     "altmount": (
@@ -330,8 +330,8 @@ MANUAL_TASKS = {
     "cli_debrid": (
         (
             "native_setup",
-            "Complete Clyde application setup",
-            "Open Clyde (formerly CLI Debrid) and select content sources, collection mode, mount/library paths and scraper choices. Current sources integrate metadata Battery; older pinned sources may need its standalone companion. Existing settings are preserved.",
+            "Complete CLI Debrid setup",
+            "Open CLI Debrid and select content sources, collection mode, mount/library paths and scraper choices. Current sources integrate metadata Battery; older pinned sources may need its standalone companion. Existing settings are preserved.",
             True,
         ),
     ),

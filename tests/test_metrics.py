@@ -1,6 +1,7 @@
 import builtins
 import io
 import os
+import threading
 import types
 import unittest
 from unittest.mock import Mock, patch
@@ -261,6 +262,81 @@ class MetricsCollectorHelperTests(unittest.TestCase):
             metrics._normalize_network_interfaces(["eth0", "eth0", "lo"]),
             ["eth0", "lo"],
         )
+
+    def test_cgroup_cpu_baseline_uses_ordered_samples_with_concurrent_reads(self):
+        first_sample_read = threading.Event()
+        release_first_sample = threading.Event()
+        second_sample_read = threading.Event()
+        second_worker_started = threading.Event()
+        sample_count_lock = threading.Lock()
+        sample_count = 0
+        errors = []
+
+        def read_cpu_usage():
+            nonlocal sample_count
+            with sample_count_lock:
+                sample_count += 1
+                current_sample = sample_count
+            if current_sample == 1:
+                first_sample_read.set()
+                if not release_first_sample.wait(timeout=2):
+                    raise AssertionError("first sample was not released")
+                return 1_000_000
+            second_sample_read.set()
+            return 2_000_000
+
+        def collect(started_event=None):
+            if started_event is not None:
+                started_event.set()
+            try:
+                self.collector._collect_system_metrics_cgroup(
+                    "cgroup", filesystems=[{}], net_io={}, network_interfaces=[]
+                )
+            except Exception as error:
+                errors.append(error)
+
+        first_worker = threading.Thread(target=collect)
+        second_worker = threading.Thread(target=collect, args=(second_worker_started,))
+
+        with (
+            patch.object(self.collector, "_read_cgroup_cpu_limit", return_value=2),
+            patch.object(
+                self.collector, "_read_cgroup_cpu_usage", side_effect=read_cpu_usage
+            ),
+            patch.object(
+                self.collector, "_read_cgroup_memory", return_value=(500, 1000)
+            ),
+            patch.object(self.collector, "_read_cgroup_io", return_value={}),
+            patch.object(
+                self.collector, "_primary_filesystem_aliases", return_value=(None, None)
+            ),
+            patch(
+                "utils.metrics.psutil.swap_memory",
+                return_value=types.SimpleNamespace(total=0, used=0, percent=0),
+                create=True,
+            ),
+            patch("utils.metrics.psutil.boot_time", return_value=1.0, create=True),
+            patch("utils.metrics.os.getloadavg", return_value=(0.0, 0.0, 0.0)),
+        ):
+            first_worker.start()
+            overlapped_sample_read = False
+            try:
+                self.assertTrue(first_sample_read.wait(timeout=1))
+                second_worker.start()
+                self.assertTrue(second_worker_started.wait(timeout=1))
+                overlapped_sample_read = second_sample_read.wait(timeout=0.1)
+            finally:
+                release_first_sample.set()
+                first_worker.join(timeout=2)
+                if second_worker.ident is not None:
+                    second_worker.join(timeout=2)
+
+        self.assertFalse(first_worker.is_alive())
+        self.assertFalse(second_worker.is_alive())
+        self.assertFalse(overlapped_sample_read)
+        self.assertTrue(second_sample_read.is_set())
+        self.assertEqual(errors, [])
+        self.assertEqual(self.collector._cgroup_last_cpu_usage, 2_000_000)
 
     def test_read_cgroup_key_values_ignores_malformed_and_non_integer_lines(self):
         def fake_open(path, mode="r", *args, **kwargs):

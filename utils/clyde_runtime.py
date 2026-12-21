@@ -1,10 +1,11 @@
 """Run current Clyde and its optional mount in one isolated service supervisor."""
 
+import errno
 import hashlib
 import os
 from pathlib import Path
 import shlex
-import socket as unix_socket
+import socket
 import stat
 
 from utils.cli_debrid_runtime import (
@@ -15,6 +16,8 @@ from utils.cli_debrid_runtime import (
 )
 from utils.cli_source_capabilities import cli_source_supports_builtin
 from utils.private_files import atomic_write_private_text
+
+_DEFAULT_CLYDE_MOUNT_PATH = Path("/mnt/clid")
 
 
 def _managed_command(config):
@@ -31,6 +34,10 @@ def _absolute(value, label):
     ):
         raise ValueError(f"Clyde's {label} must be an absolute local path.")
     return path
+
+
+def _safe_executable(path):
+    return path.is_file() and not path.is_symlink() and os.access(path, os.X_OK)
 
 
 def _own_directory(path, uid, gid, *, private=False):
@@ -136,39 +143,82 @@ def _writable_directory(info, uid, gid):
     )
 
 
+def _mountinfo_escape(path):
+    return (
+        os.fspath(path)
+        .replace("\\", "\\134")
+        .replace(" ", "\\040")
+        .replace("\t", "\\011")
+        .replace("\n", "\\012")
+    )
+
+
+def _is_mountpoint(path):
+    """Detect exact mount targets, including bind mounts on the same device."""
+    if os.path.ismount(path):
+        return True
+    mountinfo = Path("/proc/self/mountinfo")
+    try:
+        with mountinfo.open("r", encoding="utf-8") as handle:
+            target = _mountinfo_escape(path)
+            for line in handle:
+                fields = line.split()
+                if len(fields) > 4 and fields[4] == target:
+                    return True
+    except OSError as error:
+        raise ValueError(
+            "Clyde's mount state could not be verified; existing ownership was preserved."
+        ) from error
+    return False
+
+
+def _directory_is_empty(path):
+    try:
+        with os.scandir(path) as entries:
+            return next(entries, None) is None
+    except OSError as error:
+        raise ValueError(
+            "Clyde's mountpoint contents could not be reviewed; existing ownership was preserved."
+        ) from error
+
+
 def _prepare_storage_directory(path, uid, gid, *, mount=False, canonical=False):
     _storage_path(path)
     if mount and any(part.is_symlink() for part in (path, *path.parents)):
         raise ValueError("Clyde's built-in mount path cannot follow symbolic links.")
     if path.exists():
+        if mount and _is_mountpoint(path):
+            raise ValueError(
+                "Clyde's selected mount path is already mounted; no ownership was changed."
+            )
         if not path.is_dir():
             raise ValueError("Clyde's selected storage path is not a directory.")
-        if (
-            mount
-            and canonical
-            and path == Path("/mnt/clid")
-            and not _writable_directory(path.stat(), uid, gid)
-        ):
-            # Only an empty controller-owned default leaf, never an operator
-            # selection or a mounted filesystem (including same-device binds).
-            from utils.user_management import _controller_state_mount_id
-
-            parent = os.open("/mnt", os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                leaf = os.open("clid", os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-                try:
-                    if (
-                        os.fstat(leaf).st_uid == os.geteuid()
-                        and _controller_state_mount_id(leaf)
-                        == _controller_state_mount_id(parent)
-                        and not os.listdir(leaf)
-                    ):
-                        os.fchown(leaf, uid, gid)
-                finally:
-                    os.close(leaf)
-            finally:
-                os.close(parent)
-        if not _writable_directory(path.stat(), uid, gid):
+        info = path.stat()
+        if not _writable_directory(info, uid, gid):
+            if (
+                mount
+                and canonical
+                and path == _DEFAULT_CLYDE_MOUNT_PATH
+                and os.geteuid() == 0
+                and info.st_uid == 0
+            ):
+                if not _directory_is_empty(path):
+                    raise ValueError(
+                        "Clyde's default mountpoint must be empty before ownership can be repaired."
+                    )
+                mode = stat.S_IMODE(info.st_mode)
+                if mode & 0o300 != 0o300:
+                    raise ValueError(
+                        "Clyde's default mountpoint must retain owner write and execute access."
+                    )
+                os.chown(path, uid, gid, follow_symlinks=False)
+                if stat.S_IMODE(path.stat().st_mode) != mode:
+                    os.chmod(path, mode, follow_symlinks=False)
+                if not _writable_directory(path.stat(), uid, gid):
+                    raise ValueError(
+                        "Clyde's default mountpoint remains unwritable after ownership repair."
+                    )
+                return
             raise ValueError(
                 "Clyde's selected storage directory must be writable by its running service; existing ownership was preserved."
             )
@@ -184,7 +234,7 @@ def _prepare_storage_directory(path, uid, gid, *, mount=False, canonical=False):
         if not (
             mount
             and canonical
-            and path == Path("/mnt/clid")
+            and path == _DEFAULT_CLYDE_MOUNT_PATH
             and parent == Path("/mnt")
             and parent.stat().st_uid == os.geteuid()
         ):
@@ -238,6 +288,100 @@ def _pid_value(path, uid):
     return int(value)
 
 
+def _process_start_token(path):
+    raw = path.read_bytes()
+    close = raw.rfind(b")")
+    if close < 0:
+        raise ValueError("Clyde's supervisor process state requires review.")
+    fields = raw[close + 1 :].split()
+    if len(fields) <= 19:
+        raise ValueError("Clyde's supervisor process state requires review.")
+    return fields[0], fields[19]
+
+
+def _clyde_supervisor_process_state(pid, configuration):
+    """Return True/False for an identified supervisor, or None if unverifiable."""
+    process = Path("/proc") / str(pid)
+    try:
+        before = _process_start_token(process / "stat")
+        command = (process / "cmdline").read_bytes().split(b"\x00")
+        after = _process_start_token(process / "stat")
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
+    except ValueError:
+        return None
+    if before != after:
+        return None
+    if before[0] == b"Z":
+        return False
+    arguments = [os.fsdecode(value) for value in command if value]
+    if "supervisor.supervisord" not in arguments:
+        return False
+    expected = str(configuration)
+    return any(
+        option in {"-c", "--configuration"}
+        and index + 1 < len(arguments)
+        and arguments[index + 1] == expected
+        for index, option in enumerate(arguments)
+    )
+
+
+def _supervisor_socket_is_live(path):
+    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        client.settimeout(1)
+        client.connect(str(path))
+        return True
+    except (FileNotFoundError, ConnectionRefusedError):
+        return False
+    except OSError as error:
+        if error.errno in {errno.ENOENT, errno.ECONNREFUSED}:
+            return False
+        return None
+    finally:
+        client.close()
+
+
+def _control_file_stamp(path, uid, *, socket_file=False):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    valid_type = (
+        stat.S_ISSOCK(info.st_mode) if socket_file else stat.S_ISREG(info.st_mode)
+    )
+    if (
+        not valid_type
+        or info.st_uid != uid
+        or info.st_nlink != 1
+        or (not socket_file and (info.st_mode & 0o022 or info.st_size > 32))
+    ):
+        raise ValueError("Clyde's saved supervisor control state requires review.")
+    return (
+        info.st_dev,
+        info.st_ino,
+        info.st_mode,
+        info.st_uid,
+        info.st_nlink,
+        info.st_size,
+        info.st_mtime_ns,
+        info.st_ctime_ns,
+    )
+
+
+def _unlink_stale_control_file(path, uid, stamp, *, socket_file=False):
+    if stamp is None:
+        return
+    current = _control_file_stamp(path, uid, socket_file=socket_file)
+    if current is None:
+        return
+    if current != stamp:
+        raise ValueError("Clyde's supervisor control state changed during review.")
+    path.unlink()
+
+
 def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
     """Return a dynamic command and env without changing the saved command.
 
@@ -265,21 +409,6 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
     databases = _absolute(
         env.get("USER_DB_CONTENT") or root / "data/db_content", "database directory"
     )
-    engine = _absolute(
-        env.get("CLID_ENGINE_BIN") or root / "bin/clid-engine", "mount binary"
-    )
-    if not engine.is_file() or engine.is_symlink() or not os.access(engine, os.X_OK):
-        raise ValueError(
-            "Clyde's built-in mount binary is missing or unsafe; reinstall its selected source before starting."
-        )
-    for directory in (config_dir, logs, databases):
-        _own_directory(directory, uid, gid)
-    # Keep native cache contents on persistent storage, never in the extracted
-    # source tree or the container's writable /user/cache layer.
-    cache = _absolute(
-        env.get("CLID_ENGINE_CACHE_DIR") or databases / "engine-cache",
-        "mount cache directory",
-    )
     native_value = cli_native_config(config)
     native = native_value or {}
     builtin = native.get("Built-in Mount") or {}
@@ -296,6 +425,40 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
             and str(usenet.get("provider") or "").lower() == "builtin"
         )
         or (native_value is None and cli_mount_backend(config) == "builtin")
+    )
+    bundled_engine = _absolute(root / "bin/clid-engine", "mount binary")
+    persistent_engine = (
+        _absolute(data_root or "/data", "data directory") / "cli_debrid/bin/clid-engine"
+    )
+    engine_override = env.get("CLID_ENGINE_BIN")
+    if engine_override:
+        configured_engine = _absolute(engine_override, "mount binary")
+        if _safe_executable(configured_engine):
+            engine = configured_engine
+        elif configured_engine == bundled_engine and _safe_executable(
+            persistent_engine
+        ):
+            # Older DUMB process settings pin Clyde's source-tree default. If
+            # an updater omits that binary, prefer our persistent same-source
+            # build instead of rejecting an otherwise valid configuration.
+            engine = persistent_engine
+        else:
+            engine = configured_engine
+    else:
+        engine = (
+            bundled_engine if _safe_executable(bundled_engine) else persistent_engine
+        )
+    if prepare_storage and not _safe_executable(engine):
+        raise ValueError(
+            "Clyde's built-in mount binary is missing or unsafe while the feature is enabled; build or install the engine before starting."
+        )
+    for directory in (config_dir, logs, databases):
+        _own_directory(directory, uid, gid)
+    # Keep native cache contents on persistent storage, never in the extracted
+    # source tree or the container's writable /user/cache layer.
+    cache = _absolute(
+        env.get("CLID_ENGINE_CACHE_DIR") or databases / "engine-cache",
+        "mount cache directory",
     )
     if prepare_storage and str(builtin.get("cache_dir") or "").strip():
         cache = _absolute(builtin["cache_dir"], "configured mount cache directory")
@@ -319,60 +482,47 @@ def prepare_clyde_launch(config, data_root, uid, gid, *, control_root=None):
     )
     _own_directory(private, uid, gid, private=True)
     socket = private / "supervisor.sock"
+    pid = private / "supervisor.pid"
+    configuration = private / "supervisord.conf"
     if len(os.fsencode(socket)) > 100:
         raise ValueError("Clyde's private supervisor socket path is too long.")
-    for name in ("supervisor.sock", "supervisor.pid"):
-        path = private / name
+    for path in (socket, pid):
         if path.is_symlink():
             raise ValueError(
                 "Clyde's supervisor control state cannot follow symbolic links."
             )
-        if name == "supervisor.sock" and path.exists():
-            info = path.lstat()
-            if (
-                not stat.S_ISSOCK(info.st_mode)
-                or info.st_uid != uid
-                or info.st_nlink != 1
-            ):
-                raise ValueError("Clyde's saved supervisor socket requires review.")
-    pid = private / "supervisor.pid"
-    stale = []
-    if socket.exists():
-        original = socket.lstat()
-        with unix_socket.socket(unix_socket.AF_UNIX, unix_socket.SOCK_STREAM) as probe:
-            probe.settimeout(0.25)
-            try:
-                probe.connect(str(socket))
-            except ConnectionRefusedError:
-                stale.append((socket, original))
-            except OSError as error:
-                raise ValueError(
-                    "Clyde's supervisor socket requires review."
-                ) from error
-            else:
-                raise ValueError("Clyde's private supervisor is already running.")
-    if pid.exists():
-        original = pid.lstat()
-        saved_pid = _pid_value(pid, uid)
-        try:
-            os.kill(saved_pid, 0)
-        except ProcessLookupError:
-            stale.append((pid, original))
-        else:
-            raise ValueError(
-                "Clyde's private supervisor is already running; stop it before preparing another launch."
-            )
-    for candidate, original in stale:
-        current = candidate.lstat()
-        if (
-            not os.path.samestat(original, current)
-            or current.st_ctime_ns != original.st_ctime_ns
-        ):
-            raise ValueError("Clyde's control state changed during recovery.")
-        candidate.unlink()
+    pid_stamp = _control_file_stamp(pid, uid)
+    socket_stamp = _control_file_stamp(socket, uid, socket_file=True)
+    saved_pid = _pid_value(pid, uid) if pid_stamp is not None else None
+    process_state = (
+        _clyde_supervisor_process_state(saved_pid, configuration)
+        if saved_pid is not None
+        else False
+    )
+    socket_state = (
+        _supervisor_socket_is_live(socket) if socket_stamp is not None else False
+    )
+    if process_state is None or socket_state is None:
+        raise ValueError(
+            "Clyde's saved supervisor state cannot be verified; review it."
+        )
+    if process_state:
+        raise ValueError(
+            "Clyde's private supervisor process is already running; "
+            "stop it before preparing another launch."
+        )
+    if socket_state:
+        raise ValueError(
+            "Clyde's supervisor socket is active but its saved process does not "
+            "match; review it before launching."
+        )
+    # A missing process or a PID reused by another program is stale state when
+    # the private supervisor socket also refuses connections. Remove only the
+    # validated files; never signal the process currently using that PID.
+    _unlink_stale_control_file(pid, uid, pid_stamp)
+    _unlink_stale_control_file(socket, uid, socket_stamp, socket_file=True)
     launcher = private / "launch.py"
     ctl = private / "control.py"
-    configuration = private / "supervisord.conf"
     # Native Linux source normally delegates this first synchronization to its
     # Docker startup script, which also manages unrelated Battery/Phalanx jobs.
     # Synchronize only the optional mount, then become the unchanged main app.

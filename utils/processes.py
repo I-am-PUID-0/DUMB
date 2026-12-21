@@ -29,6 +29,7 @@ from utils.startup_readiness import (
     startup_failure_fingerprint,
     startup_history_subject,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy
 import copy
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -39,6 +40,44 @@ import pwd
 from json import dump
 
 STARTUP_TERMINAL_PHASES = {"ready", "degraded", "recovery_required", "shutting_down"}
+
+
+def _process_stop_error(result):
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and result and result[0] is False:
+        reason = result[1] if len(result) > 1 else None
+        return (
+            str(reason)
+            if reason
+            else "The process handler refused to stop the service."
+        )
+    return None
+
+
+def _atomic_write_running_processes_file(file_path, running_processes):
+    directory = os.path.dirname(file_path) or "."
+    os.makedirs(directory, exist_ok=True)
+    descriptor, temporary_path = tempfile.mkstemp(
+        prefix=".running-processes-", suffix=".tmp", dir=directory
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            dump(running_processes, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            mode = os.stat(file_path).st_mode & 0o777
+        except FileNotFoundError:
+            mode = 0o644
+        os.chmod(temporary_path, mode)
+        os.replace(temporary_path, file_path)
+    except Exception:
+        try:
+            os.unlink(temporary_path)
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def _process_identity(user_id, group_id):
@@ -126,6 +165,9 @@ class ProcessHandler:
         self.setup_tracker_lock = threading.Lock()
         self.auto_restart_state = {}
         self.auto_restart_lock = threading.Lock()
+        self._service_lifecycle_lock = threading.Lock()
+        self._service_start_inflight = 0
+        self._service_reset_in_progress = False
         self.auto_restart_thread = None
         self._intentional_stop_pids = set()
         self.preinstall_complete = False
@@ -899,12 +941,9 @@ class ProcessHandler:
         if self.external_processes:
             running_processes.update(self.external_processes)
         file_path = "/healthcheck/running_processes.json"
-        directory = os.path.dirname(file_path)
 
         try:
-            os.makedirs(directory, exist_ok=True)
-            with open(file_path, "w") as f:
-                dump(running_processes, f)
+            _atomic_write_running_processes_file(file_path, running_processes)
         except Exception as e:
             self.logger.error(f"Failed to write running processes file: {e}")
 
@@ -941,6 +980,112 @@ class ProcessHandler:
 
     @track_start
     def start_process(
+        self,
+        process_name,
+        config_dir=None,
+        command=None,
+        instance_name=None,
+        suppress_logging=False,
+        env=None,
+        prepared_only=False,
+    ):
+        """Admit a managed process start unless service cleanup owns lifecycle."""
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                return (
+                    False,
+                    "A service removal is cleaning managed files; process starts are temporarily blocked.",
+                )
+            self._service_start_inflight += 1
+        try:
+            return self._start_process_with_admission(
+                process_name,
+                config_dir=config_dir,
+                command=command,
+                instance_name=instance_name,
+                suppress_logging=suppress_logging,
+                env=env,
+                prepared_only=prepared_only,
+            )
+        finally:
+            with self._service_lifecycle_lock:
+                self._service_start_inflight -= 1
+
+    @contextmanager
+    def service_reset_guard(self, process_name):
+        """Exclude managed sibling writers while service files are removed."""
+        internal_name = self._prefixed_name(process_name)
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                raise ServiceLifecycleBusy(
+                    "Another service removal is already in progress."
+                )
+            if self._service_start_inflight:
+                raise ServiceLifecycleBusy(
+                    "A DUMB-managed process is still starting. Wait for it to finish and retry service removal."
+                )
+
+            try:
+                process_details = {
+                    details.get("internal_name"): details.get("name")
+                    for details in list(self.processes.values())
+                    if isinstance(details, dict)
+                }
+                process_snapshot = list(self.process_names.items())
+                external_snapshot = list(self.external_processes.items())
+            except RuntimeError as error:
+                raise ServiceLifecycleBusy(
+                    "DUMB's process roster changed during service removal; retry after it settles."
+                ) from error
+            active_siblings = []
+            for name, process in process_snapshot:
+                process_name_from_details = process_details.get(name)
+                if name == internal_name or process_name_from_details == process_name:
+                    continue
+                try:
+                    running = process.poll() is None
+                except Exception:
+                    running = True
+                if running:
+                    active_siblings.append(process_name_from_details or name)
+
+            user_id = CONFIG_MANAGER.get("puid")
+            for name, pid in external_snapshot:
+                if name == process_name:
+                    continue
+                try:
+                    external_pid = int(pid)
+                except (TypeError, ValueError, OverflowError):
+                    active_siblings.append(name)
+                    continue
+                if external_pid == os.getpid():
+                    continue
+                try:
+                    external_process = psutil.Process(external_pid)
+                    external_user_id = external_process.uids().effective
+                except psutil.NoSuchProcess:
+                    continue
+                except (psutil.AccessDenied, AttributeError, OSError, ValueError):
+                    active_siblings.append(name)
+                    continue
+                if external_user_id == user_id:
+                    active_siblings.append(name)
+
+            if active_siblings:
+                names = ", ".join(sorted(set(map(str, active_siblings))))
+                raise ServiceLifecycleBusy(
+                    "Stop the other DUMB-managed processes before removing this service; "
+                    f"they share PUID {user_id}: {names}."
+                )
+            self._service_reset_in_progress = True
+
+        try:
+            yield
+        finally:
+            with self._service_lifecycle_lock:
+                self._service_reset_in_progress = False
+
+    def _start_process_with_admission(
         self,
         process_name,
         config_dir=None,
@@ -1294,7 +1439,7 @@ class ProcessHandler:
                 }
                 success, error = prepare_cli_debrid_runtime(
                     launch_config,
-                    CONFIG_MANAGER.get("data_root", "/data"),
+                    CONFIG_MANAGER.get("data_root") or "/data",
                     user_id,
                     group_id,
                 )
@@ -1325,6 +1470,20 @@ class ProcessHandler:
                     if requested_env is None
                     else {**(config_env or {}), **requested_env}
                 )
+                if key == "navidrome":
+                    from utils.navidrome_settings import (
+                        navidrome_process_environment,
+                        remove_public_navidrome_key,
+                    )
+
+                    if remove_public_navidrome_key(config):
+                        CONFIG_MANAGER.save_config(
+                            config.get("process_name") or process_name
+                        )
+
+                    env = navidrome_process_environment(
+                        env, config.get("config_dir") or "/config/navidrome"
+                    )
                 if key == "emby":
                     try:
                         from utils.emby_settings import patch_emby_config
@@ -1369,7 +1528,7 @@ class ProcessHandler:
                             "command": command,
                             "env": env or {},
                         },
-                        CONFIG_MANAGER.get("data_root", "/data"),
+                        CONFIG_MANAGER.get("data_root") or "/data",
                         user_id,
                         group_id,
                     )
@@ -2152,7 +2311,10 @@ class ProcessHandler:
                             process_description,
                             process_group,
                         )
-                        return False, "Managed process group did not terminate."
+                        return (
+                            False,
+                            "The process group remained active after forced shutdown.",
+                        )
                     else:
                         self.logger.info(
                             f"{process_description} process forcefully terminated."
@@ -2205,11 +2367,12 @@ class ProcessHandler:
                     )
             if readiness_stop is not None:
                 self._record_readiness_stopped(*readiness_stop)
+            return True
         except Exception as e:
             self.logger.error(
                 f"Error occurred while stopping {process_description}: {e}"
             )
-            return False, "Managed service shutdown failed."
+            return False, "Service shutdown failed; inspect backend logs."
         finally:
             if intentional_pid is not None:
                 self._intentional_stop_pids.discard(intentional_pid)
@@ -2373,6 +2536,7 @@ class ProcessHandler:
         self.logger.info("Shutdown signal received. Cleaning up...")
         processes_to_stop = list(self.process_names.keys())
         self.logger.info("Processes to stop: %s", ", ".join(processes_to_stop))
+        stop_failures = []
 
         by_key = self._collect_enabled_processes_by_key()
         tiers = [
@@ -2441,9 +2605,14 @@ class ProcessHandler:
                 for future in as_completed(futures):
                     name = futures[future]
                     try:
-                        future.result()
-                        self.logger.info("%s has been stopped successfully.", name)
+                        stop_error = _process_stop_error(future.result())
+                        if stop_error:
+                            stop_failures.append((name, stop_error))
+                            self.logger.error("Could not stop %s: %s", name, stop_error)
+                        else:
+                            self.logger.info("%s has been stopped successfully.", name)
                     except Exception as e:
+                        stop_failures.append((name, "shutdown failed"))
                         self.logger.error("Error stopping %s: %s", name, e)
 
         for tier_name, keys in tiers:
@@ -2467,12 +2636,27 @@ class ProcessHandler:
                                 )
                                 for pgagent_name in pgagent_names:
                                     try:
-                                        self.stop_process(pgagent_name)
-                                        self.logger.info(
-                                            "%s has been stopped successfully.",
-                                            pgagent_name,
+                                        stop_error = _process_stop_error(
+                                            self.stop_process(pgagent_name)
                                         )
+                                        if stop_error:
+                                            stop_failures.append(
+                                                (pgagent_name, stop_error)
+                                            )
+                                            self.logger.error(
+                                                "Could not stop %s: %s",
+                                                pgagent_name,
+                                                stop_error,
+                                            )
+                                        else:
+                                            self.logger.info(
+                                                "%s has been stopped successfully.",
+                                                pgagent_name,
+                                            )
                                     except Exception as e:
+                                        stop_failures.append(
+                                            (pgagent_name, "shutdown failed")
+                                        )
                                         self.logger.error(
                                             "Error stopping %s: %s",
                                             pgagent_name,
@@ -2480,9 +2664,18 @@ class ProcessHandler:
                                         )
                             self._log_postgres_connections()
                         try:
-                            self.stop_process(name)
-                            self.logger.info("%s has been stopped successfully.", name)
+                            stop_error = _process_stop_error(self.stop_process(name))
+                            if stop_error:
+                                stop_failures.append((name, stop_error))
+                                self.logger.error(
+                                    "Could not stop %s: %s", name, stop_error
+                                )
+                            else:
+                                self.logger.info(
+                                    "%s has been stopped successfully.", name
+                                )
                         except Exception as e:
+                            stop_failures.append((name, "shutdown failed"))
                             self.logger.error("Error stopping %s: %s", name, e)
                 continue
 
@@ -2508,14 +2701,25 @@ class ProcessHandler:
                 for future in as_completed(futures):
                     name = futures[future]
                     try:
-                        future.result()
-                        self.logger.info("%s has been stopped successfully.", name)
+                        stop_error = _process_stop_error(future.result())
+                        if stop_error:
+                            stop_failures.append((name, stop_error))
+                            self.logger.error("Could not stop %s: %s", name, stop_error)
+                        else:
+                            self.logger.info("%s has been stopped successfully.", name)
                     except Exception as e:
+                        stop_failures.append((name, "shutdown failed"))
                         self.logger.error("Error stopping %s: %s", name, e)
         self._update_running_processes_file()
         self.shutdown_threads()
         time.sleep(5)
-        self.unmount_all()
+        if stop_failures:
+            self.logger.critical(
+                "Skipping mount cleanup because managed services did not stop safely: %s",
+                ", ".join(sorted({name for name, _reason in stop_failures})),
+            )
+        else:
+            self.unmount_all()
         uvicorn.Server.should_exit = True
         self.logger.info("Shutdown complete.")
         sys.exit(exit_code)
@@ -2565,33 +2769,51 @@ class ProcessHandler:
                 for process_name, process in list(self.process_names.items()):
                     if self.shutting_down:
                         break
-                    policy = self._get_service_restart_policy(process_name)
-                    if not policy:
-                        continue
-                    if not policy.get("restart_on_unhealthy", True):
-                        continue
-                    if self._is_restart_disabled(process_name):
-                        continue
-                    if not process or process.poll() is not None:
-                        continue
-                    grace_period = policy.get(
-                        "grace_period_seconds", default_grace_period
-                    )
-                    if not self._is_ready_for_healthcheck(
-                        process_name, grace_period, monitor_started_at
-                    ):
-                        continue
-                    if not self._is_healthcheck_due(process_name, policy):
-                        continue
-                    healthy, reason = self._check_process_health(
-                        process_name, process.pid
-                    )
-                    should_restart = self._record_healthcheck_result(
-                        process_name, healthy, reason, policy
-                    )
-                    self._set_last_healthcheck_time(process_name)
-                    if should_restart and reason:
-                        self._maybe_schedule_restart(process_name, reason)
+                    healthcheck_started = False
+                    try:
+                        policy = self._get_service_restart_policy(process_name)
+                        if not policy:
+                            continue
+                        if not policy.get("restart_on_unhealthy", True):
+                            continue
+                        if self._is_restart_disabled(process_name):
+                            continue
+                        if not process or process.poll() is not None:
+                            continue
+                        grace_period = policy.get(
+                            "grace_period_seconds", default_grace_period
+                        )
+                        if not self._is_ready_for_healthcheck(
+                            process_name, grace_period, monitor_started_at
+                        ):
+                            continue
+                        if not self._is_healthcheck_due(process_name, policy):
+                            continue
+                        healthcheck_started = True
+                        healthy, reason = self._check_process_health(
+                            process_name, process.pid
+                        )
+                        should_restart = self._record_healthcheck_result(
+                            process_name, healthy, reason, policy
+                        )
+                        self._set_last_healthcheck_time(process_name)
+                        if should_restart and reason:
+                            self._maybe_schedule_restart(process_name, reason)
+                    except Exception as error:
+                        self.logger.error(
+                            "Auto-restart monitor failed for %s (%s); continuing with remaining services.",
+                            process_name,
+                            type(error).__name__,
+                        )
+                        if healthcheck_started:
+                            try:
+                                self._set_last_healthcheck_time(process_name)
+                            except Exception as timestamp_error:
+                                self.logger.error(
+                                    "Auto-restart monitor could not record the failed check time for %s (%s).",
+                                    process_name,
+                                    type(timestamp_error).__name__,
+                                )
                 time.sleep(5)
 
         self.auto_restart_thread = threading.Thread(
@@ -2685,6 +2907,13 @@ class ProcessHandler:
             state["last_healthcheck_time"] = time.time()
 
     def _record_healthcheck_result(self, process_name, healthy, reason, policy):
+        if healthy is None:
+            with self.auto_restart_lock:
+                state = self._get_restart_state(process_name)
+                state["unhealthy_count"] = 0
+                state["readiness_state"] = "starting"
+            return False
+
         if healthy:
             key, config = self._get_silo_context(process_name)
             if key == "silo":
@@ -2930,8 +3159,33 @@ class ProcessHandler:
                     self._clear_pending_restart(process_name)
                     return
                 if process_name in self.process_names:
-                    if refused(self.stop_process(process_name, disable_restart=False)):
-                        self._clear_pending_restart(process_name)
+                    try:
+                        stop_error = _process_stop_error(
+                            self.stop_process(process_name, disable_restart=False)
+                        )
+                    except Exception:
+                        stop_error = "Service shutdown failed; inspect backend logs."
+                    if stop_error:
+                        message = (
+                            f"Could not stop {process_name} safely before auto-restart: "
+                            f"{stop_error}"
+                        )
+                        with self.auto_restart_lock:
+                            state = self._get_restart_state(process_name)
+                            state["restart_attempts"] += 1
+                            state["recent_attempts"].append(time.time())
+                            state["restart_failures"] += 1
+                            state["last_failure_reason"] = message
+                            state["pending"] = False
+                            state["next_restart_time"] = None
+                        self.logger.error(message)
+                        notify_event(
+                            "service.auto_restart.failed",
+                            "critical",
+                            f"Auto-restart failed for {process_name}",
+                            redact_sensitive_log_data(message),
+                            service_name=process_name,
+                        )
                         return
 
                 with self.auto_restart_lock:
@@ -3024,6 +3278,8 @@ class ProcessHandler:
 
     def _check_process_health(self, process_name, pid):
         health = self.get_process_health(process_name, pid)
+        if health["status"] == "starting":
+            return None, health["reason"]
         return health["status"] != "unhealthy", health["reason"]
 
     def get_process_health(self, process_name, pid):

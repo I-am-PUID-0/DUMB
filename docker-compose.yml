@@ -10,11 +10,13 @@ services:
       - /home/username/docker/DUMB/config:/config
       - /home/username/docker/DUMB/log:/log
       - /home/username/docker/DUMB/data:/data
-      - /home/username/docker/DUMB/mnt/debrid:/mnt/debrid
+      - /home/username/docker/DUMB/mnt/debrid:/mnt/debrid:rshared
     environment:
       - TZ=
       - PUID=
       - PGID=
+      # Keep the running frontend aligned with the version baked into this image.
+      - DUMB_FRONTEND_SYNC_SOURCE=1
     ports:
       - "3005:3005"
     devices:

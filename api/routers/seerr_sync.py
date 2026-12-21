@@ -8,7 +8,12 @@ from pydantic import BaseModel
 from utils.dependencies import get_optional_current_user
 from utils.config_loader import CONFIG_MANAGER
 from utils.global_logger import logger
-from utils.seerr_sync import _join_url, _seerr_req, read_sync_state, clear_sync_failures
+from utils.seerr_sync import (
+    _join_url,
+    _load_sync_state as _load_persistent_sync_state,
+    _seerr_req,
+    clear_failed_sync_requests,
+)
 import time
 import urllib.error
 
@@ -18,6 +23,11 @@ seerr_sync_router = APIRouter()
 class SeerrSyncTestRequest(BaseModel):
     url: str
     api_key: str
+
+
+def _load_sync_state() -> dict:
+    """Load sync state while retaining the API's empty initial-state response."""
+    return _load_persistent_sync_state(default_state={})
 
 
 def _get_sync_config() -> dict:
@@ -60,7 +70,7 @@ async def get_seerr_sync_status(
             "status": "disabled",
         }
 
-    state = await run_in_threadpool(read_sync_state)
+    state = await run_in_threadpool(_load_sync_state)
     if not state:
         return {
             "enabled": True,
@@ -103,7 +113,7 @@ async def get_seerr_sync_failed(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get list of failed sync requests with details."""
-    state = await run_in_threadpool(read_sync_state)
+    state = await run_in_threadpool(_load_sync_state)
     failed = state.get("failed", {})
 
     # Transform to more readable format
@@ -135,7 +145,8 @@ async def get_seerr_sync_state(
     current_user: str = Depends(get_optional_current_user),
 ):
     """Get full raw sync state (for debugging)."""
-    return await run_in_threadpool(read_sync_state)
+    state = await run_in_threadpool(_load_sync_state)
+    return state
 
 
 @seerr_sync_router.post("/test")
@@ -176,10 +187,13 @@ async def clear_failed_requests(
                     status_code=409,
                     detail="Seerr sync state is paused during backup or recovery.",
                 )
-            cleared = await run_in_threadpool(clear_sync_failures, fingerprint)
-        if cleared is None:
-            return {"message": "No failed requests to clear", "cleared": 0}
-        return {"message": f"Cleared {cleared} failed request(s)", "cleared": cleared}
+            cleared = await run_in_threadpool(clear_failed_sync_requests, fingerprint)
+        message = (
+            f"Cleared {cleared} failed request(s)"
+            if cleared
+            else "No failed requests to clear"
+        )
+        return {"message": message, "cleared": cleared}
     except HTTPException:
         raise
     except Exception:

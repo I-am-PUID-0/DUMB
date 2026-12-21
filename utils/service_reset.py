@@ -7,21 +7,23 @@ shared caches, and PostgreSQL databases are outside this boundary.
 
 from __future__ import annotations
 
-from utils.lifecycle_guard import reserve_cleanup, require_stopped
 import copy
+import hashlib
+import hmac
 import json
 import os
 import re
-import hashlib
-import hmac
 import secrets
-from contextlib import contextmanager, ExitStack
 import stat
 import tempfile
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+from utils.service_lifecycle import ServiceLifecycleBusy
+
+# API routes supply the persistent auth secret; keep direct helper calls opaque too.
+_PROCESS_SERVICE_RESET_TOKEN_SECRET = secrets.token_bytes(32)
 
 
 class ServiceResetError(ValueError):
@@ -118,6 +120,8 @@ def _directory_fields(service_key: str) -> tuple[str, ...]:
         return (*DIRECTORY_FIELDS, "runtime_dir")
     if service_key == "silo":
         return (*DIRECTORY_FIELDS, "runtime_dir")
+    if service_key in {"navidrome", "kavita"}:
+        return ("runtime_dir", *DIRECTORY_FIELDS)
     return DIRECTORY_FIELDS
 
 
@@ -324,6 +328,19 @@ def _other_owned_roots(
             roots.append(
                 (process_name, os.path.realpath(_normalized_absolute(persistent)))
             )
+        if service_key == "navidrome":
+            from utils.navidrome_settings import navidrome_database_path
+
+            try:
+                database_path = navidrome_database_path(entry)
+            except (OSError, TypeError, ValueError):
+                database_path = None
+            if database_path is not None:
+                try:
+                    database_parent = _normalized_absolute(str(database_path.parent))
+                except ServiceResetError:
+                    continue
+                roots.append((process_name, os.path.realpath(database_parent)))
     return roots
 
 
@@ -343,6 +360,198 @@ def _is_shared_directory(
         ):
             owners.append(process_name)
     return sorted(set(owners))
+
+
+def _navidrome_database_root(data_root: Any) -> str | None:
+    try:
+        root = _normalized_absolute(data_root or "/data")
+    except ServiceResetError:
+        return None
+    if root == "/":
+        return None
+
+    container_roots = {"/config", "/data"}
+    extra_protected_roots = {
+        "/bin",
+        "/boot",
+        "/dev",
+        "/lib",
+        "/lib64",
+        "/proc",
+        "/root",
+        "/run",
+        "/sbin",
+        "/sys",
+    }
+    if any(
+        protected != "/"
+        and protected not in container_roots
+        and (root == protected or _is_within(root, protected))
+        for protected in PROTECTED_PATHS | extra_protected_roots
+    ):
+        return None
+    if os.path.realpath(root) != root:
+        return None
+
+    database_root = _normalized_absolute(os.path.join(root, "navidrome"))
+    if (
+        database_root in PROTECTED_PATHS
+        or os.path.realpath(database_root) != database_root
+    ):
+        return None
+    return database_root
+
+
+def _navidrome_external_database_targets(
+    service: dict[str, Any],
+    accepted_directories: list[str],
+    other_roots: list[tuple[str, str]],
+    managed_database_root: str | None,
+) -> tuple[list[dict[str, Any]], list[str], bool]:
+    """Plan exact SQLite-file removal or retain the key when ownership is unclear."""
+    from utils.navidrome_settings import (
+        NavidromeConfigurationError,
+        navidrome_database_path,
+    )
+
+    try:
+        database_path = navidrome_database_path(service)
+    except (NavidromeConfigurationError, OSError, ValueError):
+        return (
+            [],
+            [
+                "Navidrome's SQLite location could not be resolved; its config directory and private encryption key will be retained. Fix ND_DBPATH or the Navidrome configuration file before removing it."
+            ],
+            True,
+        )
+    if database_path is None:
+        return [], [], False
+
+    try:
+        path = _normalized_absolute(str(database_path))
+    except ServiceResetError:
+        return (
+            [],
+            [
+                "Navidrome's SQLite location is not an absolute file path; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+
+    if os.path.realpath(path) != path:
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} uses a symbolic link; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+    if path in PROTECTED_PATHS or any(
+        _is_within(path, protected)
+        for protected in PROTECTED_PATHS - {"/", "/config", "/data"}
+    ):
+        return (
+            [],
+            [
+                "Navidrome's SQLite path is protected system or shared storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+    if any(_is_within(path, directory) for directory in accepted_directories):
+        return [], [], False
+    if not managed_database_root or not _is_within(path, managed_database_root):
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} is outside DUMB-managed Navidrome storage; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+
+    for field in _directory_fields("navidrome"):
+        directory = service.get(field)
+        if not isinstance(directory, str) or not directory.startswith("/"):
+            continue
+        normalized = _normalized_absolute(directory)
+        if _is_within(path, normalized):
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite path {path} is inside a directory that was retained; its config directory and private encryption key will also be retained."
+                ],
+                True,
+            )
+
+    music_folder = service.get("music_folder")
+    if isinstance(music_folder, str) and music_folder.startswith("/"):
+        if _is_within(path, _normalized_absolute(music_folder)):
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite path {path} is inside its music library; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+
+    shared_with = _is_shared_directory(path, other_roots, protect_ancestor_roots=True)
+    if shared_with:
+        owners = ", ".join(shared_with)
+        return (
+            [],
+            [
+                f"Navidrome's SQLite path {path} is inside a path also used by {owners}; its config directory and private encryption key will be retained."
+            ],
+            True,
+        )
+
+    targets = []
+    # Remove SQLite journals before the main file in case a partially applied
+    # cleanup must leave a recoverable database behind.
+    suffixes = ("-wal", "-shm", "-journal", "")
+    for suffix in suffixes:
+        candidate = path + suffix
+        try:
+            info = os.lstat(candidate)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} could not be inspected; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        if not stat.S_ISREG(info.st_mode) or os.path.realpath(candidate) != candidate:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} is not a regular local file; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        if info.st_nlink > 1:
+            return (
+                [],
+                [
+                    f"Navidrome's SQLite file {candidate} has multiple hard links; its config directory and private encryption key will be retained."
+                ],
+                True,
+            )
+        targets.append(
+            {
+                "path": candidate,
+                "resolved_path": candidate,
+                "kind": "file",
+                "source": "navidrome_database" + (suffix or "_main"),
+                "operation": "delete_file",
+                "exists": True,
+                "managed_root": managed_database_root,
+                "device": info.st_dev,
+                "inode": info.st_ino,
+            }
+        )
+    return targets, [], False
 
 
 def _directory_allowed(path: str, allowed_roots: list[str]) -> bool:
@@ -430,6 +639,28 @@ def _sabnzbd_cleanup_warning(path: str, config: dict) -> str | None:
     return None
 
 
+def _managed_runtime_cleanup_warning(path: str, service_key: str) -> str | None:
+    if os.path.islink(path):
+        return f"Retained symbolic-link runtime {path}."
+    if not _path_exists(path):
+        return None
+    if service_key == "navidrome":
+        from utils.navidrome_installer import navidrome_runtime_owned
+
+        runtime_owned = navidrome_runtime_owned
+    else:
+        from utils.kavita_installer import kavita_runtime_owned
+
+        runtime_owned = kavita_runtime_owned
+    if not os.path.isdir(path) or not runtime_owned(path):
+        service_name = "Navidrome" if service_key == "navidrome" else "Kavita"
+        return (
+            f"Retained {path}: it is not a recognized controller-owned "
+            f"{service_name} runtime."
+        )
+    return None
+
+
 def _candidate_targets(
     config_manager, defaults: dict[str, Any], resolved: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -446,8 +677,12 @@ def _candidate_targets(
     candidates: list[tuple[str, str, str]] = []
     allowed_roots = _default_owned_roots(defaults, service_key)
 
-    persistent = _persistent_data_path(
-        config_manager.config, service_key, instance_name, current
+    persistent = (
+        None
+        if service_key in {"navidrome", "kavita"}
+        else _persistent_data_path(
+            config_manager.config, service_key, instance_name, current
+        )
     )
     if persistent:
         if service_key in {"audiobookshelf", "chaptarr"}:
@@ -506,11 +741,24 @@ def _candidate_targets(
             if warning:
                 warnings.append(warning)
                 continue
+        if service_key in {"navidrome", "kavita"} and source == "runtime_dir":
+            warning = _managed_runtime_cleanup_warning(path, service_key)
+            if warning:
+                warnings.append(warning)
+                continue
         shared_with = _is_shared_directory(
             path,
             other_roots,
             protect_ancestor_roots=service_key
-            in {"audiobookshelf", "chaptarr", "silo", "sabnzbd", "cleanuparr"},
+            in {
+                "audiobookshelf",
+                "chaptarr",
+                "silo",
+                "sabnzbd",
+                "cleanuparr",
+                "navidrome",
+                "kavita",
+            },
         )
         if shared_with:
             warnings.append(
@@ -522,16 +770,56 @@ def _candidate_targets(
             continue
         seen_resolved.add(resolved_path)
         accepted_directories.append(path)
-        targets.append(
-            {
-                "path": path,
-                "resolved_path": resolved_path,
-                "kind": kind,
-                "source": source,
-                "operation": "clear_directory",
-                "exists": _path_exists(path),
-            }
-        )
+        target = {
+            "path": path,
+            "resolved_path": resolved_path,
+            "kind": kind,
+            "source": source,
+            "operation": "clear_directory",
+            "exists": _path_exists(path),
+        }
+        try:
+            directory_info = os.stat(resolved_path, follow_symlinks=False)
+        except OSError:
+            pass
+        else:
+            if not stat.S_ISDIR(directory_info.st_mode):
+                warnings.append(
+                    f"Retained {path}: the configured cleanup target is not a directory."
+                )
+                continue
+            parent_fd = None
+            directory_fd = None
+            try:
+                parent_path = os.path.dirname(resolved_path)
+                parent_fd = _open_directory_without_symlinks(parent_path)
+                directory_fd = os.open(
+                    os.path.basename(resolved_path),
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=parent_fd,
+                )
+                pinned_parent = os.fstat(parent_fd)
+                pinned_directory = os.fstat(directory_fd)
+                target.update(
+                    {
+                        "device": pinned_directory.st_dev,
+                        "inode": pinned_directory.st_ino,
+                        "parent_device": pinned_parent.st_dev,
+                        "parent_inode": pinned_parent.st_ino,
+                        "mount_id": _mount_id_for_fd(directory_fd),
+                    }
+                )
+            except (OSError, ServiceResetError):
+                warnings.append(
+                    f"Retained {path}: its directory identity and mount could not be pinned safely."
+                )
+                continue
+            finally:
+                if directory_fd is not None:
+                    os.close(directory_fd)
+                if parent_fd is not None:
+                    os.close(parent_fd)
+        targets.append(target)
 
     _, default_template = _default_template(defaults, resolved)
     rclone_shared_config = service_key == "rclone"
@@ -572,6 +860,31 @@ def _candidate_targets(
             }
         )
 
+    if service_key == "navidrome":
+        managed_database_root = _navidrome_database_root(
+            config_manager.config.get("data_root")
+        )
+        database_targets, database_warnings, retain_config = (
+            _navidrome_external_database_targets(
+                current,
+                accepted_directories,
+                other_roots,
+                managed_database_root,
+            )
+        )
+        warnings.extend(database_warnings)
+        if retain_config:
+            targets = [
+                target
+                for target in targets
+                if not (
+                    target["operation"] == "clear_directory"
+                    and target["source"] == "config_dir"
+                )
+            ]
+        else:
+            targets = database_targets + targets
+
     return targets, warnings
 
 
@@ -602,8 +915,61 @@ def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> lis
     ]
 
 
+def _service_reset_preview_token(
+    preview: dict[str, Any], token_secret: str | bytes | None = None
+) -> str:
+    serialized = json.dumps(
+        preview,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    if token_secret is None:
+        key = _PROCESS_SERVICE_RESET_TOKEN_SECRET
+    elif isinstance(token_secret, str):
+        key = token_secret.encode("utf-8")
+    else:
+        key = token_secret
+    if len(key) < 32:
+        raise ServiceResetError("Service reset token secret must be at least 32 bytes.")
+    return hmac.new(key, serialized, hashlib.sha256).hexdigest()
+
+
+def service_reset_preview_token_matches(
+    preview: dict[str, Any], token: str | None
+) -> bool:
+    if not isinstance(token, str):
+        return False
+    expected = preview.get("preview_token")
+    if not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    public_preview = dict(preview)
+    public_target_fields = {
+        "path",
+        "resolved_path",
+        "kind",
+        "source",
+        "operation",
+        "exists",
+    }
+    public_preview["file_targets"] = [
+        {key: value for key, value in target.items() if key in public_target_fields}
+        for target in preview["file_targets"]
+    ]
+    return public_preview
+
+
 def build_service_reset_preview(
-    config_manager, process_name: str, action: str
+    config_manager,
+    process_name: str,
+    action: str,
+    *,
+    _include_private_target_metadata: bool = False,
+    _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
     action = str(action or "reset").strip().lower()
     if action not in {"reset", "remove"}:
@@ -660,10 +1026,10 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
     }
-    if action == "remove":
-        with ExitStack() as stack:
-            _, preview["preview_token"] = _pin_plan(preview, stack)
-    return preview
+    preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
+    if _include_private_target_metadata:
+        return preview
+    return _public_service_reset_preview(preview)
 
 
 def _write_private_config_backup(config_manager, process_name: str) -> str:
@@ -697,118 +1063,258 @@ def _write_private_config_backup(config_manager, process_name: str) -> str:
         raise
 
 
-# Tokens are deliberately short-lived across controller restarts.
-_PREVIEW_KEY = secrets.token_bytes(32)
-_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-
-def _mount_id(fd):
-    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as handle:
-        for line in handle:
-            if line.startswith("mnt_id:"):
-                return int(line.split()[1])
-    raise ServiceResetError("Cannot verify cleanup mount identity.")
-
-
-def _stamp(fd):
-    info = os.fstat(fd)
-    return (info.st_dev, info.st_ino, _mount_id(fd))
-
-
-@contextmanager
-def _open_target(target):
-    # Resolve legitimate service aliases in the planner, then open every
-    # canonical component without following links created after that review.
-    path = Path(target["resolved_path"])
-    if not path.name or str(path) in PROTECTED_PATHS:
-        raise ServiceResetError("Refusing cleanup of a protected path.")
-    with ExitStack() as stack:
-        parent = os.open("/", _DIRECTORY)
-        stack.callback(os.close, parent)
-        for part in path.parts[1:-1]:
-            parent = os.open(part, _DIRECTORY, dir_fd=parent)
-            stack.callback(os.close, parent)
-        directory = target["operation"] == "clear_directory"
-        fd = os.open(
-            path.name,
-            _DIRECTORY if directory else os.O_PATH | os.O_NOFOLLOW,
-            dir_fd=parent,
-        )
-        stack.callback(os.close, fd)
-        if _mount_id(parent) != _mount_id(fd):
-            raise ServiceResetError("Cannot remove a mounted service target.")
-        if not directory and (
-            not stat.S_ISREG(os.fstat(fd).st_mode) or path != Path(target["path"])
-        ):
-            raise ServiceResetError("Expected a regular managed file, not a link.")
-        yield parent, path.name, fd, directory
-
-
-def _pin_plan(preview, stack):
-    handles = []
-    identities = []
+def _mount_id_for_fd(directory_fd: int) -> int:
+    """Return Linux's mount ID for an open directory descriptor."""
     try:
-        for target in preview["file_targets"]:
-            if not target["exists"]:
+        with open(f"/proc/self/fdinfo/{directory_fd}", "r", encoding="ascii") as handle:
+            for line in handle:
+                if line.startswith("mnt_id:"):
+                    return int(line.partition(":")[2].strip())
+    except (OSError, ValueError) as error:
+        raise ServiceResetError(
+            "The managed directory's mount identity could not be verified."
+        ) from error
+    raise ServiceResetError(
+        "The managed directory's mount identity could not be verified."
+    )
+
+
+def _clear_directory_contents(
+    directory_fd: int, expected_mount_id: int | None = None
+) -> None:
+    if expected_mount_id is None:
+        expected_mount_id = _mount_id_for_fd(directory_fd)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    for name in os.listdir(directory_fd):
+        try:
+            entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+
+        if stat.S_ISDIR(entry.st_mode):
+            try:
+                child_fd = os.open(name, flags, dir_fd=directory_fd)
+            except OSError as error:
+                raise ServiceResetError(
+                    "A managed directory changed while it was being cleaned."
+                ) from error
+            try:
+                child = os.fstat(child_fd)
+                if (child.st_dev, child.st_ino) != (entry.st_dev, entry.st_ino):
+                    raise ServiceResetError(
+                        "A managed directory changed while it was being cleaned."
+                    )
+                if _mount_id_for_fd(child_fd) != expected_mount_id:
+                    raise ServiceResetError(
+                        "A managed directory contains a nested mountpoint and cannot be cleaned safely."
+                    )
+                _clear_directory_contents(child_fd, expected_mount_id)
+            finally:
+                os.close(child_fd)
+
+            try:
+                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
                 continue
-            handle = stack.enter_context(_open_target(target))
-            handles.append((target, handle))
-            identities.append((_stamp(handle[0]), _stamp(handle[2])))
+            if not stat.S_ISDIR(current.st_mode) or (
+                current.st_dev,
+                current.st_ino,
+            ) != (entry.st_dev, entry.st_ino):
+                raise ServiceResetError(
+                    "A managed directory changed while it was being cleaned."
+                )
+            try:
+                os.rmdir(name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                continue
+        else:
+            try:
+                os.unlink(name, dir_fd=directory_fd)
+            except FileNotFoundError:
+                continue
+
+
+def _open_directory_without_symlinks(path: str) -> int:
+    """Open an absolute directory by walking each component without following links."""
+    if (
+        os.name != "posix"
+        or not hasattr(os, "O_DIRECTORY")
+        or not hasattr(os, "O_NOFOLLOW")
+        or not all(
+            operation in os.supports_dir_fd
+            for operation in (os.open, os.stat, os.unlink, os.rmdir)
+        )
+    ):
+        raise ServiceResetError(
+            "This platform cannot safely remove managed service paths."
+        )
+
+    absolute_path = _normalized_absolute(path)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    current_fd = os.open(os.path.sep, flags)
+    try:
+        for component in absolute_path.split(os.path.sep):
+            if not component:
+                continue
+            next_fd = os.open(component, flags, dir_fd=current_fd)
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except Exception:
+        os.close(current_fd)
+        raise
+
+
+def _supports_safe_directory_cleanup() -> bool:
+    return (
+        os.name == "posix"
+        and hasattr(os, "O_DIRECTORY")
+        and hasattr(os, "O_NOFOLLOW")
+        and hasattr(os, "supports_fd")
+        and all(
+            operation in os.supports_dir_fd
+            for operation in (os.open, os.stat, os.unlink, os.rmdir)
+        )
+        and os.listdir in os.supports_fd
+    )
+
+
+def _clear_directory(target: dict[str, Any]) -> bool:
+    if not target.get("exists"):
+        return False
+    if not _supports_safe_directory_cleanup():
+        raise ServiceResetError(
+            "This platform cannot safely remove managed service directories."
+        )
+    expected_device = target.get("device")
+    expected_inode = target.get("inode")
+    expected_parent_device = target.get("parent_device")
+    expected_parent_inode = target.get("parent_inode")
+    expected_mount_id = target.get("mount_id")
+    if any(
+        value is None
+        for value in (
+            expected_device,
+            expected_inode,
+            expected_parent_device,
+            expected_parent_inode,
+            expected_mount_id,
+        )
+    ):
+        raise ServiceResetError(
+            "The managed directory changed after the removal preview."
+        )
+
+    path = _normalized_absolute(target["resolved_path"])
+    parent_fd = None
+    directory_fd = None
+    try:
+        parent_fd = _open_directory_without_symlinks(os.path.dirname(path))
+        parent_info = os.fstat(parent_fd)
+        if (parent_info.st_dev, parent_info.st_ino) != (
+            expected_parent_device,
+            expected_parent_inode,
+        ):
+            raise ServiceResetError(
+                "The managed directory changed after the removal preview."
+            )
+        directory_fd = os.open(
+            os.path.basename(path),
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=parent_fd,
+        )
+        directory_info = os.fstat(directory_fd)
+        if (directory_info.st_dev, directory_info.st_ino) != (
+            expected_device,
+            expected_inode,
+        ) or _mount_id_for_fd(directory_fd) != expected_mount_id:
+            raise ServiceResetError(
+                "The managed directory changed after the removal preview."
+            )
+        _clear_directory_contents(directory_fd, expected_mount_id)
+    except ServiceResetError:
+        raise
     except OSError as error:
         raise ServiceResetError(
-            "A cleanup target changed or cannot be opened safely. Preview again."
+            "The managed directory changed or could not be cleared safely."
         ) from error
-    plan = {key: value for key, value in preview.items() if key != "preview_token"}
-    payload = json.dumps([plan, identities], sort_keys=True).encode()
-    return handles, hmac.new(_PREVIEW_KEY, payload, hashlib.sha256).hexdigest()
+    finally:
+        if directory_fd is not None:
+            os.close(directory_fd)
+        if parent_fd is not None:
+            os.close(parent_fd)
+    return True
 
 
-def _walk_managed(fd, mount, *, delete):
-    for name in os.listdir(fd):
-        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-        if stat.S_ISDIR(info.st_mode):
-            child = os.open(name, _DIRECTORY, dir_fd=fd)
-            try:
-                if _mount_id(child) != mount or not os.path.samestat(
-                    info, os.fstat(child)
-                ):
-                    raise ServiceResetError(
-                        "Nested mount or replaced directory; cleanup refused."
-                    )
-                _walk_managed(child, mount, delete=delete)
-                if delete:
-                    if not os.path.samestat(
-                        info, os.stat(name, dir_fd=fd, follow_symlinks=False)
-                    ):
-                        raise ServiceResetError("Directory changed during cleanup.")
-                    os.rmdir(name, dir_fd=fd)
-            finally:
-                os.close(child)
-        else:
-            child = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=fd)
-            try:
-                if _mount_id(child) != mount or not os.path.samestat(
-                    info, os.fstat(child)
-                ):
-                    raise ServiceResetError(
-                        "Nested mount or replaced file; cleanup refused."
-                    )
-                if delete:
-                    os.unlink(name, dir_fd=fd)
-            finally:
-                os.close(child)
+def _delete_navidrome_database_target(target: dict[str, Any]) -> bool:
+    """Unlink a planned Navidrome database file beneath its pinned managed root."""
+    root = _normalized_absolute(target["managed_root"])
+    path = _normalized_absolute(target["path"])
+    if path == root or not _is_within(path, root):
+        raise ServiceResetError(
+            "Navidrome's SQLite file is no longer beneath its managed storage root."
+        )
+
+    relative_path = os.path.relpath(path, root)
+    components = relative_path.split(os.path.sep)
+    if not components or any(part in {"", ".", ".."} for part in components):
+        raise ServiceResetError("Navidrome's SQLite path is invalid.")
+
+    try:
+        parent_fd = _open_directory_without_symlinks(root)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's managed database root could not be opened safely."
+        ) from error
+    try:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        for component in components[:-1]:
+            next_fd = os.open(component, flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+
+        filename = components[-1]
+        try:
+            info = os.stat(filename, dir_fd=parent_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+            raise ServiceResetError(
+                "Navidrome's SQLite file is no longer a regular, uniquely linked file."
+            )
+        if (info.st_dev, info.st_ino) != (target["device"], target["inode"]):
+            raise ServiceResetError(
+                "Navidrome's SQLite file changed after the removal preview. Refresh the preview before confirming."
+            )
+        try:
+            os.unlink(filename, dir_fd=parent_fd)
+        except FileNotFoundError:
+            return False
+        return True
+    except OSError as error:
+        raise ServiceResetError(
+            "Navidrome's SQLite file could not be safely removed."
+        ) from error
+    finally:
+        os.close(parent_fd)
 
 
-def _check_target(handle, *, delete):
-    parent, name, fd, directory = handle
-    if not os.path.samestat(
-        os.stat(name, dir_fd=parent, follow_symlinks=False), os.fstat(fd)
-    ):
-        raise ServiceResetError("The cleanup target changed. Preview again.")
-    if directory:
-        _walk_managed(fd, _mount_id(fd), delete=delete)
-    elif delete:
-        os.unlink(name, dir_fd=parent)
+def _delete_target(target: dict[str, Any]) -> bool:
+    path = target["path"]
+    if target["operation"] == "clear_directory":
+        return _clear_directory(target)
+    if target["operation"] == "delete_file":
+        if str(target.get("source", "")).startswith("navidrome_database"):
+            return _delete_navidrome_database_target(target)
+        if not os.path.lexists(path):
+            return False
+        if os.path.isdir(path) and not os.path.islink(path):
+            raise ServiceResetError(f"Expected a managed file at {path}.")
+        os.unlink(path)
+        return True
+    raise ServiceResetError("Unknown managed cleanup operation.")
 
 
 def _stop_and_verify(process_handler, process_name: str) -> None:
@@ -831,7 +1337,13 @@ def _stop_and_verify(process_handler, process_name: str) -> None:
             except (OSError, AttributeError):
                 process_group = None
 
-    require_stopped(process_handler.stop_process(process_name), ServiceResetError)
+    stop_result = process_handler.stop_process(process_name)
+    if stop_result is False or (
+        isinstance(stop_result, tuple) and bool(stop_result) and stop_result[0] is False
+    ):
+        raise ServiceResetError(
+            "The selected service refused to stop completely; no files or configuration were changed."
+        )
     process_alive = process is not None and process.poll() is None
     group_alive = False
     group_check = getattr(process_handler, "_process_group_alive", None)
@@ -864,6 +1376,15 @@ def _apply_config_reset(
             instances[template_name] = template
     elif instance_name is None:
         template["enabled"] = False
+        if service_key in {"navidrome", "kavita"}:
+            fields = (
+                ("runtime_dir", "config_dir", "data_dir", "music_folder", "port")
+                if service_key == "navidrome"
+                else ("runtime_dir", "config_dir", "data_dir", "port")
+            )
+            for field in fields:
+                if field in resolved["current"]:
+                    template[field] = copy.deepcopy(resolved["current"][field])
         config_manager.config[service_key] = template
     else:
         instances = config_manager.config[service_key].get("instances")
@@ -879,63 +1400,23 @@ def _apply_config_reset(
     config_manager.save_config()
 
 
-def execute_service_reset(
+def _execute_service_reset_after_admission(
     config_manager,
     process_handler,
-    process_name: str,
-    action: str,
-    confirmation: str,
-    *,
-    preview_token=None,
+    preview: dict[str, Any],
+    before_stop: Callable[[], None] | None,
 ) -> dict[str, Any]:
-    with reserve_cleanup(process_name, ServiceResetError), ExitStack() as stack:
-        return _execute_reserved(
-            config_manager,
-            process_handler,
-            process_name,
-            action,
-            confirmation,
-            preview_token,
-            stack,
-        )
-
-
-def _execute_reserved(
-    config_manager,
-    process_handler,
-    process_name,
-    action,
-    confirmation,
-    preview_token,
-    stack,
-):
-    preview = build_service_reset_preview(config_manager, process_name, action)
-    if str(confirmation or "") != preview["confirmation"]:
-        raise ServiceResetError("Confirmation must exactly match the process name.")
-
-    handles = []
-    if preview["action"] == "remove":
-        expected = preview["preview_token"] if preview_token is None else preview_token
-        if not hmac.compare_digest(expected, preview["preview_token"]):
-            raise ServiceResetError("Removal preview changed. Preview again.")
+    if before_stop is not None:
+        before_stop()
     _stop_and_verify(process_handler, preview["process_name"])
-    if preview["action"] == "remove":
-        current = build_service_reset_preview(config_manager, process_name, action)
-        handles, token = _pin_plan(current, stack)
-        if not hmac.compare_digest(expected, token):
-            raise ServiceResetError(
-                "Removal targets changed during shutdown. Preview again."
-            )
-        for _, handle in handles:
-            _check_target(handle, delete=False)
     config_before = copy.deepcopy(config_manager.config)
     backup_path = _write_private_config_backup(config_manager, preview["process_name"])
     removed_paths = []
     try:
         if preview["action"] == "remove":
-            for target, handle in handles:
-                _check_target(handle, delete=True)
-                removed_paths.append(target["path"])
+            for target in preview["file_targets"]:
+                if _delete_target(target):
+                    removed_paths.append(target["path"])
         defaults = _load_defaults(config_manager)
         _apply_config_reset(config_manager, preview, defaults)
     except Exception:
@@ -945,8 +1426,53 @@ def _execute_reserved(
         raise
 
     return {
-        **preview,
+        **_public_service_reset_preview(preview),
         "status": "completed",
         "config_backup_path": backup_path,
         "removed_paths": removed_paths,
     }
+
+
+def execute_service_reset(
+    config_manager,
+    process_handler,
+    process_name: str,
+    action: str,
+    confirmation: str,
+    preview_token: str | None = None,
+    before_stop: Callable[[], None] | None = None,
+    _token_secret: str | bytes | None = None,
+) -> dict[str, Any]:
+    preview = build_service_reset_preview(
+        config_manager,
+        process_name,
+        action,
+        _include_private_target_metadata=True,
+        _token_secret=_token_secret,
+    )
+    if str(confirmation or "") != preview["confirmation"]:
+        raise ServiceResetError("Confirmation must exactly match the process name.")
+    if preview_token is not None and not service_reset_preview_token_matches(
+        preview, preview_token
+    ):
+        raise ServiceResetError(
+            "The service configuration changed after preview. Refresh the preview before confirming."
+        )
+    if preview["action"] == "remove" and not preview_token:
+        raise ServiceResetError(
+            "A current removal preview is required. Refresh the preview before confirming."
+        )
+
+    guard = getattr(process_handler, "service_reset_guard", None)
+    if preview["action"] == "remove" and callable(guard):
+        try:
+            with guard(preview["process_name"]):
+                return _execute_service_reset_after_admission(
+                    config_manager, process_handler, preview, before_stop
+                )
+        except ServiceLifecycleBusy as error:
+            raise ServiceResetError(str(error)) from error
+
+    return _execute_service_reset_after_admission(
+        config_manager, process_handler, preview, before_stop
+    )

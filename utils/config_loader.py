@@ -362,6 +362,22 @@ class ConfigManager:
                     ):
                         inst_cfg["postgres_enabled"] = False
 
+            # Routing belongs to a helper instance. Older defaults put the key
+            # on its family, causing accepted instance choices to be pruned.
+            # Only migrate an unambiguous single-instance legacy assignment;
+            # keep explicit per-instance choices (including []) unchanged.
+            for helper_key in ("neutarr", "profilarr"):
+                helper = existing_config.get(helper_key) or {}
+                legacy_targets = helper.get("arr_instances")
+                helper_instances = helper.get("instances") or {}
+                if isinstance(legacy_targets, list) and len(helper_instances) == 1:
+                    instance = next(iter(helper_instances.values()))
+                    if (
+                        isinstance(instance, dict)
+                        and instance.get("arr_instances") is None
+                    ):
+                        instance["arr_instances"] = copy.deepcopy(legacy_targets)
+
             merged_config = self._merge_configs(
                 copy.deepcopy(existing_config), default_config
             )

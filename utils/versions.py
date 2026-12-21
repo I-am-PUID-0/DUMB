@@ -234,6 +234,7 @@ class Versions:
                 )
             except Exception:
                 config = None
+            is_file = True
             configured_source_marker = isinstance(config, dict) and (
                 str(config.get("commit_sha") or "").strip()
                 or config.get("branch_enabled")
@@ -318,6 +319,22 @@ class Versions:
                     raise ValueError(f"Configuration for {process_name} not found.")
                 version_path = os.path.join(
                     config.get("config_dir", "/maintainerr"), "version.txt"
+                )
+                is_file = True
+            elif key == "navidrome":
+                config = CONFIG_MANAGER.get_instance(instance_name, key)
+                if not config:
+                    raise ValueError(f"Configuration for {process_name} not found.")
+                version_path = os.path.join(
+                    config.get("runtime_dir") or "/opt/navidrome", "version.txt"
+                )
+                is_file = True
+            elif key == "kavita":
+                config = CONFIG_MANAGER.get_instance(instance_name, key)
+                if not config:
+                    raise ValueError(f"Configuration for {process_name} not found.")
+                version_path = os.path.join(
+                    config.get("runtime_dir") or "/opt/kavita", "version.txt"
                 )
                 is_file = True
             elif key == "mediastorm":
@@ -598,6 +615,10 @@ class Versions:
                 except Exception as e:
                     return None, f"Error reading Traefik version: {e}"
 
+            # Some services do not expose a local version marker.
+            if not version_path:
+                return None, None
+
             if is_file:
                 try:
                     with open(version_path, "r") as f:
@@ -660,6 +681,8 @@ class Versions:
                             or key == "cloudflared"
                             or key == "profilarr"
                             or key == "emby"
+                            or key == "navidrome"
+                            or key == "kavita"
                         ):
                             version = f.read().strip()
                         if version:

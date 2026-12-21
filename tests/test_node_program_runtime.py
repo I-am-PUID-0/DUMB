@@ -154,6 +154,139 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         self.program.mkdir()
         (self.program / "data").symlink_to(self.persisted, target_is_directory=True)
 
+    def test_phalanx_corestore_storage_compatibility_updates_legacy_has_calls(self):
+        corestore = self.root / "corestore-compat/node_modules/corestore"
+        corestore.mkdir(parents=True)
+        index = corestore / "index.js"
+        index.write_text(
+            "await this.storage.has(discoveryKey)\n" "await this.storage.has(name)\n",
+            encoding="utf-8",
+        )
+
+        self.assertTrue(
+            installer._patch_phalanx_corestore_storage_api(corestore.parents[1])
+        )
+        self.assertEqual(index.read_text(encoding="utf-8").count("hasCore("), 2)
+        self.assertFalse(
+            installer._patch_phalanx_corestore_storage_api(corestore.parents[1])
+        )
+
+    def test_phalanx_corestore_storage_compatibility_rejects_unknown_api(self):
+        corestore = self.root / "unsupported-compat/node_modules/corestore"
+        corestore.mkdir(parents=True)
+        (corestore / "index.js").write_text("this.storage.contains(key)\n")
+        with self.assertRaisesRegex(
+            installer.NodeProgramError, "unsupported storage API"
+        ):
+            installer._patch_phalanx_corestore_storage_api(corestore.parents[1])
+
+    def test_phalanx_pin_resolves_storage_format_v2_dependencies(self):
+        root = self.root / "phalanx-pinned"
+        modules = root / "node_modules"
+        (modules / "hypercore").mkdir(parents=True)
+        (modules / "hypercore-storage").mkdir()
+        (root / "package.json").write_text(
+            json.dumps(
+                {"dependencies": {"hypercore": "11.42.1", "hypercore-storage": "3.3.2"}}
+            ),
+            encoding="utf-8",
+        )
+        (root / "package-lock.json").write_text(
+            json.dumps(
+                {
+                    "packages": {
+                        "": {
+                            "dependencies": {
+                                "hypercore": "11.42.1",
+                                "hypercore-storage": "3.3.2",
+                            }
+                        },
+                        "node_modules/hypercore": {"version": "11.42.1"},
+                        "node_modules/hypercore-storage": {"version": "3.3.2"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (modules / "hypercore/package.json").write_text(
+            json.dumps({"name": "hypercore", "version": "11.42.1"}),
+            encoding="utf-8",
+        )
+        (modules / "hypercore-storage/package.json").write_text(
+            json.dumps({"name": "hypercore-storage", "version": "3.3.2"}),
+            encoding="utf-8",
+        )
+        (modules / "hypercore-storage/index.js").write_text(
+            "const VERSION = 2\n",
+            encoding="utf-8",
+        )
+        env = {"PATH": "/usr/bin"}
+        with patch.object(installer, "_run") as run:
+            installer._pin_phalanx_storage_compatibility(root, env, "npm")
+        run.assert_called_once_with(
+            [
+                "npm",
+                "install",
+                "--save-exact",
+                "--no-audit",
+                "--no-fund",
+                "hypercore@11.42.1",
+                "hypercore-storage@3.3.2",
+            ],
+            root,
+            env,
+        )
+
+    def test_phalanx_pin_rejects_storage_format_mismatch(self):
+        root = self.root / "phalanx-wrong-storage"
+        modules = root / "node_modules"
+        (modules / "hypercore").mkdir(parents=True)
+        (modules / "hypercore-storage").mkdir()
+        (root / "package.json").write_text(
+            json.dumps(
+                {"dependencies": {"hypercore": "11.42.1", "hypercore-storage": "3.3.2"}}
+            ),
+            encoding="utf-8",
+        )
+        (root / "package-lock.json").write_text(
+            json.dumps(
+                {
+                    "packages": {
+                        "": {
+                            "dependencies": {
+                                "hypercore": "11.42.1",
+                                "hypercore-storage": "3.3.2",
+                            }
+                        },
+                        "node_modules/hypercore": {"version": "11.42.1"},
+                        "node_modules/hypercore-storage": {"version": "1.14.0"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (modules / "hypercore/package.json").write_text(
+            json.dumps({"name": "hypercore", "version": "11.42.1"}),
+            encoding="utf-8",
+        )
+        (modules / "hypercore-storage/package.json").write_text(
+            json.dumps({"name": "hypercore-storage", "version": "1.14.0"}),
+            encoding="utf-8",
+        )
+        (modules / "hypercore-storage/index.js").write_text(
+            "const VERSION = 1\n",
+            encoding="utf-8",
+        )
+        with (
+            patch.object(installer, "_run"),
+            self.assertRaisesRegex(
+                installer.NodeProgramError, "storage format compatibility"
+            ),
+        ):
+            installer._pin_phalanx_storage_compatibility(
+                root, {"PATH": "/usr/bin"}, "npm"
+            )
+
     def recreate(self):
         shutil.rmtree(self.program)
         self.add_data_alias()

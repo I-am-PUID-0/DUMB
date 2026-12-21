@@ -360,6 +360,21 @@ class ArrangementRuntime:
             return manual_outcome(
                 "The native topology changed outside this setup plan. Create a fresh plan after the guarded wizard finishes."
             )
+        if (
+            action.get("service_key") == "decypharr"
+            and action.get("action") == "indexers"
+        ):
+            return _result(
+                "not_applicable",
+                "passed",
+                "This Decypharr setup exposes no direct Prowlarr/indexer settings. DUMB does not create duplicate indexer entries here; Prowlarr-to-Arr connectivity is checked by separate tasks.",
+                retryable=False,
+                evidence={
+                    "level": "supported_adapter_scope",
+                    "direct_prowlarr_settings": False,
+                    "related_checks": "prowlarr_arr_connections",
+                },
+            )
         if uses_legacy_adapter(action, proposed, payload):
             return manual_outcome()
         from utils.arrangement_connections import apply_connection, inspect_connection

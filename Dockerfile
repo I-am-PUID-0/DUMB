@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 ARG RCLONE_TAG=latest
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 ARG DUMB_DOCS_REF=master
 
 FROM golang:${GO_VERSION}-bookworm AS go-runtime
@@ -196,13 +196,14 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
 ####################################################################################################################################################
 FROM base AS dumb-frontend-builder
 ARG DUMB_FRONTEND_SOURCE_KIND
+ARG DUMB_FRONTEND_REPOSITORY=nicocapalbo/dmbdb
 ARG DUMB_FRONTEND_REF
 ARG DUMB_FRONTEND_SHA
 ARG DUMB_FRONTEND_PACKAGE_VERSION
 COPY utils/frontend_source.py /tmp/frontend_source.py
-RUN python3 -c 'import os,re; assert re.fullmatch(r"[0-9a-f]{40}", os.environ.get("DUMB_FRONTEND_SHA", "")), "A resolved full frontend SHA is required"' && \
+RUN python3 -c 'import os,re; repo=os.environ.get("DUMB_FRONTEND_REPOSITORY", ""); pattern=r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"; assert re.fullmatch(pattern, repo), "A valid frontend repository is required"; assert re.fullmatch(r"[0-9a-f]{40}", os.environ.get("DUMB_FRONTEND_SHA", "")), "A resolved full frontend SHA is required"' && \
     curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
-      "https://github.com/nicocapalbo/dmbdb/archive/${DUMB_FRONTEND_SHA}.zip" -o /tmp/dumb-frontend.zip && \
+      "https://github.com/${DUMB_FRONTEND_REPOSITORY}/archive/${DUMB_FRONTEND_SHA}.zip" -o /tmp/dumb-frontend.zip && \
     mkdir -p /tmp/dumb-frontend-source /dumb/frontend && \
     unzip -q /tmp/dumb-frontend.zip -d /tmp/dumb-frontend-source && \
     cp -a "/tmp/dumb-frontend-source/dmbdb-${DUMB_FRONTEND_SHA}/." /dumb/frontend/ && \
@@ -224,7 +225,7 @@ RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \
       'fetch-retry-mintimeout=15000' > /dumb/frontend/.npmrc && \
     pnpm --config.manage-package-manager-versions=true install --frozen-lockfile --reporter=verbose && \
     pnpm --config.manage-package-manager-versions=true run build --log-level verbose && \
-    PYTHONPATH=/tmp python3 -c 'import os; from frontend_source import write_frontend_source; write_frontend_source("/dumb/frontend", {"repository":"nicocapalbo/dmbdb", "source_kind":os.environ["DUMB_FRONTEND_SOURCE_KIND"], "requested_ref":os.environ["DUMB_FRONTEND_REF"], "commit_sha":os.environ["DUMB_FRONTEND_SHA"], "package_version":os.environ["DUMB_FRONTEND_PACKAGE_VERSION"]})' && \
+    PYTHONPATH=/tmp python3 -c 'import os; from frontend_source import write_frontend_source; write_frontend_source("/dumb/frontend", {"repository":os.environ["DUMB_FRONTEND_REPOSITORY"], "source_kind":os.environ["DUMB_FRONTEND_SOURCE_KIND"], "requested_ref":os.environ["DUMB_FRONTEND_REF"], "commit_sha":os.environ["DUMB_FRONTEND_SHA"], "package_version":os.environ["DUMB_FRONTEND_PACKAGE_VERSION"]})' && \
     rm -rf node_modules .nuxt node-compile-cache .pnpm-store
 
 ####################################################################################################################################################
@@ -337,6 +338,7 @@ ARG ZURG_REF=main
 ARG CLI_DEBRID_TAG
 ARG ZILEAN_TAG
 ARG DUMB_FRONTEND_SOURCE_KIND
+ARG DUMB_FRONTEND_REPOSITORY=nicocapalbo/dmbdb
 ARG DUMB_FRONTEND_REF
 ARG DUMB_FRONTEND_SHA
 ARG DUMB_FRONTEND_PACKAGE_VERSION
@@ -345,7 +347,7 @@ LABEL name="DUMB" \
       url="https://github.com/I-am-PUID-0/DUMB" \
       maintainer="I-am-PUID-0" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
-      io.github.dumb.frontend.repository="nicocapalbo/dmbdb" \
+      io.github.dumb.frontend.repository="${DUMB_FRONTEND_REPOSITORY}" \
       io.github.dumb.frontend.source-kind="${DUMB_FRONTEND_SOURCE_KIND}" \
       io.github.dumb.frontend.requested-ref="${DUMB_FRONTEND_REF}" \
       io.github.dumb.frontend.revision="${DUMB_FRONTEND_SHA}" \

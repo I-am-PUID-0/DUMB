@@ -75,7 +75,7 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         before = (path.read_bytes(), path.stat().st_uid, path.stat().st_ino)
         service_uid = os.geteuid() + 10000
         with (
-            patch.object(user_management, "chown_single"),
+            patch.object(user_management, "chown_single", return_value=(True, None)),
             patch.object(
                 user_management,
                 "chown_recursive",
@@ -103,7 +103,7 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         with (
             patch.object(user_management.os, "fchown") as adopt,
             patch.object(user_management.os, "fchmod") as harden,
-            patch.object(user_management, "chown_single"),
+            patch.object(user_management, "chown_single", return_value=(True, None)),
         ):
             for _ in range(2):
                 ok, _ = self.startup_chown(service_uid, os.getegid(), controller_uid)
@@ -120,7 +120,7 @@ class SiloReceiptOwnershipTests(unittest.TestCase):
         path = self.first_start("recovery_required")
         before = path.read_bytes()
         self.receipts.chmod(0o755)
-        with patch.object(user_management, "chown_single"):
+        with patch.object(user_management, "chown_single", return_value=(True, None)):
             ok, error = self.startup_chown(os.geteuid() + 10000, os.getegid())
         self.assertTrue(ok, error)
         self.assertEqual(path.read_bytes(), before)

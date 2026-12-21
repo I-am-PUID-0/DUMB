@@ -549,7 +549,7 @@ class OptionalProcessStartupTests(unittest.TestCase):
             config_manager.save_config.assert_not_called()
             updater.auto_update.assert_not_called()
 
-    def test_infinidysk_onboarding_holds_admission_through_startup(self):
+    def test_infinidysk_onboarding_reserves_mutation_without_holding_lock(self):
         service = {"process_name": "Custom Disk"}
         config_manager = types.SimpleNamespace(
             config={"infinidysk": service},
@@ -565,6 +565,8 @@ class OptionalProcessStartupTests(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
         errors = []
+        reserve = MagicMock(return_value="startup-token")
+        release_reservation = MagicMock()
 
         def admitted(*_args, **_kwargs):
             entered.set()
@@ -586,6 +588,16 @@ class OptionalProcessStartupTests(unittest.TestCase):
             patch.object(process_router, "CONFIG_MANAGER", config_manager),
             patch.object(
                 process_router,
+                "reserve_infinidysk_external_mutation",
+                reserve,
+            ),
+            patch.object(
+                process_router,
+                "release_infinidysk_external_mutation",
+                release_reservation,
+            ),
+            patch.object(
+                process_router,
                 "_run_startup_admitted",
                 side_effect=admitted,
             ),
@@ -599,13 +611,16 @@ class OptionalProcessStartupTests(unittest.TestCase):
                 )
                 if acquired:
                     process_router.INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
-                self.assertFalse(acquired)
+                self.assertTrue(acquired)
+                reserve.assert_called_once_with("service onboarding startup")
+                release_reservation.assert_not_called()
             finally:
                 release.set()
                 worker.join(timeout=2)
 
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
+        release_reservation.assert_called_once_with("startup-token")
 
     def test_postgres_optional_onboarding_is_blocked_by_each_active_job(self):
         request = types.SimpleNamespace(

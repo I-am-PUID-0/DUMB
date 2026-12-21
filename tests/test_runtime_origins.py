@@ -57,6 +57,10 @@ class RuntimeOriginTests(unittest.TestCase):
 
     def test_three_origins_are_readable_and_cli_battery_shares_one_record(self):
         records = self.stamp()
+        self.assertEqual(
+            records["dumb_frontend"]["identity"]["repository"],
+            "nicocapalbo/dmbdb",
+        )
         for service, record in records.items():
             with self.subTest(service=service):
                 self.assertEqual(record, origins.read_runtime_origin(service))
@@ -560,7 +564,12 @@ class RuntimeOriginTests(unittest.TestCase):
         self.assertEqual({"linux/amd64", "linux/arm64"}, platforms)
         dockerfile = (root / "Dockerfile").read_text()
         final = dockerfile.split("FROM base AS final-stage", 1)[1]
-        for name in ("DUMB_IMAGE_BUILD_ID", "CLI_DEBRID_TAG", "ZILEAN_TAG"):
+        for name in (
+            "DUMB_IMAGE_BUILD_ID",
+            "DUMB_FRONTEND_REPOSITORY",
+            "CLI_DEBRID_TAG",
+            "ZILEAN_TAG",
+        ):
             self.assertIn("ARG " + name, final)
         self.assertLess(
             final.index("COPY --from=cli_debrid-builder"),

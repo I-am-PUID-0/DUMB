@@ -4371,7 +4371,13 @@ class InfiniDyskMigrationManager:
                     if restart_errors
                     else ""
                 )
-                raise RuntimeError(f"{process_name} did not stop cleanly{suffix}")
+                detail = (
+                    result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                )
+                reason = f": {detail}" if detail else ""
+                raise RuntimeError(
+                    f"{process_name} did not stop cleanly{reason}{suffix}"
+                )
             stopped.append(process_name)
         return running
 

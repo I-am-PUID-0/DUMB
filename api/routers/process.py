@@ -94,7 +94,9 @@ from utils.service_reset import (
     ServiceResetError,
     build_service_reset_preview,
     execute_service_reset,
+    service_reset_preview_token_matches,
 )
+from utils.auth import get_jwt_secret
 from utils.runtime_logging import (
     get_runtime_log_level_state,
     set_runtime_debug_logging,
@@ -409,8 +411,11 @@ STATIC_URLS_BY_KEY = {
     "profilarr": "https://github.com/Dictionarry-Hub/profilarr",
     "pulsarr": "https://github.com/jamcalli/Pulsarr",
     "maintainerr": "https://github.com/Maintainerr/Maintainerr",
+    "kometa": "https://github.com/Kometa-Team/Kometa",
     "aiostreams": "https://github.com/Viren070/AIOStreams",
     "audiobookshelf": "https://www.audiobookshelf.org",
+    "navidrome": "https://www.navidrome.org",
+    "kavita": "https://github.com/Kareadita/Kavita",
     "chaptarr": "https://github.com/Chaptarr/chaptarr",
     "mediastorm": "https://github.com/godver3/mediastorm",
     "altmount": "https://github.com/javi11/altmount",
@@ -501,6 +506,8 @@ DEFAULT_SERVICE_PORTS = {
     "maintainerr": 6246,
     "aiostreams": 3006,
     "audiobookshelf": 13378,
+    "navidrome": 4533,
+    "kavita": 5000,
     "chaptarr": 8789,
     "sabnzbd": 8085,
     "mediastorm": 7777,
@@ -674,8 +681,11 @@ CORE_SERVICE_NAMES = {
     "cleanuparr": "Cleanuparr",
     "profilarr": "Profilarr",
     "maintainerr": "Maintainerr",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
     "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
@@ -857,8 +867,11 @@ OPTIONAL_POST_CORE = [
     "riven_frontend",
     "bazarr",
     "maintainerr",
+    "kometa",
     "aiostreams",
     "audiobookshelf",
+    "navidrome",
+    "kavita",
     "chaptarr",
     "sabnzbd",
     "mediastorm",
@@ -874,8 +887,11 @@ OPTIONAL_SERVICES = {
     "bazarr": "Bazarr",
     "pulsarr": "Pulsarr",
     "maintainerr": "Maintainerr",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "audiobookshelf": "Audiobookshelf",
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
     "chaptarr": "Chaptarr",
     "sabnzbd": "SABnzbd",
     "mediastorm": "mediastorm",
@@ -956,6 +972,15 @@ Maintainerr
 - Can unmonitor or delete Arr media, clear Seerr requests, and remove files after a configurable delay.
 
 Documentation: https://dumbarr.com/services/optional/maintainerr""",
+    "kometa": """\
+Kometa
+- Schedules metadata updates and builds Plex collections, overlays, playlists, artwork and labels.
+- Can use Plex, TMDb, Sonarr, Radarr and other services configured in Kometa's YAML file.
+- DUMB manages its isolated Python 3.12 runtime, persistent config and process controls; there is no web UI or service port.
+- DUMB creates the YAML on first install. Edit it in Kometa's Service Config tab
+  before its first scheduled run; the default daily run is at 05:00.
+
+Documentation: https://kometa.wiki/en/latest/""",
     "aiostreams": """\
 AIOStreams
 - Self-hosted Stremio addon manager and stream aggregator for debrid and Usenet sources.
@@ -972,6 +997,19 @@ Audiobookshelf
 - Keeps SQLite configuration and metadata separate from the managed program files.
 
 Documentation: https://dumbarr.com/services/optional/audiobookshelf""",
+    "navidrome": """\
+Navidrome
+- Self-hosted music streaming server with a Subsonic-compatible API.
+- Reads the configured music library and keeps its SQLite data in persistent DUMB state.
+- Uses official Linux releases and can serve its web UI behind DUMB's Traefik route.
+
+Documentation: https://www.navidrome.org/docs/""",
+    "kavita": """\
+Kavita
+- Self-hosted reader for comics, manga, ebooks, and PDFs, with per-user reading progress and OPDS.
+- Uses an official stable Linux release and keeps persistent library and account state across updates.
+
+Documentation: https://dumbarr.com/services/optional/kavita""",
     "mediastorm": """\
 mediastorm
 - Fully self-hosted streaming server for Debrid, Torrent, and Usenet sources.
@@ -1082,6 +1120,10 @@ SERVICE_OPTION_DESCRIPTIONS = {
     "cookie_domain": "Cookie domain Authelia protects, such as example.com.",
     "default_redirection_url": "Optional HTTPS destination used after visiting Authelia directly.",
     "authorization_policy": "Default Authelia policy for protected routes: one_factor or two_factor.",
+    "runtime_dir": "DUMB-managed application program directory.",
+    "config_dir": "Persistent private service configuration directory.",
+    "data_dir": "Persistent local-filesystem directory for service data.",
+    "music_folder": "Navidrome music-library path.",
 }
 
 
@@ -1094,7 +1136,12 @@ SILO_OPTION_DESCRIPTIONS = dict(
 )
 
 
-BASIC_FIELDS = set(SERVICE_OPTION_DESCRIPTIONS.keys())
+BASIC_FIELDS = set(SERVICE_OPTION_DESCRIPTIONS) - {
+    "runtime_dir",
+    "config_dir",
+    "data_dir",
+    "music_folder",
+}
 
 
 def _basic_service_fields(
@@ -1114,6 +1161,11 @@ def _basic_service_fields(
                 service_key == "audiobookshelf"
                 and key in {"config_dir", "metadata_dir"}
             )
+            or (
+                service_key == "navidrome"
+                and key in {"runtime_dir", "config_dir", "data_dir", "music_folder"}
+            )
+            or (service_key == "kavita" and key in {"runtime_dir", "data_dir"})
             or (service_key in {"silo", "sabnzbd", "chaptarr"} and key == "config_dir")
         )
         and key not in hidden_fields
@@ -2507,13 +2559,12 @@ async def start_service(
     )
 
 
-def _require_stop_accepted(result):
-    # ProcessHandler returns None on success, (False, reason) on refusal.
-    if refused(result):
-        raise HTTPException(
-            status_code=409,
-            detail="The service stop was refused. Check the service logs before retrying.",
-        )
+def _stop_process_error(result):
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and len(result) == 2 and result[0] is False:
+        return result[1] or "The process handler refused to stop the service."
+    return None
 
 
 @process_router.post("/stop-service")
@@ -2549,9 +2600,14 @@ async def stop_service(
                     "process_name": process_name,
                     "media_protection": protection["preflight"],
                 }
-            _require_stop_accepted(
+            stop_error = _stop_process_error(
                 process_handler.stop_process(process_name, readiness_intent=True)
             )
+            if stop_error:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Failed to stop {process_name}: {stop_error}",
+                )
             success = True
             logger.info(f"{process_name} stopped successfully.")
             record_diagnostic_event(
@@ -2600,6 +2656,7 @@ async def restart_service(
 ):
     def restart():
         process_name = request.process_name
+        success = False
         logger.info(f"Received request to restart {process_name}")
         key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
         if key == "whisparr":
@@ -2643,7 +2700,14 @@ async def restart_service(
         success = False
         try:
             with startup_attempt_scope(process_handler, process_name):
-                _require_stop_accepted(process_handler.stop_process(process_name))
+                stop_error = _stop_process_error(
+                    process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Failed to stop {process_name}: {stop_error}",
+                    )
                 logger.info(f"{process_name} stopped successfully.")
 
                 service_config = find_service_config(
@@ -2791,6 +2855,7 @@ async def preview_service_reset(
             CONFIG_MANAGER,
             process_name,
             action,
+            _token_secret=get_jwt_secret(),
         )
     except ServiceResetError as error:
         raise HTTPException(status_code=400, detail=str(error)) from None
@@ -2805,32 +2870,65 @@ async def reset_or_remove_service(
     current_user: str = Depends(get_optional_current_user),
 ):
     before_config = None
+    schedules_cancelled = False
+
+    def cancel_service_schedules():
+        nonlocal schedules_cancelled
+        if updater:
+            # Mark first so a partial cancellation failure still triggers a
+            # best-effort restore from the unchanged service configuration.
+            schedules_cancelled = True
+            updater.cancel_service_schedules(request.process_name)
+
+    def restore_service_schedules():
+        if not updater or not schedules_cancelled:
+            return
+        try:
+            updater.reschedule_service_schedules(request.process_name)
+        except Exception as error:
+            logger.error(
+                "Could not restore schedules for %s after a failed reset: %s",
+                request.process_name,
+                error,
+            )
 
     def run_reset():
         nonlocal before_config
         with SERVICE_RESET_LOCK:
             before_config = copy.deepcopy(CONFIG_MANAGER.config)
+            token_secret = get_jwt_secret()
             preview = build_service_reset_preview(
-                CONFIG_MANAGER, request.process_name, request.action
+                CONFIG_MANAGER,
+                request.process_name,
+                request.action,
+                _token_secret=token_secret,
             )
             if request.confirmation != preview["confirmation"]:
                 raise ServiceResetError(
                     "Confirmation must exactly match the process name."
                 )
             if (
-                preview["action"] == "remove"
-                and request.preview_token != preview["preview_token"]
+                request.preview_token is not None
+                and not service_reset_preview_token_matches(
+                    preview, request.preview_token
+                )
             ):
                 raise ServiceResetError(
-                    "A current removal preview is required. Preview again."
+                    "The service configuration changed after preview. Refresh the preview before confirming."
                 )
-            result = execute_service_reset(
+            if preview["action"] == "remove" and not request.preview_token:
+                raise ServiceResetError(
+                    "A current removal preview is required. Refresh the preview before confirming."
+                )
+            return execute_service_reset(
                 CONFIG_MANAGER,
                 process_handler,
                 request.process_name,
                 request.action,
                 request.confirmation,
                 preview_token=request.preview_token,
+                before_stop=cancel_service_schedules,
+                _token_secret=token_secret,
             )
             if updater:
                 updater.cancel_service_schedules(request.process_name)
@@ -2846,8 +2944,10 @@ async def reset_or_remove_service(
     except HTTPException:
         raise
     except ServiceResetError as error:
+        await run_in_threadpool(restore_service_schedules)
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
+        await run_in_threadpool(restore_service_schedules)
         logger.error("Service reset/remove failed for %s.", request.process_name)
         raise HTTPException(
             status_code=500,
@@ -5344,6 +5444,7 @@ def _startup_requires_migration_admission(request: UnifiedStartRequest) -> bool:
 
 def _run_startup(request: UnifiedStartRequest, updater, api_state, logger):
     postgres_sensitive = _startup_requires_migration_admission(request)
+    mutation_token = None
     with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
         namespace_blocked = infinidysk_namespace_migration_active()
         postgres_blocked = postgres_sensitive and infinidysk_postgres_migration_active()
@@ -5359,7 +5460,19 @@ def _run_startup(request: UnifiedStartRequest, updater, api_state, logger):
                     "also owns its consumers until it is complete."
                 ),
             )
+        try:
+            # Reserve startup atomically with preflight, then release the lock.
+            # The reservation blocks competing migrations while onboarding can
+            # safely wait for long installs, mounts, and health checks.
+            mutation_token = reserve_infinidysk_external_mutation(
+                "service onboarding startup"
+            )
+        except InfiniDyskMigrationAdmissionError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+    try:
         return _run_startup_admitted(request, updater, api_state, logger)
+    finally:
+        release_infinidysk_external_mutation(mutation_token)
 
 
 def _materialize_onboarding_resources(request: UnifiedStartRequest, logger):
@@ -5907,7 +6020,6 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                                     new_cfg["api_key"] = service_key
 
                             else:  # rclone
-
                                 rclone_cfg = {
                                     "enabled": True,
                                     "core_service": config_key,
@@ -6714,6 +6826,22 @@ async def get_optional_services(
                 branch_enabled="Build an official Audiobookshelf branch; use manual checks and Install configured branch to advance it.",
                 branch="Official Audiobookshelf branch to build, such as master.",
                 commit_sha="Pin Audiobookshelf to a full 40-character source commit from its official repository; overrides branch and release selection.",
+            )
+        if key == "navidrome":
+            option_descriptions.update(
+                release_version_enabled="Pin Navidrome to an official published release instead of following latest.",
+                release_version="Official Navidrome release: latest or an exact tag such as v0.65.0.",
+                runtime_dir="DUMB-managed Navidrome program directory.",
+                config_dir="Persistent directory for Navidrome's private encryption key and custom configuration.",
+                data_dir="Persistent local directory for Navidrome's SQLite database.",
+                music_folder="Navidrome music-library path. Artwork uploads are restricted to administrator accounts.",
+            )
+        if key == "kavita":
+            option_descriptions.update(
+                release_version_enabled="Pin Kavita to an official stable release instead of following latest.",
+                release_version="Official Kavita release: latest or an exact stable version such as v0.9.2.",
+                runtime_dir="DUMB-managed Kavita program directory. Keep it separate from persistent application data.",
+                data_dir="Private persistent Kavita database, settings, backups, logs, and reader state.",
             )
         svc_opt_desc = {field: option_descriptions[field] for field in svc_opts.keys()}
         if key == "mediastorm":

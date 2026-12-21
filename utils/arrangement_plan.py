@@ -341,7 +341,11 @@ def coverage(actions: list[dict]) -> dict:
     applied = sum(
         a.get("execution") in {"applied", "already_present"} for a in required
     )
-    verified = sum(a.get("verification") == "passed" for a in required)
+    not_applicable = sum(a.get("execution") == "not_applicable" for a in required)
+    verified = sum(
+        a.get("verification") == "passed" and a.get("execution") != "not_applicable"
+        for a in required
+    )
     return {
         "denominator": count,
         "required": count,
@@ -351,6 +355,7 @@ def coverage(actions: list[dict]) -> dict:
         "unknown": sum(a.get("automation") == "unknown" for a in required),
         "unsupported": sum(a.get("automation") == "unsupported" for a in required),
         "applied": applied,
+        "not_applicable": not_applicable,
         "verified": verified,
         "waiting_input": sum(a.get("execution") == "waiting_input" for a in required),
         "failed": sum(a.get("execution") == "failed" for a in required),
@@ -358,7 +363,7 @@ def coverage(actions: list[dict]) -> dict:
         "supported_percent": (
             round(100 * (automatic + after_input) / count, 1) if count else None
         ),
-        "definition": "Unweighted required setup actions for this plan version; applied settings and verified connections are separate. Credentials/account choices remain human actions.",
+        "definition": "Unweighted required setup actions for this plan version; applied settings, independently verified connections and not-applicable tasks are separate. Credentials/account choices remain human actions.",
     }
 
 
@@ -846,12 +851,10 @@ def _extend_resource(actions, fields, resource, config, payload, cfg, *, plannin
             )
         )
     if key == "aiostreams":
-        specs.extend(
-            (
-                ("backend_presets", "Configure the selected addon backends", True),
-                ("public_origin", "Check the public addon HTTPS origin", True),
-            )
-        )
+        specs.append(("backend_presets", "Configure the selected addon backends", True))
+        intent = (payload.get("arrangement") or {}).get("intent") or {}
+        if intent.get("aiostreams_access_scope") != "local_only":
+            specs.append(("public_origin", "Check the public addon HTTPS origin", True))
     if key == "pgadmin":
         specs.append(
             ("postgres_connection", "Register the managed PostgreSQL connection", True)
@@ -1164,7 +1167,15 @@ def build_plan(
             reason="Application readiness is checked separately from its connections and initial account setup.",
         )
         actions.append(install)
+        aiostreams_local_only = key == "aiostreams" and (
+            ((payload.get("arrangement") or {}).get("intent") or {}).get(
+                "aiostreams_access_scope"
+            )
+            == "local_only"
+        )
         for task, label, instructions, required in MANUAL_TASKS.get(key, ()):
+            if aiostreams_local_only and task == "addons":
+                continue
             automation = (
                 "after_input"
                 if task == "account" and key in {"jellyfin", "audiobookshelf", "silo"}

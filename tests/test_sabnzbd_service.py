@@ -603,7 +603,14 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
             {target["resolved_path"] for target in preview["file_targets"]},
             {str(runtime)},
         )
-        result = execute_service_reset(manager, Mock(), "SABnzbd", "remove", "SABnzbd")
+        result = execute_service_reset(
+            manager,
+            Mock(),
+            "SABnzbd",
+            "remove",
+            "SABnzbd",
+            preview_token=preview["preview_token"],
+        )
         self.assertEqual(list(runtime.iterdir()), [])
         self.assertTrue(
             any(

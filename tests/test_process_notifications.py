@@ -4,15 +4,47 @@ import signal
 import subprocess
 import sys
 import json
+import psutil
 import tempfile
 import threading
 import unittest
 from unittest.mock import Mock, call, patch
 
-from utils.processes import ProcessHandler, _immediate_exit_summary, _process_identity
+from utils.processes import (
+    ProcessHandler,
+    _atomic_write_running_processes_file,
+    _immediate_exit_summary,
+    _process_identity,
+)
 
 
 class ProcessNotificationTests(unittest.TestCase):
+    def test_running_process_status_file_is_atomically_replaced(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "running_processes.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"Old service": 1234}, handle)
+
+            _atomic_write_running_processes_file(path, {"New service": 5678})
+
+            with open(path, "r", encoding="utf-8") as handle:
+                self.assertEqual({"New service": 5678}, json.load(handle))
+            self.assertEqual(["running_processes.json"], os.listdir(directory))
+
+    def test_running_process_status_write_failure_preserves_previous_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "running_processes.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump({"Known service": 1234}, handle)
+
+            with patch("utils.processes.os.replace", side_effect=OSError("disk error")):
+                with self.assertRaises(OSError):
+                    _atomic_write_running_processes_file(path, {"New service": 5678})
+
+            with open(path, "r", encoding="utf-8") as handle:
+                self.assertEqual({"Known service": 1234}, json.load(handle))
+            self.assertEqual(["running_processes.json"], os.listdir(directory))
+
     def test_process_identity_loads_account_groups_before_spawn(self):
         with (
             patch("utils.processes.os.getgroups", return_value=[0, 88]),
@@ -118,6 +150,157 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertEqual((True, None), result)
         self.assertEqual([True], contender_result)
+
+    def test_service_reset_guard_rejects_running_sibling_processes(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        sibling = Mock()
+        sibling.poll.return_value = None
+        handler.process_names["Radarr"] = sibling
+        handler.processes[sibling.pid] = {
+            "name": "Radarr",
+            "internal_name": "Radarr",
+        }
+
+        with patch("utils.processes.CONFIG_MANAGER.get", return_value=1000):
+            with self.assertRaisesRegex(RuntimeError, "share PUID 1000: Radarr"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("service cleanup must reject a running sibling")
+
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_allows_the_selected_process_to_be_stopped(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        selected = Mock()
+        selected.poll.return_value = None
+        handler.process_names["setup:Sonarr"] = selected
+        handler.processes[selected.pid] = {
+            "name": "Sonarr",
+            "internal_name": "setup:Sonarr",
+        }
+
+        with handler.service_reset_guard("Sonarr"):
+            self.assertTrue(handler._service_reset_in_progress)
+
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_ignores_controller_pid_in_external_processes(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["DUMB API"] = os.getpid()
+
+        with patch("utils.processes.CONFIG_MANAGER.get", return_value=1000):
+            with patch("utils.processes.psutil.Process") as process_lookup:
+                with handler.service_reset_guard("Sonarr"):
+                    self.assertTrue(handler._service_reset_in_progress)
+
+        process_lookup.assert_not_called()
+
+    def test_service_reset_guard_ignores_external_process_with_different_uid(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+        external_process = Mock()
+        external_process.uids.return_value.effective = 2345
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process", return_value=external_process
+            ) as process_lookup,
+        ):
+            with handler.service_reset_guard("Sonarr"):
+                self.assertTrue(handler._service_reset_in_progress)
+
+        process_lookup.assert_called_once_with(4242)
+
+    def test_service_reset_guard_blocks_new_process_starts_until_cleanup_finishes(
+        self,
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler._start_process_with_admission = Mock(return_value=(True, None))
+
+        with handler.service_reset_guard("Sonarr"):
+            result = handler.start_process("Radarr")
+
+        self.assertFalse(result[0])
+        self.assertIn("process starts are temporarily blocked", result[1])
+        handler._start_process_with_admission.assert_not_called()
+        self.assertFalse(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_rejects_inflight_process_start(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        start_entered = threading.Event()
+        release_start = threading.Event()
+
+        def delayed_start(*_args, **_kwargs):
+            start_entered.set()
+            self.assertTrue(release_start.wait(2))
+            return True, None
+
+        handler._start_process_with_admission = Mock(side_effect=delayed_start)
+        starter = threading.Thread(target=handler.start_process, args=("Radarr",))
+        starter.start()
+        try:
+            self.assertTrue(start_entered.wait(1))
+            with self.assertRaisesRegex(RuntimeError, "still starting"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("service cleanup must reject an in-flight start")
+        finally:
+            release_start.set()
+            starter.join(timeout=2)
+
+        self.assertFalse(starter.is_alive())
+        self.assertEqual(0, handler._service_start_inflight)
+
+    def test_service_reset_guard_rejects_external_process_with_same_uid(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+        external_process = Mock()
+        external_process.uids.return_value.effective = 1000
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch("utils.processes.psutil.Process", return_value=external_process),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "external helper"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("same-UID external process must block cleanup")
+
+    def test_service_reset_guard_ignores_missing_external_pids(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process",
+                side_effect=psutil.NoSuchProcess(4242),
+            ),
+        ):
+            with handler.service_reset_guard("Sonarr"):
+                self.assertTrue(handler._service_reset_in_progress)
+
+    def test_service_reset_guard_fails_closed_when_external_uid_is_unknown(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.external_processes["external helper"] = 4242
+
+        with (
+            patch("utils.processes.CONFIG_MANAGER.get", return_value=1000),
+            patch(
+                "utils.processes.psutil.Process",
+                side_effect=psutil.AccessDenied(4242),
+            ),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "external helper"):
+                with handler.service_reset_guard("Sonarr"):
+                    self.fail("unknown external identity must block cleanup")
 
     def test_immediate_exit_summary_prefers_fatal_line_over_earlier_warning(self):
         summary = _immediate_exit_summary(
@@ -254,7 +437,7 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._process_group_alive = Mock(side_effect=[True, True, False, False])
         handler._update_running_processes_file = Mock()
 
-        handler.stop_process("Example")
+        self.assertIs(handler.stop_process("Example"), True)
 
         handler._signal_process_group.assert_has_calls(
             [
@@ -263,6 +446,67 @@ class ProcessNotificationTests(unittest.TestCase):
             ]
         )
         self.assertNotIn("Example", handler.process_names)
+
+    def test_stop_reports_process_group_that_survives_forced_shutdown(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._signal_process_group = Mock(side_effect=[1234, 1234])
+        handler._process_group_alive = Mock(side_effect=[True, True, True, True])
+        handler._update_running_processes_file = Mock()
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch("utils.processes.time.monotonic", side_effect=[0, 6, 20, 30]),
+            patch("utils.processes.time.sleep"),
+        ):
+            result = handler.stop_process("Example")
+
+        self.assertEqual(
+            result,
+            (False, "The process group remained active after forced shutdown."),
+        )
+        self.assertIn("Example", handler.process_names)
+        handler._update_running_processes_file.assert_not_called()
+
+    def test_stop_converts_internal_exception_into_explicit_failure(self):
+        handler = self._handler_with_process()
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch.object(
+                handler, "_get_shutdown_policy", side_effect=RuntimeError("fixture")
+            ),
+        ):
+            result = handler.stop_process("Example")
+
+        self.assertEqual(
+            result, (False, "Service shutdown failed; inspect backend logs.")
+        )
 
     def test_bazarr_shutdown_uses_one_grace_window(self):
         handler = self._handler_with_process()
@@ -698,8 +942,65 @@ class ProcessNotificationTests(unittest.TestCase):
 
         healthy, reason = handler._check_process_health("InfiniDysk", 1234)
 
-        self.assertTrue(healthy)
+        self.assertIsNone(healthy)
         self.assertIn("migrating", reason)
+
+    @patch("utils.processes.notify_event")
+    @patch("utils.silo_lifecycle.mark_silo_healthy")
+    def test_auto_restart_starting_silo_health_is_neutral_until_ready(
+        self, mark_silo_healthy, notify_event
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        config = {"config_dir": "/config/silo"}
+        handler._get_silo_context = Mock(return_value=("silo", config))
+        handler.get_process_health = Mock(
+            return_value={
+                "status": "starting",
+                "healthy": True,
+                "reason": "Silo reports migrating",
+                "details": {"probe": "Silo native readiness"},
+            }
+        )
+        state = handler._get_restart_state("Silo")
+        state["awaiting_recovery"] = True
+
+        health_status, reason = handler._check_process_health("Silo", 1234)
+        should_restart = handler._record_healthcheck_result(
+            "Silo", health_status, reason, {"unhealthy_threshold": 3}
+        )
+
+        self.assertIsNone(health_status)
+        self.assertFalse(should_restart)
+        self.assertTrue(state["awaiting_recovery"])
+        self.assertEqual(state["restart_successes"], 0)
+        self.assertEqual(state["unhealthy_count"], 0)
+        self.assertEqual(state["readiness_state"], "starting")
+        self.assertIsNone(state["ready_at"])
+        mark_silo_healthy.assert_not_called()
+        notify_event.assert_not_called()
+
+        handler.get_process_health.return_value = {
+            "status": "healthy",
+            "healthy": True,
+            "reason": None,
+            "details": {"probe": "Silo native readiness"},
+        }
+        health_status, reason = handler._check_process_health("Silo", 1234)
+        should_restart = handler._record_healthcheck_result(
+            "Silo", health_status, reason, {"unhealthy_threshold": 3}
+        )
+
+        self.assertFalse(should_restart)
+        self.assertFalse(state["awaiting_recovery"])
+        self.assertEqual(state["restart_successes"], 1)
+        self.assertEqual(state["readiness_state"], "ready")
+        self.assertIsNotNone(state["ready_at"])
+        mark_silo_healthy.assert_called_once_with(config)
+        notify_event.assert_called_once()
+        self.assertEqual(
+            notify_event.call_args.args[0], "service.auto_restart.succeeded"
+        )
 
     @patch("utils.processes.notify_event")
     def test_auto_restart_success_waits_for_verified_health(self, notify_event):
@@ -799,6 +1100,50 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertFalse(state["pending"])
         self.assertIsNone(state["next_restart_time"])
 
+    @patch("utils.processes.notify_event")
+    def test_auto_restart_does_not_launch_when_old_process_refuses_to_stop(
+        self, notify_event
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.process_names["Example"] = Mock()
+        handler.startup_complete_event.set()
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "max_restarts": 3,
+                "window_seconds": 300,
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler.stop_process = Mock(
+            return_value=(False, "The process group remained active.")
+        )
+        handler.start_process = Mock(return_value=(True, None))
+
+        class ImmediateThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with patch("utils.processes.threading.Thread", ImmediateThread):
+            handler._maybe_schedule_restart("Example", "unexpected exit")
+
+        handler.start_process.assert_not_called()
+        state = handler._get_restart_state("Example")
+        self.assertFalse(state["pending"])
+        self.assertIsNone(state["next_restart_time"])
+        self.assertEqual(state["restart_attempts"], 1)
+        self.assertEqual(state["restart_failures"], 1)
+        self.assertIn("process group remained active", state["last_failure_reason"])
+        notify_event.assert_called_once()
+        self.assertEqual(notify_event.call_args.args[0], "service.auto_restart.failed")
+
     def test_auto_restart_uses_service_specific_grace_period(self):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
@@ -831,6 +1176,57 @@ class ProcessNotificationTests(unittest.TestCase):
         handler.auto_restart_thread.join(timeout=1)
 
         self.assertEqual(observed_grace_periods, [300])
+
+    def test_auto_restart_monitor_continues_after_health_check_exception(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        for process_name, pid in (("Broken", 111), ("Healthy", 222)):
+            process = Mock()
+            process.pid = pid
+            process.poll.return_value = None
+            handler.process_names[process_name] = process
+        handler.startup_complete_event.set()
+        handler.wait_for_startup_complete = Mock(return_value=True)
+        handler._get_auto_restart_config = Mock(
+            return_value={"enabled": True, "grace_period_seconds": 0}
+        )
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "restart_on_unhealthy": True,
+                "grace_period_seconds": 0,
+            }
+        )
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._is_ready_for_healthcheck = Mock(return_value=True)
+        handler._is_healthcheck_due = Mock(return_value=True)
+        handler._check_process_health = Mock(
+            side_effect=[RuntimeError("private probe detail"), (True, None)]
+        )
+        handler._record_healthcheck_result = Mock(return_value=False)
+        handler._set_last_healthcheck_time = Mock()
+        handler._maybe_schedule_restart = Mock()
+
+        def stop_after_pass(_seconds):
+            handler.shutting_down = True
+
+        with patch("utils.processes.time.sleep", side_effect=stop_after_pass):
+            handler.start_auto_restart_monitor()
+            handler.auto_restart_thread.join(timeout=1)
+
+        self.assertFalse(handler.auto_restart_thread.is_alive())
+        self.assertEqual(
+            handler._check_process_health.call_args_list,
+            [call("Broken", 111), call("Healthy", 222)],
+        )
+        handler._record_healthcheck_result.assert_called_once_with(
+            "Healthy", True, None, handler._get_service_restart_policy.return_value
+        )
+        self.assertEqual(handler._set_last_healthcheck_time.call_count, 2)
+        handler._maybe_schedule_restart.assert_not_called()
+        latest_error = handler.logger.error.call_args
+        self.assertIn("Auto-restart monitor failed", latest_error.args[0])
+        self.assertNotIn("private probe detail", latest_error.args)
 
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)

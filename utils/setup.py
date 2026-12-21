@@ -109,6 +109,34 @@ from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_launch_config,
 )
+from utils.navidrome_installer import (
+    NavidromeInstallError,
+    install_navidrome_runtime,
+    navidrome_install_selector,
+    navidrome_runtime_matches_selection,
+    navidrome_runtime_ready,
+)
+from utils.navidrome_settings import (
+    NavidromeConfigurationError,
+    ensure_navidrome_password_key,
+    navidrome_database_path,
+    navidrome_launch_config,
+    remove_public_navidrome_key,
+    validate_navidrome_storage_paths,
+)
+from utils.kavita_installer import (
+    KavitaInstallError,
+    install_kavita_runtime,
+    kavita_install_selector,
+    kavita_runtime_matches_selection,
+    kavita_runtime_ready,
+)
+from utils.kavita_settings import (
+    KavitaConfigurationError,
+    ensure_private_kavita_data_dir,
+    kavita_launch_config,
+    sync_kavita_appsettings,
+)
 from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_postgres_environment
 from utils.chaptarr_settings import (
     ChaptarrConfigurationError,
@@ -230,6 +258,8 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "profilarr",
         "aiostreams",
         "audiobookshelf",
+        "navidrome",
+        "kavita",
         "chaptarr",
         "sabnzbd",
         "silo",
@@ -253,6 +283,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "tautulli",
         "pulsarr",
         "maintainerr",
+        "kometa",
         "audiobookshelf",
         "chaptarr",
         "sabnzbd",
@@ -1795,6 +1826,22 @@ def setup_release_version(process_handler, config, process_name, key):
             return False, str(error)
         return True, None
 
+    if key == "navidrome":
+        try:
+            with _get_install_lock("navidrome"):
+                install_navidrome_runtime(config, force=True)
+        except NavidromeInstallError as error:
+            return False, str(error)
+        return True, None
+
+    if key == "kavita":
+        try:
+            with _get_install_lock("kavita"):
+                install_kavita_runtime(config, force=True)
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return False, str(error)
+        return True, None
+
     if key == "chaptarr":
         try:
             with _get_install_lock("chaptarr"):
@@ -2497,6 +2544,13 @@ def additional_setup(process_handler, process_name, config, key):
         success, error = build_decypharr_dev(process_handler, config)
         if not success:
             return False, f"Failed to build Decypharr development environment: {error}"
+
+    if key == "kometa":
+        from utils.kometa_settings import prepare_kometa_config
+
+        success, error = prepare_kometa_config(config, owner=(user_id, group_id))
+        if not success:
+            return False, error
 
     return True, None
 
@@ -3442,6 +3496,22 @@ def _setup_project_inner(
             )
             if not success:
                 return False, error
+        if key == "navidrome":
+            success, error = setup_navidrome(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+        if key == "kavita":
+            success, error = setup_kavita(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
         if key == "chaptarr":
             success, error = setup_chaptarr(
                 process_handler,
@@ -4325,8 +4395,7 @@ def _ensure_bazarr_postgres_driver(process_handler, install_path: str):
         return True, None
     if not os.path.isfile(requirements_file):
         return False, (
-            "Bazarr's PostgreSQL requirements file is missing at "
-            f"{requirements_file}."
+            f"Bazarr's PostgreSQL requirements file is missing at {requirements_file}."
         )
     if process_handler is None:
         return (
@@ -9931,6 +10000,191 @@ def _profilarr_sqlite_library_path() -> str | None:
     return candidate if os.path.exists(candidate) else None
 
 
+def _navidrome_launch_configuration(config):
+    from utils.user_management import NETWORK_FILESYSTEM_TYPES, _filesystem_type
+
+    launch = navidrome_launch_config(config)
+    database_path = navidrome_database_path(launch)
+    paths = [launch["data_dir"]]
+    if database_path is not None:
+        try:
+            resolved_database_path = database_path.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise NavidromeConfigurationError(
+                "Cannot safely resolve Navidrome's SQLite database location."
+            ) from error
+        for field in ("runtime_dir", "music_folder"):
+            protected_directory = Path(launch[field]).resolve(strict=False)
+            if (
+                resolved_database_path == protected_directory
+                or resolved_database_path.is_relative_to(protected_directory)
+                or protected_directory.is_relative_to(resolved_database_path)
+            ):
+                raise NavidromeConfigurationError(
+                    "Navidrome's SQLite database must be separate from its application runtime and music library."
+                )
+        paths.append(str(resolved_database_path.parent))
+    for path in paths:
+        filesystem = _filesystem_type(path)
+        if (
+            filesystem in NETWORK_FILESYSTEM_TYPES
+            or filesystem == "smbfs"
+            or (filesystem or "").startswith("fuse.")
+        ):
+            raise NavidromeConfigurationError(
+                "Navidrome SQLite storage must use a local filesystem; select a local data directory and database path instead of network storage."
+            )
+    return launch
+
+
+def setup_navidrome(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("navidrome")
+    if not config:
+        return False, "Navidrome configuration not found."
+    if remove_public_navidrome_key(config):
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Navidrome")
+        except Exception as error:
+            return (
+                False,
+                f"Could not remove PasswordEncryptionKey from public service config: {error}",
+            )
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Navidrome setup phase."
+    try:
+        launch = _navidrome_launch_configuration(config)
+        selector = navidrome_install_selector(config)
+        runtime = launch["runtime_dir"]
+        matches = navidrome_runtime_ready(runtime) and (
+            navidrome_runtime_matches_selection(runtime, selector)
+        )
+        if configure_only and not matches:
+            return False, (
+                "Navidrome runtime is missing or does not match the selected release; "
+                "run the install phase before configuration."
+            )
+        if not install_only:
+            if not os.path.isdir(launch["music_folder"]):
+                return False, (
+                    f"Navidrome MusicFolder {launch['music_folder']} does not exist. "
+                    "Create or mount the music directory, or choose another MusicFolder."
+                )
+            validate_navidrome_storage_paths(launch)
+            os.makedirs(launch["config_dir"], exist_ok=True)
+            os.makedirs(launch["data_dir"], exist_ok=True)
+            launch_env = dict(launch["env"])
+            ensure_navidrome_password_key(
+                launch["config_dir"],
+                launch["data_dir"],
+                env=launch_env,
+                uid=CONFIG_MANAGER.get("puid"),
+                gid=CONFIG_MANAGER.get("pgid"),
+            )
+            _chown_recursive_if_needed(
+                launch["data_dir"],
+                CONFIG_MANAGER.get("puid"),
+                CONFIG_MANAGER.get("pgid"),
+            )
+        if not matches:
+            with _get_install_lock("navidrome"):
+                install_navidrome_runtime(config)
+        if install_only:
+            return True, None
+
+        previous = copy.deepcopy(config)
+        ensure_navidrome_password_key(
+            launch["config_dir"],
+            launch["data_dir"],
+            env=launch_env,
+            uid=CONFIG_MANAGER.get("puid"),
+            gid=CONFIG_MANAGER.get("pgid"),
+        )
+        launch["env"] = launch_env
+        config.update(launch)
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Navidrome")
+        except Exception:
+            config.clear()
+            config.update(previous)
+            env = config.get("env")
+            if isinstance(env, dict):
+                env.pop("ND_PASSWORDENCRYPTIONKEY", None)
+            raise
+    except (NavidromeConfigurationError, NavidromeInstallError, OSError) as error:
+        return False, str(error)
+    logger.info("Navidrome setup complete.")
+    return True, None
+
+
+def setup_kavita(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("kavita")
+    if not config:
+        return False, "Kavita configuration not found."
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Kavita setup phase."
+
+    try:
+        launch = _kavita_launch_configuration(config)
+        selector = kavita_install_selector(config)
+        runtime = launch["runtime_dir"]
+        data_dir = launch["data_dir"]
+        matches = kavita_runtime_ready(runtime, data_dir) and (
+            kavita_runtime_matches_selection(runtime, selector, data_dir)
+        )
+        if configure_only and not matches:
+            return False, (
+                "Kavita runtime is missing or does not match the selected release; "
+                "run the install phase before configuration."
+            )
+        if not install_only:
+            ensure_private_kavita_data_dir(launch)
+            sync_kavita_appsettings(data_dir, launch["port"])
+            _chown_recursive_if_needed(
+                data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+            )
+        if not matches:
+            with _get_install_lock("kavita"):
+                install_kavita_runtime(config)
+        if install_only:
+            return True, None
+
+        previous = copy.deepcopy(config)
+        config.update(launch)
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Kavita")
+        except Exception:
+            config.clear()
+            config.update(previous)
+            raise
+    except (KavitaConfigurationError, KavitaInstallError, OSError) as error:
+        return False, str(error)
+    logger.info("Kavita setup complete.")
+    return True, None
+
+
+def _kavita_launch_configuration(config):
+    from utils.user_management import _filesystem_type
+
+    launch = kavita_launch_config(config)
+    filesystem = _filesystem_type(launch["data_dir"])
+    if filesystem in {"nfs", "nfs4", "cifs", "smb3", "smbfs"}:
+        raise KavitaConfigurationError(
+            "Kavita SQLite data_dir must use a local filesystem; "
+            "select a local state directory instead of NFS or SMB."
+        )
+    return launch
+
+
 def setup_profilarr(
     process_handler, install_only: bool = False, configure_only: bool = False
 ):
@@ -12429,10 +12683,11 @@ def setup_python_environment(process_handler, key, config_dir):
             return True, None
 
         def _resolve_python_venv_command():
-            if key not in ("riven_backend", "neutarr"):
+            if key not in ("riven_backend", "neutarr", "kometa"):
                 return ["python", "-m", "venv", "--clear", "venv"], None
 
-            if key == "neutarr":
+            if key in ("neutarr", "kometa"):
+                runtime_name = "NeutArr" if key == "neutarr" else "Kometa"
                 preferred_python = "python3.12"
                 if shutil.which(preferred_python):
                     # python3.12-venv is a separate package on Debian/Ubuntu;
@@ -12473,7 +12728,8 @@ def setup_python_environment(process_handler, key, config_dir):
 
                         if existing_ver != "3.12":
                             logger.info(
-                                "Existing NeutArr venv uses Python %s; recreating with python3.12.",
+                                "Existing %s venv uses Python %s; recreating with python3.12.",
+                                runtime_name,
                                 existing_ver or "unknown",
                             )
                             return [
@@ -12493,7 +12749,8 @@ def setup_python_environment(process_handler, key, config_dir):
                     ], None
 
                 logger.info(
-                    "NeutArr requires Python ~=3.12.0; attempting to install python3.12."
+                    "%s requires Python 3.12; attempting to install python3.12.",
+                    runtime_name,
                 )
                 apt_prefix = ["apt"] if os.geteuid() == 0 else ["sudo", "apt"]
                 try:
@@ -12520,7 +12777,7 @@ def setup_python_environment(process_handler, key, config_dir):
                     details = stderr or stdout or str(exc)
                     return (
                         None,
-                        f"Failed to install python3.12 for NeutArr setup: {details}",
+                        f"Failed to install python3.12 for {runtime_name} setup: {details}",
                     )
 
                 if not shutil.which(preferred_python):

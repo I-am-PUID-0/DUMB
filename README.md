@@ -1,4 +1,4 @@
-﻿<div align="center" style="max-width: 100%; height: auto;">
+<div align="center" style="max-width: 100%; height: auto;">
   <h1>🎬 Distributed Unlimited Media Bridge 🎬</h1>
   <a href="https://dumbarr.com/#overview">
     <picture>
@@ -90,6 +90,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Cleanuparr](https://github.com/Cleanuparr/Cleanuparr) | [Flaminel](https://github.com/Flaminel) and [contributors](https://github.com/Cleanuparr/Cleanuparr/graphs/contributors) | [DUMB setup and migration guide](https://dumbarr.com/dev/services/core/cleanuparr/) • [Upstream docs](https://cleanuparr.github.io/Cleanuparr/) • [Issues](https://github.com/Cleanuparr/Cleanuparr/issues) | [Support](https://buymeacoffee.com/flaminel) |
 | [Lidarr](https://lidarr.audio/)                                   | [Lidarr Team](https://github.com/Lidarr/Lidarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://lidarr.audio/discord)                                                                       | [Sponsor](https://github.com/sponsors/Lidarr)                                                     |
 | [Maintainerr](https://github.com/Maintainerr/Maintainerr)        | [Maintainerr Team](https://github.com/Maintainerr)                   | [Docs](https://docs.maintainerr.info/) • [Issues](https://github.com/Maintainerr/Maintainerr/issues)                                              | [Support](https://opencollective.com/maintainerr)                                                |
+| [Kometa](https://github.com/Kometa-Team/Kometa) | [Kometa Team](https://github.com/Kometa-Team) | [Docs](https://kometa.wiki/en/latest/) • [Issues](https://github.com/Kometa-Team/Kometa/issues) | [Sponsor](https://github.com/sponsors/Kometa-Team) |
 | [NeutArr](https://github.com/I-am-PUID-0/NeutArr)                | [I-am-PUID-0](https://github.com/I-am-PUID-0)                            | [Issues](https://github.com/I-am-PUID-0/NeutArr/issues)                                     | [Donate](https://github.com/sponsors/I-am-PUID-0)                                      |
 | [Profilarr](https://github.com/Dictionarry-Hub/profilarr)         | [Dictionarry Hub](https://github.com/Dictionarry-Hub)                | [Docs](https://dictionarry.dev/profilarr-setup/installation) • [Issues](https://github.com/Dictionarry-Hub/profilarr/issues)                   | [Sponsor](https://github.com/sponsors/Dictionarry-Hub)                                            |
 | [Radarr](https://radarr.video/)                                   | [Radarr Team](https://github.com/Radarr/Radarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://radarr.video/discord)                                                                       | [Sponsor](https://github.com/sponsors/Radarr)                                                     |
@@ -145,7 +146,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | --- | --- | --- | --- |
 | [Authelia](https://github.com/authelia/authelia)                  | [Authelia Team](https://github.com/authelia)                         | [Docs](https://www.authelia.com/) • [Issues](https://github.com/authelia/authelia/issues)                                                       | [Sponsor](https://github.com/sponsors/authelia)                                                           |
 | [cloudflared](https://github.com/cloudflare/cloudflared)          | [Cloudflare](https://github.com/cloudflare)                         | [Docs](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) • [Issues](https://github.com/cloudflare/cloudflared/issues) | —                                                                                                   |
-| [dmbdb](https://github.com/nicocapalbo/dmbdb)                     | [nicocapalbo](https://github.com/nicocapalbo)                        | [Issues](https://github.com/nicocapalbo/dmbdb/issues)                                                                                           | —                                                                                                   |
+| [dmbdb](https://github.com/nicocapalbo/dmbdb) | [nicocapalbo](https://github.com/nicocapalbo) | [Issues](https://github.com/nicocapalbo/dmbdb/issues) | — |
 | [Traefik](https://github.com/traefik/traefik)                    | [Traefik Labs](https://github.com/traefik)                          | [Docs](https://doc.traefik.io/traefik/) • [Issues](https://github.com/traefik/traefik/issues)                                                    | —                                                                                                   |
 | [Traefik Proxy Admin](https://github.com/I-am-PUID-0/traefik-proxy-admin) | [I-am-PUID-0](https://github.com/I-am-PUID-0) | [Docs](https://github.com/I-am-PUID-0/traefik-proxy-admin/tree/main/docs) • [Issues](https://github.com/I-am-PUID-0/traefik-proxy-admin/issues) | [Sponsor](https://github.com/sponsors/I-am-PUID-0) |
 
@@ -162,8 +163,12 @@ DUMB provides a guided, single-deployment control plane for configurable media
 stacks, including:
 
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
+- Optional Audiobookshelf audiobook, podcast, and eBook libraries managed alongside the media stack
+- Optional Kavita comic, manga, ebook, and PDF libraries with an embedded reader
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
+- Service logs retain native severity across common text, JSON, and logfmt formats;
+  Jellyfin rotation and DUMB startup logs show the current records
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
 - Optional DUMB-managed Authelia identity provider with DUMB and Traefik Proxy
   Admin OIDC linking plus reusable Traefik ForwardAuth protection
@@ -235,6 +240,16 @@ Variables required by DUMB:
 | `PGID`         | `1000`   | Managed-service group ID; must be greater than `0` |
 | `TZ`           | `(null)` | Your time zone listed as `Area/Location` |
 
+DUMB verifies and repairs ownership of its managed paths at every startup,
+including nested entries in `/config`. Startup stops with an error when it
+cannot verify ownership of a required path. Keep `PUID` and `PGID` aligned with
+an existing `DUMB` account. Changing them on an installed system requires a
+controlled account and persistent-data ownership migration. Nested mounts
+inside `/config` are managed on the host and are not traversed by DUMB. Host
+mount rules can prevent ownership changes, including read-only mounts, network
+filesystems with root squashing, and restrictive ACLs. In those cases, align
+the host-side UID/GID or mount permissions with DUMB.
+
 See the [.env.example](https://github.com/I-am-PUID-0/DUMB/blob/master/.env.example)
 
 ## 🌐 Default Ports Used
@@ -258,6 +273,8 @@ The following table describes the ports used by the container. The mappings are 
 | `5000`         | TCP      | Clyde (formerly CLI Debrid) web UI                                                  |
 | `8282`         | TCP      | Decypharr -  Web UI accessible at the assigned port                                  |
 | `8000`         | TCP      | DUMB API - The API is accessible at the assigned port                                |
+| `4533`         | TCP      | Navidrome - Web UI/Subsonic API; host publication is not configured by default       |
+| `5000`         | TCP      | Kavita - Web UI/API; host publication is not configured by default                   |
 | `3005`         | TCP      | DUMB frontend -  Web UI accessible at the assigned port                              |
 | `8096`         | TCP      | Emby Media Server - Web UI accessible at the assigned port (default HTTP)            |
 | `8080`         | TCP      | InfiniDysk backend - The API is accessible at the assigned port                          |
@@ -288,6 +305,37 @@ The following table describes the ports used by the container. The mappings are 
 | `6969`         | TCP      | Whisparr - Web UI accessible at the assigned port                                    |
 | `8182`         | TCP      | Zilean - The API and Web UI (/swagger/index.html) is accessible at the assigned port |
 | `9090`         | TCP      | Zurg -  Web UI accessible at the assigned port                                       |
+
+Navidrome is disabled by default and port `4533` is not published by DUMB's Compose
+configuration. If external Subsonic clients need direct access, add a manual
+Compose mapping such as `4533:4533` (or `<HOST_PORT>:4533`) to the DUMB service;
+this intentionally exposes Navidrome on that host port. The built-in Traefik UI
+route remains available when Navidrome is enabled.
+
+### Navidrome
+
+Navidrome is optional and disabled by default. It follows the official latest
+release or an exact pinned release, stores its database and settings under
+`/config/navidrome`, and uses `/data/music` as its default library. DUMB restricts
+artwork uploads to administrators, opts out of insights collection, and configures the app's base
+path as `/navidrome`. FFmpeg must be available at `/usr/bin/ffmpeg` in the image.
+The private `PasswordEncryptionKey` is stored at
+`/config/navidrome/.dumb-secrets/PasswordEncryptionKey`; include that file in
+backups. If a database exists but the key file is missing, Navidrome will not
+start until the original key is restored. A custom relative `DbPath` also
+requires the private key to be provisioned before first start because its
+effective path depends on the service working directory.
+
+### Kavita
+
+Kavita is optional and disabled by default. DUMB installs an official stable
+Linux release on amd64 or arm64, checks its published SHA-256 digest, and keeps
+replaceable program files under `/opt/kavita` separate from persistent
+configuration and library state under `/data/kavita`. DUMB configures the app's
+base path as `/kavita/` and keeps that state through runtime updates and service
+reset. Releases older than `v0.9.2` are blocked because of a known authorization
+vulnerability. The embedded UI uses DUMB's service route; publish Kavita's
+current listener port only when a direct OPDS client needs it.
 
 `cloudflared` does not expose a local web UI port. It opens an outbound Cloudflare Tunnel connection and forwards public hostname traffic to DUMB Traefik.
 

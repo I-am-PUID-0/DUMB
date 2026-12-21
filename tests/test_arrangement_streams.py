@@ -35,13 +35,40 @@ class Native:
                         "presets": [
                             {
                                 "ID": "prowlarr",
+                                "OPTIONS": [
+                                    {
+                                        "id": "name",
+                                        "required": True,
+                                        "default": "Prowlarr",
+                                    },
+                                    {
+                                        "id": "timeout",
+                                        "required": False,
+                                        "default": 7000,
+                                    },
+                                ],
                                 "SUPPORTED_SERVICES": [
                                     "nzbdav",
                                     "realdebrid",
                                     "altmount",
                                 ],
                             },
-                            {"ID": "zilean", "SUPPORTED_SERVICES": ["realdebrid"]},
+                            {
+                                "ID": "zilean",
+                                "OPTIONS": [
+                                    {
+                                        "id": "name",
+                                        "required": True,
+                                        "default": "Zilean",
+                                    },
+                                    {
+                                        "id": "timeout",
+                                        "required": True,
+                                        "default": 7000,
+                                    },
+                                ],
+                                "SUPPORTED_SERVICES": ["realdebrid"],
+                            },
                         ],
                     }
                 elif path == "/api/v1/system/status":
@@ -189,6 +216,26 @@ class StreamsTests(unittest.TestCase):
         ledger = Path(self.directory.name) / ".dumb-stream-profile-ownership.json"
         self.assertEqual(0o600, ledger.stat().st_mode & 0o777)
         self.assertNotIn("provider-private-key", ledger.read_text())
+
+    def test_zilean_uses_required_timeout_advertised_by_live_metadata(self):
+        self.values["aiostreams::backend_presets"] = ["zilean"]
+        self.values["aiostreams::streaming_engine"] = "none"
+        self.values["aiostreams::stream_debrid_service"] = "realdebrid"
+        self.values["aiostreams::stream_debrid_api_key"] = "fixture-debrid-key"
+
+        result = self.call()
+
+        self.assertEqual("applied", result["execution"], result)
+        self.assertEqual(7000, self.native.profile["presets"][0]["options"]["timeout"])
+
+    def test_required_preset_option_without_safe_default_waits_for_input(self):
+        options = {"name": "DUMB zilean"}
+        meta = {"OPTIONS": [{"id": "timeout", "required": True}]}
+
+        with self.assertRaises(adapter.StreamsInputError):
+            adapter._fill_required_preset_defaults(meta, options, "zilean")
+
+        self.assertEqual({"name": "DUMB zilean"}, options)
 
     def test_altmount_readiness_uses_native_sab_prefix_and_selected_service(self):
         self.config["altmount"] = {

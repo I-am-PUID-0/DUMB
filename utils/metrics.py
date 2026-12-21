@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+
 import psutil
 
 from utils.database_health import DatabaseHealthCollector
@@ -62,6 +63,7 @@ class MetricsCollector:
         self._cgroup_last_cpu_usage = None
         self._cgroup_cpu_lock = threading.Lock()
         self._cgroup_last_cpu_time = None
+        self._cgroup_cpu_lock = threading.Lock()
         self.database_health = DatabaseHealthCollector(
             logger=logger, process_handler=process_handler
         )
@@ -126,6 +128,10 @@ class MetricsCollector:
                 )
             ),
         }
+
+    def system_metrics(self):
+        """Collect system metrics without inspecting managed apps or integrations."""
+        return self._collect_system_metrics()
 
     def _collect_system_metrics(self):
         from utils.config_loader import CONFIG_MANAGER
@@ -199,9 +205,10 @@ class MetricsCollector:
 
     def _sample_cgroup_cpu(self):
         cpu_limit = self._read_cgroup_cpu_limit()
-        cpu_usage = self._read_cgroup_cpu_usage()
-        if cpu_usage is None:
-            return None
+        with self._cgroup_cpu_lock:
+            cpu_usage = self._read_cgroup_cpu_usage()
+            if cpu_usage is None:
+                return None
 
         now = time.time()
         cpu_percent = None

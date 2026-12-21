@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from utils.lifecycle_guard import require_stopped
 import copy
 from contextlib import closing
 import hashlib
@@ -1661,9 +1660,15 @@ class InfiniDyskV2PostgresManager:
             )
             self._save(job)
             name = self._service().get("process_name", "InfiniDysk")
-            require_stopped(
-                self.process_handler.stop_process(name), NativePostgresError
-            )
+            stop_result = self.process_handler.stop_process(name)
+            if stop_result is False or (
+                isinstance(stop_result, tuple)
+                and bool(stop_result)
+                and stop_result[0] is False
+            ):
+                raise NativePostgresError(
+                    "InfiniDysk did not stop safely; no database files were changed."
+                )
             if (
                 self.process_handler._prefixed_name(name)
                 in self.process_handler.process_names

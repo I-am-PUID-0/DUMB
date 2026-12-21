@@ -368,6 +368,47 @@ class TraefikSetupHelperTests(unittest.TestCase):
 
         self.assertNotIn("authelia_public_origin", generated["http"]["middlewares"])
 
+    def test_navidrome_and_kavita_use_re2_compatible_baseurl_subpaths(self):
+        traefik_setup.CONFIG_MANAGER.config = {
+            "navidrome": {
+                "enabled": True,
+                "process_name": "Navidrome",
+                "port": 4533,
+            },
+            "kavita": {
+                "enabled": True,
+                "process_name": "Kavita",
+                "port": 5000,
+            },
+        }
+
+        services = traefik_setup.build_ui_services()
+        generated = traefik_setup.generate_traefik_config(services)["http"]
+
+        for config_key, prefix, port in (
+            ("navidrome", "/navidrome", 4533),
+            ("kavita", "/kavita", 5000),
+        ):
+            with self.subTest(service=config_key):
+                service = next(
+                    item for item in services if item["config_key"] == config_key
+                )
+                name = traefik_setup._sanitize_service_name(service["name"])
+                self.assertEqual(service["port"], port)
+                route = generated["routers"][name + "_router"]
+                self.assertEqual(
+                    route["rule"],
+                    f"Path(`/service/ui/{name}`) || PathPrefix(`/service/ui/{name}/`)",
+                )
+                middlewares = generated["middlewares"]
+                native_base = middlewares[name + "_native_base"]["replacePathRegex"]
+                self.assertEqual(native_base["replacement"], "/")
+                self.assertNotIn("(?", native_base["regex"])
+                self.assertEqual(
+                    middlewares[name + "_prefix"]["addPrefix"]["prefix"],
+                    prefix,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

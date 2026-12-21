@@ -311,6 +311,32 @@ class MediaProtectionTests(unittest.TestCase):
         self.assertEqual(self.adapter.restored, 1)
         self.assertEqual(self.manager.incidents[result["token"]]["status"], "recovered")
 
+    def test_planned_action_defers_when_media_server_refuses_to_stop(self):
+        original_stop = self.handler.stop_process
+
+        def stop(process_name):
+            if process_name == "Plex Media Server":
+                return False, "process group remained active"
+            return original_stop(process_name)
+
+        with patch.object(self.handler, "stop_process", side_effect=stop):
+            result = self.manager.begin_planned("CLI Debrid", "restart", "safe")
+
+        self.assertEqual("deferred", result["status"])
+        self.assertIsNone(result["token"])
+        self.assertTrue(result["preflight"]["blocked"])
+        self.assertEqual("Plex Media Server", result["preflight"]["stop_failed"])
+        self.assertEqual(
+            "process group remained active", result["preflight"]["stop_error"]
+        )
+        self.assertTrue(self.manager._is_running("Plex Media Server"))
+        incident = next(iter(self.manager.incidents.values()))
+        state = incident["media_servers"][0]
+        self.assertFalse(state["stopped_by_dumb"])
+        self.assertEqual("process group remained active", state["stop_error"])
+        self.assertEqual("recovered", incident["status"])
+        self.assertEqual(1, self.adapter.restored)
+
     def test_planned_update_cannot_recover_while_target_is_still_running(self):
         result = self.manager.begin_planned("CLI Debrid", "update", "safe")
         incident = self.manager.incidents[result["token"]]
@@ -342,6 +368,31 @@ class MediaProtectionTests(unittest.TestCase):
         self.assertEqual(self.adapter.guarded, 1)
         self.assertNotIn("Plex Media Server", self.handler.stopped)
         self.assertEqual(self.manager.begin_unplanned("CLI Debrid", "again"), token)
+
+    def test_outage_and_monitor_do_not_mark_a_refused_stop_as_stopped(self):
+        self.adapter.state = "busy"
+        token = self.manager.begin_unplanned("CLI Debrid", "crashed")
+        incident = self.manager.incidents[token]
+        state = incident["media_servers"][0]
+        self.assertFalse(state["stopped_by_dumb"])
+
+        self.adapter.state = "idle"
+        with patch.object(
+            self.handler,
+            "stop_process",
+            return_value=(False, "process group remained active"),
+        ):
+            self.assertFalse(self.manager._stop_idle_media_if_admitted(token, state))
+
+        current_state = incident["media_servers"][0]
+        self.assertFalse(current_state["stopped_by_dumb"])
+        self.assertEqual("process group remained active", current_state["stop_error"])
+        self.assertTrue(self.manager._is_running("Plex Media Server"))
+
+        self.assertTrue(self.manager._stop_idle_media_if_admitted(token, state))
+        current_state = incident["media_servers"][0]
+        self.assertTrue(current_state["stopped_by_dumb"])
+        self.assertNotIn("stop_error", current_state)
 
     def test_recovery_failure_retries_without_repeating_critical_notification(self):
         result = self.manager.begin_planned("CLI Debrid", "restart", "safe")

@@ -1,4 +1,4 @@
-from utils.lifecycle_guard import require_stopped, StopRefused
+from utils.lifecycle_guard import StopRefused
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     read_whisparr_version,
@@ -108,6 +108,28 @@ from utils.aiostreams_installer import (
     aiostreams_runtime_ready,
     aiostreams_target_status,
 )
+from utils.navidrome_installer import (
+    NavidromeInstallError,
+    navidrome_install_selector,
+    navidrome_runtime_ready,
+    navidrome_runtime_matches_selection,
+    navidrome_target_status,
+    install_navidrome_runtime,
+)
+from utils.navidrome_settings import (
+    NavidromeConfigurationError,
+    ensure_navidrome_password_key,
+    navidrome_paths,
+)
+from utils.kavita_installer import (
+    KavitaInstallError,
+    install_kavita_runtime,
+    kavita_install_selector,
+    kavita_runtime_matches_selection,
+    kavita_runtime_ready,
+    kavita_target_status,
+)
+from utils.kavita_settings import KavitaConfigurationError, kavita_paths
 from utils.wait_for_url import wait_for_urls
 from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.install_cache import INSTALL_CACHE
@@ -125,6 +147,19 @@ class ScheduledUpdateFailed(RuntimeError):
     def __init__(self, payload):
         super().__init__(payload.get("message"))
         self.payload = payload
+
+
+def _process_stop_error(result):
+    if result is False:
+        return "The process handler refused to stop the service."
+    if isinstance(result, tuple) and result and result[0] is False:
+        reason = result[1] if len(result) > 1 else None
+        return (
+            str(reason)
+            if reason
+            else "The process handler refused to stop the service."
+        )
+    return None
 
 
 class Update:
@@ -445,6 +480,8 @@ class Update:
             "aiostreams",
             "audiobookshelf",
             "chaptarr",
+            "kavita",
+            "navidrome",
             "sabnzbd",
             "silo",
             "cleanuparr",
@@ -1054,6 +1091,28 @@ class Update:
                 start_time,
                 next_check_at,
             )
+        if key == "navidrome":
+            return self._manual_check_navidrome(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
+        if key == "kavita":
+            return self._manual_check_kavita(
+                process_name,
+                config,
+                block_reason,
+                checked_at,
+                auto_update_enabled,
+                interval_hours,
+                start_time,
+                next_check_at,
+            )
         if key == "chaptarr":
             return self._manual_check_chaptarr(
                 process_name,
@@ -1319,7 +1378,10 @@ class Update:
                 )
                 running = self.process_handler.process_names.get(process_name)
                 if running is not None:
-                    self.stop_process(process_name)
+                    if self.stop_process(process_name) is False:
+                        raise SiloInstallError(
+                            "Silo could not be stopped safely; runtime replacement was refused."
+                        )
                     if running.poll() is None:
                         raise SiloInstallError(
                             "Silo could not be stopped; its existing runtime was preserved."
@@ -1431,7 +1493,10 @@ class Update:
 
             def before_activate():
                 if process_name in self.process_handler.process_names:
-                    self.stop_process(process_name)
+                    if self.stop_process(process_name) is False:
+                        raise AudiobookshelfInstallError(
+                            "Audiobookshelf could not be stopped; runtime replacement was refused."
+                        )
                 with self.process_handler.setup_tracker_lock:
                     self.process_handler.setup_tracker.discard(process_name)
 
@@ -1538,7 +1603,10 @@ class Update:
                             previous_group = os.getpgid(previous.pid)
                         except ProcessLookupError:
                             pass
-                    self.stop_process(process_name)
+                    if self.stop_process(process_name) is False:
+                        raise ChaptarrInstallError(
+                            "Existing Chaptarr process refused to stop; runtime replacement was refused."
+                        )
                     if previous is not None and (
                         previous.poll() is None
                         or (
@@ -1689,7 +1757,10 @@ class Update:
                             previous_group = os.getpgid(previous.pid)
                         except ProcessLookupError:
                             pass
-                    self.stop_process(process_name)
+                    if self.stop_process(process_name) is False:
+                        raise CleanuparrInstallError(
+                            "Existing Cleanuparr process refused to stop; runtime replacement was refused."
+                        )
                     if previous is not None and (
                         previous.poll() is None
                         or (
@@ -1827,7 +1898,10 @@ class Update:
             def before_activate():
                 process = self.process_handler.process_names.get(process_name)
                 if process is not None:
-                    self.stop_process(process_name)
+                    if self.stop_process(process_name) is False:
+                        raise SABnzbdInstallError(
+                            "SABnzbd could not be stopped safely; runtime replacement was refused."
+                        )
                     if (
                         process.poll() is None
                         or self.process_handler._process_group_alive(process.pid)
@@ -2340,7 +2414,10 @@ class Update:
 
         def before_activate():
             if process_name in self.process_handler.process_names:
-                self.stop_process(process_name)
+                if self.stop_process(process_name) is False:
+                    raise WhisparrConfigurationError(
+                        "Whisparr could not be stopped safely; runtime replacement was refused."
+                    )
             with self.process_handler.setup_tracker_lock:
                 self.process_handler.setup_tracker.discard(process_name)
 
@@ -2427,6 +2504,201 @@ class Update:
             "auto_update_start_time": start_time,
             "next_check_at": next_check_at,
         }
+
+    def _manual_check_navidrome(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        try:
+            target = navidrome_target_status(config)
+        except (NavidromeInstallError, NavidromeConfigurationError) as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        return {
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
+            "reason": block_reason,
+            "message": (
+                f"Configured Navidrome {target['release_tag']} is installed"
+                if installed
+                else f"Configured Navidrome {target['release_tag']} is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_digest": target.get("current_digest") or "",
+            "available_digest": target["digest"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+
+    def _update_navidrome(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            from utils.setup import _navidrome_launch_configuration
+
+            launch = _navidrome_launch_configuration(config)
+            if not os.path.isdir(launch["music_folder"]):
+                return False, (
+                    f"Navidrome MusicFolder {launch['music_folder']} does not exist; "
+                    "create or mount it before updating."
+                )
+            ensure_navidrome_password_key(
+                launch["config_dir"],
+                launch["data_dir"],
+                env=launch["env"],
+                uid=CONFIG_MANAGER.get("puid"),
+                gid=CONFIG_MANAGER.get("pgid"),
+            )
+            target = navidrome_target_status(config)
+            if not force and (
+                target["installed"] or navidrome_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                if process_name in self.process_handler.process_names:
+                    if self.stop_process(process_name) is False:
+                        raise NavidromeInstallError(
+                            "Navidrome could not be stopped safely; runtime replacement was refused."
+                        )
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock("navidrome"):
+                result = install_navidrome_runtime(
+                    config, before_activate=before_activate, force=True, target=target
+                )
+        except (NavidromeInstallError, NavidromeConfigurationError) as error:
+            return False, f"Failed Navidrome update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        return True, f"Updated {process_name} to {result['version']}."
+
+    def _manual_check_kavita(
+        self,
+        process_name,
+        config,
+        block_reason,
+        checked_at,
+        auto_update_enabled,
+        interval_hours,
+        start_time,
+        next_check_at,
+    ):
+        try:
+            target = kavita_target_status(config)
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return {
+                "status": "error",
+                "reason": "source_check_failed",
+                "message": str(error),
+                "checked_at": checked_at,
+                "auto_update_enabled": auto_update_enabled,
+                "auto_update_interval": interval_hours,
+                "auto_update_start_time": start_time,
+                "next_check_at": next_check_at,
+            }
+        installed = target["installed"]
+        return {
+            "status": (
+                "no_update"
+                if installed
+                else ("blocked" if block_reason else "update_available")
+            ),
+            "reason": block_reason,
+            "message": (
+                f"Configured Kavita {target['release_tag']} is installed"
+                if installed
+                else f"Configured Kavita {target['release_tag']} is ready to install"
+            ),
+            "current_version": target["current_version"] or "unknown",
+            "available_version": target["available_version"],
+            "current_digest": target.get("current_digest") or "",
+            "available_digest": target["digest"],
+            "checked_at": checked_at,
+            "auto_update_enabled": False if block_reason else auto_update_enabled,
+            "auto_update_interval": interval_hours,
+            "auto_update_start_time": start_time,
+            "next_check_at": None if block_reason else next_check_at,
+        }
+
+    def _update_kavita(
+        self,
+        process_name,
+        config,
+        key,
+        instance_name,
+        *,
+        force=False,
+    ):
+        try:
+            from utils.setup import _kavita_launch_configuration
+
+            _kavita_launch_configuration(config)
+            target = kavita_target_status(config)
+            if not force and (
+                target["installed"] or kavita_install_selector(config) != "latest"
+            ):
+                return False, f"No updates available for {process_name}."
+
+            def before_activate():
+                if process_name in self.process_handler.process_names:
+                    if self.stop_process(process_name) is False:
+                        raise KavitaInstallError(
+                            "Kavita could not be stopped safely; runtime replacement was refused."
+                        )
+                with self.process_handler.setup_tracker_lock:
+                    self.process_handler.setup_tracker.discard(process_name)
+
+            with _get_install_lock("kavita"):
+                result = install_kavita_runtime(
+                    config,
+                    before_activate=before_activate,
+                    force=True,
+                    target=target,
+                )
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return False, f"Failed Kavita update: {error}"
+        success, error = configure_project(self.process_handler, process_name)
+        if not success:
+            return False, f"Failed to configure updated {process_name}: {error}"
+        process, error = self.start_process(process_name, config, key, instance_name)
+        if not process:
+            return False, f"Failed to start {process_name}: {error}"
+        return True, f"Updated {process_name} to {result['version']}."
 
     def _manual_check_jellyfin(
         self,
@@ -3113,6 +3385,16 @@ class Update:
                 process_name, config, key, instance_name, force=True
             )
 
+        if key == "navidrome":
+            return self._update_navidrome(
+                process_name, config, key, instance_name, force=True
+            )
+
+        if key == "kavita":
+            return self._update_kavita(
+                process_name, config, key, instance_name, force=True
+            )
+
         if key == "chaptarr":
             return self._update_chaptarr(
                 process_name, config, key, instance_name, force=True
@@ -3173,8 +3455,9 @@ class Update:
             if not supported:
                 return False, error
 
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
@@ -3268,8 +3551,14 @@ class Update:
             if operation_id:
                 INSTALL_CACHE.update_operation(operation_id, stage="activating")
             if process_name in self.process_handler.process_names:
+                stop_error = _process_stop_error(
+                    self.process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    raise RuntimeError(
+                        f"Could not stop {process_name} before frontend activation: {stop_error}"
+                    )
                 self._mark_update_downtime_started(process_name)
-                require_stopped(self.process_handler.stop_process(process_name))
             transaction.activate()
             with self.process_handler.setup_tracker_lock:
                 self.process_handler.setup_tracker.discard(process_name)
@@ -3295,8 +3584,23 @@ class Update:
             # No activation took place. Never try to roll back over a live process.
             raise
         except Exception as error:
-            self._mark_update_downtime_started(process_name)
-            require_stopped(self.process_handler.stop_process(process_name))
+            process_was_tracked = process_name in self.process_handler.process_names
+            stop_error = _process_stop_error(
+                self.process_handler.stop_process(process_name)
+            )
+            if stop_error:
+                if operation_id:
+                    INSTALL_CACHE.update_operation(
+                        operation_id,
+                        stage="rollback_failed",
+                        rollback_performed=0,
+                    )
+                return (
+                    False,
+                    f"Candidate activation failed ({error}); {process_name} could not be stopped safely, so rollback was not attempted: {stop_error}",
+                )
+            if process_was_tracked:
+                self._mark_update_downtime_started(process_name)
             rolled_back = transaction.rollback()
             if operation_id:
                 INSTALL_CACHE.update_operation(
@@ -3462,8 +3766,14 @@ class Update:
             if operation_id:
                 INSTALL_CACHE.update_operation(operation_id, stage="activating")
             if process_name in self.process_handler.process_names:
+                stop_error = _process_stop_error(
+                    self.process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    raise RuntimeError(
+                        f"Could not stop {process_name} before runtime activation: {stop_error}"
+                    )
                 self._mark_update_downtime_started(process_name)
-                require_stopped(self.process_handler.stop_process(process_name))
             transaction.activate()
             with self.process_handler.setup_tracker_lock:
                 self.process_handler.setup_tracker.discard(process_name)
@@ -3489,8 +3799,23 @@ class Update:
             # No activation took place. Never try to roll back over a live process.
             raise
         except Exception as error:
-            self._mark_update_downtime_started(process_name)
-            require_stopped(self.process_handler.stop_process(process_name))
+            process_was_tracked = process_name in self.process_handler.process_names
+            stop_error = _process_stop_error(
+                self.process_handler.stop_process(process_name)
+            )
+            if stop_error:
+                if operation_id:
+                    INSTALL_CACHE.update_operation(
+                        operation_id,
+                        stage="rollback_failed",
+                        rollback_performed=0,
+                    )
+                return (
+                    False,
+                    f"Candidate activation failed ({error}); {process_name} could not be stopped safely, so rollback was not attempted: {stop_error}",
+                )
+            if process_was_tracked:
+                self._mark_update_downtime_started(process_name)
             rolled_back = transaction.rollback()
             if operation_id:
                 INSTALL_CACHE.update_operation(
@@ -3722,6 +4047,22 @@ class Update:
         """Cancel background schedules before a service config is reset/removed."""
         self._cancel_auto_update_job(process_name)
         self._cancel_symlink_backup_job(process_name)
+
+    def reschedule_service_schedules(self, process_name):
+        """Rebuild schedules from current config after a failed service reset."""
+        for schedule_name, reschedule in (
+            ("auto-update", self.reschedule_auto_update),
+            ("symlink backup", self.reschedule_symlink_backup),
+        ):
+            try:
+                reschedule(process_name)
+            except Exception as error:
+                self.logger.error(
+                    "Failed to restore %s schedule for %s after service reset: %s",
+                    schedule_name,
+                    process_name,
+                    error,
+                )
 
     def schedule_symlink_backup(self, process_name, config, key, instance_name):
         if not self.supports_symlink_backup(key):
@@ -4048,6 +4389,27 @@ class Update:
             return not (
                 audiobookshelf_runtime_ready(runtime)
                 and audiobookshelf_runtime_matches_selection(runtime, selector)
+            )
+        if key == "navidrome":
+            try:
+                selector = navidrome_install_selector(config)
+            except NavidromeInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/navidrome"
+            return not (
+                navidrome_runtime_ready(runtime)
+                and navidrome_runtime_matches_selection(runtime, selector)
+            )
+        if key == "kavita":
+            try:
+                selector = kavita_install_selector(config)
+            except KavitaInstallError:
+                return True
+            runtime = config.get("runtime_dir") or "/opt/kavita"
+            data_dir = config.get("data_dir") or "/data/kavita"
+            return not (
+                kavita_runtime_ready(runtime, data_dir)
+                and kavita_runtime_matches_selection(runtime, selector, data_dir)
             )
         if key == "chaptarr":
             try:
@@ -4838,27 +5200,32 @@ class Update:
                         }
                 except (OSError, ValueError, TypeError):
                     pass
+            stop_error = None
             try:
-                try:
-                    if process_name in self.process_handler.process_names:
-                        require_stopped(
-                            self.process_handler.stop_process(
-                                process_name, disable_restart=True
-                            )
+                if process_name in self.process_handler.process_names:
+                    stop_error = _process_stop_error(
+                        self.process_handler.stop_process(
+                            process_name, disable_restart=True
                         )
-                finally:
-                    # Recovery must inhibit automatic starts even if stopping
-                    # the replacement itself was refused.
-                    disable = getattr(
-                        self.process_handler, "_set_restart_disabled", None
                     )
-                    if callable(disable):
-                        disable(process_name, True)
-            except Exception:
+            except Exception as stop_exception:
+                stop_error = "The native runtime shutdown failed; inspect backend logs."
                 self.logger.error(
-                    "Native replacement shutdown needs review; both runtimes and database evidence remain retained."
+                    "Native replacement shutdown failed for %s: %s",
+                    process_name,
+                    stop_exception,
                 )
-            return self._native_runtime_recovery_status(
+            try:
+                disable = getattr(self.process_handler, "_set_restart_disabled", None)
+                if callable(disable):
+                    disable(process_name, True)
+            except Exception as disable_error:
+                self.logger.error(
+                    "Could not disable automatic restart for native service %s: %s",
+                    process_name,
+                    disable_error,
+                )
+            status = self._native_runtime_recovery_status(
                 {
                     **(error.receipt or {}),
                     "launched": error.launched,
@@ -4866,6 +5233,13 @@ class Update:
                 },
                 original,
             )
+            if stop_error:
+                status["stop_error"] = stop_error
+                status["message"] = (
+                    f"{status.get('message') or 'Native update recovery is required.'} "
+                    f"The current runtime shutdown was not verified: {stop_error}"
+                )
+            return status
         except NativeUpdateError as error:
             if was_running and error.receipt.get("state") == "restored":
                 try:
@@ -5477,6 +5851,13 @@ class Update:
             if not supported:
                 return False, error
 
+        if key == "audiobookshelf":
+            return self._update_audiobookshelf(process_name, config, key, instance_name)
+        if key == "navidrome":
+            return self._update_navidrome(process_name, config, key, instance_name)
+        if key == "kavita":
+            return self._update_kavita(process_name, config, key, instance_name)
+
         if key == "plex":
             return self.update_check_plex(process_name, config, key, instance_name)
         if key == "jellyfin":
@@ -5617,8 +5998,9 @@ class Update:
                     target_version,
                     lambda: setup_project(self.process_handler, process_name),
                 )
-            if process_name in self.process_handler.process_names:
-                self.stop_process(process_name)
+            stop_error = self._stop_service_for_update(process_name)
+            if stop_error:
+                return False, stop_error
             with self.process_handler.setup_tracker_lock:
                 if process_name in self.process_handler.setup_tracker:
                     self.process_handler.setup_tracker.remove(process_name)
@@ -5685,8 +6067,9 @@ class Update:
                 current_version,
                 target_version,
             )
-            if process_name in self.process_handler.process_names:
-                self.stop_process(process_name)
+            stop_error = self._stop_service_for_update(process_name)
+            if stop_error:
+                return False, stop_error
             with self.process_handler.setup_tracker_lock:
                 if process_name in self.process_handler.setup_tracker:
                     self.process_handler.setup_tracker.remove(process_name)
@@ -5767,8 +6150,9 @@ class Update:
                     release_version,
                     lambda: setup_project(self.process_handler, process_name),
                 )
-            if process_name in self.process_handler.process_names:
-                self.stop_process(process_name)
+            stop_error = self._stop_service_for_update(process_name)
+            if stop_error:
+                return False, stop_error
             with self.process_handler.setup_tracker_lock:
                 if process_name in self.process_handler.setup_tracker:
                     self.process_handler.setup_tracker.remove(process_name)
@@ -5820,8 +6204,9 @@ class Update:
             current_version,
             digest_label,
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             self.process_handler.setup_tracker.discard(process_name)
 
@@ -5871,8 +6256,9 @@ class Update:
             current_version,
             digest_label,
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             self.process_handler.setup_tracker.discard(process_name)
 
@@ -5942,8 +6328,9 @@ class Update:
         self.logger.info(
             f"Updating {process_name} from {current_version or 'unknown'} to {target_version}."
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
@@ -6000,8 +6387,9 @@ class Update:
         self.logger.info(
             f"Updating {process_name} from {current_version or 'unknown'} to {latest_version}."
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
@@ -6067,8 +6455,9 @@ class Update:
         self.logger.info(
             f"Updating {process_name} from {current_version or 'unknown'} to {latest_version}."
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
@@ -6399,8 +6788,9 @@ class Update:
         self.logger.info(
             f"Updating {process_name} from {update_info.get('current_version')} to {update_info.get('latest_version')}."
         )
-        if process_name in self.process_handler.process_names:
-            self.stop_process(process_name)
+        stop_error = self._stop_service_for_update(process_name)
+        if stop_error:
+            return False, stop_error
         with self.process_handler.setup_tracker_lock:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
@@ -6580,11 +6970,26 @@ class Update:
         snapshot = self._rollback_snapshots.get(process_name)
         if snapshot is None:
             return False
-        active = getattr(self.process_handler, "transactional_update_snapshots", set())
         self.logger.warning("Restoring previous runtime for %s.", process_name)
+        stop_error = _process_stop_error(
+            self.process_handler.stop_process(process_name)
+        )
+        if stop_error:
+            self.logger.error(
+                "Previous runtime for %s was retained because the current runtime could not be stopped safely: %s",
+                process_name,
+                stop_error,
+            )
+            if self._active_install_operation:
+                INSTALL_CACHE.update_operation(
+                    self._active_install_operation,
+                    stage="rollback_failed",
+                    rollback_performed=0,
+                )
+            return False
         self._mark_update_downtime_started(process_name)
-        require_stopped(self.process_handler.stop_process(process_name))
         self._rollback_snapshots.pop(process_name, None)
+        active = getattr(self.process_handler, "transactional_update_snapshots", set())
         active.discard(process_name)
         restored = snapshot.rollback()
         if not restored:
@@ -6786,19 +7191,35 @@ class Update:
         existing = process_name in self._rollback_snapshots
         self._capture_rollback_snapshot(process_name)
         try:
-            require_stopped(self.process_handler.stop_process(process_name))
+            stop_error = _process_stop_error(
+                self.process_handler.stop_process(process_name)
+            )
         except Exception:
-            # Nothing changed on disk. Do not let finalization retry the stop
-            # and replace a live installation with this unused snapshot.
-            if not existing:
-                snapshot = self._rollback_snapshots.pop(process_name, None)
-                if snapshot is not None:
-                    self.process_handler.transactional_update_snapshots.discard(
-                        process_name
-                    )
-                    snapshot.commit()
-            raise
+            stop_error = "Service shutdown failed; inspect backend logs."
+        if stop_error:
+            snapshot = self._rollback_snapshots.pop(process_name, None)
+            if snapshot is not None:
+                snapshot.commit()
+            active = getattr(
+                self.process_handler, "transactional_update_snapshots", set()
+            )
+            active.discard(process_name)
+            self.process_handler.transactional_update_snapshots = active
+            self.logger.warning(
+                "Runtime update for %s stopped before activation because shutdown was refused: %s",
+                process_name,
+                stop_error,
+            )
+            return False
         self._mark_update_downtime_started(process_name)
+        return True
+
+    def _stop_service_for_update(self, process_name):
+        if process_name not in self.process_handler.process_names:
+            return None
+        if self.stop_process(process_name) is False:
+            return f"Could not stop {process_name} safely; runtime update was refused."
+        return None
 
     def start_process(self, process_name, config, key, instance_name):
         refreshed_key, refreshed_instance = CONFIG_MANAGER.find_key_for_process(
@@ -6918,7 +7339,11 @@ class Update:
             patched, error = patch_decypharr_config()
             if patched:
                 self.logger.info("Restarting Decypharr to apply new config")
-                require_stopped(self.process_handler.stop_process(process_name))
+                stop_error = _process_stop_error(
+                    self.process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    return None, f"Could not restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -6939,7 +7364,11 @@ class Update:
             patched, error = patch_nzbdav_config()
             if patched:
                 self.logger.info("Restarting InfiniDysk to apply new config")
-                require_stopped(self.process_handler.stop_process(process_name))
+                stop_error = _process_stop_error(
+                    self.process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    return None, f"Could not restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -6989,7 +7418,11 @@ class Update:
             patched, error = patch_plex_config()
             if patched:
                 self.logger.info("Restarting Plex to apply new config")
-                require_stopped(self.process_handler.stop_process(process_name))
+                stop_error = _process_stop_error(
+                    self.process_handler.stop_process(process_name)
+                )
+                if stop_error:
+                    return None, f"Could not restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,

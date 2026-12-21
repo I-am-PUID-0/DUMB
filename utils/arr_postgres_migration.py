@@ -7,7 +7,6 @@ workflow used by the API and frontend.
 
 from __future__ import annotations
 
-from utils.lifecycle_guard import require_stopped
 from utils.whisparr_settings import resolve_whisparr_version, whisparr_database_file
 
 import copy
@@ -3960,9 +3959,17 @@ def _prepare_service_schema(
 
 
 def _stop_process(process_handler, process_name: str) -> None:
-    require_stopped(
-        process_handler.stop_process(process_name), ArrPostgresMigrationError
-    )
+    result = process_handler.stop_process(process_name)
+    if result is False:
+        raise ArrPostgresMigrationError(
+            f"{process_name} could not be stopped safely; migration was refused."
+        )
+    if isinstance(result, tuple) and result and result[0] is False:
+        reason = result[1] if len(result) > 1 else None
+        detail = f": {reason}" if reason else ""
+        raise ArrPostgresMigrationError(
+            f"{process_name} could not be stopped safely; migration was refused{detail}."
+        )
 
 
 def _tracked_process_identity(
@@ -4011,9 +4018,7 @@ def _stop_exact_tracked_process(
             "was refused."
         )
 
-    require_stopped(
-        process_handler.stop_process(process_name), ArrPostgresMigrationError
-    )
+    _stop_process(process_handler, process_name)
     group_alive = getattr(process_handler, "_process_group_alive", None)
     if (
         process.poll() is None
@@ -4974,10 +4979,7 @@ class ArrPostgresMigrationManager:
                         f"restarted after backup failure: {message}"
                     )
         else:
-            try:
-                _stop_process(process_handler, payload["process_name"])
-            except Exception:
-                pass
+            _stop_process(process_handler, payload["process_name"])
         config_path = paths.get("config_xml")
         if config_backup and config_backup.is_file() and config_path:
             rollback_state["mutation_started"] = True

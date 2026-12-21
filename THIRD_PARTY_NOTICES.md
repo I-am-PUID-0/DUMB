@@ -159,6 +159,30 @@ THE SOFTWARE.
 
 ---
 
+## Navidrome
+
+- Project: <https://github.com/navidrome/navidrome>
+- License: GNU General Public License version 3 only
+- Upstream license: <https://github.com/navidrome/navidrome/blob/master/LICENSE>
+- Note: the optional managed installer downloads the official Linux release
+  directly from Navidrome and retains the release contents under its configured
+  runtime directory, normally `/opt/navidrome`. Navidrome is installed only
+  when selected and is not bundled in the DUMB image.
+
+---
+
+## Kavita
+
+- Project: <https://github.com/Kareadita/Kavita>
+- License: GNU General Public License version 3
+- Upstream license: <https://github.com/Kareadita/Kavita/blob/develop/LICENSE>
+- Note: the optional managed installer downloads the official Linux release
+  directly from Kavita and retains its `LICENSE.txt` in the configured runtime
+  directory, normally `/opt/kavita`. Kavita is installed only when selected and
+  is not bundled in the DUMB image.
+
+---
+
 ## Silo Server
 
 - Project: <https://github.com/Silo-Server/silo-server>
