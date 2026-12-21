@@ -54,6 +54,10 @@ class MetricsCollector:
         self.process_handler = process_handler
         self.logger = logger
         self._proc_cache = {}
+        self._mount_cache = (0.0, None)
+        self._snapshot_lock = threading.Lock()
+        self._dashboard_snapshot = None
+        self._dashboard_until = 0.0
         self.container_start_time = self._get_container_start_time()
         self._cgroup_last_cpu_usage = None
         self._cgroup_cpu_lock = threading.Lock()
@@ -66,11 +70,35 @@ class MetricsCollector:
     def snapshot(
         self, external_limit=20, database_details=True, database_refresh=False
     ):
-        from utils.config_loader import CONFIG_MANAGER
-
         from utils.installation_backup import installation_backup_blocker
 
-        installation_paused = bool(installation_backup_blocker())
+        # REST, WebSocket bootstrap and the publisher share this collector.
+        # History and notifications require their own refresh/detail semantics.
+        dashboard = external_limit == 20 and database_details and not database_refresh
+        with self._snapshot_lock:
+            paused = bool(installation_backup_blocker())
+            if paused:
+                self._dashboard_snapshot = None
+            if (
+                dashboard
+                and self._dashboard_snapshot is not None
+                and time.monotonic() < self._dashboard_until
+            ):
+                return self._dashboard_snapshot
+            result = self._collect_snapshot(
+                external_limit, database_details, database_refresh, paused
+            )
+            if dashboard and not paused:
+                self._dashboard_snapshot = result
+                # Match the shortest supported WebSocket sampling interval.
+                self._dashboard_until = time.monotonic() + 0.5
+            return result
+
+    def _collect_snapshot(
+        self, external_limit, database_details, database_refresh, installation_paused
+    ):
+        from utils.config_loader import CONFIG_MANAGER
+
         now = time.time()
         managed = self._collect_managed_processes()
         managed_pids = {entry["pid"] for entry in managed if entry.get("pid")}
@@ -275,9 +303,17 @@ class MetricsCollector:
                 "path": path,
             }
 
-    def _collect_filesystem_metrics(self, configured_paths=None):
+    def _mount_entries(self):
+        now = time.monotonic()
+        until, entries = self._mount_cache
+        if entries is None or now >= until:
+            entries = _read_mount_entries()
+            self._mount_cache = (now + 2.0, entries)
+        return entries
+
+    def _collect_filesystem_metrics(self, configured_paths=None, *, mounts=None):
         paths = _normalize_filesystem_paths(configured_paths)
-        mount_entries = _read_mount_entries()
+        mount_entries = self._mount_entries() if mounts is None else mounts
         filesystems = []
         for path in paths:
             mount = _mount_for_path(path, mount_entries)
@@ -346,12 +382,14 @@ class MetricsCollector:
     def list_filesystem_candidates(self):
         candidates = []
         seen = set()
-        for mount in _read_mount_entries():
+        # Explicit discovery must see new mounts and parse the table only once.
+        mounts = _read_mount_entries()
+        for mount in mounts:
             path = mount["mount_point"]
             fs_type = mount.get("fs_type")
             if path in seen or not _is_filesystem_candidate(path, fs_type):
                 continue
-            metrics = self._collect_filesystem_metrics([path])[0]
+            metrics = self._collect_filesystem_metrics([path], mounts=mounts)[0]
             if not metrics.get("available"):
                 continue
             seen.add(path)
@@ -500,7 +538,10 @@ class MetricsCollector:
 
         managed = []
         mount_paths = self._collect_mount_paths()
-        for pid, info in list(self.process_handler.processes.items()):
+        processes = self.process_handler.processes.copy()
+        for pid in self._proc_cache.keys() - processes.keys():
+            del self._proc_cache[pid]
+        for pid, info in processes.items():
             process_name = info.get("name")
             entry = {
                 "name": process_name,
@@ -523,22 +564,35 @@ class MetricsCollector:
         return managed
 
     def _collect_external_processes(self, managed_pids, limit=20):
+        if limit == 0:
+            return []
         candidates = []
         for proc in psutil.process_iter(["pid", "name"]):
             if proc.info["pid"] in managed_pids:
                 continue
-            metrics = {"name": proc.info.get("name"), "pid": proc.info.get("pid")}
-            metrics.update(self._collect_process_metrics(proc))
-            metrics["container_id"] = self._detect_container_id(proc.info.get("pid"))
-            candidates.append(metrics)
+            try:
+                cpu = proc.cpu_percent(interval=None)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            candidates.append((cpu, proc))
 
-        candidates.sort(key=lambda item: item.get("cpu_percent", 0.0), reverse=True)
-        return candidates[:limit]
+        # Keep stable ordering for ties, without sampling CPU a second time.
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        result = []
+        for cpu, proc in candidates[:limit]:
+            pid = proc.info["pid"]
+            metrics = {"name": proc.info.get("name"), "pid": pid}
+            metrics.update(self._collect_process_metrics(proc, cpu))
+            metrics["container_id"] = self._detect_container_id(pid)
+            result.append(metrics)
+        return result
 
-    def _collect_process_metrics(self, proc):
+    def _collect_process_metrics(self, proc, cpu=None):
         metrics = {}
         try:
-            metrics["cpu_percent"] = proc.cpu_percent(interval=None)
+            metrics["cpu_percent"] = (
+                proc.cpu_percent(interval=None) if cpu is None else cpu
+            )
             mem = proc.memory_info()
             metrics["rss"] = mem.rss
             metrics["vms"] = mem.vms
@@ -557,41 +611,33 @@ class MetricsCollector:
         except (psutil.NoSuchProcess, psutil.AccessDenied, AttributeError):
             metrics["disk_io"] = None
 
-        detected_ports = self._collect_listen_ports(proc)
+        detected_ports, connections = self._collect_process_network(proc)
         if detected_ports:
             metrics["ports"] = detected_ports
-        connections = self._collect_process_connections(proc)
         if connections:
             metrics["net_connections"] = connections
         return metrics
 
-    def _collect_listen_ports(self, proc):
+    def _collect_process_network(self, proc, limit=50):
+        ports = set()
+        connections = []
         try:
-            ports = set()
             for conn in proc.net_connections(kind="inet"):
                 if conn.status == psutil.CONN_LISTEN and conn.laddr:
                     ports.add(conn.laddr.port)
-            return sorted(ports)
+                elif (
+                    conn.status == psutil.CONN_ESTABLISHED and len(connections) < limit
+                ):
+                    connections.append(
+                        {
+                            "status": conn.status,
+                            "laddr": _addr_to_tuple(conn.laddr),
+                            "raddr": _addr_to_tuple(conn.raddr),
+                        }
+                    )
         except (psutil.NoSuchProcess, psutil.AccessDenied, AttributeError):
-            return []
-
-    def _collect_process_connections(self, proc, limit=50):
-        try:
-            connections = []
-            for conn in proc.net_connections(kind="inet"):
-                if conn.status != psutil.CONN_ESTABLISHED:
-                    continue
-                entry = {
-                    "status": conn.status,
-                    "laddr": _addr_to_tuple(conn.laddr),
-                    "raddr": _addr_to_tuple(conn.raddr),
-                }
-                connections.append(entry)
-                if limit and len(connections) >= limit:
-                    break
-            return connections
-        except (psutil.NoSuchProcess, psutil.AccessDenied, AttributeError):
-            return []
+            return [], []
+        return sorted(ports), connections
 
     def _collect_config_ports(self, config):
         ports = set()

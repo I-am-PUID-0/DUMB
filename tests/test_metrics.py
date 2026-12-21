@@ -3,7 +3,7 @@ import io
 import os
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 class FakePsutil(types.ModuleType):
@@ -49,6 +49,64 @@ class MetricsCollectorHelperTests(unittest.TestCase):
         fixture.start()
         self.addCleanup(fixture.stop)
         self.collector = metrics.MetricsCollector(FakeProcessHandler(), logger=None)
+
+    def test_scan_once_and_keep_listeners_after_connection_limit(self):
+        addr = types.SimpleNamespace(ip="127.0.0.1", port=1234)
+        active = types.SimpleNamespace(status="ESTABLISHED", laddr=addr, raddr=None)
+        listener = types.SimpleNamespace(status="LISTEN", laddr=addr)
+        proc = Mock()
+        proc.net_connections.return_value = [active] * 51 + [listener, listener]
+        ports, connections = self.collector._collect_process_network(proc)
+        proc.net_connections.assert_called_once_with(kind="inet")
+        self.assertEqual(ports, [1234])
+        self.assertEqual(len(connections), 50)
+        self.assertEqual(connections[0]["laddr"], ["127.0.0.1", 1234])
+        proc.net_connections.side_effect = FakePsutil.AccessDenied
+        self.assertEqual(self.collector._collect_process_network(proc), ([], []))
+
+    def test_external_processes_rank_before_detail_and_reuse_cpu(self):
+        processes = []
+        for pid, cpu in enumerate([99, 5, 90, 0, 90, 1]):
+            proc = Mock(info={"pid": pid, "name": str(pid)})
+            proc.cpu_percent.return_value = cpu
+            proc.net_connections.return_value = []
+            processes.append(proc)
+        processes[-1].cpu_percent.side_effect = FakePsutil.NoSuchProcess
+        with (
+            patch.object(
+                metrics.psutil, "process_iter", create=True, return_value=processes
+            ),
+            patch.object(
+                self.collector, "_detect_container_id", return_value=None
+            ) as identify,
+        ):
+            result = self.collector._collect_external_processes({0}, limit=2)
+        self.assertEqual(
+            [(p["pid"], p["cpu_percent"]) for p in result], [(2, 90), (4, 90)]
+        )
+        self.assertEqual(identify.call_count, 2)
+        for pid, proc in enumerate(processes):
+            self.assertEqual(proc.cpu_percent.call_count, int(pid != 0))
+            self.assertEqual(proc.net_connections.call_count, int(pid in (2, 4)))
+
+    def test_mount_metadata_expires_and_discovery_reads_once(self):
+        mounts = [
+            {"mount_point": "/", "fs_type": "ext4"},
+            {"mount_point": "/mnt", "fs_type": "ext4"},
+        ]
+        with (
+            patch.object(metrics, "_read_mount_entries", return_value=mounts) as read,
+            patch.object(metrics.time, "monotonic", side_effect=[0, 1, 2]),
+            patch.object(metrics, "_is_filesystem_candidate", return_value=True),
+        ):
+            for _ in range(3):
+                self.collector._collect_filesystem_metrics(["/"])
+            self.assertEqual(read.call_count, 2)
+            self.collector.list_filesystem_candidates()
+            self.assertEqual(read.call_count, 3)
+
+    def test_zero_external_limit_skips_process_scan(self):
+        self.assertEqual(self.collector._collect_external_processes(set(), 0), [])
 
     def test_metrics_fixture_keeps_the_real_process_module_available(self):
         import psutil

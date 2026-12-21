@@ -14,9 +14,8 @@ from utils.metrics_history_store import MetricsHistoryBusyError
 
 websocket_metrics_router = APIRouter()
 _publisher_task = None
-_publisher_lock = asyncio.Lock()
-_publisher_interval = 2.0
-_latest_snapshot = None
+_intervals = {}
+_publisher_wake = None
 
 
 @websocket_metrics_router.websocket("/metrics")
@@ -43,6 +42,7 @@ async def websocket_metrics(
     history_points = _parse_int(websocket.query_params.get("history_points"), 600)
     bootstrap = _parse_bool(websocket.query_params.get("bootstrap", "false"))
 
+    subscribed = False
     await metrics_manager.connect(websocket)
     try:
         if bootstrap:
@@ -68,8 +68,7 @@ async def websocket_metrics(
                 json.dumps(
                     {
                         "type": "bootstrap",
-                        "snapshot": _latest_snapshot
-                        or await run_in_threadpool(collector.snapshot),
+                        "snapshot": await run_in_threadpool(collector.snapshot),
                         "items": items,
                         "series": series,
                         "timestamps": [item.get("timestamp") for item in items],
@@ -94,7 +93,8 @@ async def websocket_metrics(
             ):
                 return
 
-        await _ensure_publisher(collector, metrics_manager, interval)
+        _subscribe(collector, metrics_manager, websocket, interval)
+        subscribed = True
         while True:
             await websocket.receive_text()
     except MetricsHistoryBusyError:
@@ -105,6 +105,8 @@ async def websocket_metrics(
     except WebSocketDisconnect:
         pass
     finally:
+        if subscribed:
+            _unsubscribe(websocket)
         await metrics_manager.disconnect(websocket)
 
 
@@ -133,31 +135,44 @@ def _parse_float(value, default=None):
         return default
 
 
-async def _ensure_publisher(collector, metrics_manager, interval):
-    global _publisher_task, _publisher_interval
-    async with _publisher_lock:
-        _publisher_interval = (
-            min(_publisher_interval, interval) if _publisher_task else interval
+def _subscribe(collector, manager, socket, interval):
+    # Membership changes and deadline calculations run on the same event loop.
+    global _publisher_task, _publisher_wake
+    _intervals[socket] = interval
+    if _publisher_task is None or _publisher_task.done():
+        _publisher_wake = asyncio.Event()
+        _publisher_task = asyncio.create_task(
+            _publisher_loop(collector, manager, _publisher_wake)
         )
-        if _publisher_task is None or _publisher_task.done():
-            _publisher_task = asyncio.create_task(
-                _publisher_loop(collector, metrics_manager)
-            )
+    else:
+        _publisher_wake.set()
 
 
-async def _publisher_loop(collector, metrics_manager):
-    global _latest_snapshot, _publisher_interval
-    while True:
-        try:
-            if not metrics_manager.active_connections:
-                await asyncio.sleep(_publisher_interval)
+def _unsubscribe(socket):
+    _intervals.pop(socket, None)
+    _publisher_wake.set()
+
+
+async def _publisher_loop(collector, manager, wake):
+    loop = asyncio.get_running_loop()
+    last = None
+    while _intervals:
+        wake.clear()
+        if last is not None:
+            delay = last + min(_intervals.values()) - loop.time()
+            if delay > 0:
+                try:
+                    await asyncio.wait_for(wake.wait(), delay)
+                except asyncio.TimeoutError:
+                    pass
                 continue
+        try:
             snapshot = await asyncio.to_thread(collector.snapshot)
-            _latest_snapshot = snapshot
-            await metrics_manager.broadcast(
-                json.dumps({"type": "snapshot", "data": snapshot})
-            )
+            if _intervals:
+                manager.schedule_broadcast(
+                    json.dumps({"type": "snapshot", "data": snapshot}), latest_only=True
+                )
         except Exception:
-            await asyncio.sleep(_publisher_interval)
-            continue
-        await asyncio.sleep(_publisher_interval)
+            # Keep the publisher alive and retry on the next sampling tick.
+            pass
+        last = loop.time()

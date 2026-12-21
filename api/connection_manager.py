@@ -64,7 +64,7 @@ class ConnectionManager:
             ]
             await asyncio.gather(*tasks)
 
-    def schedule_broadcast(self, message: str) -> bool:
+    def schedule_broadcast(self, message: str, *, latest_only=False) -> bool:
         # Bound the producer side too: one callback per log line can overwhelm
         # the event loop before a consumer-side queue even sees the messages.
         with self._pending_lock:
@@ -78,6 +78,8 @@ class ConnectionManager:
                     return False
                 self._drain_scheduled = True
             for queue in self._pending.values():
+                if latest_only:
+                    queue.clear()
                 if len(queue) == queue.maxlen:
                     self.dropped_broadcasts += 1
                 queue.append(message)
