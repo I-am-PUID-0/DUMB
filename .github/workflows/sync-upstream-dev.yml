@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: sync-upstream-dev
@@ -27,10 +28,13 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 
-      - name: Merge upstream dev and push without rewriting history
+      - name: Merge upstream dev and submit a protected-branch PR
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git remote add upstream https://github.com/I-am-PUID-0/DUMB.git
           git fetch --no-tags upstream dev
+          before="$(git rev-parse HEAD)"
           if ! git merge --no-edit upstream/dev; then
             conflicts="$(git diff --name-only --diff-filter=U)"
             if [ "$conflicts" != "poetry.lock" ]; then
@@ -43,4 +47,12 @@ jobs:
             git add poetry.lock
             git commit -m 'build: reconcile Poetry lockfile during upstream sync'
           fi
-          git push origin HEAD:dev
+          if [ "$(git rev-parse HEAD)" = "$before" ]; then
+            echo "Fork dev already includes upstream dev."
+            exit 0
+          fi
+          sync_branch="sync/upstream-dev-$GITHUB_RUN_ID"
+          git checkout -b "$sync_branch"
+          git push origin "$sync_branch"
+          gh pr create --repo divicioso/DUMB --base dev --head "$sync_branch" --title "Sync upstream dev ($GITHUB_RUN_ID)" --body "Automated hourly merge of I-am-PUID-0/DUMB dev into the DUMB fork."
+          gh pr merge "$sync_branch" --repo divicioso/DUMB --merge --delete-branch
