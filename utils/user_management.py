@@ -558,7 +558,12 @@ def chown_recursive(directory, user_id, group_id):
                         continue
                     safe_dirs.append(name)
                     pending.append(
-                        (entry_path, executor.submit(chown_single, entry_path, user_id, group_id))
+                        (
+                            entry_path,
+                            executor.submit(
+                                chown_single, entry_path, user_id, group_id
+                            ),
+                        )
                     )
                     submitted += 1
                 dirs[:] = safe_dirs
@@ -567,7 +572,12 @@ def chown_recursive(directory, user_id, group_id):
                     if os.path.normpath(os.path.abspath(entry_path)) in mounted_paths:
                         continue
                     pending.append(
-                        (entry_path, executor.submit(chown_single, entry_path, user_id, group_id))
+                        (
+                            entry_path,
+                            executor.submit(
+                                chown_single, entry_path, user_id, group_id
+                            ),
+                        )
                     )
                     submitted += 1
                 if len(pending) >= max_workers * 4:
@@ -1340,7 +1350,9 @@ def create_system_user(username="DUMB"):
                 controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
             )
             if not ok:
-                raise RuntimeError(error or "Could not repair managed config ownership.")
+                raise RuntimeError(
+                    error or "Could not repair managed config ownership."
+                )
             _prepare_managed_cli_runtime()
             migrate_symlinks()
             return
@@ -1413,7 +1425,10 @@ def create_system_user(username="DUMB"):
             if instance_config.get("enabled", False):
                 rclone_dir = instance_config.get("mount_dir")
                 if rclone_dir and os.path.exists(rclone_dir):
-                    if is_mount(rclone_dir) or os.path.realpath(rclone_dir) in _mounted_paths():
+                    if (
+                        is_mount(rclone_dir)
+                        or os.path.realpath(rclone_dir) in _mounted_paths()
+                    ):
                         stat_info = os.stat(rclone_dir, follow_symlinks=False)
                         if stat_info.st_uid != user_id or stat_info.st_gid != group_id:
                             raise RuntimeError(

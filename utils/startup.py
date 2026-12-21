@@ -38,9 +38,15 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
         origin = read_runtime_origin("dumb_frontend")
         identity = origin.get("identity") if isinstance(origin, dict) else None
         repository = identity.get("repository") if isinstance(identity, dict) else None
-        source_kind = identity.get("source_kind") if isinstance(identity, dict) else None
-        requested_ref = identity.get("requested_ref") if isinstance(identity, dict) else None
-        commit_sha = identity.get("source_commit") if isinstance(identity, dict) else None
+        source_kind = (
+            identity.get("source_kind") if isinstance(identity, dict) else None
+        )
+        requested_ref = (
+            identity.get("requested_ref") if isinstance(identity, dict) else None
+        )
+        commit_sha = (
+            identity.get("source_commit") if isinstance(identity, dict) else None
+        )
         if (
             not isinstance(repository, str)
             or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository)

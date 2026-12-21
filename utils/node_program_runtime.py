@@ -646,9 +646,7 @@ def _pin_phalanx_storage_compatibility(root, env, package_manager):
                 "Phalanx storage format compatibility is unavailable."
             )
         hypercore_root = hypercore_package.parent
-        nested_storage = (
-            hypercore_root / "node_modules/hypercore-storage/package.json"
-        )
+        nested_storage = hypercore_root / "node_modules/hypercore-storage/package.json"
         storage_package = (
             nested_storage
             if nested_storage.exists()

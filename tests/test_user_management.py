@@ -252,7 +252,6 @@ class UserManagementSecurityTests(unittest.TestCase):
         config_chown.assert_not_called()
         migrate.assert_not_called()
 
-
     def test_existing_user_reconciles_gpu_groups_on_startup(self):
         with (
             patch.object(user_management.grp, "getgrgid"),

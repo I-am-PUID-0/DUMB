@@ -343,8 +343,7 @@ def coverage(actions: list[dict]) -> dict:
     )
     not_applicable = sum(a.get("execution") == "not_applicable" for a in required)
     verified = sum(
-        a.get("verification") == "passed"
-        and a.get("execution") != "not_applicable"
+        a.get("verification") == "passed" and a.get("execution") != "not_applicable"
         for a in required
     )
     return {
@@ -853,7 +852,7 @@ def _extend_resource(actions, fields, resource, config, payload, cfg, *, plannin
         )
     if key == "aiostreams":
         specs.append(("backend_presets", "Configure the selected addon backends", True))
-        intent = ((payload.get("arrangement") or {}).get("intent") or {})
+        intent = (payload.get("arrangement") or {}).get("intent") or {}
         if intent.get("aiostreams_access_scope") != "local_only":
             specs.append(("public_origin", "Check the public addon HTTPS origin", True))
     if key == "pgadmin":
@@ -1168,11 +1167,11 @@ def build_plan(
             reason="Application readiness is checked separately from its connections and initial account setup.",
         )
         actions.append(install)
-        aiostreams_local_only = (
-            key == "aiostreams"
-            and (((payload.get("arrangement") or {}).get("intent") or {}).get(
+        aiostreams_local_only = key == "aiostreams" and (
+            ((payload.get("arrangement") or {}).get("intent") or {}).get(
                 "aiostreams_access_scope"
-            ) == "local_only")
+            )
+            == "local_only"
         )
         for task, label, instructions, required in MANUAL_TASKS.get(key, ()):
             if aiostreams_local_only and task == "addons":

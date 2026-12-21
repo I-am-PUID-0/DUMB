@@ -98,11 +98,15 @@ def is_protected_riven_python_link(root, path):
         relative = path.relative_to(root).as_posix()
     except ValueError:
         return False
-    if relative not in {
-        "venv/bin/python",
-        "venv/bin/python3",
-        "venv/bin/python3.13",
-    } or not path.is_symlink():
+    if (
+        relative
+        not in {
+            "venv/bin/python",
+            "venv/bin/python3",
+            "venv/bin/python3.13",
+        }
+        or not path.is_symlink()
+    ):
         return False
     alias = Path("/opt/python3.13/bin/python3.13")
     try:

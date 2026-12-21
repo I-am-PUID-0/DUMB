@@ -159,8 +159,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         corestore.mkdir(parents=True)
         index = corestore / "index.js"
         index.write_text(
-            "await this.storage.has(discoveryKey)\n"
-            "await this.storage.has(name)\n",
+            "await this.storage.has(discoveryKey)\n" "await this.storage.has(name)\n",
             encoding="utf-8",
         )
 

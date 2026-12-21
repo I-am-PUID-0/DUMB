@@ -97,4 +97,3 @@ class HelperAssignmentConfigTests(unittest.TestCase):
             for family in ("neutarr", "profilarr"):
                 for instance in manager.config[family]["instances"].values():
                     self.assertIsNone(instance["arr_instances"])
-

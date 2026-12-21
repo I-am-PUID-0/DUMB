@@ -36,14 +36,10 @@ def _is_dumb_api_process(process_name: str) -> bool:
 
 def _normalize_jellyfin_process_name(process_name: str) -> str:
     """Resolve Jellyfin's service-key alias and case variants to its configured name."""
-    candidate = " ".join(
-        str(process_name or "").replace("_", " ").split()
-    ).casefold()
+    candidate = " ".join(str(process_name or "").replace("_", " ").split()).casefold()
     jellyfin_config = CONFIG_MANAGER.get("jellyfin") or {}
     configured_name = str(jellyfin_config.get("process_name") or "").strip()
-    configured = " ".join(
-        configured_name.replace("_", " ").split()
-    ).casefold()
+    configured = " ".join(configured_name.replace("_", " ").split()).casefold()
     if candidate == "jellyfin" or (configured and candidate == configured):
         return configured_name or str(process_name or "")
     return process_name
