@@ -764,7 +764,9 @@ def main():
     arguments = parser.parse_args()
     source = {
         "dumb_frontend": {
-            "repository": os.environ.get("DUMB_FRONTEND_REPOSITORY", "nicocapalbo/dmbdb"),
+            "repository": os.environ.get(
+                "DUMB_FRONTEND_REPOSITORY", "nicocapalbo/dmbdb"
+            ),
             "source_kind": os.environ.get("DUMB_FRONTEND_SOURCE_KIND", "release"),
             "requested_ref": os.environ.get("DUMB_FRONTEND_REF", "image-built"),
             "source_commit": os.environ.get("DUMB_FRONTEND_SHA", ""),

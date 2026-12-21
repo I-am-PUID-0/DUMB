@@ -381,6 +381,8 @@ def ensure_navidrome_password_key(
     env: dict | None = None,
     uid: int | None = None,
     gid: int | None = None,
+    runtime_dir: str | Path | None = None,
+    music_folder: str | Path | None = None,
 ) -> str:
     """Create the key only for a new database; never replace a lost key."""
     config_path = Path(config_dir)
@@ -391,9 +393,12 @@ def ensure_navidrome_password_key(
         )
     key_path = navidrome_password_key_path(config_path)
     try:
-        validate_navidrome_storage_paths(
-            {"config_dir": str(config_path), "data_dir": str(data_path)}
-        )
+        path_config = {"config_dir": str(config_path), "data_dir": str(data_path)}
+        if runtime_dir is not None:
+            path_config["runtime_dir"] = str(runtime_dir)
+        if music_folder is not None:
+            path_config["music_folder"] = str(music_folder)
+        validate_navidrome_storage_paths(path_config)
         config_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         _reject_symlink_components(config_path)
         key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

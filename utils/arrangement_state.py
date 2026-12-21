@@ -1506,10 +1506,9 @@ class SetupCoordinator:
     def _finish(self, record):
         actions = record["actions"]
         for group in actions:
-            if (
-                group.get("action") != "arr_connections"
-                or group.get("execution") not in {"applied", "already_present"}
-            ):
+            if group.get("action") != "arr_connections" or group.get(
+                "execution"
+            ) not in {"applied", "already_present"}:
                 continue
             children = [
                 item
@@ -1572,19 +1571,13 @@ class SetupCoordinator:
             )
             if failed:
                 verification = "failed"
-                reason = (
-                    "At least one selected Arr connection check failed; review its individual task."
-                )
+                reason = "At least one selected Arr connection check failed; review its individual task."
             elif len(verified) == len(children):
                 verification = "passed"
-                reason = (
-                    f"All {len(children)} selected Arr connection checks passed."
-                )
+                reason = f"All {len(children)} selected Arr connection checks passed."
             elif any(child.get("verification") == "stale" for child in children):
                 verification = "stale"
-                reason = (
-                    "At least one selected Arr connection check is stale and must be rechecked."
-                )
+                reason = "At least one selected Arr connection check is stale and must be rechecked."
             else:
                 verification = "unavailable"
                 pending = len(children) - len(verified)

@@ -605,7 +605,7 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
         )
         result = execute_service_reset(
             manager,
-            Mock(),
+            Mock(service_reset_guard=None),
             "SABnzbd",
             "remove",
             "SABnzbd",

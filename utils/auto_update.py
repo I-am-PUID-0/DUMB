@@ -2577,6 +2577,8 @@ class Update:
                 env=launch["env"],
                 uid=CONFIG_MANAGER.get("puid"),
                 gid=CONFIG_MANAGER.get("pgid"),
+                runtime_dir=launch["runtime_dir"],
+                music_folder=launch["music_folder"],
             )
             target = navidrome_target_status(config)
             if not force and (
@@ -6868,6 +6870,12 @@ class Update:
             except SABnzbdConfigurationError:
                 return None
             return os.path.realpath(runtime) if sabnzbd_runtime_ready(runtime) else None
+        if key == "navidrome":
+            try:
+                runtime = navidrome_paths(config)["runtime_dir"]
+            except Exception:
+                return None
+            return os.path.realpath(runtime) if os.path.isdir(runtime) else None
         if key == "audiobookshelf":
             try:
                 runtime = audiobookshelf_paths(config)["runtime_dir"]
@@ -7197,13 +7205,15 @@ class Update:
         except Exception:
             stop_error = "Service shutdown failed; inspect backend logs."
         if stop_error:
-            snapshot = self._rollback_snapshots.pop(process_name, None)
-            if snapshot is not None:
-                snapshot.commit()
+            if not existing:
+                snapshot = self._rollback_snapshots.pop(process_name, None)
+                if snapshot is not None:
+                    snapshot.commit()
             active = getattr(
                 self.process_handler, "transactional_update_snapshots", set()
             )
-            active.discard(process_name)
+            if not existing:
+                active.discard(process_name)
             self.process_handler.transactional_update_snapshots = active
             self.logger.warning(
                 "Runtime update for %s stopped before activation because shutdown was refused: %s",

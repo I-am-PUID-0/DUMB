@@ -416,7 +416,7 @@ def chown_single(path, user_id, group_id):
     except Exception as error:
         message = f"Error changing ownership of '{path}': {error}"
         logger.error(message)
-        return False, message
+        raise RuntimeError(message) from error
 
 
 def _decode_mountinfo_path(value):
@@ -645,6 +645,8 @@ def _chown_config_entry_at(directory_fd, name, user_id, group_id, config_mount_i
         return
     if info.st_uid == user_id and info.st_gid == group_id:
         return
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Refusing to change shared file ownership: {name}")
     os.chown(
         name,
         user_id,
@@ -1341,22 +1343,6 @@ def create_system_user(username="DUMB"):
             f"Group check/creation took {group_check_end - group_check_start:.2f} seconds"
         )
 
-        if existing_user is not None:
-            ensure_gpu_group_membership(username)
-            ok, error = chown_startup_directory(
-                "/config",
-                user_id,
-                group_id,
-                controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
-            )
-            if not ok:
-                raise RuntimeError(
-                    error or "Could not repair managed config ownership."
-                )
-            _prepare_managed_cli_runtime()
-            migrate_symlinks()
-            return
-
         home_dir = f"/home/{username}"
         os.makedirs(home_dir, exist_ok=True)
         if existing_user is not None:
@@ -1396,12 +1382,21 @@ def create_system_user(username="DUMB"):
         rclone_instances = config.get("rclone", {}).get("instances", {})
 
         chown_start = time.time()
-        _require_ownership(chown_single(zurg_dir, user_id, group_id), zurg_dir)
+        # Create the managed fallback directory before checking its ownership.
+        # Otherwise chown_single() treats the missing path as a no-op and the
+        # directory is then created with root ownership below.
         os.makedirs(debrid_mount_base_dir, exist_ok=True)
-        _require_ownership(
-            chown_single(debrid_mount_base_dir, user_id, group_id),
-            debrid_mount_base_dir,
-        )
+        mounted_paths = {
+            os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
+        }
+        for path in (zurg_dir, debrid_mount_base_dir):
+            normalized = os.path.normpath(os.path.abspath(path))
+            ownership = (
+                chown_recursive(path, user_id, group_id)
+                if normalized in mounted_paths
+                else chown_single(path, user_id, group_id)
+            )
+            _require_ownership(ownership, path)
         _require_ownership(chown_recursive(log_dir, user_id, group_id), log_dir)
         config_ownership_ok, config_ownership_error = chown_startup_directory(
             config_dir,

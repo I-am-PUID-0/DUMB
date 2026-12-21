@@ -120,7 +120,9 @@ def ensure_private_kavita_data_dir(config: dict) -> Path:
 
 
 def kavita_appsettings_path(data_dir: str | Path) -> Path:
-    return Path(data_dir) / "config" / "appsettings.json"
+    # runtime/config is a symlink to data_dir, so Kavita's
+    # runtime/config/appsettings.json lives directly under persistent data.
+    return Path(data_dir) / "appsettings.json"
 
 
 def _read_appsettings(path: Path) -> dict:

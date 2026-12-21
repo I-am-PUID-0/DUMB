@@ -1,4 +1,4 @@
-import os, shutil, copy, time, tempfile, json
+import os, shutil, copy, time, tempfile, json, re
 from json import load, dump, JSONDecodeError
 from jsonschema import validate, ValidationError
 from dotenv import load_dotenv, find_dotenv
@@ -467,7 +467,9 @@ class ConfigManager:
                 # print(f"settings.items: Key: {key}, Default: {value}")
                 env_value = self._get_env_var(current_keys)
                 # print(f"Key: {key}, Value: {env_value}")
-                normalized_value = self._normalize_value(key.lower(), env_value, value)
+                normalized_value = self._normalize_value(
+                    key.lower(), env_value, value, schema_path=current_keys
+                )
                 # print(f"Normalized Value: {normalized_value}")
                 config[key] = self._validate_value(key.lower(), normalized_value)
 
@@ -497,7 +499,7 @@ class ConfigManager:
 
         return value if value and value.strip() != "" else None
 
-    def _normalize_value(self, key, value, default):
+    def _normalize_value(self, key, value, default, schema_path=None):
         if value is None:
             return default
 
@@ -516,7 +518,96 @@ class ConfigManager:
         if isinstance(default, dict):
             return self._parse_collection_value(value, default, dict)
 
+        if default is None and self._schema_declares_array(schema_path or [key]):
+            return self._parse_collection_value(value, [], list)
+
         return self._cast_value(value, default)
+
+    def _schema_declares_array(self, schema_path):
+        """Check the exact config path for an array declaration in the schema."""
+        schema = getattr(self, "schema", {})
+        candidates = [schema]
+
+        for segment in schema_path:
+            next_candidates = []
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                properties = candidate.get("properties")
+                matched_explicit_schema = False
+                if isinstance(properties, dict) and segment in properties:
+                    next_candidates.append(properties[segment])
+                    matched_explicit_schema = True
+                patterns = candidate.get("patternProperties")
+                if isinstance(patterns, dict):
+                    for pattern, definition in patterns.items():
+                        try:
+                            matches = re.search(pattern, str(segment)) is not None
+                        except re.error:
+                            matches = False
+                        if matches:
+                            next_candidates.append(definition)
+                            matched_explicit_schema = True
+                if not matched_explicit_schema and isinstance(
+                    candidate.get("additionalProperties"), dict
+                ):
+                    next_candidates.append(candidate["additionalProperties"])
+
+                for keyword in ("allOf", "anyOf", "oneOf"):
+                    branches = candidate.get(keyword)
+                    if isinstance(branches, list):
+                        for branch in branches:
+                            branch_matches_explicitly = False
+                            branch_properties = branch.get("properties")
+                            if (
+                                isinstance(branch_properties, dict)
+                                and segment in branch_properties
+                            ):
+                                next_candidates.append(branch_properties[segment])
+                                branch_matches_explicitly = True
+                            branch_patterns = branch.get("patternProperties")
+                            if isinstance(branch_patterns, dict):
+                                for pattern, definition in branch_patterns.items():
+                                    try:
+                                        matches = (
+                                            re.search(pattern, str(segment)) is not None
+                                        )
+                                    except re.error:
+                                        matches = False
+                                    if matches:
+                                        next_candidates.append(definition)
+                                        branch_matches_explicitly = True
+                            if not branch_matches_explicitly and isinstance(
+                                branch.get("additionalProperties"), dict
+                            ):
+                                next_candidates.append(branch["additionalProperties"])
+            candidates = next_candidates
+            if not candidates:
+                return False
+
+        for candidate in candidates:
+            declared = candidate.get("type") if isinstance(candidate, dict) else None
+            if declared == "array" or (
+                isinstance(declared, list) and "array" in declared
+            ):
+                return True
+            for keyword in ("allOf", "anyOf", "oneOf"):
+                branches = (
+                    candidate.get(keyword, []) if isinstance(candidate, dict) else []
+                )
+                if any(
+                    isinstance(branch, dict)
+                    and (
+                        branch.get("type") == "array"
+                        or (
+                            isinstance(branch.get("type"), list)
+                            and "array" in branch["type"]
+                        )
+                    )
+                    for branch in branches
+                ):
+                    return True
+        return False
 
     def _parse_collection_value(self, value, default, expected_type):
         try:

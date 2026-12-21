@@ -171,13 +171,75 @@ class ServiceResetTests(unittest.TestCase):
             self.assertEqual((target / "retained").read_text(), "keep")
             self.assertEqual(handler.stopped, [])
 
+    def test_directory_created_after_preview_is_not_ignored(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+        directory = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        target = next(
+            item for item in preview["file_targets"] if item["path"] == str(directory)
+        )
+        directory.mkdir(parents=True)
+        (directory / "new-state.txt").write_text("preserve")
+
+        with self.assertRaisesRegex(
+            ServiceResetError, "appeared after the removal preview"
+        ):
+            service_reset_module._delete_target(target, dry_run=True)
+
+        self.assertEqual((directory / "new-state.txt").read_text(), "preserve")
+
+    def test_replaced_file_after_stop_is_preserved(self):
+        defaults = self._arr_defaults()
+        standalone_config_file = self.root / "sonarr" / "config.xml"
+        defaults["sonarr"]["instances"]["Default"]["config_file"] = str(
+            standalone_config_file
+        )
+        config = copy.deepcopy(defaults)
+        config_file = Path(config["sonarr"]["instances"]["Default"]["config_file"])
+        config_file.parent.mkdir(parents=True)
+        config_file.write_text("original")
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
+
+        class ReplaceOnStop(FakeProcessHandler):
+            def stop_process(self, process_name):
+                self.stopped.append(process_name)
+                retained = config_file.with_suffix(".retained")
+                config_file.rename(retained)
+                config_file.write_text("replacement")
+
+        handler = ReplaceOnStop()
+        with self.assertRaisesRegex(
+            ServiceResetError, "changed after the removal preview"
+        ):
+            execute_service_reset(
+                manager,
+                handler,
+                "Sonarr",
+                "remove",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+            )
+
+        self.assertEqual(handler.stopped, ["Sonarr"])
+        self.assertEqual(config_file.read_text(), "replacement")
+
     def test_refused_stop_preserves_managed_directory(self):
         defaults = self._arr_defaults()
         manager = FakeConfigManager(self.root, defaults, defaults)
         handler = FakeProcessHandler()
         handler.stop_process = lambda name: (False, "held")
+        preview = build_service_reset_preview(manager, "Sonarr", "remove")
         with self.assertRaisesRegex(ServiceResetError, "refused"):
-            execute_service_reset(manager, handler, "Sonarr", "remove", "Sonarr")
+            execute_service_reset(
+                manager,
+                handler,
+                "Sonarr",
+                "remove",
+                "Sonarr",
+                preview_token=preview["preview_token"],
+            )
 
     def test_remove_custom_instance_deletes_only_instance_paths(self):
         defaults = self._arr_defaults()

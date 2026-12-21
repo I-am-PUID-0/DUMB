@@ -10084,6 +10084,8 @@ def setup_navidrome(
                 env=launch_env,
                 uid=CONFIG_MANAGER.get("puid"),
                 gid=CONFIG_MANAGER.get("pgid"),
+                runtime_dir=launch["runtime_dir"],
+                music_folder=launch["music_folder"],
             )
             _chown_recursive_if_needed(
                 launch["data_dir"],
@@ -10103,6 +10105,8 @@ def setup_navidrome(
             env=launch_env,
             uid=CONFIG_MANAGER.get("puid"),
             gid=CONFIG_MANAGER.get("pgid"),
+            runtime_dir=launch["runtime_dir"],
+            music_folder=launch["music_folder"],
         )
         launch["env"] = launch_env
         config.update(launch)

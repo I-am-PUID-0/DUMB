@@ -253,6 +253,17 @@ class UserManagementSecurityTests(unittest.TestCase):
         migrate.assert_not_called()
 
     def test_existing_user_reconciles_gpu_groups_on_startup(self):
+        config = {"dumb": {"log_dir": "/log"}, "rclone": {"instances": {}}}
+        mounted_paths = {"/zurg", "/log"}
+        ownership_events = []
+
+        def record_makedirs(path, **kwargs):
+            ownership_events.append(("mkdir", path))
+
+        def record_single_chown(path, user_id, group_id):
+            ownership_events.append(("chown", path))
+            return True, None
+
         with (
             patch.object(user_management.grp, "getgrgid"),
             patch.object(
@@ -262,6 +273,13 @@ class UserManagementSecurityTests(unittest.TestCase):
                     pw_uid=user_management.user_id, pw_gid=user_management.group_id
                 ),
             ),
+            patch.object(user_management, "config", config),
+            patch.object(user_management.os, "makedirs", side_effect=record_makedirs),
+            patch.object(user_management, "_mounted_paths", return_value=mounted_paths),
+            patch.object(
+                user_management, "chown_single", side_effect=record_single_chown
+            ),
+            patch.object(user_management, "chown_recursive", return_value=(True, None)),
             patch.object(
                 user_management, "chown_startup_directory", return_value=(True, None)
             ) as ownership,
@@ -272,6 +290,13 @@ class UserManagementSecurityTests(unittest.TestCase):
             user_management.create_system_user()
         reconcile.assert_called_once_with("DUMB")
         ownership.assert_called_once()
+        self.assertIn(("chown", "/mnt/debrid"), ownership_events)
+        self.assertLess(
+            ownership_events.index(("mkdir", "/mnt/debrid")),
+            ownership_events.index(("chown", "/mnt/debrid")),
+        )
+        self.assertNotIn(("chown", "/zurg"), ownership_events)
+        self.assertNotIn(("chown", "/log"), ownership_events)
 
     def _symlink_migration_calls(
         self,
@@ -471,10 +496,20 @@ class UserManagementSecurityTests(unittest.TestCase):
     def test_chown_single_changes_symlink_ownership_without_following_target(self):
         path = "/managed/link"
         original = types.SimpleNamespace(
-            st_uid=10, st_gid=20, st_mode=stat.S_IFLNK | 0o777
+            st_uid=10,
+            st_gid=20,
+            st_mode=stat.S_IFLNK | 0o777,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
         )
         repaired = types.SimpleNamespace(
-            st_uid=1000, st_gid=1001, st_mode=stat.S_IFLNK | 0o777
+            st_uid=1000,
+            st_gid=1001,
+            st_mode=stat.S_IFLNK | 0o777,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
         )
 
         with (
@@ -488,16 +523,23 @@ class UserManagementSecurityTests(unittest.TestCase):
 
     def test_chown_single_verifies_requested_ownership_was_applied(self):
         path = "/managed/file"
-        original = types.SimpleNamespace(st_uid=10, st_gid=20)
+        original = types.SimpleNamespace(
+            st_uid=10,
+            st_gid=20,
+            st_mode=stat.S_IFREG | 0o600,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
+        )
 
         with (
             patch.object(user_management.os, "stat", side_effect=[original, original]),
             patch.object(user_management.os, "chown"),
         ):
-            success, error = user_management.chown_single(path, 1000, 1001)
-
-        self.assertFalse(success)
-        self.assertIn("filesystem kept ownership 10:20", error)
+            with self.assertRaisesRegex(
+                RuntimeError, "filesystem kept ownership 10:20"
+            ):
+                user_management.chown_single(path, 1000, 1001)
 
     def test_chown_recursive_does_not_walk_a_symlink_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:

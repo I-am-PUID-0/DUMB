@@ -113,7 +113,9 @@ class FrontendStartupTests(unittest.TestCase):
         manager = Mock()
         manager.get.return_value = {"frontend": {"enabled": True, "branch": "main"}}
         logger = Mock()
-        origin = {"identity": {"repository": "nicocapalbo/dmbdb", "source_commit": "bad"}}
+        origin = {
+            "identity": {"repository": "nicocapalbo/dmbdb", "source_commit": "bad"}
+        }
         with patch("utils.runtime_origins.read_runtime_origin", return_value=origin):
             self.assertFalse(
                 sync_frontend_source_from_image(manager, logger=logger, enabled=True)

@@ -126,6 +126,70 @@ class ConfigLoaderEnvParsingTests(unittest.TestCase):
             {"PORT": "3004"},
         )
 
+    def test_nullable_array_env_values_follow_the_exact_dynamic_schema_path(self):
+        self.manager.schema = {
+            "type": "object",
+            "properties": {
+                "unrelated": {
+                    "type": "object",
+                    "properties": {"arr_instances": {"type": "array"}},
+                },
+                "neutarr": {
+                    "type": "object",
+                    "properties": {
+                        "instances": {
+                            "type": "object",
+                            "patternProperties": {
+                                "^.+$": {
+                                    "type": "object",
+                                    "properties": {
+                                        "arr_instances": {"type": ["array", "null"]},
+                                        "api_key": {"type": "string"},
+                                    },
+                                }
+                            },
+                        }
+                    },
+                },
+            },
+        }
+
+        self.assertEqual(
+            self.manager._normalize_value(
+                "arr_instances",
+                '["radarr.Movies"]',
+                None,
+                schema_path=["neutarr", "instances", "Automation", "arr_instances"],
+            ),
+            ["radarr.Movies"],
+        )
+        self.assertEqual(
+            self.manager._normalize_value(
+                "api_key",
+                '["still a string"]',
+                None,
+                schema_path=["neutarr", "instances", "Automation", "api_key"],
+            ),
+            '["still a string"]',
+        )
+
+    def test_explicit_property_does_not_inherit_additional_property_array_type(self):
+        self.manager.schema = {
+            "type": "object",
+            "properties": {
+                "settings": {
+                    "type": "object",
+                    "properties": {"scalar": {"type": "string"}},
+                    "additionalProperties": {"type": "array"},
+                }
+            },
+        }
+
+        self.assertFalse(self.manager._schema_declares_array(["settings", "scalar"]))
+        self.assertTrue(
+            self.manager._schema_declares_array(["settings", "dynamic_list"])
+        )
+
     def test_pruning_preserves_generated_and_custom_environment_values(self):
         config = {
             "env": {

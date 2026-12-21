@@ -140,7 +140,7 @@ class APIStateHelperTests(unittest.TestCase):
             state = APIState.__new__(APIState)
             state.logger = types.SimpleNamespace(error=lambda *_args: None)
             state.status_file_path = str(status_path)
-            state._status_cache = {}
+            state._status_cache = (None, {})
             state._status_mtime = None
 
             self.assertEqual({"Radarr": 4321}, state._refresh_status_cache())
@@ -172,7 +172,7 @@ class APIStateHelperTests(unittest.TestCase):
             state = APIState.__new__(APIState)
             state.logger = types.SimpleNamespace(error=lambda *_args: None)
             state.status_file_path = str(status_path)
-            state._status_cache = {}
+            state._status_cache = (None, {})
             state._status_mtime = None
             original_load = state._load_status_from_file
 

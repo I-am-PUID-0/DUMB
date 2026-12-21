@@ -4352,8 +4352,8 @@ class InfiniDyskMigrationManager:
         ]
         stopped = []
         for process_name in reversed(running):
-            result = process_handler.stop_process(process_name)
-            if refused(result) or InfiniDyskMigrationManager._process_running(
+            stop_result = process_handler.stop_process(process_name)
+            if refused(stop_result) or InfiniDyskMigrationManager._process_running(
                 process_handler, process_name
             ):
                 restart_errors = []
@@ -4372,7 +4372,9 @@ class InfiniDyskMigrationManager:
                     else ""
                 )
                 detail = (
-                    result[1] if isinstance(result, tuple) and len(result) > 1 else None
+                    stop_result[1]
+                    if isinstance(stop_result, tuple) and len(stop_result) > 1
+                    else None
                 )
                 reason = f": {detail}" if detail else ""
                 raise RuntimeError(

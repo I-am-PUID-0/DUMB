@@ -195,6 +195,8 @@ class KometaServiceTests(unittest.TestCase):
             handler = Mock()
             with (
                 patch.object(setup, "CONFIG_MANAGER", manager),
+                patch.object(setup, "user_id", os.geteuid()),
+                patch.object(setup, "group_id", os.getegid()),
                 patch.object(
                     setup, "setup_environment", return_value=(True, None)
                 ) as env_setup,
