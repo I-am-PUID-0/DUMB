@@ -26,7 +26,9 @@ def manager_class():
         )
     ]
     namespace = {"__name__": "_helper_assignment_fixture"}
-    exec(compile(tree, str(source), "exec"), namespace)
+    exec(  # noqa: S102 - execute the sanitized fixture module
+        compile(tree, str(source), "exec"), namespace
+    )
     return namespace["ConfigManager"]
 
 
