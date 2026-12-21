@@ -80,6 +80,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         }
         self.client.fetch_with_retries.return_value = response
         self.client.download_and_extract.side_effect = self.download
+        self._real_build = installer._build
         self.enterContext(patch.object(installer, "_build", side_effect=self.build))
         self.enterContext(patch.object(installer, "_smoke", side_effect=self.probe))
         self.enterContext(
@@ -191,6 +192,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
             patch.object(installer, "_run") as run,
             patch.object(installer, "_pin_phalanx_storage_compatibility") as pin,
             patch.object(installer, "_patch_phalanx_corestore_storage_api") as adapt,
+            patch.object(installer, "_build", self._real_build),
         ):
             installer._build("phalanx_db", root, {"PATH": "/usr/bin"})
 
@@ -223,6 +225,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
             patch.object(installer, "_run") as run,
             patch.object(installer, "_pin_phalanx_storage_compatibility") as pin,
             patch.object(installer, "_patch_phalanx_corestore_storage_api") as adapt,
+            patch.object(installer, "_build", self._real_build),
         ):
             installer._build("phalanx_db", root, {"PATH": "/usr/bin"})
 

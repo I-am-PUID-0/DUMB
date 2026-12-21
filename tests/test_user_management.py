@@ -264,8 +264,8 @@ class UserManagementSecurityTests(unittest.TestCase):
             ownership_events.append(("chown", path))
             return True, None
 
-        def record_recursive_chown(path, user_id, group_id):
-            ownership_events.append(("recursive", path))
+        def record_recursive_chown(path, user_id, group_id, **kwargs):
+            ownership_events.append(("recursive", path, kwargs))
             return True, None
 
         with (
@@ -302,9 +302,47 @@ class UserManagementSecurityTests(unittest.TestCase):
             ownership_events.index(("chown", "/mnt/debrid")),
         )
         self.assertNotIn(("chown", "/zurg"), ownership_events)
+        log_recursive_event = next(
+            event for event in ownership_events if event[:2] == ("recursive", "/log")
+        )
         self.assertLess(
             ownership_events.index(("chown", "/log")),
-            ownership_events.index(("recursive", "/log")),
+            ownership_events.index(log_recursive_event),
+        )
+        self.assertEqual(
+            log_recursive_event[2], {"allow_mounted_root_descendants": True}
+        )
+
+    def test_chown_recursive_can_repair_descendants_of_mounted_log_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "mounted-logs"
+            nested = root / "nested"
+            nested.mkdir(parents=True)
+            record = nested / "service.log"
+            record.write_text("log", encoding="utf-8")
+
+            with (
+                patch.object(
+                    user_management, "_mounted_paths", return_value={str(root)}
+                ),
+                patch.object(user_management, "get_dynamic_workers", return_value=1),
+                patch.object(
+                    user_management, "chown_single", return_value=(True, None)
+                ) as change_owner,
+            ):
+                uid = getattr(os, "geteuid", lambda: 1000)()
+                gid = getattr(os, "getegid", lambda: 1000)()
+                success, error = user_management.chown_recursive(
+                    str(root),
+                    uid,
+                    gid,
+                    allow_mounted_root_descendants=True,
+                )
+
+        self.assertTrue(success, error)
+        self.assertEqual(
+            {call.args[0] for call in change_owner.call_args_list},
+            {str(nested), str(record)},
         )
 
     def _symlink_migration_calls(

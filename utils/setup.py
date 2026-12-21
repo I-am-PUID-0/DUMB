@@ -1130,17 +1130,9 @@ def _update_persistent_excludes(
         if not config_file.is_absolute():
             config_file = target / config_file
         kometa_config_dir = Path(os.path.abspath(config_file.parent))
+        protect(kometa_config_dir)
 
     for path in config.get("exclude_dirs") or []:
-        if service_key == "kometa" and kometa_config_dir is not None:
-            excluded_path = Path(str(path))
-            if not excluded_path.is_absolute():
-                excluded_path = target / excluded_path
-            if Path(os.path.abspath(excluded_path)) == kometa_config_dir:
-                # Older configs excluded the full Kometa config directory.
-                # Preserve config_file below while allowing the archive's
-                # config.yml.template to be restored during runtime updates.
-                continue
         protect(path)
     for path in extra_paths or []:
         protect(path)
@@ -1219,6 +1211,96 @@ def _update_persistent_excludes(
     if service_key == "tautulli" or repo_name == "tautulli":
         return tautulli_persistent_excludes(target_dir, protected)
     return sorted(protected)
+
+
+def _kometa_config_file(config: dict, target_dir: str) -> Path:
+    target = Path(os.path.abspath(target_dir))
+    configured = config.get("config_file")
+    if configured:
+        config_file = Path(str(configured))
+        if not config_file.is_absolute():
+            config_file = target / config_file
+    else:
+        config_dir = Path(str(config.get("config_dir") or target))
+        if not config_dir.is_absolute():
+            config_dir = target / config_dir
+        config_file = config_dir / "config" / "config.yml"
+    config_file = Path(os.path.abspath(config_file))
+    try:
+        config_file.relative_to(target)
+    except ValueError as error:
+        raise ValueError(
+            "Kometa's config file must stay inside its runtime directory."
+        ) from error
+    return config_file
+
+
+def _kometa_download_excludes(
+    config: dict, target_dir: str, exclude_dirs: list[str]
+) -> tuple[list[str] | None, str | None]:
+    """Keep operator config contents while allowing only Kometa's bundled template."""
+    try:
+        config_file = _kometa_config_file(config, target_dir)
+        config_dir = config_file.parent
+        template_path = config_file.with_name(f"{config_file.name}.template")
+        target = Path(os.path.abspath(target_dir))
+        result = []
+        for excluded in exclude_dirs:
+            path = Path(str(excluded))
+            if not path.is_absolute():
+                path = target / path
+            if Path(os.path.abspath(path)) != config_dir:
+                result.append(str(excluded))
+
+        if config_dir.exists():
+            for entry in config_dir.iterdir():
+                if Path(os.path.abspath(entry)) != template_path:
+                    result.append(str(entry))
+        return sorted(set(result)), None
+    except OSError:
+        return (
+            None,
+            "Kometa's config directory could not be inspected safely; its files were retained.",
+        )
+    except ValueError as error:
+        return None, str(error)
+
+
+def _stage_kometa_config_template(
+    config: dict, target_dir: str, staging_dir: str
+) -> tuple[bool, str | None]:
+    """Copy the bundled template from archive staging into its protected directory."""
+    from utils.kometa_settings import MAX_KOMETA_CONFIG_BYTES
+
+    source = Path(staging_dir) / "config" / "config.yml.template"
+    try:
+        metadata = source.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_size > MAX_KOMETA_CONFIG_BYTES
+        ):
+            return False, "Kometa's bundled config template is unsafe or oversized."
+        content = source.read_text(encoding="utf-8")
+        if not content.strip():
+            return False, "Kometa's bundled config template is empty."
+        config_file = _kometa_config_file(config, target_dir)
+        template = config_file.with_name(f"{config_file.name}.template")
+        atomic_write_private_text(template, content)
+        return True, None
+    except FileNotFoundError:
+        return (
+            False,
+            "Kometa's bundled config template is missing from the source archive.",
+        )
+    except (OSError, UnicodeError, ValueError):
+        return False, "Kometa's bundled config template could not be staged safely."
+
+
+def _kometa_template_validator(config: dict, target_dir: str):
+    def validate_template(staging_dir: str) -> tuple[bool, str | None]:
+        return _stage_kometa_config_template(config, target_dir, staging_dir)
+
+    return validate_template
 
 
 def _nzbdav_prebuilt_architecture() -> str | None:
@@ -2008,6 +2090,16 @@ def setup_release_version(process_handler, config, process_name, key):
         if not success:
             return False, error
 
+    download_excludes = exclude_dirs
+    staging_validator = None
+    if key == "kometa":
+        download_excludes, error = _kometa_download_excludes(
+            config, target_dir, exclude_dirs
+        )
+        if error:
+            return False, error
+        staging_validator = _kometa_template_validator(config, target_dir)
+
     success, error = downloader.download_release_version(
         process_name=process_name,
         key=key,
@@ -2016,8 +2108,10 @@ def setup_release_version(process_handler, config, process_name, key):
         release_version=download_release_version,
         target_dir=target_dir,
         zip_folder_name=None,
-        exclude_dirs=exclude_dirs,
-        staging_validator=_validate_cli_debrid_source if key == "cli_debrid" else None,
+        exclude_dirs=download_excludes,
+        staging_validator=(
+            _validate_cli_debrid_source if key == "cli_debrid" else staging_validator
+        ),
     )
     if not success:
         return False, f"Failed to download release: {error}"
@@ -2431,13 +2525,25 @@ def setup_branch_version(process_handler, config, process_name, key):
             if not success:
                 return False, error
 
+        download_excludes = exclude_dirs
+        staging_validator = None
+        if key == "kometa":
+            download_excludes, error = _kometa_download_excludes(
+                config, target_dir, exclude_dirs
+            )
+            if error:
+                return False, error
+            staging_validator = _kometa_template_validator(config, target_dir)
+
         success, error = downloader.download_and_extract(
             source_url,
             target_dir,
             zip_folder_name=zip_folder_name,
-            exclude_dirs=exclude_dirs,
+            exclude_dirs=download_excludes,
             staging_validator=(
-                _validate_cli_debrid_source if key == "cli_debrid" else None
+                _validate_cli_debrid_source
+                if key == "cli_debrid"
+                else staging_validator
             ),
         )
         if not success:

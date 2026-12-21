@@ -256,6 +256,12 @@ class Versions:
             elif key == "decypharr":
                 version_path = "/decypharr/version.txt"
                 is_file = True
+            elif key == "kometa":
+                config = config or CONFIG_MANAGER.get("kometa") or {}
+                version_path = os.path.join(
+                    config.get("config_dir") or "/kometa", "version.txt"
+                )
+                is_file = True
             elif key == "infinidysk":
                 config = CONFIG_MANAGER.get("infinidysk") or {}
                 if is_v2(config):

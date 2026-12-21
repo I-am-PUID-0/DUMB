@@ -603,6 +603,32 @@ class AutoUpdateSchedulerTests(unittest.TestCase):
         self.assertNotIn("Backup", Update._symlink_backup_next_at)
         self.assertNotIn(job, updater.scheduler.jobs)
 
+    def test_failed_service_reset_restores_original_schedule_jobs_and_deadlines(self):
+        updater = self.updater()
+        update_job = updater.scheduler.every(1).minutes.do(Mock())
+        backup_job = updater.scheduler.every(1).minutes.do(Mock())
+        update_job.next_run = datetime(2030, 1, 2, 3, 4, 5)
+        backup_job.next_run = datetime(2030, 1, 2, 3, 5, 6)
+        Update._jobs["Example"] = update_job
+        Update._next_check_at["Example"] = 1_893_465_845
+        Update._symlink_backup_jobs["Example"] = backup_job
+        Update._symlink_backup_next_at["Example"] = 1_893_465_906
+
+        snapshot = updater.cancel_service_schedules("Example")
+        self.assertNotIn(update_job, updater.scheduler.jobs)
+        self.assertNotIn(backup_job, updater.scheduler.jobs)
+
+        updater.reschedule_service_schedules("Example", snapshot)
+
+        self.assertIs(Update._jobs["Example"], update_job)
+        self.assertIs(Update._symlink_backup_jobs["Example"], backup_job)
+        self.assertEqual(1_893_465_845, Update._next_check_at["Example"])
+        self.assertEqual(1_893_465_906, Update._symlink_backup_next_at["Example"])
+        self.assertIn(update_job, updater.scheduler.jobs)
+        self.assertIn(backup_job, updater.scheduler.jobs)
+        self.assertEqual(datetime(2030, 1, 2, 3, 4, 5), update_job.next_run)
+        self.assertEqual(datetime(2030, 1, 2, 3, 5, 6), backup_job.next_run)
+
     def test_heartbeat_bypasses_timing_buffer_and_cannot_overwrite_terminal_status(
         self,
     ):

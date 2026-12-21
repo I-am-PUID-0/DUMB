@@ -383,6 +383,15 @@ class InfiniDyskTracingLogTests(unittest.TestCase):
             ("INFO", line),
         )
 
+    def test_logfmt_parser_rejects_all_whitespace_without_backtracking_overlap(self):
+        for separator in ("\u00a0", "\v"):
+            with self.subTest(separator=repr(separator)):
+                line = ("a=x" + separator) * 24 + "!"
+                self.assertEqual(
+                    SubprocessLogger.parse_log_level_and_message(line, "Other"),
+                    ("UNKNOWN", line),
+                )
+
     def test_literal_sql_newlines_and_level_words_are_preserved(self):
         line = (
             "2026-01-02T03:04:05.123456Z  WARN sqlx::query: "

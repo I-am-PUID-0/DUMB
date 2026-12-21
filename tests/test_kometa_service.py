@@ -143,32 +143,62 @@ class KometaServiceTests(unittest.TestCase):
     def test_kometa_persistent_yaml_is_excluded_without_skipping_template(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+            config_dir = root / "config"
+            config_dir.mkdir()
+            sibling_yaml = config_dir / "operator.yml"
+            sibling_yaml.write_text("operator: keep\n", encoding="utf-8")
+            assets = config_dir / "assets"
+            assets.mkdir()
+            asset = assets / "logo.svg"
+            asset.write_text("<svg>keep</svg>\n", encoding="utf-8")
             config = dict(self.defaults["kometa"])
             config.update(
                 config_dir=str(root),
-                config_file=str(root / "config" / "config.yml"),
+                config_file=str(config_dir / "config.yml"),
                 # Include the legacy directory exclusion to ensure an
-                # existing config still allows the bundled template through.
-                exclude_dirs=[str(root / "config"), str(root / "venv")],
+                # existing config remains protected during an update.
+                exclude_dirs=[str(config_dir), str(root / "venv")],
             )
 
-            excludes = setup._update_persistent_excludes(
+            clear_excludes = setup._update_persistent_excludes(
                 config, str(root), service_key="kometa"
             )
-            normalized = setup.downloader._normalized_archive_excludes(
-                str(root), excludes
+            download_excludes, error = setup._kometa_download_excludes(
+                config, str(root), clear_excludes
             )
-            template = "config/config.yml.template"
+            self.assertIsNone(error)
+            normalized = setup.downloader._normalized_archive_excludes(
+                str(root), download_excludes
+            )
+            staging = root / "archive-staging"
+            staged_config = staging / "config"
+            staged_config.mkdir(parents=True)
+            (staged_config / "config.yml.template").write_text(
+                "libraries:\n  Movies:\n    collection_files: []\n",
+                encoding="utf-8",
+            )
 
+            self.assertIn(str(config_dir), clear_excludes)
             self.assertIn("config/config.yml", normalized)
+            self.assertIn("config/operator.yml", normalized)
+            self.assertIn("config/assets", normalized)
             self.assertNotIn("config", normalized)
             self.assertNotIn("/kometa/config", self.defaults["kometa"]["exclude_dirs"])
-            self.assertFalse(
-                any(
-                    template == excluded or template.startswith(f"{excluded}/")
-                    for excluded in normalized
-                )
+            self.assertNotIn("config/config.yml.template", normalized)
+            success, error = setup._stage_kometa_config_template(
+                config, str(root), str(staging)
             )
+            self.assertTrue(success, error)
+
+            success, error = prepare_kometa_config(config)
+            self.assertTrue(success, error)
+            self.assertIn(
+                "collection_files: []", (config_dir / "config.yml").read_text()
+            )
+            self.assertEqual(
+                sibling_yaml.read_text(encoding="utf-8"), "operator: keep\n"
+            )
+            self.assertEqual(asset.read_text(encoding="utf-8"), "<svg>keep</svg>\n")
 
     def test_startup_persists_kometa_runtime_under_data_root(self):
         manager = SimpleNamespace(

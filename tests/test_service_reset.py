@@ -211,7 +211,8 @@ class ServiceResetTests(unittest.TestCase):
 
         handler = ReplaceOnStop()
         with self.assertRaisesRegex(
-            ServiceResetError, "changed after the removal preview"
+            ServiceResetError,
+            "changed after the removal preview or is a separate mountpoint",
         ):
             execute_service_reset(
                 manager,
@@ -584,6 +585,89 @@ class ServiceResetTests(unittest.TestCase):
 
         self.assertEqual("keep", first.read_text(encoding="utf-8"))
         self.assertEqual("mounted", mounted.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_remove_rejects_nested_file_mount_before_any_service_path_deletion(self):
+        defaults = self._arr_defaults()
+        managed_dir = Path(defaults["sonarr"]["instances"]["Default"]["config_dir"])
+        managed_dir.mkdir(parents=True)
+        sibling = managed_dir / "ordinary.txt"
+        mounted = managed_dir / "mounted.txt"
+        sibling.write_text("keep", encoding="utf-8")
+        mounted.write_text("mounted", encoding="utf-8")
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+        original_mount_id = service_reset_module._mount_id_for_fd
+        mounted_inode = mounted.stat().st_ino
+
+        def separate_mount(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1
+                if os.fstat(open_fd).st_ino == mounted_inode
+                else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=separate_mount
+        ):
+            preview = build_service_reset_preview(manager, "Sonarr", "remove")
+            with self.assertRaisesRegex(ServiceResetError, "nested mountpoint"):
+                execute_service_reset(
+                    manager,
+                    handler,
+                    "Sonarr",
+                    "remove",
+                    "Sonarr",
+                    preview_token=preview["preview_token"],
+                )
+
+        self.assertEqual([], handler.stopped)
+        self.assertEqual("keep", sibling.read_text(encoding="utf-8"))
+        self.assertEqual("mounted", mounted.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "service-reset-backups").exists())
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_remove_rejects_standalone_mount_before_deleting_sibling_file(self):
+        defaults = self._arr_defaults()
+        mounted = self.root / "mounted-config.xml"
+        sibling = self.root / "ordinary-sonarr.log"
+        mounted.write_text("mounted", encoding="utf-8")
+        sibling.write_text("keep", encoding="utf-8")
+        defaults["sonarr"]["instances"]["Default"].update(
+            config_file=str(mounted), log_file=str(sibling)
+        )
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        handler = FakeProcessHandler()
+        original_mount_id = service_reset_module._mount_id_for_fd
+        mounted_inode = mounted.stat().st_ino
+
+        def separate_mount(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1
+                if os.fstat(open_fd).st_ino == mounted_inode
+                else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=separate_mount
+        ):
+            preview = build_service_reset_preview(manager, "Sonarr", "remove")
+            with self.assertRaisesRegex(ServiceResetError, "separate mountpoint"):
+                execute_service_reset(
+                    manager,
+                    handler,
+                    "Sonarr",
+                    "remove",
+                    "Sonarr",
+                    preview_token=preview["preview_token"],
+                )
+
+        self.assertEqual([], handler.stopped)
+        self.assertEqual("mounted", mounted.read_text(encoding="utf-8"))
+        self.assertEqual("keep", sibling.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "service-reset-backups").exists())
 
     def test_reset_rejects_a_preview_after_reference_warning_changes(self):
         defaults = self._arr_defaults()
@@ -1156,7 +1240,7 @@ class ServiceResetTests(unittest.TestCase):
         self.assertNotIn(str(database_path), targets)
         self.assertTrue(
             any(
-                "inside a directory that was retained" in item
+                "private encryption key will also be retained" in item
                 for item in preview["warnings"]
             )
         )
@@ -1194,6 +1278,50 @@ class ServiceResetTests(unittest.TestCase):
                 for warning in preview["warnings"]
             )
         )
+
+    @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
+    def test_navidrome_mountpoint_blocks_removal_before_database_sidecar(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        database_path.write_bytes(b"database")
+        wal_path = Path(f"{database_path}-wal")
+        wal_path.write_bytes(b"sidecar")
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        key_path = self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        handler = FakeProcessHandler()
+        original_mount_id = service_reset_module._mount_id_for_fd
+        database_inode = database_path.stat().st_ino
+
+        def separate_mount(open_fd):
+            current_id = original_mount_id(open_fd)
+            return (
+                current_id + 1
+                if os.fstat(open_fd).st_ino == database_inode
+                else current_id
+            )
+
+        with mock.patch.object(
+            service_reset_module, "_mount_id_for_fd", side_effect=separate_mount
+        ):
+            preview = build_service_reset_preview(manager, "Navidrome", "remove")
+            with self.assertRaisesRegex(ServiceResetError, "separate mountpoint"):
+                execute_service_reset(
+                    manager,
+                    handler,
+                    "Navidrome",
+                    "remove",
+                    "Navidrome",
+                    preview_token=preview["preview_token"],
+                )
+
+        self.assertEqual([], handler.stopped)
+        self.assertEqual(b"database", database_path.read_bytes())
+        self.assertEqual(b"sidecar", wal_path.read_bytes())
+        self.assertTrue(key_path.exists())
+        self.assertFalse((self.root / "service-reset-backups").exists())
 
     @unittest.skipIf(os.name == "nt", "uses Linux file descriptor mount identities")
     def test_remove_rejects_file_that_becomes_a_separate_mount(self):

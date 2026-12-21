@@ -197,7 +197,7 @@ _LOG_TIMESTAMP = (
 _LOG_TIMESTAMP_PREFIX = rf"(?:{_LOG_TIMESTAMP}\s*(?:-\s*)?)?"
 _LOGFMT_LEVEL = re.compile(
     rf"^\s*{_LOG_TIMESTAMP_PREFIX}"
-    rf"(?:[A-Za-z0-9_.-]+=(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^ \t\r\n\"']+)\s+)*"
+    rf"(?:[A-Za-z0-9_.-]+=(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|[^\s\"']+)\s+)*"
     rf"(?:level|severity)\s*[:=]\s*[\"']?({_LOG_LEVEL_NAMES})\b",
     re.IGNORECASE,
 )

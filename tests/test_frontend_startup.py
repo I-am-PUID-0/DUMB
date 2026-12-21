@@ -59,8 +59,10 @@ class FrontendStartupTests(unittest.TestCase):
         manager.save_config.assert_not_called()
 
     def test_image_frontend_sync_updates_only_source_selectors(self):
+        managed_runtime_dir = str(Path("/dumb/frontend").resolve())
         current = {
             "enabled": True,
+            "config_dir": managed_runtime_dir,
             "repo_owner": "nicocapalbo",
             "repo_name": "dmbdb",
             "commit_sha": "8d647ca5b57c22ce6a95862f51882063f55f9c2c",
@@ -76,12 +78,13 @@ class FrontendStartupTests(unittest.TestCase):
         manager.get.return_value = {"frontend": current}
         logger = Mock()
         origin = {
+            "runtime_dir": managed_runtime_dir,
             "identity": {
                 "repository": "nicocapalbo/dmbdb",
                 "source_kind": "branch",
                 "requested_ref": "dev",
                 "source_commit": "8686cdb6c027fc932396c4609da17c27f277bc8f",
-            }
+            },
         }
         with patch("utils.runtime_origins.read_runtime_origin", return_value=origin):
             self.assertTrue(
@@ -95,6 +98,35 @@ class FrontendStartupTests(unittest.TestCase):
         }
         manager.set.assert_called_once_with("dumb", "frontend", expected)
         manager.save_config.assert_called_once_with()
+        logger.info.assert_called_once()
+
+    def test_image_frontend_sync_leaves_custom_runtime_source_untouched(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            frontend = self._frontend_config(Path(temp_dir))
+            frontend["commit_sha"] = ""
+            manager = Mock()
+            manager.get.return_value = {"frontend": frontend}
+            logger = Mock()
+            origin = {
+                "runtime_dir": "/dumb/frontend",
+                "identity": {
+                    "repository": "nicocapalbo/dmbdb",
+                    "source_kind": "commit",
+                    "requested_ref": "dev",
+                    "source_commit": "a" * 40,
+                },
+            }
+            with patch(
+                "utils.runtime_origins.read_runtime_origin", return_value=origin
+            ):
+                self.assertFalse(
+                    sync_frontend_source_from_image(
+                        manager, logger=logger, enabled=True
+                    )
+                )
+
+        manager.set.assert_not_called()
+        manager.save_config.assert_not_called()
         logger.info.assert_called_once()
 
     def test_image_frontend_sync_leaves_disabled_frontend_untouched(self):

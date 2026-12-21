@@ -4046,12 +4046,55 @@ class Update:
         Update._symlink_backup_next_at.pop(process_name, None)
 
     def cancel_service_schedules(self, process_name):
-        """Cancel background schedules before a service config is reset/removed."""
-        self._cancel_auto_update_job(process_name)
-        self._cancel_symlink_backup_job(process_name)
+        """Cancel schedules and return their exact jobs for failure recovery."""
+        with Update._scheduler_lock:
+            snapshot = {
+                "auto_update_job": Update._jobs.get(process_name),
+                "auto_update_next_at": Update._next_check_at.get(process_name),
+                "symlink_backup_job": Update._symlink_backup_jobs.get(process_name),
+                "symlink_backup_next_at": Update._symlink_backup_next_at.get(
+                    process_name
+                ),
+            }
+            self._cancel_auto_update_job(process_name)
+            self._cancel_symlink_backup_job(process_name)
+        return snapshot
 
-    def reschedule_service_schedules(self, process_name):
-        """Rebuild schedules from current config after a failed service reset."""
+    def reschedule_service_schedules(self, process_name, snapshot=None):
+        """Restore cancelled schedule jobs after a failed service reset."""
+        if isinstance(snapshot, dict):
+            with Update._scheduler_lock:
+                for job_key, due_key, jobs, due_times in (
+                    (
+                        "auto_update_job",
+                        "auto_update_next_at",
+                        Update._jobs,
+                        Update._next_check_at,
+                    ),
+                    (
+                        "symlink_backup_job",
+                        "symlink_backup_next_at",
+                        Update._symlink_backup_jobs,
+                        Update._symlink_backup_next_at,
+                    ),
+                ):
+                    job = snapshot.get(job_key)
+                    if job is None:
+                        continue
+                    current = jobs.get(process_name)
+                    if current is not None and current is not job:
+                        self._cancel_scheduler_job(current)
+                    if job not in self.scheduler.jobs:
+                        self.scheduler.jobs.append(job)
+                    jobs[process_name] = job
+                    due_at = snapshot.get(due_key)
+                    if due_at is None:
+                        due_times.pop(process_name, None)
+                    else:
+                        due_times[process_name] = due_at
+            return
+
+        # Compatibility for callers without a captured snapshot.
         for schedule_name, reschedule in (
             ("auto-update", self.reschedule_auto_update),
             ("symlink backup", self.reschedule_symlink_backup),

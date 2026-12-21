@@ -2871,20 +2871,23 @@ async def reset_or_remove_service(
 ):
     before_config = None
     schedules_cancelled = False
+    schedule_snapshot = None
 
     def cancel_service_schedules():
-        nonlocal schedules_cancelled
+        nonlocal schedules_cancelled, schedule_snapshot
         if updater:
             # Mark first so a partial cancellation failure still triggers a
             # best-effort restore from the unchanged service configuration.
             schedules_cancelled = True
-            updater.cancel_service_schedules(request.process_name)
+            schedule_snapshot = updater.cancel_service_schedules(request.process_name)
 
     def restore_service_schedules():
         if not updater or not schedules_cancelled:
             return
         try:
-            updater.reschedule_service_schedules(request.process_name)
+            updater.reschedule_service_schedules(
+                request.process_name, schedule_snapshot
+            )
         except Exception as error:
             logger.error(
                 "Could not restore schedules for %s after a failed reset: %s",
@@ -2930,9 +2933,6 @@ async def reset_or_remove_service(
                 before_stop=cancel_service_schedules,
                 _token_secret=token_secret,
             )
-            if updater:
-                updater.cancel_service_schedules(request.process_name)
-            return result
 
     try:
         result = await run_in_threadpool(

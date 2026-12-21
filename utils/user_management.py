@@ -491,7 +491,10 @@ def _chown_discovered_entry(path, user_id, group_id):
         raise
 
 
-def chown_recursive(directory, user_id, group_id):
+def chown_recursive(
+    directory, user_id, group_id, *, allow_mounted_root_descendants=False
+):
+    """Repair descendants, optionally beneath a root mount checked by the caller."""
     try:
         try:
             root_stat = os.lstat(directory)
@@ -504,7 +507,7 @@ def chown_recursive(directory, user_id, group_id):
         mounted_paths = {
             os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
         }
-        if root_path in mounted_paths:
+        if root_path in mounted_paths and not allow_mounted_root_descendants:
             if (root_stat.st_uid, root_stat.st_gid) == (user_id, group_id):
                 return True, None
             return False, (
@@ -547,7 +550,9 @@ def chown_recursive(directory, user_id, group_id):
                 directory, followlinks=False, onerror=record_walk_error
             ):
                 root_abs = os.path.normpath(os.path.abspath(root))
-                if root_abs in mounted_paths:
+                if root_abs in mounted_paths and not (
+                    allow_mounted_root_descendants and root_abs == root_path
+                ):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -1402,7 +1407,15 @@ def create_system_user(username="DUMB"):
             # Repair the exact managed log mount root before recursive ownership
             # traversal skips mounted roots. Nested mounts remain untouched.
             _require_ownership(chown_single(log_dir, user_id, group_id), log_dir)
-        _require_ownership(chown_recursive(log_dir, user_id, group_id), log_dir)
+        _require_ownership(
+            chown_recursive(
+                log_dir,
+                user_id,
+                group_id,
+                allow_mounted_root_descendants=normalized_log_dir in mounted_paths,
+            ),
+            log_dir,
+        )
         config_ownership_ok, config_ownership_error = chown_startup_directory(
             config_dir,
             user_id,

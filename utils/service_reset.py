@@ -557,7 +557,24 @@ def _navidrome_external_database_targets(
             mount_id = _mount_id_for_fd(file_fd)
             if mount_id != parent_mount_id:
                 return (
-                    [],
+                    [
+                        {
+                            "path": candidate,
+                            "resolved_path": candidate,
+                            "kind": "file",
+                            "source": "navidrome_database" + (suffix or "_main"),
+                            "operation": "delete_file",
+                            "exists": True,
+                            "managed_root": managed_database_root,
+                            "device": info.st_dev,
+                            "inode": info.st_ino,
+                            "parent_device": parent_info.st_dev,
+                            "parent_inode": parent_info.st_ino,
+                            "parent_mount_id": parent_mount_id,
+                            "mount_id": mount_id,
+                            "preflight_blocked": True,
+                        }
+                    ],
                     [
                         f"Navidrome's SQLite file {candidate} is mounted separately from its parent; its config directory and private encryption key will be retained."
                     ],
@@ -565,7 +582,18 @@ def _navidrome_external_database_targets(
                 )
         except (OSError, ServiceResetError):
             return (
-                [],
+                [
+                    {
+                        "path": candidate,
+                        "resolved_path": candidate,
+                        "kind": "file",
+                        "source": "navidrome_database" + (suffix or "_main"),
+                        "operation": "delete_file",
+                        "exists": True,
+                        "managed_root": managed_database_root,
+                        "preflight_blocked": True,
+                    }
+                ],
                 [
                     f"Navidrome's SQLite file {candidate} could not be safely pinned; its config directory and private encryption key will be retained."
                 ],
@@ -954,12 +982,12 @@ def _candidate_targets(
                     warnings.append(
                         f"Retained {path}: it is mounted separately from its parent."
                     )
-                    continue
+                    target["preflight_blocked"] = True
             except (OSError, ServiceResetError):
                 warnings.append(
                     f"Retained {path}: its file identity could not be pinned safely."
                 )
-                continue
+                target["preflight_blocked"] = True
             finally:
                 if parent_fd is not None:
                     os.close(parent_fd)
@@ -987,6 +1015,9 @@ def _candidate_targets(
                     and target["source"] == "config_dir"
                 )
             ]
+            targets.extend(
+                target for target in database_targets if target.get("preflight_blocked")
+            )
         else:
             targets = database_targets + targets
 
@@ -1064,6 +1095,7 @@ def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
     public_preview["file_targets"] = [
         {key: value for key, value in target.items() if key in public_target_fields}
         for target in preview["file_targets"]
+        if not target.get("preflight_blocked")
     ]
     return public_preview
 
@@ -1496,6 +1528,10 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
     if target["operation"] == "clear_directory":
         return _clear_directory(target, dry_run=dry_run)
     if target["operation"] == "delete_file":
+        if target.get("preflight_blocked"):
+            raise ServiceResetError(
+                "A cleanup file is a separate mountpoint or could not be pinned safely; no service paths were removed."
+            )
         if str(target.get("source", "")).startswith("navidrome_database"):
             return _delete_navidrome_database_target(target, dry_run=dry_run)
         if not target.get("exists"):
@@ -1545,7 +1581,7 @@ def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
                 or mount_id != target["parent_mount_id"]
             ):
                 raise ServiceResetError(
-                    "The managed file changed or is a separate mountpoint. Refresh before confirming."
+                "The managed file changed after the removal preview or is a separate mountpoint. Refresh before confirming."
                 )
             if not dry_run:
                 os.unlink(os.path.basename(path), dir_fd=parent_fd)

@@ -5,6 +5,7 @@ import re
 import shlex
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 from utils.resource_limits import preinstall_worker_count
 
@@ -63,6 +64,28 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
     except (OSError, ValueError, TypeError, KeyError, RuntimeOriginError):
         logger.error(
             "DUMB Frontend source sync skipped because validated image source metadata is unavailable."
+        )
+        return False
+
+    configured_dir = frontend.get("config_dir")
+    runtime_dir = origin.get("runtime_dir") if isinstance(origin, dict) else None
+    configured_runtime_matches = False
+    if (
+        isinstance(configured_dir, str)
+        and configured_dir.strip()
+        and isinstance(runtime_dir, str)
+    ):
+        try:
+            configured_path = Path(configured_dir)
+            configured_runtime_matches = (
+                not configured_path.is_symlink()
+                and str(configured_path.resolve()) == runtime_dir
+            )
+        except (OSError, RuntimeError, ValueError):
+            configured_runtime_matches = False
+    if not configured_runtime_matches:
+        logger.info(
+            "DUMB Frontend source sync skipped because the configured runtime is not the image-managed frontend directory."
         )
         return False
 

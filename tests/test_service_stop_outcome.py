@@ -93,12 +93,12 @@ class StopOutcomeTests(unittest.IsolatedAsyncioTestCase):
         runner._capture_rollback_snapshot.side_effect = (
             lambda name: runner._rollback_snapshots.setdefault(name, snapshot)
         )
-        self.assertFalse(Update.stop_process(runner, "Example"))
+        self.assertIs(Update.stop_process(runner, "Example"), False)
         snapshot.commit.assert_called_once()
         snapshot.rollback.assert_not_called()
         self.assertEqual(runner._rollback_snapshots, {})
         self.assertFalse(runner.process_handler.transactional_update_snapshots)
         runner._rollback_snapshots["Example"] = snapshot
-        self.assertFalse(Update.stop_process(runner, "Example"))
+        self.assertIs(Update.stop_process(runner, "Example"), False)
         self.assertIs(runner._rollback_snapshots["Example"], snapshot)
         snapshot.commit.assert_called_once()
