@@ -21,6 +21,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -2733,6 +2734,21 @@ def _normalize_digest_value(value: Any, data_type: str) -> Any:
     if value is None:
         return None
     normalized_type = str(data_type or "").lower()
+    if normalized_type == "real":
+        # psycopg2 can return a shorter decimal spelling of the same binary32.
+        # Compare storage bits, not decimal strings or a numeric tolerance.
+        try:
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError
+            encoded = struct.pack("!f", number)
+            if isinstance(value, int) and struct.unpack("!f", encoded)[0] != value:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError, struct.error) as error:
+            raise ArrPostgresMigrationError(
+                "Invalid PostgreSQL real value during validation."
+            ) from error
+        return {"float32": encoded.hex()}
     if normalized_type == "double precision":
         try:
             number = float(value)
