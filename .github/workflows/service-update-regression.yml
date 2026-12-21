@@ -12,8 +12,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: [X64, ARM64]
-    runs-on: [self-hosted, Linux, "${{ matrix.arch }}"]
+        include:
+          - arch: X64
+            runner: ubuntu-24.04
+          - arch: ARM64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     concurrency:
       group: ${{ github.workflow }}-${{ github.repository }}-${{ matrix.arch }}

@@ -1,7 +1,6 @@
 name: Docker Image CI
 env:
   DOCKER_BUILD_RECORD_UPLOAD: false
-  DUMB_BUILDKIT_ENDPOINT: tcp://dumb-buildkitd:1234
 on:
   workflow_dispatch:
     inputs:
@@ -236,7 +235,7 @@ jobs:
   build-amd64-digest:
     name: Build linux/amd64 → Docker Hub (by digest)
     needs: [setup, fetch-latest-tags]
-    runs-on: [ self-hosted, Linux, X64 ]
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions: { contents: read, packages: write }
     env:
@@ -257,13 +256,12 @@ jobs:
           username: ${{ env.DOCKER_USER }}
           password: ${{ env.DOCKER_PASS }}
 
-      - name: Connect to shared BuildKit
+      - name: Set up Buildx
         id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          name: dumb-shared
-          driver: remote
-          endpoint: ${{ env.DUMB_BUILDKIT_ENDPOINT }}
+          name: dumb-build
+          driver: docker-container
           use: true
           cleanup: true
 
@@ -273,13 +271,13 @@ jobs:
           BUILDER_DRIVER: ${{ steps.buildx.outputs.driver }}
         run: |
           set -Eeuo pipefail
-          [[ "${BUILDER_DRIVER}" == "remote" ]] || {
-            echo "Expected remote driver, got ${BUILDER_DRIVER}" >&2
+          [[ "${BUILDER_DRIVER}" == "docker-container" ]] || {
+            echo "Expected docker-container driver, got ${BUILDER_DRIVER}" >&2
             exit 1
           }
           docker buildx inspect "${BUILDER_NAME}" --bootstrap
 
-      - name: Build & push by digest (amd64) with cache
+      - name: Build & push by digest (amd64)
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -317,7 +315,7 @@ jobs:
   build-arm64-digest:
     name: Build linux/arm64 → Docker Hub (by digest)
     needs: [setup, fetch-latest-tags]
-    runs-on: [ self-hosted, Linux, ARM64 ]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     permissions: { contents: read, packages: write }
     env:
@@ -338,13 +336,12 @@ jobs:
           username: ${{ env.DOCKER_USER }}
           password: ${{ env.DOCKER_PASS }}
 
-      - name: Connect to shared BuildKit
+      - name: Set up Buildx
         id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          name: dumb-shared
-          driver: remote
-          endpoint: ${{ env.DUMB_BUILDKIT_ENDPOINT }}
+          name: dumb-build
+          driver: docker-container
           use: true
           cleanup: true
 
@@ -354,13 +351,13 @@ jobs:
           BUILDER_DRIVER: ${{ steps.buildx.outputs.driver }}
         run: |
           set -Eeuo pipefail
-          [[ "${BUILDER_DRIVER}" == "remote" ]] || {
-            echo "Expected remote driver, got ${BUILDER_DRIVER}" >&2
+          [[ "${BUILDER_DRIVER}" == "docker-container" ]] || {
+            echo "Expected docker-container driver, got ${BUILDER_DRIVER}" >&2
             exit 1
           }
           docker buildx inspect "${BUILDER_NAME}" --bootstrap
 
-      - name: Build & push by digest (arm64) with cache
+      - name: Build & push by digest (arm64)
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -544,184 +541,6 @@ jobs:
           echo "\`${DOCKER_TAGS_ALL}\`" >> $GITHUB_STEP_SUMMARY
           printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`%s\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
             "$BACKEND_SHA" "$FRONTEND_REPOSITORY" "$FRONTEND_SOURCE" "$FRONTEND_REF" "$FRONTEND_SHA" "$FRONTEND_PACKAGE_VERSION" >> "$GITHUB_STEP_SUMMARY"
-
-  cleanup-cache:
-    name: Prune shared BuildKit and legacy local cache
-    needs: [ setup, fetch-latest-tags, build-amd64-digest, build-arm64-digest ]
-    if: >
-      always() &&
-      needs.setup.result == 'success' && needs.fetch-latest-tags.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.merged == true &&
-      startsWith(github.event.pull_request.title, 'chore(master): release ')))
-    strategy:
-      matrix:
-        arch: [ X64, ARM64 ]
-    runs-on: [ "self-hosted", "Linux", "${{ matrix.arch }}" ]
-    steps:
-      - name: Connect to shared BuildKit
-        id: buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        with:
-          name: dumb-shared
-          driver: remote
-          endpoint: ${{ env.DUMB_BUILDKIT_ENDPOINT }}
-          use: true
-          cleanup: true
-
-      - name: Prune old persistent BuildKit records
-        shell: bash
-        env:
-          BUILDER_NAME: ${{ steps.buildx.outputs.name }}
-        run: |
-          set -Eeuo pipefail
-          if ! docker buildx inspect "${BUILDER_NAME}" >/dev/null 2>&1; then
-            echo "Builder ${BUILDER_NAME} does not exist yet; nothing to prune"
-            exit 0
-          fi
-          docker buildx du --builder "${BUILDER_NAME}"
-          docker buildx prune --builder "${BUILDER_NAME}" --force --filter until=168h
-          docker buildx du --builder "${BUILDER_NAME}"
-
-      - name: Ensure tools are present
-        shell: bash
-        run: |
-          if ! command -v jq >/dev/null 2>&1; then
-            sudo apt-get update -y
-            sudo apt-get install -y jq
-          fi
-
-      - name: Show cache size → prune → show again
-        shell: bash
-        env:
-          KEEP_MANIFESTS: "1"
-          MAX_DELETE_RATIO: "0.60"
-          DRY_RUN: "false"
-        run: |
-          set -Eeuo pipefail
-          shopt -s nullglob
-          set -x
-          trap '{
-            >&2 echo "❌ Failed at line $LINENO: $BASH_COMMAND";
-            if [[ -n "${STAGE_DIR:-}" ]]; then
-              >&2 echo "📂 Dump of $STAGE_DIR"
-              ls -la "${STAGE_DIR}" || true
-            fi
-          }' ERR
-
-          ROOT_BASE="${RUNNER_CACHE_ROOT:-/home/docker/buildx-cache}"
-          ROOT="${ROOT_BASE}/${GITHUB_REPOSITORY}"
-          LOCK="${ROOT_BASE}/.prune.lock"
-
-          echo "🖥️ Host: $(hostname) | Label: ${{ matrix.arch }}"
-          echo "📁 Cache root: $ROOT"
-
-          [[ -d "$ROOT/unified" ]] || { echo "No unified cache — nothing to prune."; exit 0; }
-
-          echo "📊 Cache *before* prune:"
-          du -x -h --max-depth=1 "$ROOT" | sort -hr | head -n 20 || true
-
-          exec 9>"$LOCK"
-          flock -x 9
-
-          JQ_SLICE='def clamp0(x): if x < 0 then 0 else x end;
-            ( .manifests // [] ) as $m
-            | ($m|length) as $L
-            | (if $L==0 then [] else $m[(clamp0($L-($n))):$L] end)
-            | .[]? | (.digest // empty) | sub("^sha256:";"")'
-
-          for STAGE_DIR in "$ROOT/unified/" ; do
-            [[ -f "${STAGE_DIR}index.json" ]] || continue
-            echo "::group::⏳  Pruning $(basename "$STAGE_DIR")"
-
-            BLOBS_DIR="${STAGE_DIR}blobs/sha256"
-            if [[ ! -d "$BLOBS_DIR" ]]; then
-              echo "ℹ️  No blobs dir — skip."
-              echo "::endgroup::"
-              continue
-            fi
-
-            KEEP="$(mktemp)"; REACH="$(mktemp)"
-
-            if ! mapfile -t MANIFESTS < <(jq -r --argjson n "${KEEP_MANIFESTS}" "$JQ_SLICE" "${STAGE_DIR}index.json"); then
-              echo "⚠️  jq failed parsing index.json — skip stage."
-              rm -f "$KEEP" "$REACH"
-              echo "::endgroup::"
-              continue
-            fi
-            if (( ${#MANIFESTS[@]} == 0 )); then
-              echo "⚠️  No manifests found — skip stage."
-              rm -f "$KEEP" "$REACH"
-              echo "::endgroup::"
-              continue
-            fi
-
-            printf "%s\n" "${MANIFESTS[@]}" > "$KEEP"
-
-            for M in "${MANIFESTS[@]}"; do
-              M_BLOB="${BLOBS_DIR}/${M}"
-              if [[ ! -f "$M_BLOB" ]]; then
-                echo "⚠️  Missing manifest blob: $M_BLOB"
-                continue
-              fi
-              jq -r '.. | .digest? | select(type=="string") | sub("^sha256:";"")' "$M_BLOB"
-            done | sort -u > "$REACH"
-
-            cat "$REACH" >> "$KEEP"
-            sort -u -o "$KEEP" "$KEEP"
-            grep -E '^[0-9a-f]{64}$' -x "$KEEP" > "${KEEP}.hex" || true
-            mv -f "${KEEP}.hex" "$KEEP"
-
-            if [[ ! -s "$KEEP" ]]; then
-              echo "⚠️  Empty KEEP set — skip stage."
-              rm -f "$KEEP" "$REACH"
-              echo "::endgroup::"
-              continue
-            fi
-
-            ALL_LIST="$(mktemp)"
-            find "$BLOBS_DIR" -type f -printf '%f\n' | sort -u > "$ALL_LIST"
-
-            if [[ ! -s "$ALL_LIST" ]]; then
-              echo "ℹ️  No blobs present."
-              rm -f "$KEEP" "$REACH" "$ALL_LIST"
-              echo "::endgroup::"
-              continue
-            fi
-
-            DEL_LIST="$(mktemp)"
-            comm -23 "$ALL_LIST" "$KEEP" > "$DEL_LIST" || true
-            TOTAL=$(wc -l < "$ALL_LIST" || echo 0)
-            TO_DEL=$(wc -l < "$DEL_LIST" || echo 0)
-            MAX_DELETE_RATIO="${MAX_DELETE_RATIO}"
-            RATIO=$(awk -v a="$TO_DEL" -v b="$TOTAL" 'BEGIN{ if(b==0) print 0; else printf "%.2f", a/b }')
-            awk -v r="$RATIO" -v m="$MAX_DELETE_RATIO" 'BEGIN{ exit !(r>m) }' && {
-              echo "⚠️  Delete ratio $RATIO exceeds max $MAX_DELETE_RATIO — skipping to avoid wipe."
-              rm -f "$KEEP" "$REACH" "$ALL_LIST" "$DEL_LIST"
-              echo "::endgroup::"
-              continue
-            }
-
-            TOTAL_BEFORE=$(du -sBK "$STAGE_DIR" | awk '{print $1}')
-
-            if [[ "${DRY_RUN}" == "true" ]]; then
-              echo "🔎 DRY-RUN: would delete $TO_DEL / $TOTAL blobs (ratio $RATIO)."
-            else
-              while IFS= read -r f; do
-                [[ -n "$f" ]] || continue
-                rm -f -- "$BLOBS_DIR/$f" 2>/dev/null || true
-              done < "$DEL_LIST"
-            fi
-
-            rm -f "$KEEP" "$REACH" "$ALL_LIST" "$DEL_LIST"
-            TOTAL_AFTER=$(du -sBK "$STAGE_DIR" | awk '{print $1}')
-            echo "🧹 $(basename "$STAGE_DIR"): ${TOTAL_BEFORE} → ${TOTAL_AFTER}"
-            echo "::endgroup::"
-          done
-
-          echo "📊 Cache *after* prune:"
-          du -x -h --max-depth=1 "$ROOT" | sort -hr | head -n 20 || true
-          flock -u 9 || true
 
   release:
     needs: [setup, build-and-push]
