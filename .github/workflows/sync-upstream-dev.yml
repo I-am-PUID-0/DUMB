@@ -31,5 +31,16 @@ jobs:
         run: |
           git remote add upstream https://github.com/I-am-PUID-0/DUMB.git
           git fetch --no-tags upstream dev
-          git merge --no-edit upstream/dev
+          if ! git merge --no-edit upstream/dev; then
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            if [ "$conflicts" != "poetry.lock" ]; then
+              git merge --abort
+              echo "Upstream conflicts in files beyond poetry.lock; leaving dev untouched."
+              exit 1
+            fi
+            git checkout --ours poetry.lock
+            pipx run --spec 'poetry==2.5.3' poetry lock --no-interaction
+            git add poetry.lock
+            git commit -m 'build: reconcile Poetry lockfile during upstream sync'
+          fi
           git push origin HEAD:dev
