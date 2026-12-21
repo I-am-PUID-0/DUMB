@@ -20,6 +20,7 @@ import secrets
 import shutil
 import sqlite3
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -2238,8 +2239,30 @@ def _backup_sqlite(
             )
         destination_connection = sqlite3.connect(str(temporary_path))
 
+        # A stepped backup without a read transaction can start over on every
+        # external commit. Pin a WAL snapshot without blocking its writers.
+        if (
+            source_connection.execute("PRAGMA journal_mode").fetchone()[0].lower()
+            == "wal"
+        ):
+            source_connection.execute("BEGIN")
+            source_connection.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        last_advance = time.monotonic()
+        high_water = -1
+
         def report(status, remaining, total):
-            del status
+            nonlocal high_water, last_advance
+            now = time.monotonic()
+            if (
+                status in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE)
+                and total - remaining > high_water
+            ):
+                high_water = total - remaining
+                last_advance = now
+            elif now - last_advance > 120:
+                raise ArrPostgresMigrationError(
+                    "SQLite backup stopped advancing. Check write activity and available storage before retrying."
+                )
             if progress:
                 progress(max(total - remaining, 0), total)
 
@@ -2732,6 +2755,21 @@ def _normalize_digest_value(value: Any, data_type: str) -> Any:
     if value is None:
         return None
     normalized_type = str(data_type or "").lower()
+    if normalized_type == "real":
+        # psycopg2 can return a shorter decimal spelling of the same binary32.
+        # Compare storage bits, not decimal strings or a numeric tolerance.
+        try:
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError
+            encoded = struct.pack("!f", number)
+            if isinstance(value, int) and struct.unpack("!f", encoded)[0] != value:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError, struct.error) as error:
+            raise ArrPostgresMigrationError(
+                "Invalid PostgreSQL real value during validation."
+            ) from error
+        return {"float32": encoded.hex()}
     if normalized_type == "double precision":
         try:
             number = float(value)

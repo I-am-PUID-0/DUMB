@@ -21,6 +21,23 @@ from utils.cleanuparr_postgres import SQLITE_FILES
 
 
 class CleanuparrMigrationGuards(unittest.TestCase):
+    def test_real_version_compares_binary32_without_tolerance(self):
+        core = migration._core()
+
+        def digest(value, source=False, kind="real"):
+            return core._digest_rows([(value,)], [kind], source_values=source)
+
+        stored = 0.8999999761581421
+        self.assertEqual(digest(stored, True), digest(0.9))
+        self.assertNotEqual(digest(stored, True), digest(0.9000000357627869))
+        self.assertNotEqual(
+            digest(stored, True, "double precision"),
+            digest(0.9, False, "double precision"),
+        )
+        for invalid in (float("nan"), float("inf"), 1e60, 16777217):
+            with self.assertRaises(core.ArrPostgresMigrationError):
+                digest(invalid, True)
+
     def test_text_arrays_compare_by_ordered_contents_only(self):
         def digest(value, source):
             if source:
