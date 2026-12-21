@@ -1627,6 +1627,42 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             self.assertTrue(progress)
             self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
+    def test_hot_wal_backup_keeps_start_snapshot_across_external_commits(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "live.db"
+            destination = Path(temp_dir) / "backup" / "copy.db"
+            writer = sqlite3.connect(source)
+            try:
+                writer.execute("PRAGMA page_size=1024")
+                writer.execute("PRAGMA journal_mode=WAL")
+                writer.execute("CREATE TABLE items (data BLOB)")
+                writer.execute("INSERT INTO items VALUES (zeroblob(5000000))")
+                writer.commit()
+                steps = []
+
+                def advance(done, total):
+                    steps.append(done)
+                    if len(steps) == 1:
+                        self.assertLess(done, total)
+                        writer.execute("INSERT INTO items VALUES (NULL)")
+                        writer.commit()
+
+                _backup_sqlite(
+                    source, destination, progress=advance, require_direct_source=True
+                )
+                backup = sqlite3.connect(destination)
+                try:
+                    self.assertEqual(
+                        backup.execute("SELECT count(*) FROM items").fetchone()[0], 1
+                    )
+                    self.assertEqual(
+                        writer.execute("SELECT count(*) FROM items").fetchone()[0], 2
+                    )
+                finally:
+                    backup.close()
+            finally:
+                writer.close()
+
     def test_sqlite_backup_failure_removes_incomplete_candidate(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             source = Path(temp_dir) / "source.db"

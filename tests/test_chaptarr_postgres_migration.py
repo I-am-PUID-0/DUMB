@@ -499,6 +499,8 @@ class ChaptarrPostgresMigrationTests(unittest.TestCase):
             if self._role(database) != "main":
                 return result
             destination = kwargs["normalized_destination"]
+            self.assertFalse(destination.is_relative_to(self.manager.backups_dir))
+            self.assertEqual(destination.parent.stat().st_mode & 0o777, 0o700)
             self._backup(source, destination, require_direct_source=True)
             with sqlite3.connect(destination) as connection:
                 connection.execute('DELETE FROM "Records"')

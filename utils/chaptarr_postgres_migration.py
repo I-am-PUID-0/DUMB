@@ -534,6 +534,7 @@ def run_chaptarr_job(
         for role in CHAPTARR_POSTGRES_ROLES
     }
     created_stages = {}
+    scratch = None
     stopped = False
     switched = False
     directory = manager.backups_dir / ("chaptarr-" + job_id)
@@ -619,11 +620,27 @@ def run_chaptarr_job(
         # not an earlier hot configuration copy taken while requests could run.
         core._copy_private_file(paths["config_xml"], directory / "config.xml")
         snapshots = {}
-        for label in ("main", "log", "cache", "staging"):
+        for index, label in enumerate(("main", "log", "cache", "staging")):
             if paths[label].exists():
                 destination = directory / paths[label].name
+
+                def snapshot_progress(done, total, store=label, step=index):
+                    manager._progress(
+                        payload,
+                        "backup",
+                        f"Backing up Chaptarr {store}: {done} of {total} pages.",
+                        9 + 2 * step + int(2 * done / max(total, 1)),
+                        store=store,
+                        pages_done=done,
+                        pages_total=total,
+                    )
+
+                snapshot_progress(0, 0)
                 core._backup_sqlite(
-                    paths[label], destination, require_direct_source=True
+                    paths[label],
+                    destination,
+                    progress=snapshot_progress,
+                    require_direct_source=True,
                 )
                 snapshots[label] = destination
         if "main" not in snapshots or "staging" not in snapshots:
@@ -696,6 +713,10 @@ def run_chaptarr_job(
             import_sources = {}
             normalization_directory = directory / "normalized-imports"
             core._ensure_private_child_directory(directory, normalization_directory)
+            # /config may belong to the managed app UID. Keep disposable import
+            # copies in a separate controller-only directory, never in the native
+            # helper's work tree. Recovery snapshots and reports stay persistent.
+            scratch = tempfile.TemporaryDirectory(prefix="dumb-chaptarr-import-")
             for role, database in stages.items():
                 selected = role in snapshots and (
                     role != "log" or payload.get("include_logs")
@@ -716,8 +737,7 @@ def run_chaptarr_job(
                     catalog["sqlite_paths"][role],
                     postgres,
                     database,
-                    normalized_destination=normalization_directory
-                    / (role + "-import.db"),
+                    normalized_destination=Path(scratch.name) / (role + "-import.db"),
                 )
                 normalization = contract.get("normalization") or {}
                 source = Path(contract.get("import_source") or source)
@@ -1011,6 +1031,11 @@ def run_chaptarr_job(
             100,
         )
     finally:
+        if scratch is not None:
+            try:
+                scratch.cleanup()
+            except OSError:
+                logger.warning("Chaptarr private import scratch cleanup failed.")
         for database, oid in created_stages.items():
             try:
                 _drop_owned_stage(
