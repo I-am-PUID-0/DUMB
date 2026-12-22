@@ -1,3 +1,7 @@
+from utils.service_lifecycle import (
+    ServiceLifecycleBusy,
+    service_start_admission,
+)
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     resolve_whisparr_version,
@@ -108,6 +112,34 @@ from utils.chaptarr_installer import (
 from utils.audiobookshelf_settings import (
     AudiobookshelfConfigurationError,
     audiobookshelf_launch_config,
+)
+from utils.navidrome_installer import (
+    NavidromeInstallError,
+    install_navidrome_runtime,
+    navidrome_install_selector,
+    navidrome_runtime_matches_selection,
+    navidrome_runtime_ready,
+)
+from utils.navidrome_settings import (
+    NavidromeConfigurationError,
+    ensure_navidrome_password_key,
+    navidrome_database_path,
+    navidrome_launch_config,
+    remove_public_navidrome_key,
+    validate_navidrome_storage_paths,
+)
+from utils.kavita_installer import (
+    KavitaInstallError,
+    install_kavita_runtime,
+    kavita_install_selector,
+    kavita_runtime_matches_selection,
+    kavita_runtime_ready,
+)
+from utils.kavita_settings import (
+    KavitaConfigurationError,
+    ensure_private_kavita_data_dir,
+    kavita_launch_config,
+    sync_kavita_appsettings,
 )
 from utils.chaptarr_postgres import ChaptarrPostgresError, chaptarr_postgres_environment
 from utils.chaptarr_settings import (
@@ -230,6 +262,8 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "profilarr",
         "aiostreams",
         "audiobookshelf",
+        "navidrome",
+        "kavita",
         "chaptarr",
         "sabnzbd",
         "silo",
@@ -253,6 +287,7 @@ COMMIT_PIN_SERVICE_KEYS = frozenset(
         "tautulli",
         "pulsarr",
         "maintainerr",
+        "kometa",
         "audiobookshelf",
         "chaptarr",
         "sabnzbd",
@@ -382,9 +417,16 @@ def _chown_recursive_if_needed(
             group_id,
         )
         return
-    ok, err = chown_recursive(path, user_id, group_id)
-    if err:
-        logger.debug("Recursive chown failed for %s: %s", path, err)
+    _chown_recursive_or_raise(path, user_id, group_id)
+
+
+def _chown_recursive_or_raise(path: str, user_id: int, group_id: int) -> None:
+    """Stop setup when the managed account cannot own required runtime state."""
+    success, error = chown_recursive(path, user_id, group_id)
+    if not success:
+        raise RuntimeError(
+            error or f"Could not ensure ownership of {path} for {user_id}:{group_id}"
+        )
 
 
 def _prepare_shared_build_cache(path: str) -> str:
@@ -698,9 +740,11 @@ def _normalize_commit_sha(value) -> tuple[str | None, str | None]:
     return commit_sha, None
 
 
-def _commit_version_marker_matches(target_dir: str, commit_sha: str) -> bool:
+def _commit_version_marker_matches(
+    target_dir: str, commit_sha: str, config_file: str | None = None
+) -> bool:
     expected = f"commit-{commit_sha[:12]}"
-    version_path = os.path.join(target_dir, "version.txt")
+    version_path = Versions.version_marker_path(target_dir, config_file)
     try:
         with open(version_path, "r", encoding="utf-8") as handle:
             return handle.read().strip() == expected
@@ -712,6 +756,26 @@ def _source_build_enabled(config: dict) -> bool:
     return bool(str(config.get("commit_sha") or "").strip()) or bool(
         config.get("branch_enabled")
     )
+
+
+def _kometa_runtime_artifacts_ready(target_dir: str) -> bool:
+    if not isinstance(target_dir, str) or not target_dir:
+        return False
+    root = Path(target_dir)
+    try:
+        if not stat.S_ISDIR(root.lstat().st_mode):
+            return False
+        entrypoint = root / "kometa.py"
+        interpreter = root / "venv" / "bin" / "python"
+        if not stat.S_ISREG(entrypoint.lstat().st_mode):
+            return False
+        # A POSIX venv may intentionally link its interpreter to the system
+        # Python, so follow that one symlink while rejecting missing/non-file
+        # runtime targets. Kometa's entrypoint itself must remain an archive
+        # regular file within the managed runtime.
+        return stat.S_ISREG(interpreter.stat().st_mode)
+    except OSError:
+        return False
 
 
 def _nzbdav_source_build_is_current(config_dir: str) -> bool:
@@ -1063,7 +1127,11 @@ def _update_persistent_excludes(
 ) -> list[str]:
     """Return update exclusions with service-owned persistent state guarded."""
 
-    target = Path(os.path.abspath(target_dir))
+    target = (
+        Path(target_dir).resolve(strict=False)
+        if service_key == "kometa"
+        else Path(os.path.abspath(target_dir))
+    )
     protected: set[str] = set()
 
     def protect(value) -> None:
@@ -1080,6 +1148,12 @@ def _update_persistent_excludes(
             return
         if candidate != target:
             protected.add(str(candidate))
+
+    kometa_config_dir = None
+    if service_key == "kometa":
+        config_file = _kometa_config_file(config, str(target))
+        kometa_config_dir = config_file.parent
+        protect(kometa_config_dir)
 
     for path in config.get("exclude_dirs") or []:
         protect(path)
@@ -1160,6 +1234,107 @@ def _update_persistent_excludes(
     if service_key == "tautulli" or repo_name == "tautulli":
         return tautulli_persistent_excludes(target_dir, protected)
     return sorted(protected)
+
+
+def _kometa_config_file(config: dict, target_dir: str) -> Path:
+    from utils.kometa_settings import resolve_kometa_config_path
+
+    # Resolve relative custom files against the runtime root and canonicalize
+    # existing symlink components before any update cleanup or template staging.
+    configured_runtime = Path(target_dir)
+    if configured_runtime.is_symlink():
+        raise ValueError("Kometa's runtime directory cannot be a symlink.")
+    runtime = configured_runtime.resolve(strict=False)
+    return resolve_kometa_config_path(
+        {**config, "config_dir": str(runtime)}, runtime_dir=runtime
+    )
+
+
+def _kometa_download_excludes(
+    config: dict, target_dir: str, exclude_dirs: list[str]
+) -> tuple[list[str] | None, str | None]:
+    """Keep operator config contents while allowing only Kometa's bundled template."""
+    try:
+        config_file = _kometa_config_file(config, target_dir)
+        config_dir = config_file.parent
+        template_path = config_file.with_name(f"{config_file.name}.template")
+        target = Path(os.path.abspath(target_dir))
+        # The release archive always ships this canonical source template,
+        # even when an operator selects a different destination filename.
+        archive_template = target / "config" / "config.yml.template"
+        result = []
+        for excluded in exclude_dirs:
+            path = Path(str(excluded))
+            if not path.is_absolute():
+                path = target / path
+            if Path(os.path.abspath(path)) != config_dir:
+                result.append(str(excluded))
+
+        def preserve_existing(path: Path) -> None:
+            if path in {template_path, archive_template}:
+                return
+            try:
+                archive_template.relative_to(path)
+            except ValueError:
+                pass
+            else:
+                # When the selected config file lives at the runtime root,
+                # keep other existing config files but do not exclude the
+                # canonical template's parent directory from release updates.
+                if path.is_dir() and not path.is_symlink():
+                    for child in path.iterdir():
+                        preserve_existing(Path(os.path.abspath(child)))
+                    return
+            result.append(str(path))
+
+        if config_dir.exists():
+            for entry in config_dir.iterdir():
+                preserve_existing(Path(os.path.abspath(entry)))
+        return sorted(set(result)), None
+    except OSError:
+        return (
+            None,
+            "Kometa's config directory could not be inspected safely; its files were retained.",
+        )
+    except ValueError as error:
+        return None, str(error)
+
+
+def _stage_kometa_config_template(
+    config: dict, target_dir: str, staging_dir: str
+) -> tuple[bool, str | None]:
+    """Copy the bundled template from archive staging into its protected directory."""
+    from utils.kometa_settings import MAX_KOMETA_CONFIG_BYTES
+
+    source = Path(staging_dir) / "config" / "config.yml.template"
+    try:
+        metadata = source.lstat()
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_size > MAX_KOMETA_CONFIG_BYTES
+        ):
+            return False, "Kometa's bundled config template is unsafe or oversized."
+        content = source.read_text(encoding="utf-8")
+        if not content.strip():
+            return False, "Kometa's bundled config template is empty."
+        config_file = _kometa_config_file(config, target_dir)
+        template = config_file.with_name(f"{config_file.name}.template")
+        atomic_write_private_text(template, content)
+        return True, None
+    except FileNotFoundError:
+        return (
+            False,
+            "Kometa's bundled config template is missing from the source archive.",
+        )
+    except (OSError, UnicodeError, ValueError):
+        return False, "Kometa's bundled config template could not be staged safely."
+
+
+def _kometa_template_validator(config: dict, target_dir: str):
+    def validate_template(staging_dir: str) -> tuple[bool, str | None]:
+        return _stage_kometa_config_template(config, target_dir, staging_dir)
+
+    return validate_template
 
 
 def _nzbdav_prebuilt_architecture() -> str | None:
@@ -1795,6 +1970,27 @@ def setup_release_version(process_handler, config, process_name, key):
             return False, str(error)
         return True, None
 
+    if key == "navidrome":
+        try:
+            with _get_install_lock("navidrome"):
+                install_navidrome_runtime(config, force=True)
+        except NavidromeInstallError as error:
+            return False, str(error)
+        return True, None
+
+    if key == "kavita":
+        try:
+            with _get_install_lock("kavita"):
+                install_kavita_runtime(
+                    config,
+                    force=True,
+                    service_uid=CONFIG_MANAGER.get("puid"),
+                    service_gid=CONFIG_MANAGER.get("pgid"),
+                )
+        except (KavitaInstallError, KavitaConfigurationError) as error:
+            return False, str(error)
+        return True, None
+
     if key == "chaptarr":
         try:
             with _get_install_lock("chaptarr"):
@@ -1839,6 +2035,12 @@ def setup_release_version(process_handler, config, process_name, key):
         target_dir = os.path.join(f"/opt/{key.lower()}")
     else:
         target_dir = config["config_dir"]
+
+    if key == "kometa":
+        try:
+            _kometa_config_file(config, target_dir)
+        except (OSError, ValueError) as error:
+            return False, str(error)
 
     if key != "infinidysk":
         os.makedirs(target_dir, exist_ok=True)
@@ -1933,6 +2135,16 @@ def setup_release_version(process_handler, config, process_name, key):
         if not success:
             return False, error
 
+    download_excludes = exclude_dirs
+    staging_validator = None
+    if key == "kometa":
+        download_excludes, error = _kometa_download_excludes(
+            config, target_dir, exclude_dirs
+        )
+        if error:
+            return False, error
+        staging_validator = _kometa_template_validator(config, target_dir)
+
     success, error = downloader.download_release_version(
         process_name=process_name,
         key=key,
@@ -1941,8 +2153,10 @@ def setup_release_version(process_handler, config, process_name, key):
         release_version=download_release_version,
         target_dir=target_dir,
         zip_folder_name=None,
-        exclude_dirs=exclude_dirs,
-        staging_validator=_validate_cli_debrid_source if key == "cli_debrid" else None,
+        exclude_dirs=download_excludes,
+        staging_validator=(
+            _validate_cli_debrid_source if key == "cli_debrid" else staging_validator
+        ),
     )
     if not success:
         return False, f"Failed to download release: {error}"
@@ -1951,7 +2165,7 @@ def setup_release_version(process_handler, config, process_name, key):
         downloader.set_permissions(config["command"], 0o755)
         if not os.path.exists(os.path.join(config["config_dir"], "logs")):
             os.makedirs(os.path.join(config["config_dir"], "logs"), exist_ok=True)
-            chown_recursive(
+            _chown_recursive_or_raise(
                 config["config_dir"],
                 CONFIG_MANAGER.get("puid"),
                 CONFIG_MANAGER.get("pgid"),
@@ -2141,6 +2355,8 @@ def setup_branch_version(process_handler, config, process_name, key):
             return _maintainerr_runtime_ready(target_dir) and os.path.isfile(
                 os.path.join(target_dir, "version.txt")
             )
+        if service_key == "kometa":
+            return _kometa_runtime_artifacts_ready(target_dir)
         if service_key == "dumb_frontend":
             return os.path.isfile(
                 os.path.join(target_dir, ".output", "server", "index.mjs")
@@ -2209,6 +2425,11 @@ def setup_branch_version(process_handler, config, process_name, key):
         target_dir = os.path.join(f"/opt/{key.lower()}")
     else:
         target_dir = config["config_dir"]
+    if key == "kometa":
+        try:
+            _kometa_config_file(config, target_dir)
+        except (OSError, ValueError) as error:
+            return False, str(error)
     commit_sha, commit_error = _normalize_commit_sha(config.get("commit_sha"))
     if commit_error:
         return False, commit_error
@@ -2291,7 +2512,9 @@ def setup_branch_version(process_handler, config, process_name, key):
                     and _has_branch_runtime_artifacts(target_dir, key)
                 )
                 marker_matches = not commit_sha or _commit_version_marker_matches(
-                    target_dir, commit_sha
+                    target_dir,
+                    commit_sha,
+                    config.get("config_file") if key == "kometa" else None,
                 )
                 if state_matches and marker_matches:
                     if (
@@ -2354,13 +2577,25 @@ def setup_branch_version(process_handler, config, process_name, key):
             if not success:
                 return False, error
 
+        download_excludes = exclude_dirs
+        staging_validator = None
+        if key == "kometa":
+            download_excludes, error = _kometa_download_excludes(
+                config, target_dir, exclude_dirs
+            )
+            if error:
+                return False, error
+            staging_validator = _kometa_template_validator(config, target_dir)
+
         success, error = downloader.download_and_extract(
             source_url,
             target_dir,
             zip_folder_name=zip_folder_name,
-            exclude_dirs=exclude_dirs,
+            exclude_dirs=download_excludes,
             staging_validator=(
-                _validate_cli_debrid_source if key == "cli_debrid" else None
+                _validate_cli_debrid_source
+                if key == "cli_debrid"
+                else staging_validator
             ),
         )
         if not success:
@@ -2498,12 +2733,21 @@ def additional_setup(process_handler, process_name, config, key):
         if not success:
             return False, f"Failed to build Decypharr development environment: {error}"
 
+    if key == "kometa":
+        from utils.kometa_settings import prepare_kometa_config
+
+        success, error = prepare_kometa_config(config, owner=(user_id, group_id))
+        if not success:
+            return False, error
+
     return True, None
 
 
 def _needs_riven_bootstrap(key, config_dir):
     if not config_dir:
         return False
+    if key == "kometa":
+        return not _kometa_runtime_artifacts_ready(config_dir)
     if key == "dumb_frontend":
         return not os.path.isfile(
             os.path.join(config_dir, ".output", "server", "index.mjs")
@@ -2608,18 +2852,42 @@ def _maybe_patch_riven_plexapi_dependency(
 
 
 def install_project(process_handler, process_name):
-    return _setup_project(
-        process_handler, process_name, install_phase=True, configure_phase=False
+    return _run_setup_admitted(
+        process_handler,
+        process_name,
+        lambda: _setup_project(
+            process_handler, process_name, install_phase=True, configure_phase=False
+        ),
     )
 
 
 def configure_project(process_handler, process_name):
-    return _setup_project(
-        process_handler, process_name, install_phase=False, configure_phase=True
+    return _run_setup_admitted(
+        process_handler,
+        process_name,
+        lambda: _setup_project(
+            process_handler, process_name, install_phase=False, configure_phase=True
+        ),
     )
 
 
 def setup_project(process_handler, process_name, preinstall: bool = False):
+    return _run_setup_admitted(
+        process_handler,
+        process_name,
+        lambda: _setup_project_admitted(process_handler, process_name, preinstall),
+    )
+
+
+def _run_setup_admitted(process_handler, process_name, operation):
+    try:
+        with service_start_admission(process_handler, process_name):
+            return operation()
+    except ServiceLifecycleBusy as error:
+        return False, str(error)
+
+
+def _setup_project_admitted(process_handler, process_name, preinstall: bool = False):
     if preinstall:
         return install_project(process_handler, process_name)
     install_cache = (CONFIG_MANAGER.get("dumb") or {}).get("install_cache") or {}
@@ -3442,6 +3710,22 @@ def _setup_project_inner(
             )
             if not success:
                 return False, error
+        if key == "navidrome":
+            success, error = setup_navidrome(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
+        if key == "kavita":
+            success, error = setup_kavita(
+                process_handler,
+                install_only=install_phase and not configure_phase,
+                configure_only=configure_phase and not install_phase,
+            )
+            if not success:
+                return False, error
         if key == "chaptarr":
             success, error = setup_chaptarr(
                 process_handler,
@@ -3725,6 +4009,10 @@ def ensure_arr_config(
             tree.write(config_file)
             chown_single(config_file, user_id, group_id)
         chown_single(config_file, user_id, group_id)
+    except RuntimeError:
+        # Ownership failures are safety failures, not malformed optional XML.
+        # Let the caller fail setup instead of starting with inaccessible state.
+        raise
     except Exception as e:
         logger.error(f"[{app_name}] Failed to update existing config.xml: {e}")
 
@@ -4325,8 +4613,7 @@ def _ensure_bazarr_postgres_driver(process_handler, install_path: str):
         return True, None
     if not os.path.isfile(requirements_file):
         return False, (
-            "Bazarr's PostgreSQL requirements file is missing at "
-            f"{requirements_file}."
+            f"Bazarr's PostgreSQL requirements file is missing at {requirements_file}."
         )
     if process_handler is None:
         return (
@@ -5402,7 +5689,7 @@ def setup_nzbdav_build(process_handler, config):
 
     frontend_dir = _find_nzbdav_frontend_dir(nzbdav_config_dir, config)
     backend_project_dir = os.path.dirname(backend_project_path)
-    chown_recursive(backend_project_dir, user_id, group_id)
+    _chown_recursive_or_raise(backend_project_dir, user_id, group_id)
     hashing_patched, hashing_patch_error = _patch_nzbdav_system_io_hashing_reference(
         backend_project_path
     )
@@ -5504,11 +5791,11 @@ def setup_nzbdav_build(process_handler, config):
                 )
                 if activated:
                     shutil.rmtree(artifact_restore_dir, ignore_errors=True)
-                    chown_recursive(backend_output_dir, user_id, group_id)
-                    chown_recursive(
+                    _chown_recursive_or_raise(backend_output_dir, user_id, group_id)
+                    _chown_recursive_or_raise(
                         os.path.join(frontend_dir, "build"), user_id, group_id
                     )
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         os.path.join(frontend_dir, "dist-node"), user_id, group_id
                     )
                     _write_nzbdav_source_build_marker(nzbdav_config_dir)
@@ -5543,8 +5830,8 @@ def setup_nzbdav_build(process_handler, config):
     nuget_dir = os.path.join(nzbdav_config_dir, ".nuget", "packages")
     os.makedirs(dotnet_home, exist_ok=True)
     os.makedirs(os.path.dirname(nuget_dir), exist_ok=True)
-    chown_recursive(dotnet_home, user_id, group_id)
-    chown_recursive(os.path.dirname(nuget_dir), user_id, group_id)
+    _chown_recursive_or_raise(dotnet_home, user_id, group_id)
+    _chown_recursive_or_raise(os.path.dirname(nuget_dir), user_id, group_id)
     dotnet_env = {
         "HOME": nzbdav_config_dir,
         "DOTNET_CLI_HOME": dotnet_home,
@@ -5637,7 +5924,7 @@ def setup_nzbdav_build(process_handler, config):
                 f"{activation_error}",
             )
 
-    chown_recursive(backend_output_dir, user_id, group_id)
+    _chown_recursive_or_raise(backend_output_dir, user_id, group_id)
     _write_nzbdav_source_build_marker(nzbdav_config_dir)
 
     try:
@@ -5695,7 +5982,7 @@ def _run_pnpm_script(process_handler, config_dir, script_name, process_name):
     if script_name == "build:server":
         dist_node = os.path.join(config_dir, "dist-node")
         os.makedirs(dist_node, exist_ok=True)
-        chown_recursive(dist_node, user_id, group_id)
+        _chown_recursive_or_raise(dist_node, user_id, group_id)
 
     env = os.environ.copy()
     env["HOME"] = config_dir
@@ -6571,7 +6858,7 @@ def phalanx_setup(
             )
             os.makedirs(autobase_storage_dir, exist_ok=True)
 
-        chown_recursive(
+        _chown_recursive_or_raise(
             phalanx_data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
 
@@ -6673,14 +6960,21 @@ def setup_plex(install_only: bool = False, configure_only: bool = False):
             logger.warning("Failed to remove Plex PID file at %s: %s", pid_path, e)
     dbrepair_cfg = config.get("dbrepair", {}) or {}
     dbrepair_dir = dbrepair_cfg.get("install_dir", "/data/dbrepair")
+    ownership_ok, ownership_error = True, None
     try:
         os.makedirs(dbrepair_dir, exist_ok=True)
-        if os.stat(dbrepair_dir).st_uid != CONFIG_MANAGER.get("puid"):
-            chown_recursive(
+        dbrepair_stat = os.stat(dbrepair_dir)
+        if (dbrepair_stat.st_uid, dbrepair_stat.st_gid) != (
+            CONFIG_MANAGER.get("puid"),
+            CONFIG_MANAGER.get("pgid"),
+        ):
+            ownership_ok, ownership_error = chown_recursive(
                 dbrepair_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
             )
     except Exception as e:
-        logger.warning("Failed to prepare DBRepair dir %s: %s", dbrepair_dir, e)
+        return False, f"Failed to prepare DBRepair dir {dbrepair_dir}: {e}"
+    if not ownership_ok:
+        return False, ownership_error or f"Failed to own DBRepair dir {dbrepair_dir}"
     logger.info("Setting up Plex Media Server environment...")
     env_vars = {
         "PLEX_MEDIA_SERVER_APPLICATION_SUPPORT_DIR": config["config_dir"],
@@ -6700,7 +6994,9 @@ def setup_plex(install_only: bool = False, configure_only: bool = False):
         success, error = perform_plex_claim(plex_claim, preferences_path, logger)
         if not success:
             return False, f"Failed to claim Plex server: {error}"
-        chown_recursive(config_dir, *managed_owner)
+        ownership_ok, ownership_error = chown_recursive(config_dir, *managed_owner)
+        if not ownership_ok:
+            return False, ownership_error
     elif plex_claim and os.path.exists(preferences_path):
         with open(preferences_path) as f:
             if "plexOnlineToken" in f.read():
@@ -6714,8 +7010,13 @@ def setup_plex(install_only: bool = False, configure_only: bool = False):
                 )
                 if not success:
                     return False, f"Failed to claim Plex server: {error}"
-                if os.stat(config_dir).st_uid != managed_owner[0]:
-                    chown_recursive(config_dir, *managed_owner)
+                config_stat = os.stat(config_dir)
+                if (config_stat.st_uid, config_stat.st_gid) != managed_owner:
+                    ownership_ok, ownership_error = chown_recursive(
+                        config_dir, *managed_owner
+                    )
+                    if not ownership_ok:
+                        return False, ownership_error
     dbrepair_cfg = config.get("dbrepair", {}) or {}
     if dbrepair_cfg.get("enabled") and dbrepair_cfg.get("run_before_start"):
         from utils.plex_dbrepair import run_dbrepair_once
@@ -7529,7 +7830,7 @@ def _sync_traefik_proxy_admin_standalone_assets(config_dir: str) -> bool:
 
     if changed:
         logger.info("Synced Traefik Proxy Admin standalone static assets.")
-        chown_recursive(
+        _chown_recursive_or_raise(
             standalone_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
     return changed
@@ -7776,7 +8077,7 @@ def setup_traefik_proxy_admin(
             version_path=version_marker,
             version=version_value,
         )
-        chown_recursive(
+        _chown_recursive_or_raise(
             config_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
 
@@ -7808,7 +8109,7 @@ def setup_traefik_proxy_admin(
     patched_tpa = _patch_traefik_proxy_admin_for_dumb(config_dir)
 
     if patched_tpa:
-        chown_recursive(
+        _chown_recursive_or_raise(
             config_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
 
@@ -8109,7 +8410,9 @@ def setup_altmount(
         )
     # Nested rclone files can retain ownership from an older setup run even when
     # the top-level directory already has the expected owner.
-    chown_recursive(rclone_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
+    _chown_recursive_or_raise(
+        rclone_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+    )
     if changed and not install_only:
         CONFIG_MANAGER.save_config(config.get("process_name", "AltMount"))
 
@@ -9572,7 +9875,7 @@ def setup_pulsarr(
                 version_path=os.path.join(config_dir, "version.txt"),
                 version=version_to_write,
             )
-        chown_recursive(
+        _chown_recursive_or_raise(
             config_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
 
@@ -9627,7 +9930,9 @@ def setup_pulsarr(
     # replace SQLite/log files beneath an already-correctly-owned data root.
     # A top-level ownership shortcut is therefore insufficient here: normalize
     # the migration-owned descendants before Pulsarr is started as PUID/PGID.
-    chown_recursive(data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
+    _chown_recursive_or_raise(
+        data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+    )
 
     logger.info("Pulsarr setup complete.")
     return True, None
@@ -9929,6 +10234,213 @@ def _profilarr_sqlite_library_path() -> str | None:
         return None
     candidate = f"/usr/lib/{arch}-linux-gnu/libsqlite3.so.0"
     return candidate if os.path.exists(candidate) else None
+
+
+def _navidrome_launch_configuration(config):
+    from utils.user_management import NETWORK_FILESYSTEM_TYPES, _filesystem_type
+
+    launch = navidrome_launch_config(config)
+    database_path = navidrome_database_path(launch)
+    paths = [launch["data_dir"]]
+    if database_path is not None:
+        try:
+            resolved_database_path = database_path.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise NavidromeConfigurationError(
+                "Cannot safely resolve Navidrome's SQLite database location."
+            ) from error
+        for field in ("runtime_dir", "music_folder"):
+            protected_directory = Path(launch[field]).resolve(strict=False)
+            if (
+                resolved_database_path == protected_directory
+                or resolved_database_path.is_relative_to(protected_directory)
+                or protected_directory.is_relative_to(resolved_database_path)
+            ):
+                raise NavidromeConfigurationError(
+                    "Navidrome's SQLite database must be separate from its application runtime and music library."
+                )
+        paths.append(str(resolved_database_path.parent))
+    for path in paths:
+        filesystem = _filesystem_type(path)
+        if (
+            filesystem in NETWORK_FILESYSTEM_TYPES
+            or filesystem == "smbfs"
+            or (filesystem or "").startswith("fuse.")
+        ):
+            raise NavidromeConfigurationError(
+                "Navidrome SQLite storage must use a local filesystem; select a local data directory and database path instead of network storage."
+            )
+    return launch
+
+
+def setup_navidrome(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("navidrome")
+    if not config:
+        return False, "Navidrome configuration not found."
+    if remove_public_navidrome_key(config):
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Navidrome")
+        except Exception as error:
+            return (
+                False,
+                f"Could not remove PasswordEncryptionKey from public service config: {error}",
+            )
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Navidrome setup phase."
+    try:
+        launch = _navidrome_launch_configuration(config)
+        selector = navidrome_install_selector(config)
+        runtime = launch["runtime_dir"]
+        matches = navidrome_runtime_ready(runtime) and (
+            navidrome_runtime_matches_selection(runtime, selector)
+        )
+        if configure_only and not matches:
+            return False, (
+                "Navidrome runtime is missing or does not match the selected release; "
+                "run the install phase before configuration."
+            )
+        if not install_only:
+            if not os.path.isdir(launch["music_folder"]):
+                return False, (
+                    f"Navidrome MusicFolder {launch['music_folder']} does not exist. "
+                    "Create or mount the music directory, or choose another MusicFolder."
+                )
+            validate_navidrome_storage_paths(launch)
+            os.makedirs(launch["config_dir"], exist_ok=True)
+            os.makedirs(launch["data_dir"], exist_ok=True)
+            launch_env = dict(launch["env"])
+            ensure_navidrome_password_key(
+                launch["config_dir"],
+                launch["data_dir"],
+                env=launch_env,
+                uid=CONFIG_MANAGER.get("puid"),
+                gid=CONFIG_MANAGER.get("pgid"),
+                runtime_dir=launch["runtime_dir"],
+                music_folder=launch["music_folder"],
+            )
+            _chown_recursive_if_needed(
+                launch["data_dir"],
+                CONFIG_MANAGER.get("puid"),
+                CONFIG_MANAGER.get("pgid"),
+            )
+        if not matches:
+            with _get_install_lock("navidrome"):
+                install_navidrome_runtime(config)
+        if install_only:
+            return True, None
+
+        previous = copy.deepcopy(config)
+        ensure_navidrome_password_key(
+            launch["config_dir"],
+            launch["data_dir"],
+            env=launch_env,
+            uid=CONFIG_MANAGER.get("puid"),
+            gid=CONFIG_MANAGER.get("pgid"),
+            runtime_dir=launch["runtime_dir"],
+            music_folder=launch["music_folder"],
+        )
+        launch["env"] = launch_env
+        config.update(launch)
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Navidrome")
+        except Exception:
+            config.clear()
+            config.update(previous)
+            env = config.get("env")
+            if isinstance(env, dict):
+                env.pop("ND_PASSWORDENCRYPTIONKEY", None)
+            raise
+    except (NavidromeConfigurationError, NavidromeInstallError, OSError) as error:
+        return False, str(error)
+    logger.info("Navidrome setup complete.")
+    return True, None
+
+
+def setup_kavita(
+    process_handler, install_only: bool = False, configure_only: bool = False
+):
+    del process_handler
+    config = CONFIG_MANAGER.get("kavita")
+    if not config:
+        return False, "Kavita configuration not found."
+    if not config.get("enabled"):
+        return True, None
+    if install_only and configure_only:
+        return False, "Invalid Kavita setup phase."
+
+    try:
+        launch = _kavita_launch_configuration(config)
+        selector = kavita_install_selector(config)
+        runtime = launch["runtime_dir"]
+        data_dir = launch["data_dir"]
+        try:
+            service_uid = int(CONFIG_MANAGER.get("puid"))
+            service_gid = int(CONFIG_MANAGER.get("pgid"))
+        except (TypeError, ValueError):
+            service_uid = service_gid = None
+        matches = kavita_runtime_ready(
+            runtime,
+            data_dir,
+            service_uid=service_uid,
+            service_gid=service_gid,
+        ) and (
+            kavita_runtime_matches_selection(
+                runtime,
+                selector,
+                data_dir,
+                service_uid=service_uid,
+                service_gid=service_gid,
+            )
+        )
+        if configure_only and not matches:
+            return False, (
+                "Kavita runtime is missing or does not match the selected release; "
+                "run the install phase before configuration."
+            )
+        if not install_only:
+            ensure_private_kavita_data_dir(launch)
+            sync_kavita_appsettings(data_dir, launch["port"])
+            _chown_recursive_if_needed(
+                data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+            )
+        if not matches:
+            with _get_install_lock("kavita"):
+                install_kavita_runtime(
+                    config, service_uid=service_uid, service_gid=service_gid
+                )
+        if install_only:
+            return True, None
+
+        previous = copy.deepcopy(config)
+        config.update(launch)
+        try:
+            CONFIG_MANAGER.save_config(config.get("process_name") or "Kavita")
+        except Exception:
+            config.clear()
+            config.update(previous)
+            raise
+    except (KavitaConfigurationError, KavitaInstallError, OSError) as error:
+        return False, str(error)
+    logger.info("Kavita setup complete.")
+    return True, None
+
+
+def _kavita_launch_configuration(config):
+    from utils.user_management import _filesystem_type
+
+    launch = kavita_launch_config(config)
+    filesystem = _filesystem_type(launch["data_dir"])
+    if filesystem in {"nfs", "nfs4", "cifs", "smb3", "smbfs"}:
+        raise KavitaConfigurationError(
+            "Kavita SQLite data_dir must use a local filesystem; "
+            "select a local state directory instead of NFS or SMB."
+        )
+    return launch
 
 
 def setup_profilarr(
@@ -10996,7 +11508,7 @@ def setup_jellyfin(install_only: bool = False, configure_only: bool = False):
         return True, None
 
     os.makedirs(config["config_dir"], exist_ok=True)
-    chown_recursive(
+    _chown_recursive_or_raise(
         config["config_dir"], CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
     )
     sub_directories = [
@@ -11009,7 +11521,7 @@ def setup_jellyfin(install_only: bool = False, configure_only: bool = False):
         dir_path = os.path.join(config["config_dir"], sub_dir)
         if not os.path.exists(dir_path):
             os.makedirs(dir_path, exist_ok=True)
-        chown_recursive(
+        _chown_recursive_or_raise(
             dir_path, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
         )
     logger.info("Setting up Jellyfin Media Server environment...")
@@ -11031,13 +11543,15 @@ def setup_jellyfin(install_only: bool = False, configure_only: bool = False):
         from utils.jellyfin_settings import patch_jellyfin_config
 
         patch_jellyfin_config(config.get("port"))
-        chown_recursive(
-            os.path.join(config["config_dir"], "config"),
-            CONFIG_MANAGER.get("puid"),
-            CONFIG_MANAGER.get("pgid"),
-        )
     except Exception as e:
         logger.warning(f"Failed to patch Jellyfin system.xml port: {e}")
+    ownership_ok, ownership_error = chown_recursive(
+        os.path.join(config["config_dir"], "config"),
+        CONFIG_MANAGER.get("puid"),
+        CONFIG_MANAGER.get("pgid"),
+    )
+    if not ownership_ok:
+        return False, ownership_error
     return True, None
 
 
@@ -11162,7 +11676,7 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                         else instance_config_dir
                     )
                     os.makedirs(directory_to_create, exist_ok=True)
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         instance_config_dir,
                         CONFIG_MANAGER.get("puid"),
                         CONFIG_MANAGER.get("pgid"),
@@ -11188,7 +11702,7 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                         f"Copying Zurg binary from override to {instance_zurg_binaries}"
                     )
                     shutil.copy("/config/zurg", instance_zurg_binaries)
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         instance_zurg_binaries,
                         CONFIG_MANAGER.get("puid"),
                         CONFIG_MANAGER.get("pgid"),
@@ -11199,7 +11713,7 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                         f"Copying config.yml from override to {instance_config_file}"
                     )
                     shutil.copy("/config/config.yml", instance_config_file)
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         instance_config_file,
                         CONFIG_MANAGER.get("puid"),
                         CONFIG_MANAGER.get("pgid"),
@@ -11210,7 +11724,7 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
                         f"Copying config.yml from base to {instance_config_file}"
                     )
                     shutil.copy("/zurg/config.yml", instance_config_file)
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         instance_config_file,
                         CONFIG_MANAGER.get("puid"),
                         CONFIG_MANAGER.get("pgid"),
@@ -11218,7 +11732,7 @@ def zurg_setup(install_only: bool = False, configure_only: bool = False):
 
                 if not os.path.exists(instance_plex_update_file):
                     shutil.copy("/zurg/plex_update.sh", instance_plex_update_file)
-                    chown_recursive(
+                    _chown_recursive_or_raise(
                         instance_plex_update_file,
                         CONFIG_MANAGER.get("puid"),
                         CONFIG_MANAGER.get("pgid"),
@@ -11888,7 +12402,7 @@ def rclone_setup():
                 else:
                     logger.debug(f"Ownership of {full_path} is already correct.")
             os.makedirs(instance["cache_dir"], exist_ok=True)
-            chown_recursive(instance["cache_dir"], user_id, group_id)
+            _chown_recursive_or_raise(instance["cache_dir"], user_id, group_id)
 
             def update_or_generate_command(instance):
                 mount_name = instance["mount_name"]
@@ -12429,10 +12943,11 @@ def setup_python_environment(process_handler, key, config_dir):
             return True, None
 
         def _resolve_python_venv_command():
-            if key not in ("riven_backend", "neutarr"):
+            if key not in ("riven_backend", "neutarr", "kometa"):
                 return ["python", "-m", "venv", "--clear", "venv"], None
 
-            if key == "neutarr":
+            if key in ("neutarr", "kometa"):
+                runtime_name = "NeutArr" if key == "neutarr" else "Kometa"
                 preferred_python = "python3.12"
                 if shutil.which(preferred_python):
                     # python3.12-venv is a separate package on Debian/Ubuntu;
@@ -12473,7 +12988,8 @@ def setup_python_environment(process_handler, key, config_dir):
 
                         if existing_ver != "3.12":
                             logger.info(
-                                "Existing NeutArr venv uses Python %s; recreating with python3.12.",
+                                "Existing %s venv uses Python %s; recreating with python3.12.",
+                                runtime_name,
                                 existing_ver or "unknown",
                             )
                             return [
@@ -12493,7 +13009,8 @@ def setup_python_environment(process_handler, key, config_dir):
                     ], None
 
                 logger.info(
-                    "NeutArr requires Python ~=3.12.0; attempting to install python3.12."
+                    "%s requires Python 3.12; attempting to install python3.12.",
+                    runtime_name,
                 )
                 apt_prefix = ["apt"] if os.geteuid() == 0 else ["sudo", "apt"]
                 try:
@@ -12520,7 +13037,7 @@ def setup_python_environment(process_handler, key, config_dir):
                     details = stderr or stdout or str(exc)
                     return (
                         None,
-                        f"Failed to install python3.12 for NeutArr setup: {details}",
+                        f"Failed to install python3.12 for {runtime_name} setup: {details}",
                     )
 
                 if not shutil.which(preferred_python):
@@ -13587,7 +14104,7 @@ def vite_modifications(config_dir):
 
 def setup_bun_environment(process_handler, config_dir):
     try:
-        chown_recursive(config_dir, user_id, group_id)
+        _chown_recursive_or_raise(config_dir, user_id, group_id)
         bun_install = os.getenv("BUN_INSTALL", "/config/.bun")
         bun_bin = os.path.join(bun_install, "bin", "bun")
         bun_runtime_cache = os.getenv(
@@ -13595,7 +14112,7 @@ def setup_bun_environment(process_handler, config_dir):
         )
         os.makedirs(bun_install, exist_ok=True)
         _prepare_shared_build_cache(bun_runtime_cache)
-        chown_recursive(bun_install, user_id, group_id)
+        _chown_recursive_or_raise(bun_install, user_id, group_id)
 
         env = os.environ.copy()
         env["BUN_INSTALL"] = bun_install
@@ -13649,7 +14166,7 @@ def setup_bun_environment(process_handler, config_dir):
             if process_handler.returncode != 0:
                 return False, f"Error during bun migrate: {process_handler.stderr}"
 
-        chown_recursive(config_dir, user_id, group_id)
+        _chown_recursive_or_raise(config_dir, user_id, group_id)
         _prepare_shared_build_cache(bun_runtime_cache)
         logger.info("Bun environment setup complete")
         return True, None

@@ -480,7 +480,7 @@ class NativeRuntimeTests(unittest.TestCase):
             patch.object(setup, "fuse_config", return_value=(True, None)),
             patch.object(setup, "obscure_password", return_value="obscured-fixture"),
             patch.object(setup, "chown_single"),
-            patch.object(setup, "chown_recursive"),
+            patch.object(setup, "chown_recursive", return_value=(True, None)),
             patch.object(setup, "ensure_directory") as force_directory,
             patch.object(setup, "_select_rclone_rc_port", return_value=5572),
             patch.object(dependencies, "get_api_state", return_value=api),

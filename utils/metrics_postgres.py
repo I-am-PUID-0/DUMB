@@ -2,6 +2,7 @@ import threading
 
 from utils.postgres import initialize_postgres_databases
 from utils.setup import setup_project
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 
 class MetricsPostgresActivationError(RuntimeError):
@@ -53,6 +54,27 @@ def ensure_metrics_postgres_config(config_manager):
 
 
 def activate_metrics_postgresql(
+    config_manager,
+    process_handler,
+    api_state,
+    history_manager,
+    logger,
+):
+    process_name = "PostgreSQL metrics activation"
+    try:
+        with service_start_admission(process_handler, process_name):
+            return _activate_metrics_postgresql_admitted(
+                config_manager,
+                process_handler,
+                api_state,
+                history_manager,
+                logger,
+            )
+    except ServiceLifecycleBusy as error:
+        raise MetricsPostgresActivationError("busy", str(error)) from None
+
+
+def _activate_metrics_postgresql_admitted(
     config_manager,
     process_handler,
     api_state,

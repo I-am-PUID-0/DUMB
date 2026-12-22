@@ -11,11 +11,21 @@ _STUBBED_MODULES = [
     "utils.global_logger",
     "utils.config_loader",
     "utils.core_services",
-    "utils.url_security",
     "utils.versions",
     "fastapi",
 ]
 _PREVIOUS_MODULES = {name: sys.modules.get(name) for name in _STUBBED_MODULES}
+_MISSING = object()
+_utils_package_before = sys.modules.get("utils")
+_PREVIOUS_PACKAGE_ATTRIBUTES = {
+    name.rsplit(".", 1)[1]: (
+        getattr(_utils_package_before, name.rsplit(".", 1)[1], _MISSING)
+        if _utils_package_before is not None
+        else _MISSING
+    )
+    for name in _STUBBED_MODULES
+    if name.startswith("utils.")
+}
 
 
 class _Logger:
@@ -33,8 +43,6 @@ class _Logger:
 
 
 def _install_runtime_stubs():
-    import urllib.request
-
     global_logger = types.ModuleType("utils.global_logger")
     global_logger.logger = _Logger()
     sys.modules["utils.global_logger"] = global_logger
@@ -49,11 +57,6 @@ def _install_runtime_stubs():
     core_services.get_core_services = lambda _config: []
     core_services.has_core_service = lambda _config, _service: False
     sys.modules["utils.core_services"] = core_services
-
-    url_security = types.ModuleType("utils.url_security")
-    url_security.safe_request = urllib.request.Request
-    url_security.safe_urlopen = urllib.request.urlopen
-    sys.modules["utils.url_security"] = url_security
 
     versions = types.ModuleType("utils.versions")
     versions.Versions = lambda: types.SimpleNamespace(
@@ -80,6 +83,20 @@ for module_name, previous_module in _PREVIOUS_MODULES.items():
         sys.modules.pop(module_name, None)
     else:
         sys.modules[module_name] = previous_module
+
+utils_package = sys.modules.get("utils")
+if utils_package is not None:
+    for module_name, previous_module in _PREVIOUS_MODULES.items():
+        if not module_name.startswith("utils."):
+            continue
+        attribute = module_name.rsplit(".", 1)[1]
+        previous_attribute = _PREVIOUS_PACKAGE_ATTRIBUTES[attribute]
+        if previous_attribute is not _MISSING:
+            setattr(utils_package, attribute, previous_attribute)
+        elif previous_module is None:
+            vars(utils_package).pop(attribute, None)
+        else:
+            setattr(utils_package, attribute, previous_module)
 
 
 @contextmanager
@@ -177,6 +194,71 @@ class DecypharrSettingsTests(unittest.TestCase):
                 self.assertEqual("dumb-movies", fields["category"])
                 self.assertTrue(upsert.call_args.kwargs["test_connection"])
                 self.assertEqual([], desired["tags"])
+
+    def test_arr_test_passes_empty_json_text_but_rejects_error_payloads(self):
+        self.assertTrue(decypharr_settings._arr_test_passed("{}"))
+        self.assertTrue(decypharr_settings._arr_test_passed("[]"))
+        self.assertTrue(decypharr_settings._arr_test_passed("  "))
+        self.assertFalse(
+            decypharr_settings._arr_test_passed('{"error":"Authentication Failure"}')
+        )
+        self.assertFalse(decypharr_settings._arr_test_passed("Authentication Failure"))
+
+    def test_sab_clients_manage_service_specific_category_fields(self):
+        cases = (
+            ("radarr", "movieCategory"),
+            ("sonarr", "tvCategory"),
+            ("lidarr", "musicCategory"),
+            ("whisparr", "tvCategory"),
+        )
+        for service, category_field in cases:
+            with self.subTest(service=service):
+                schema = {
+                    "implementation": "Sabnzbd",
+                    "implementationName": "SABnzbd",
+                    "configContract": "SabnzbdSettings",
+                    "fields": [
+                        {"name": key, "value": None}
+                        for key in (
+                            "host",
+                            "port",
+                            "useSsl",
+                            "urlBase",
+                            "apiKey",
+                            category_field,
+                        )
+                    ],
+                }
+                with (
+                    mock.patch.object(
+                        decypharr_settings, "_get_sab_schema", return_value=schema
+                    ),
+                    mock.patch.object(
+                        decypharr_settings,
+                        "_upsert_managed_download_client",
+                        return_value=(True, 12),
+                    ) as upsert,
+                ):
+                    decypharr_settings.ensure_decypharr_sabnzbd_client(
+                        "http://arr.example.com",
+                        "arr-key",
+                        8088,
+                        "provider-key",
+                        service,
+                        name="altmount",
+                        category=f"{service}:Default",
+                    )
+                desired = upsert.call_args.args[2]
+                fields = {row["name"]: row["value"] for row in desired["fields"]}
+                managed = {
+                    str(name).lower()
+                    for name in upsert.call_args.kwargs["managed_fields"]
+                }
+                self.assertEqual(f"{service}:Default", fields[category_field])
+                self.assertIn(category_field.lower(), managed)
+                # The ownership projection keeps legacy aliases even when the
+                # current Arr schema does not expose them.
+                self.assertTrue({"category", "nzbcategory"} <= managed)
 
     def test_provider_api_defaults_cover_all_bootstrap_and_append_modes(self):
         modes = [

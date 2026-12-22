@@ -372,6 +372,41 @@ class AutheliaDumbLinkTests(unittest.TestCase):
         update_provider.assert_not_called()
         enable_auth.assert_not_called()
 
+    def test_authelia_stop_refusal_skips_auto_update_and_auth_changes(self):
+        self.updater.stop_process.return_value = (
+            False,
+            "process group remains active",
+        )
+        with (
+            patch(
+                "api.routers.authelia.CONFIG_MANAGER.get",
+                side_effect=lambda key: {
+                    "authelia": self.authelia,
+                    "postgres": {"enabled": True},
+                }.get(key),
+            ),
+            patch(
+                "api.routers.authelia.ensure_oidc_client",
+                return_value=self.credentials,
+            ),
+            patch("api.routers.authelia.render_configuration"),
+            patch.object(AUTH_CONFIG, "update_auth_provider") as update_provider,
+            patch.object(AUTH_CONFIG, "enable_auth") as enable_auth,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                link_dumb_auth(
+                    self._request(),
+                    _current_user="exampleadmin",
+                    updater=self.updater,
+                    logger=self.logger,
+                )
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("restart was not attempted", raised.exception.detail)
+        self.updater.auto_update.assert_not_called()
+        update_provider.assert_not_called()
+        enable_auth.assert_not_called()
+
 
 class AutheliaTPALinkTests(unittest.TestCase):
     def setUp(self):
@@ -570,6 +605,41 @@ class AutheliaTPALinkTests(unittest.TestCase):
         self.assertTrue(result["restartCompleted"])
         self.assertFalse(result["restartRequired"])
         self.assertTrue(result["integrationActive"])
+
+    def test_tpa_stop_refusal_for_new_token_skips_tpa_update_and_link(self):
+        self.tpa["env"].pop("DUMB_INTEGRATION_TOKEN")
+        self.updater.stop_process.side_effect = [
+            True,
+            (False, "process group remains active"),
+        ]
+
+        with self.assertRaises(HTTPException) as raised:
+            self._link(restart_tpa=False)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Traefik Proxy Admin", raised.exception.detail)
+        self.updater.auto_update.assert_called_once_with(
+            "Authelia",
+            enable_update=False,
+        )
+        self.requests_post.assert_not_called()
+
+    def test_tpa_stop_refusal_for_requested_restart_skips_tpa_update(self):
+        self.updater.stop_process.side_effect = [
+            True,
+            False,
+        ]
+
+        with self.assertRaises(HTTPException) as raised:
+            self._link(restart_tpa=True)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Traefik Proxy Admin", raised.exception.detail)
+        self.updater.auto_update.assert_called_once_with(
+            "Authelia",
+            enable_update=False,
+        )
+        self.requests_post.assert_called_once()
 
     def test_response_and_logs_do_not_expose_link_secrets(self):
         self.response.json.return_value = {

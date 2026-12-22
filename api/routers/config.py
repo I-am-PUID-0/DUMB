@@ -1,4 +1,3 @@
-import threading
 from functools import wraps
 from starlette.concurrency import run_in_threadpool
 from utils.lifecycle_guard import require_stopped, StopRefused
@@ -13,6 +12,7 @@ from utils.dependencies import (
     get_optional_current_user,
 )
 from utils.config_loader import CONFIG_MANAGER, find_service_config
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.infinidysk_v2_support import generation, validate_candidate
 from utils.infinidysk_migration_admission import (
     INFINIDYSK_MIGRATION_ADMISSION_LOCK,
@@ -31,8 +31,6 @@ from jsonschema import validate, ValidationError
 from ruamel.yaml import YAML
 import os, json, configparser, xmltodict, ast, re, stat, tempfile
 
-_config_write_lock = threading.RLock()
-
 
 def _worker(function):
     @wraps(function)
@@ -45,7 +43,7 @@ def _worker(function):
 def _serialized_write(function):
     @wraps(function)
     def write(*args, **kwargs):
-        with _config_write_lock:
+        with CONFIGURATION_WRITE_LOCK:
             return function(*args, **kwargs)
 
     return _worker(write)

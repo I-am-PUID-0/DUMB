@@ -320,6 +320,22 @@ def _arr_req(
         raise
 
 
+def _arr_test_passed(result) -> bool:
+    """Accept Arr's empty JSON success bodies, including JSON encoded as text."""
+    if result in (None, [], {}):
+        return True
+    if not isinstance(result, str):
+        return False
+    body = result.strip()
+    if not body:
+        return True
+    try:
+        parsed = json.loads(body)
+    except (TypeError, ValueError):
+        return False
+    return parsed in (None, [], {})
+
+
 def _normalize_path(p: str) -> str:
     return os.path.normpath((p or "").rstrip("/"))
 
@@ -775,9 +791,20 @@ def ensure_decypharr_sabnzbd_client(
         if key.lower() in schema_names:
             overrides[key] = value
 
-    # Try common category field names
-    for key in ["category", "nzbcategory"]:
-        if key in schema_names:
+    # Arr exposes SABnzbd categories through service-specific field names.
+    # Keep the canonical spelling from the selected schema so the value is
+    # included in both the request body and the ownership projection.
+    category_aliases = ["category", "nzbCategory"]
+    service_category = {
+        "radarr": "movieCategory",
+        "sonarr": "tvCategory",
+        "lidarr": "musicCategory",
+        "whisparr": "tvCategory",
+    }.get(service)
+    if service_category:
+        category_aliases.append(service_category)
+    for key in category_aliases:
+        if key.lower() in schema_names:
             overrides[key] = effective_category
 
     fields = _build_fields_from_schema(schema, overrides)
@@ -804,7 +831,11 @@ def ensure_decypharr_sabnzbd_client(
         arr_api_key,
         desired,
         provider="altmount" if name == "altmount" else "decypharr",
-        managed_fields=set(overrides) | {"category", "nzbCategory"},
+        # Keep the complete historical alias projection even when the current
+        # Arr schema advertises only one category field. Existing ownership
+        # ledger records may contain the other aliases, and dropping them would
+        # make an otherwise unchanged managed client fail ownership proof.
+        managed_fields=set(overrides) | set(category_aliases),
         api_version=api_version,
         test_connection=test_before_save,
     )
@@ -1201,7 +1232,7 @@ def _upsert_managed_download_client(
         )
         if test_connection:
             result = request(f"{url}/test", arr_api_key, "POST", saved)
-            passed = result in (None, [], {})
+            passed = _arr_test_passed(result)
             emit_action(
                 arr_action_result(
                     provider,

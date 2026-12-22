@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+
 import psutil
 
 from utils.database_health import DatabaseHealthCollector
@@ -62,6 +63,7 @@ class MetricsCollector:
         self._cgroup_last_cpu_usage = None
         self._cgroup_cpu_lock = threading.Lock()
         self._cgroup_last_cpu_time = None
+        self._cgroup_cpu_lock = threading.Lock()
         self.database_health = DatabaseHealthCollector(
             logger=logger, process_handler=process_handler
         )
@@ -126,6 +128,10 @@ class MetricsCollector:
                 )
             ),
         }
+
+    def system_metrics(self):
+        """Collect system metrics without inspecting managed apps or integrations."""
+        return self._collect_system_metrics()
 
     def _collect_system_metrics(self):
         from utils.config_loader import CONFIG_MANAGER
@@ -198,31 +204,30 @@ class MetricsCollector:
         }
 
     def _sample_cgroup_cpu(self):
-        cpu_limit = self._read_cgroup_cpu_limit()
-        cpu_usage = self._read_cgroup_cpu_usage()
-        if cpu_usage is None:
-            return None
-
-        now = time.time()
-        cpu_percent = None
-        if (
-            self._cgroup_last_cpu_usage is not None
-            and self._cgroup_last_cpu_time is not None
-        ):
-            delta_usage = cpu_usage - self._cgroup_last_cpu_usage
-            delta_time = now - self._cgroup_last_cpu_time
-            if delta_time > 0 and delta_usage >= 0 and cpu_limit > 0:
-                cpu_percent = (delta_usage / delta_time) / cpu_limit * 100.0
-        self._cgroup_last_cpu_usage = cpu_usage
-        self._cgroup_last_cpu_time = now
-        return cpu_limit, cpu_percent
+        with self._cgroup_cpu_lock:
+            cpu_limit = self._read_cgroup_cpu_limit()
+            cpu_usage = self._read_cgroup_cpu_usage()
+            if cpu_usage is None:
+                return None
+            now = time.time()
+            cpu_percent = None
+            if (
+                self._cgroup_last_cpu_usage is not None
+                and self._cgroup_last_cpu_time is not None
+            ):
+                delta_usage = cpu_usage - self._cgroup_last_cpu_usage
+                delta_time = now - self._cgroup_last_cpu_time
+                if delta_time > 0 and delta_usage >= 0 and cpu_limit > 0:
+                    cpu_percent = (delta_usage / delta_time) / cpu_limit * 100.0
+            self._cgroup_last_cpu_usage = cpu_usage
+            self._cgroup_last_cpu_time = now
+            return cpu_limit, cpu_percent
 
     def _collect_system_metrics_cgroup(
         self, scope_label, filesystems=None, net_io=None, network_interfaces=None
     ):
-        # Read the counter and advance its baseline as one ordered sample.
-        with self._cgroup_cpu_lock:
-            sample = self._sample_cgroup_cpu()
+        # _sample_cgroup_cpu serializes counter reads and baseline updates.
+        sample = self._sample_cgroup_cpu()
         if sample is None:
             return None
         cpu_limit, cpu_percent = sample

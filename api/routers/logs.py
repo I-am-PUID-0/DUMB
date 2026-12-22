@@ -34,6 +34,17 @@ def _is_dumb_api_process(process_name: str) -> bool:
     return normalized in DUMB_API_PROCESS_NAMES
 
 
+def _normalize_jellyfin_process_name(process_name: str) -> str:
+    """Resolve Jellyfin's service-key alias and case variants to its configured name."""
+    candidate = " ".join(str(process_name or "").replace("_", " ").split()).casefold()
+    jellyfin_config = CONFIG_MANAGER.get("jellyfin") or {}
+    configured_name = str(jellyfin_config.get("process_name") or "").strip()
+    configured = " ".join(configured_name.replace("_", " ").split()).casefold()
+    if candidate == "jellyfin" or (configured and candidate == configured):
+        return configured_name or str(process_name or "")
+    return process_name
+
+
 def find_log_file(process_name: str, logger):
     logger.debug(f"Looking up process: {process_name}")
 
@@ -61,6 +72,7 @@ def find_log_file(process_name: str, logger):
         if access_log.exists():
             return access_log
 
+    process_name = _normalize_jellyfin_process_name(process_name)
     key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
     logger.debug(f"Found key: {key}, instance: {instance_name}")
     if not key:
@@ -73,7 +85,25 @@ def find_log_file(process_name: str, logger):
         return None
 
     if "log_file" in service_config:
-        return resolve_path(service_config["log_file"])
+        configured_log = resolve_path(service_config["log_file"])
+        if str(key).lower() == "jellyfin":
+            jellyfin_log_dir = configured_log.parent
+            if jellyfin_log_dir.exists():
+                jellyfin_logs = sorted(
+                    jellyfin_log_dir.glob("log_*.log"),
+                    key=os.path.getmtime,
+                    reverse=True,
+                )
+                if jellyfin_logs:
+                    logger.debug(f"Selected latest Jellyfin log: {jellyfin_logs[0]}")
+                    return jellyfin_logs[0]
+        if configured_log.exists():
+            return configured_log
+        logger.debug(
+            "Configured log file is missing for %s: %s",
+            process_name,
+            configured_log,
+        )
 
     if "config_file" in service_config:
         log_dir = resolve_path(service_config["config_file"]).parent / "logs"
@@ -104,21 +134,30 @@ def filter_dumb_log(log_path, logger):
     logger.debug(f"Filtering DUMB log for latest startup from {log_path}")
     try:
         with open(log_path, "r") as log_file:
-            lines = log_file.readlines()
+            latest_start = None
+            window = []
+            while True:
+                line_start = log_file.tell()
+                line = log_file.readline()
+                if not line:
+                    break
+                window.append((line_start, line))
+                if len(window) > 3:
+                    window.pop(0)
+                if (
+                    len(window) == 3
+                    and re.match(r"^.* - INFO - ", window[0][1])
+                    and re.match(r"^\s*DDDDDDDDDDDDD", window[2][1])
+                ):
+                    latest_start = window[0][0]
 
-        for i in range(len(lines) - 1, -1, -1):
-            if i + 2 < len(lines):
-                try:
-                    if re.match(r"^.* - INFO - ", lines[i]) and re.match(
-                        r"^\s*DDDDDDDDDDDDD", lines[i + 2]
-                    ):
-                        logger.debug(f"Found latest DUMB startup banner at line {i}")
-                        return "".join(lines[i:])
-                except Exception as e:
-                    logger.warning(f"Error matching log lines at index {i}: {e}")
-
-        logger.warning("No DUMB startup banner found; returning full log")
-        return "".join(lines)
+            if latest_start is None:
+                logger.warning("No DUMB startup banner found; returning full log")
+                log_file.seek(0)
+            else:
+                logger.debug("Found latest DUMB startup banner")
+                log_file.seek(latest_start)
+            return log_file.read()
 
     except Exception as e:
         logger.error(f"Error filtering DUMB log file: {e}")

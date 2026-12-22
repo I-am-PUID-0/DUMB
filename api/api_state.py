@@ -583,7 +583,7 @@ class APIState:
 
     def _get_status_mtime(self):
         try:
-            return os.path.getmtime(self.status_file_path)
+            return os.stat(self.status_file_path).st_mtime_ns
         except FileNotFoundError:
             return None
 
@@ -591,7 +591,9 @@ class APIState:
         try:
             with open(self.status_file_path, "r") as f:
                 data = load(f)
-                return data
+            if not isinstance(data, dict):
+                raise ValueError("Running processes status must be a JSON object.")
+            return data
         except FileNotFoundError:
             self.logger.debug(
                 f"Status file {self.status_file_path} not found. Initializing empty status."
@@ -601,7 +603,10 @@ class APIState:
             return {}
         except Exception as e:
             self.logger.error(f"Error loading status file: {e}")
-            return {}
+            cached = getattr(self, "_status_cache", (None, {}))
+            if isinstance(cached, tuple) and len(cached) == 2:
+                cached = cached[1]
+            return cached if isinstance(cached, dict) else {}
 
     def _refresh_status_cache(self):
         mtime = self._get_status_mtime()
@@ -609,8 +614,8 @@ class APIState:
         if mtime is not None and mtime == cached_mtime:
             return cached_data
         data = self._load_status_from_file()
-        # Publish an immutable pair. A replacement during the read must not
-        # label older data with the new file's timestamp and suppress refresh.
+        # Bind parsed data to the mtime observed before reading. If an atomic
+        # replace races with the read, the next poll sees the new mtime.
         self._status_cache = (mtime, data)
         return data
 

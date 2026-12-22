@@ -1877,6 +1877,46 @@ class InfiniDyskMigrationTests(unittest.TestCase):
         self.assertTrue(states["Provider"])
         self.assertTrue(states["Consumer"])
 
+    def test_explicit_stop_refusal_aborts_even_after_launcher_exits(self):
+        states = {"Provider": True, "Consumer": True}
+
+        class Process:
+            def __init__(self, name):
+                self.name = name
+
+            def poll(self):
+                return None if states[self.name] else 0
+
+        class Handler:
+            process_names = {
+                "Provider": Process("Provider"),
+                "Consumer": Process("Consumer"),
+            }
+
+            @staticmethod
+            def _prefixed_name(value):
+                return value
+
+            @staticmethod
+            def stop_process(name):
+                states[name] = False
+                if name == "Provider":
+                    return False, "child process group remains active"
+                return True
+
+            @staticmethod
+            def start_process(name):
+                states[name] = True
+                return True, None
+
+        with self.assertRaisesRegex(RuntimeError, "child process group remains active"):
+            InfiniDyskMigrationManager._stop_processes(
+                Handler(), ["Provider", "Consumer"]
+            )
+
+        self.assertFalse(states["Provider"])
+        self.assertTrue(states["Consumer"])
+
     def test_path_move_refuses_destination_created_after_preflight(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

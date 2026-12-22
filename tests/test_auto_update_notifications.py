@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import threading
 import tempfile
 import unittest
@@ -5,6 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from api.api_state import APIState
+import utils.auto_update as auto_update_module
 from utils.auto_update import ScheduledUpdateFailed, Update
 from utils.config_loader import CONFIG_MANAGER
 
@@ -138,6 +140,121 @@ class UpdateNotificationTests(unittest.TestCase):
             self.assertTrue((target / "old-runtime").is_file())
             self.assertIn("DUMB Frontend", process_handler.process_names)
             process_handler.stop_process.assert_not_called()
+
+    def test_frontend_stop_refusal_keeps_current_runtime_and_skips_rollback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "frontend"
+            target.mkdir()
+            (target / "old-runtime").write_text("old", encoding="utf-8")
+            updater, process_handler, config = self._frontend_transaction_updater(
+                target
+            )
+            updater._mark_update_downtime_started = Mock()
+            process_handler.stop_process.side_effect = None
+            process_handler.stop_process.return_value = (
+                False,
+                "Fixture lifecycle blocker",
+            )
+
+            def installer():
+                candidate = Path(config["config_dir"])
+                (candidate / "package.json").write_text("{}", encoding="utf-8")
+                entry = candidate / ".output" / "server" / "index.mjs"
+                entry.parent.mkdir(parents=True)
+                entry.write_text("export default {}", encoding="utf-8")
+                return True, None
+
+            with (
+                patch(
+                    "utils.transactional_install.install_cache_root",
+                    return_value=root / "cache",
+                ),
+                patch.object(CONFIG_MANAGER, "save_config", create=True),
+            ):
+                success, message = updater._transactional_frontend_update(
+                    "DUMB Frontend",
+                    config,
+                    "dumb_frontend",
+                    None,
+                    "v1.80.0",
+                    installer,
+                )
+
+            self.assertFalse(success)
+            self.assertIn("rollback was not attempted", message)
+            self.assertIn("DUMB Frontend", process_handler.process_names)
+            self.assertTrue((target / "old-runtime").is_file())
+            self.assertFalse((target / ".output").exists())
+            updater.start_process.assert_not_called()
+            updater._mark_update_downtime_started.assert_not_called()
+            process_handler.stop_process.assert_called_once_with("DUMB Frontend")
+
+    def test_tpa_stop_refusal_keeps_current_runtime_and_skips_rollback(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            target = root / "traefik-proxy-admin"
+            target.mkdir()
+            (target / "old-runtime").write_text("old", encoding="utf-8")
+            updater = self._updater()
+            process_handler = Mock()
+            process_handler.process_names = {"Traefik Proxy Admin"}
+            process_handler.setup_tracker = {"Traefik Proxy Admin"}
+            process_handler.setup_tracker_lock = threading.Lock()
+            process_handler.stop_process.return_value = (
+                False,
+                "Fixture lifecycle blocker",
+            )
+            updater.process_handler = process_handler
+            updater.start_process = Mock(return_value=(Mock(), None))
+            updater._wait_for_update_health = Mock(return_value=(True, None))
+            updater._mark_update_downtime_started = Mock()
+            config = {
+                "config_dir": str(target),
+                "exclude_dirs": [],
+                "env": {},
+            }
+
+            def installer():
+                candidate = Path(config["config_dir"])
+                (candidate / "package.json").write_text("{}", encoding="utf-8")
+                build_id = candidate / ".next" / "BUILD_ID"
+                build_id.parent.mkdir(parents=True)
+                build_id.write_text("fixture", encoding="utf-8")
+                return True, None
+
+            install_cache = Mock()
+            install_cache.restore_artifact.return_value = (False, None)
+            install_cache.build_key.return_value = "fixture-build"
+            with (
+                patch(
+                    "utils.transactional_install.install_cache_root",
+                    return_value=root / "cache",
+                ),
+                patch.object(CONFIG_MANAGER, "save_config", create=True),
+                patch("utils.auto_update.INSTALL_CACHE", install_cache),
+                patch(
+                    "utils.auto_update.subprocess.run",
+                    side_effect=FileNotFoundError,
+                ),
+            ):
+                success, message = updater._transactional_tpa_update(
+                    "Traefik Proxy Admin",
+                    config,
+                    "traefik_proxy_admin",
+                    None,
+                    "fixture-source",
+                    installer,
+                )
+
+            self.assertFalse(success)
+            self.assertIn("rollback was not attempted", message)
+            self.assertIn("Traefik Proxy Admin", process_handler.process_names)
+            self.assertTrue((target / "old-runtime").is_file())
+            self.assertFalse((target / ".next").exists())
+            updater.start_process.assert_not_called()
+            updater._mark_update_downtime_started.assert_not_called()
+            process_handler.stop_process.assert_called_once_with("Traefik Proxy Admin")
 
     def test_frontend_candidate_verification_reports_missing_artifacts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -426,6 +543,44 @@ class UpdateNotificationTests(unittest.TestCase):
         )
         updater._wait_for_update_health.assert_called_once_with("Example")
 
+    def test_runtime_recovery_retains_snapshot_when_current_process_wont_stop(self):
+        updater = self._updater()
+        snapshot = Mock()
+        updater._rollback_snapshots["Example"] = snapshot
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.stop_process.return_value = (
+            False,
+            "Fixture lifecycle blocker",
+        )
+
+        with patch("utils.auto_update.INSTALL_CACHE.update_operation") as update_op:
+            restored = updater._recover_pending_snapshot("Example")
+
+        self.assertFalse(restored)
+        self.assertIs(updater._rollback_snapshots["Example"], snapshot)
+        snapshot.rollback.assert_not_called()
+        update_op.assert_not_called()
+
+    def test_stop_refusal_preserves_preexisting_rollback_snapshot(self):
+        updater = self._updater()
+        snapshot = Mock()
+        updater._rollback_snapshots["Example"] = snapshot
+        updater.process_handler = Mock()
+        updater.process_handler.transactional_update_snapshots = {"Example"}
+        updater.process_handler.stop_process.return_value = (
+            False,
+            "Fixture lifecycle blocker",
+        )
+
+        self.assertFalse(updater.stop_process("Example"))
+
+        updater.process_handler.stop_process.assert_called_once_with("Example")
+        self.assertIs(updater._rollback_snapshots["Example"], snapshot)
+        self.assertIn("Example", updater.process_handler.transactional_update_snapshots)
+        snapshot.commit.assert_not_called()
+        snapshot.rollback.assert_not_called()
+
     def test_runtime_recovery_reports_failure_when_previous_version_will_not_start(
         self,
     ):
@@ -476,6 +631,63 @@ class UpdateNotificationTests(unittest.TestCase):
 
         self.assertFalse(process)
         self.assertEqual("Example failed to stay running.", error)
+
+    def test_config_patch_restart_refusal_is_recorded_as_update_error(self):
+        stop_message = "The process group remained active after forced shutdown."
+        cases = (
+            ("decypharr", "utils.decypharr_settings.patch_decypharr_config"),
+            ("infinidysk", "utils.nzbdav_settings.patch_nzbdav_config"),
+        )
+        for key, patch_target in cases:
+            with self.subTest(key=key):
+                updater = self._updater()
+                updater.process_handler = Mock()
+                updater.process_handler.shutting_down = False
+                updater.process_handler.start_process.return_value = ("started", None)
+                updater.process_handler.stop_process.return_value = (
+                    False,
+                    stop_message,
+                )
+                config = {
+                    "pinned_version": "",
+                    "commit_sha": "",
+                    "release_version_enabled": False,
+                    "release_version": "latest",
+                    "branch_enabled": False,
+                    "branch": "main",
+                    "command": ["/service/bin"],
+                    "config_dir": "/service",
+                    "env": {},
+                }
+                config_manager = Mock()
+                config_manager.find_key_for_process.return_value = (key, None)
+                config_manager.get_instance.return_value = config
+                updater.update_check = Mock(
+                    side_effect=lambda name, cfg, cfg_key, instance: updater.start_process(
+                        name, cfg, cfg_key, instance
+                    )
+                )
+
+                with ExitStack() as stack:
+                    stack.enter_context(
+                        patch("utils.auto_update.CONFIG_MANAGER", config_manager)
+                    )
+                    stack.enter_context(patch("utils.auto_update.time.sleep"))
+                    stack.enter_context(patch(patch_target, return_value=(True, None)))
+                    if key == "infinidysk":
+                        stack.enter_context(
+                            patch(
+                                "utils.auto_update.infinidysk_v2_runtime.is_v2",
+                                return_value=False,
+                            )
+                        )
+                    payload = updater._manual_update_install_unprotected(key.title())
+
+                self.assertEqual(payload["status"], "error")
+                self.assertIn("Failed to restart", payload["message"])
+                self.assertIn(stop_message, payload["message"])
+                updater.update_check.assert_called_once()
+                updater.process_handler.start_process.assert_called_once()
 
     def test_runtime_recovery_requires_resolvable_service_configuration(self):
         updater = self._updater()
@@ -760,6 +972,61 @@ class UpdateNotificationTests(unittest.TestCase):
         updater._safe_record_update_status.assert_called_once_with(
             "DUMB Frontend", payload
         )
+
+    def test_shutdown_refusal_is_recorded_as_update_error(self):
+        updater = self._updater()
+        config_manager = Mock()
+        config_manager.find_key_for_process.return_value = ("example", None)
+        config_manager.get_instance.return_value = {
+            "pinned_version": "",
+            "commit_sha": "",
+            "release_version_enabled": False,
+            "release_version": "latest",
+            "branch_enabled": False,
+            "branch": "main",
+        }
+        updater.update_check = Mock(
+            return_value=(
+                False,
+                "Could not stop Example safely; runtime update failed because shutdown was refused.",
+            )
+        )
+
+        with patch("utils.auto_update.CONFIG_MANAGER", config_manager):
+            payload = updater._manual_update_install_unprotected("Example")
+
+        self.assertEqual(payload["status"], "error")
+        updater._safe_record_update_status.assert_called_once_with("Example", payload)
+
+    def test_missing_navidrome_music_mount_records_manual_update_as_error(self):
+        updater = self._updater()
+        config = {
+            "pinned_version": "",
+            "commit_sha": "",
+            "release_version_enabled": False,
+            "release_version": "latest",
+            "branch_enabled": False,
+            "branch": "main",
+        }
+        config_manager = Mock()
+        config_manager.find_key_for_process.return_value = ("navidrome", None)
+        config_manager.get_instance.return_value = config
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing_music = Path(temp_dir) / "missing-music"
+            with (
+                patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+                patch.object(
+                    auto_update_module,
+                    "_navidrome_launch_configuration",
+                    return_value={"music_folder": str(missing_music)},
+                ),
+            ):
+                payload = updater._manual_update_install_unprotected("Navidrome")
+
+        self.assertEqual(payload["status"], "error")
+        self.assertIn("MusicFolder", payload["message"])
+        updater._safe_record_update_status.assert_called_once_with("Navidrome", payload)
 
     def test_commit_sha_blocks_moving_update_target(self):
         updater = self._updater()

@@ -653,7 +653,12 @@ time.sleep(60)
                 worker.join(timeout=3)
                 for helper in helpers:
                     if helper.poll() is None:
-                        killpg(helper.pid, signal.SIGKILL)
+                        try:
+                            killpg(helper.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            # run_helper may already have removed the process
+                            # group between poll() and this best-effort cleanup.
+                            pass
                         helper.communicate(timeout=2)
         self.assertFalse(worker.is_alive())
         self.assertEqual(results, [{"status": "skipped"}])

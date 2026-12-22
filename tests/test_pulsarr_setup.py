@@ -53,7 +53,9 @@ class PulsarrSetupTests(unittest.TestCase):
                 patch.object(setup.CONFIG_MANAGER, "get", return_value=config),
                 patch.object(setup.CONFIG_MANAGER, "save_config"),
                 patch.object(setup, "_chown_recursive_if_needed"),
-                patch.object(setup, "chown_recursive") as chown_recursive,
+                patch.object(
+                    setup, "chown_recursive", return_value=(True, None)
+                ) as chown_recursive,
                 patch.dict(os.environ, {"BUN_INSTALL": "/test/bun"}),
             ):
                 success, error = setup.setup_pulsarr(

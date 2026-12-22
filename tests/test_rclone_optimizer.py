@@ -641,6 +641,40 @@ class RcloneOptimizerTests(unittest.TestCase):
             process_handler.stop_process.assert_called_once_with("rclone w/ InfiniDysk")
             process_handler.start_process.assert_not_called()
 
+    def test_restart_does_not_unmount_or_start_after_stop_refusal(self):
+        for result in (
+            False,
+            (False, "process group remained active"),
+        ):
+            with self.subTest(result=result), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                config = _ConfigManager(root / "cache")
+                process_handler = unittest.mock.Mock()
+                process_handler.stop_process.return_value = result
+                with patch.object(rclone_optimizer, "CONFIG_MANAGER", config):
+                    manager = rclone_optimizer.RcloneOptimizerManager(
+                        process_handler=process_handler,
+                        logger=unittest.mock.Mock(),
+                        base_dir=str(root / "optimizer"),
+                    )
+
+                with (
+                    patch.object(manager, "_unmount") as unmount,
+                    self.assertRaisesRegex(
+                        rclone_optimizer.RcloneOptimizerError,
+                        "could not be stopped safely",
+                    ),
+                ):
+                    manager._restart_production_mount(
+                        "rclone w/ InfiniDysk", config.instance
+                    )
+
+                unmount.assert_not_called()
+                process_handler.start_process.assert_not_called()
+                process_handler.stop_process.assert_called_once_with(
+                    "rclone w/ InfiniDysk"
+                )
+
     def test_mount_accessibility_rejects_stale_fuse_mount(self):
         mount_path = Path("/mnt/debrid/nzbdav")
         with (

@@ -1,8 +1,11 @@
 import os
+import json
 import sys
+import tempfile
 import threading
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 config_loader = types.ModuleType("utils.config_loader")
@@ -129,6 +132,63 @@ class APIStateHelperTests(unittest.TestCase):
             [{"name": "provider", "status": "degraded"}],
         )
         self.assertEqual(details["restart"], {"process_name": "DUMB API"})
+
+    def test_status_cache_keeps_last_valid_snapshot_when_file_is_invalid(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status_path = Path(directory) / "running_processes.json"
+            status_path.write_text(json.dumps({"Radarr": 4321}), encoding="utf-8")
+            state = APIState.__new__(APIState)
+            state.logger = types.SimpleNamespace(error=lambda *_args: None)
+            state.status_file_path = str(status_path)
+            state._status_cache = (None, {})
+            state._status_mtime = None
+
+            self.assertEqual({"Radarr": 4321}, state._refresh_status_cache())
+            last_good_mtime = status_path.stat().st_mtime_ns
+
+            status_path.write_text('{"Radarr":', encoding="utf-8")
+            os.utime(
+                status_path,
+                ns=(last_good_mtime + 1_000_000_000, last_good_mtime + 1_000_000_000),
+            )
+            self.assertEqual({"Radarr": 4321}, state._refresh_status_cache())
+            self.assertEqual("running", state.get_status("Radarr"))
+
+            invalid_shape_mtime = status_path.stat().st_mtime_ns
+            status_path.write_text("[]", encoding="utf-8")
+            os.utime(
+                status_path,
+                ns=(
+                    invalid_shape_mtime + 1_000_000_000,
+                    invalid_shape_mtime + 1_000_000_000,
+                ),
+            )
+            self.assertEqual({"Radarr": 4321}, state._refresh_status_cache())
+
+    def test_status_cache_reloads_when_file_changes_during_snapshot_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status_path = Path(directory) / "running_processes.json"
+            status_path.write_text(json.dumps({"Radarr": 4321}), encoding="utf-8")
+            state = APIState.__new__(APIState)
+            state.logger = types.SimpleNamespace(error=lambda *_args: None)
+            state.status_file_path = str(status_path)
+            state._status_cache = (None, {})
+            state._status_mtime = None
+            original_load = state._load_status_from_file
+
+            def replace_status_after_read():
+                snapshot = original_load()
+                changed_mtime = status_path.stat().st_mtime_ns + 1_000_000_000
+                status_path.write_text(json.dumps({"Sonarr": 8765}), encoding="utf-8")
+                os.utime(status_path, ns=(changed_mtime, changed_mtime))
+                return snapshot
+
+            state._load_status_from_file = replace_status_after_read
+
+            self.assertEqual({"Radarr": 4321}, state._refresh_status_cache())
+            state._load_status_from_file = original_load
+            self.assertEqual({"Sonarr": 8765}, state._refresh_status_cache())
+            self.assertEqual("stopped", state.get_status("Radarr"))
 
     def test_first_run_update_notice_uses_release_url_for_release_version(self):
         state = self._state()

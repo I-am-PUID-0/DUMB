@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
+from api.routers import process as process_router
 from utils import cleanuparr_postgres as provider
 
 
@@ -69,6 +70,12 @@ class CleanuparrPostgresScopeApiTests(unittest.TestCase):
         self.updater = SimpleNamespace(auto_update=Mock())
         source = Path(__file__).resolve().parents[1] / "api/routers/process.py"
         tree = ast.parse(source.read_text())
+        prepare_function = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_prepare_arr_postgres_runtime"
+        )
         function = next(
             node
             for node in tree.body
@@ -77,6 +84,9 @@ class CleanuparrPostgresScopeApiTests(unittest.TestCase):
         )
         self.namespace = {
             "CONFIG_MANAGER": self.manager,
+            "CONFIGURATION_WRITE_LOCK": process_router.CONFIGURATION_WRITE_LOCK,
+            "_configuration_write": process_router._configuration_write,
+            "find_service_config": process_router.find_service_config,
             "HTTPException": HTTPException,
             "SERVICE_POSTGRES_KEYS": set(),
             "arr_postgres_enabled": lambda _config: True,
@@ -85,7 +95,11 @@ class CleanuparrPostgresScopeApiTests(unittest.TestCase):
             "initialize_postgres_databases": Mock(return_value=(True, None)),
         }
         exec(  # noqa: S102 - trusted repository AST, isolated from live API state
-            compile(ast.Module(body=[function], type_ignores=[]), str(source), "exec"),
+            compile(
+                ast.Module(body=[prepare_function, function], type_ignores=[]),
+                str(source),
+                "exec",
+            ),
             self.namespace,
         )
 

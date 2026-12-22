@@ -1,4 +1,4 @@
-import os, shutil, copy, time, tempfile, json
+import os, shutil, copy, time, tempfile, json, re
 from json import load, dump, JSONDecodeError
 from jsonschema import validate, ValidationError
 from dotenv import load_dotenv, find_dotenv
@@ -362,6 +362,22 @@ class ConfigManager:
                     ):
                         inst_cfg["postgres_enabled"] = False
 
+            # Routing belongs to a helper instance. Older defaults put the key
+            # on its family, causing accepted instance choices to be pruned.
+            # Only migrate an unambiguous single-instance legacy assignment;
+            # keep explicit per-instance choices (including []) unchanged.
+            for helper_key in ("neutarr", "profilarr"):
+                helper = existing_config.get(helper_key) or {}
+                legacy_targets = helper.get("arr_instances")
+                helper_instances = helper.get("instances") or {}
+                if isinstance(legacy_targets, list) and len(helper_instances) == 1:
+                    instance = next(iter(helper_instances.values()))
+                    if (
+                        isinstance(instance, dict)
+                        and instance.get("arr_instances") is None
+                    ):
+                        instance["arr_instances"] = copy.deepcopy(legacy_targets)
+
             merged_config = self._merge_configs(
                 copy.deepcopy(existing_config), default_config
             )
@@ -451,7 +467,9 @@ class ConfigManager:
                 # print(f"settings.items: Key: {key}, Default: {value}")
                 env_value = self._get_env_var(current_keys)
                 # print(f"Key: {key}, Value: {env_value}")
-                normalized_value = self._normalize_value(key.lower(), env_value, value)
+                normalized_value = self._normalize_value(
+                    key.lower(), env_value, value, schema_path=current_keys
+                )
                 # print(f"Normalized Value: {normalized_value}")
                 config[key] = self._validate_value(key.lower(), normalized_value)
 
@@ -481,7 +499,7 @@ class ConfigManager:
 
         return value if value and value.strip() != "" else None
 
-    def _normalize_value(self, key, value, default):
+    def _normalize_value(self, key, value, default, schema_path=None):
         if value is None:
             return default
 
@@ -500,7 +518,111 @@ class ConfigManager:
         if isinstance(default, dict):
             return self._parse_collection_value(value, default, dict)
 
+        if default is None and self._schema_declares_array(schema_path or [key]):
+            path = schema_path or [key]
+            try:
+                parsed = json.loads(value)
+            except (TypeError, json.JSONDecodeError) as error:
+                raise ValueError(
+                    f"Environment override for '{key}' must be a JSON array."
+                ) from error
+            if isinstance(parsed, list):
+                return parsed
+            if parsed is None and self._schema_declares_type(path, "null"):
+                return None
+            raise ValueError(f"Environment override for '{key}' must be a JSON array.")
+
         return self._cast_value(value, default)
+
+    def _schema_declares_array(self, schema_path):
+        """Check the exact config path for an array declaration in the schema."""
+        return self._schema_declares_type(schema_path, "array")
+
+    def _schema_declares_type(self, schema_path, expected_type):
+        """Check a config path for a JSON schema type, including type unions."""
+        schema = getattr(self, "schema", {})
+        candidates = [schema]
+
+        for segment in schema_path:
+            next_candidates = []
+            for candidate in candidates:
+                if not isinstance(candidate, dict):
+                    continue
+                properties = candidate.get("properties")
+                matched_explicit_schema = False
+                if isinstance(properties, dict) and segment in properties:
+                    next_candidates.append(properties[segment])
+                    matched_explicit_schema = True
+                patterns = candidate.get("patternProperties")
+                if isinstance(patterns, dict):
+                    for pattern, definition in patterns.items():
+                        try:
+                            matches = re.search(pattern, str(segment)) is not None
+                        except re.error:
+                            matches = False
+                        if matches:
+                            next_candidates.append(definition)
+                            matched_explicit_schema = True
+                if not matched_explicit_schema and isinstance(
+                    candidate.get("additionalProperties"), dict
+                ):
+                    next_candidates.append(candidate["additionalProperties"])
+
+                for keyword in ("allOf", "anyOf", "oneOf"):
+                    branches = candidate.get(keyword)
+                    if isinstance(branches, list):
+                        for branch in branches:
+                            branch_matches_explicitly = False
+                            branch_properties = branch.get("properties")
+                            if (
+                                isinstance(branch_properties, dict)
+                                and segment in branch_properties
+                            ):
+                                next_candidates.append(branch_properties[segment])
+                                branch_matches_explicitly = True
+                            branch_patterns = branch.get("patternProperties")
+                            if isinstance(branch_patterns, dict):
+                                for pattern, definition in branch_patterns.items():
+                                    try:
+                                        matches = (
+                                            re.search(pattern, str(segment)) is not None
+                                        )
+                                    except re.error:
+                                        matches = False
+                                    if matches:
+                                        next_candidates.append(definition)
+                                        branch_matches_explicitly = True
+                            if not branch_matches_explicitly and isinstance(
+                                branch.get("additionalProperties"), dict
+                            ):
+                                next_candidates.append(branch["additionalProperties"])
+            candidates = next_candidates
+            if not candidates:
+                return False
+
+        for candidate in candidates:
+            declared = candidate.get("type") if isinstance(candidate, dict) else None
+            if declared == expected_type or (
+                isinstance(declared, list) and expected_type in declared
+            ):
+                return True
+            for keyword in ("allOf", "anyOf", "oneOf"):
+                branches = (
+                    candidate.get(keyword, []) if isinstance(candidate, dict) else []
+                )
+                if any(
+                    isinstance(branch, dict)
+                    and (
+                        branch.get("type") == expected_type
+                        or (
+                            isinstance(branch.get("type"), list)
+                            and expected_type in branch["type"]
+                        )
+                    )
+                    for branch in branches
+                ):
+                    return True
+        return False
 
     def _parse_collection_value(self, value, default, expected_type):
         try:

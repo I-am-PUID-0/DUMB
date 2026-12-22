@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+from functools import wraps
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal
@@ -36,6 +37,7 @@ from utils.traefik_setup import (
     get_traefik_dynamic_config_dir,
     write_traefik_config,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 authelia_router = APIRouter()
 
@@ -283,9 +285,39 @@ def _save_service_config(config: dict) -> None:
     CONFIG_MANAGER.save_config(config.get("process_name", "Authelia"))
 
 
+def _admit_managed_authelia(fn):
+    """Keep reset/removal out of Authelia config, file and restart operations."""
+
+    @wraps(fn)
+    def admitted(*args, **kwargs):
+        updater = kwargs.get("updater")
+        handler = getattr(updater, "process_handler", None)
+        config = _service_config()
+        process_name = config.get("process_name", "Authelia")
+        try:
+            with service_start_admission(handler, process_name):
+                return fn(*args, **kwargs)
+        except ServiceLifecycleBusy as error:
+            raise HTTPException(409, detail=str(error)) from None
+
+    return admitted
+
+
+def _stop_before_managed_restart(updater, process_name: str) -> None:
+    result = updater.stop_process(process_name)
+    refused = result is False or (
+        isinstance(result, tuple) and bool(result) and result[0] is False
+    )
+    if refused:
+        raise HTTPException(
+            409,
+            detail=(f"Could not stop {process_name}; its restart was not attempted."),
+        )
+
+
 def _restart_managed_authelia(config: dict, updater, logger) -> None:
     process_name = config.get("process_name", "Authelia")
-    updater.stop_process(process_name)
+    _stop_before_managed_restart(updater, process_name)
     process, _ = updater.auto_update(
         process_name,
         enable_update=False,
@@ -684,6 +716,7 @@ def configure_tpa_route(
 
 
 @authelia_router.post("/bootstrap")
+@_admit_managed_authelia
 def bootstrap_managed_authelia(
     request: BootstrapRequest,
     _current_user: str = Depends(get_optional_current_user),
@@ -760,6 +793,7 @@ def bootstrap_managed_authelia(
 
 
 @authelia_router.post("/link-dumb")
+@_admit_managed_authelia
 def link_dumb_auth(
     request: LinkDumbRequest,
     _current_user: str = Depends(get_optional_current_user),
@@ -842,6 +876,7 @@ def link_dumb_auth(
 
 
 @authelia_router.post("/link-tpa")
+@_admit_managed_authelia
 def link_tpa(
     request: LinkTPARequest,
     _current_user: str = Depends(get_optional_current_user),
@@ -890,7 +925,9 @@ def link_tpa(
 
     restarted = False
     if token_created:
-        updater.stop_process(tpa.get("process_name", "Traefik Proxy Admin"))
+        _stop_before_managed_restart(
+            updater, tpa.get("process_name", "Traefik Proxy Admin")
+        )
         process, _ = updater.auto_update(
             tpa.get("process_name", "Traefik Proxy Admin"),
             enable_update=False,
@@ -942,7 +979,9 @@ def link_tpa(
         ) from None
 
     if request.restart_tpa and not restarted:
-        updater.stop_process(tpa.get("process_name", "Traefik Proxy Admin"))
+        _stop_before_managed_restart(
+            updater, tpa.get("process_name", "Traefik Proxy Admin")
+        )
         process, _ = updater.auto_update(
             tpa.get("process_name", "Traefik Proxy Admin"),
             enable_update=False,

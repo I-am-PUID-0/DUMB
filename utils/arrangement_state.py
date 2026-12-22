@@ -1504,12 +1504,101 @@ class SetupCoordinator:
             self._refresh_schema(identifier, payload)
 
     def _finish(self, record):
+        actions = record["actions"]
+        for group in actions:
+            if group.get("action") != "arr_connections" or group.get(
+                "execution"
+            ) not in {"applied", "already_present"}:
+                continue
+            children = [
+                item
+                for item in actions
+                if item.get("action") == "arr_connection"
+                and item.get("source") == group.get("source")
+                and item.get("required", True)
+            ]
+            assignment = group.get("evidence")
+            if not isinstance(assignment, dict):
+                assignment = {}
+            assignment_targets = assignment.get(
+                "targets", assignment.get("assignment_targets")
+            )
+            if not children:
+                if (
+                    assignment.get("level") != "accepted_routing_choice"
+                    or assignment_targets != []
+                ):
+                    continue
+                group["verification"] = "passed"
+                group["reason"] = (
+                    "The explicit Arr assignment was saved; it selects no connections."
+                )
+                group["evidence"] = {
+                    "level": "aggregated_connection_checks",
+                    "assignment_targets": assignment_targets or [],
+                    "required_connections": 0,
+                    "verified_connections": 0,
+                    "connections": [],
+                }
+                continue
+
+            connection_results = [
+                {
+                    "id": child.get("id"),
+                    "target": child.get("target"),
+                    "execution": child.get("execution"),
+                    "verification": child.get("verification"),
+                }
+                for child in children
+            ]
+            verified = [
+                child
+                for child in children
+                if (
+                    child.get("execution") in {"applied", "already_present"}
+                    and child.get("verification") == "passed"
+                )
+                or (
+                    child.get("execution") == "not_applicable"
+                    and child.get("verification") == "passed"
+                    and bool(child.get("evidence"))
+                )
+            ]
+            failed = any(
+                child.get("execution") == "failed"
+                or child.get("verification") == "failed"
+                for child in children
+            )
+            if failed:
+                verification = "failed"
+                reason = "At least one selected Arr connection check failed; review its individual task."
+            elif len(verified) == len(children):
+                verification = "passed"
+                reason = f"All {len(children)} selected Arr connection checks passed."
+            elif any(child.get("verification") == "stale" for child in children):
+                verification = "stale"
+                reason = "At least one selected Arr connection check is stale and must be rechecked."
+            else:
+                verification = "unavailable"
+                pending = len(children) - len(verified)
+                reason = (
+                    f"Waiting for {pending} selected Arr connection check(s) to pass."
+                )
+            group["verification"] = verification
+            group["reason"] = reason
+            group["evidence"] = {
+                "level": "aggregated_connection_checks",
+                "assignment_targets": assignment_targets,
+                "required_connections": len(children),
+                "verified_connections": len(verified),
+                "connections": connection_results,
+            }
         required = [item for item in record["actions"] if item.get("required", True)]
         if self.stop.is_set() or record.get("cancel_requested"):
             record["status"] = "interrupted"
         elif all(
-            item.get("execution") in {"applied", "already_present"}
-            and item.get("verification") != "failed"
+            item.get("execution") in {"applied", "already_present", "not_applicable"}
+            and item.get("verification") not in {"failed", "stale"}
             for item in required
         ):
             record["status"] = "complete"
@@ -1530,7 +1619,12 @@ class SetupCoordinator:
             )
         record["coverage"] = coverage(record["actions"])
         record["verification_complete"] = all(
-            item.get("verification") == "passed" for item in required
+            item.get("verification") == "passed"
+            or (
+                item.get("execution") == "not_applicable"
+                and item.get("verification") not in {"failed", "stale"}
+            )
+            for item in required
         )
         record["next_retry_at"] = min(
             (

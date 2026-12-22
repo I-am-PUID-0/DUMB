@@ -108,6 +108,7 @@ _stub(
     ServiceResetError=RuntimeError,
     build_service_reset_preview=_nothing,
     execute_service_reset=_nothing,
+    service_reset_preview_token_matches=_yes,
 )
 _stub("utils.decypharr_settings", patch_decypharr_config=_yes)
 _stub("utils.nzbdav_settings", patch_nzbdav_config=_yes)
@@ -398,12 +399,13 @@ class SetupHttpContractTests(unittest.TestCase):
         status, result = self.request("GET", "/runs/latest")
         self.assertEqual(status, 404, result)
 
-    def test_provider_first_and_arr_first_materialize_full_arr_set_before_first_start(
+    def test_missing_provider_inputs_hold_both_service_orders_before_first_start(
         self,
     ):
         for provider_first in (True, False):
             with self.subTest(provider_first=provider_first):
-                # A brand new manager configuration has no fresh Arr instance.
+                # The setup run cannot start a provider or materialize dependent
+                # Arr instances until the required provider account is supplied.
                 MANAGER.config = json.loads(self.defaults_path.read_text())
                 self.running.clear()
                 self.started.clear()
@@ -414,13 +416,15 @@ class SetupHttpContractTests(unittest.TestCase):
                 self.coordinator.run_pending(run["run_id"])
                 status, result = self.request("GET", f"/runs/{run['run_id']}")
                 self.assertEqual(status, 200, result)
-                self.assertTrue(self.checkpoints, result)
-                first_config = self.checkpoints[0][1]
-                fresh = first_config["radarr"]["instances"].get("Fresh Movies")
-                self.assertIsNotNone(fresh, result)
-                self.assertTrue(fresh["enabled"])
-                self.assertEqual(fresh["core_service"], "infinidysk")
-                self.assertIn("Radarr Fresh Movies", self.started)
+                self.assertEqual(self.checkpoints, [])
+                self.assertEqual(self.started, [])
+                missing_account = next(
+                    action
+                    for action in result["actions"]
+                    if action["id"] == "infinidysk::nntp"
+                )
+                self.assertEqual(missing_account["execution"], "waiting_input")
+                self.assertTrue(missing_account["required"])
                 self.assertNotEqual(result["status"], "complete")
                 provider_action = next(
                     action
@@ -670,7 +674,17 @@ class SetupHttpContractTests(unittest.TestCase):
         )
         self.coordinator._save_action(
             run["run_id"],
+            "infinidysk::runtime",
+            {"execution": "already_present", "verification": "passed"},
+        )
+        self.coordinator._save_action(
+            run["run_id"],
             source + "::provider.infinidysk",
+            {"execution": "already_present", "verification": "passed"},
+        )
+        self.coordinator._save_action(
+            run["run_id"],
+            "infinidysk::nntp",
             {"execution": "already_present", "verification": "passed"},
         )
         native = NativeFixture()
@@ -691,6 +705,7 @@ class SetupHttpContractTests(unittest.TestCase):
             mock.patch(
                 "utils.arrangement_workflow._nzb", return_value=(b"manifest", 400)
             ),
+            mock.patch("utils.arrangement_workflow._decoder", return_value=1),
         ):
             status, queued = self.request(
                 "POST", path, {"operation": "preview", "values": values}

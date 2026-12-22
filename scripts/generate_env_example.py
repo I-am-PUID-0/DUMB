@@ -11,6 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = ROOT / "utils" / "dumb_config.json"
 ENV_EXAMPLE_PATH = ROOT / ".env.example"
 HEADER_WIDTH = 37
+RUNTIME_ONLY_ENV_VARIABLES = OrderedDict(
+    [
+        (
+            "DUMB_PROMETHEUS_TOKEN",
+            "Optional stable Bearer token for /metrics/prometheus; blank disables the endpoint.",
+        )
+    ]
+)
 
 
 def _title_part(part: str) -> str:
@@ -121,9 +129,9 @@ def generate_env_example(config: dict[str, Any]) -> str:
         groups.setdefault(_group_for(path, value), []).append((path, value))
 
     lines = [
-        "# This file is generated from utils/dumb_config.json.",
+        "# This file is generated from utils/dumb_config.json and declared runtime variables.",
         "# Regenerate with: poetry run python scripts/generate_env_example.py",
-        "# Values use the same nested path convention loaded from /config/.env.",
+        "# Values use config-key paths or declared runtime variables loaded from /config/.env.",
         "# Do not copy this file unchanged into production; review and set only the values you need.",
         "",
     ]
@@ -138,6 +146,18 @@ def generate_env_example(config: dict[str, Any]) -> str:
         )
         for path, value in entries:
             lines.append(f"{_env_name(path)}={_format_value(value)}")
+        lines.append("")
+    if RUNTIME_ONLY_ENV_VARIABLES:
+        lines.extend(
+            [
+                "#" + "-" * HEADER_WIDTH,
+                "# Runtime-only Variables",
+                "#" + "-" * HEADER_WIDTH,
+                "",
+            ]
+        )
+        for name, description in RUNTIME_ONLY_ENV_VARIABLES.items():
+            lines.extend([f"# {description}", f"{name}="])
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 

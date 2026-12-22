@@ -160,7 +160,19 @@ def _save_app_json(config_root: str, app_type: str, config: Dict[str, Any]) -> N
             os.fsync(fh.fileno())
         uid, gid = _setting("puid"), _setting("pgid")
         if uid is not None and gid is not None:
-            chown_single(temporary, int(uid), int(gid))
+            ownership = chown_single(temporary, int(uid), int(gid))
+            if ownership is False or (
+                isinstance(ownership, tuple) and ownership and ownership[0] is False
+            ):
+                detail = (
+                    ownership[1]
+                    if isinstance(ownership, tuple) and len(ownership) > 1
+                    else None
+                )
+                raise RuntimeError(
+                    detail
+                    or f"Could not set ownership on NeutArr configuration {json_path}."
+                )
         os.chmod(temporary, 0o600)
         os.replace(temporary, json_path)
     finally:

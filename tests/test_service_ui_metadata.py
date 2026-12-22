@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
@@ -324,6 +325,281 @@ class ServiceUiMetadataTests(unittest.TestCase):
         self.assertEqual(response["services"], self.rows)
         self.ensure.assert_called_once_with("/example/config")
         self.build.assert_not_called()
+
+
+class ServiceUiToggleTests(unittest.TestCase):
+    def setUp(self):
+        from utils.lifecycle_guard import StopRefused, require_stopped
+
+        async def run_in_threadpool(function, *args, **kwargs):
+            return await asyncio.to_thread(function, *args, **kwargs)
+
+        class HTTPException(Exception):
+            def __init__(self, status_code=500, detail=None):
+                super().__init__(detail)
+                self.status_code = status_code
+                self.detail = detail
+
+        path = Path(__file__).parents[1] / "api" / "routers" / "config.py"
+        source = ast.parse(path.read_text())
+        names = {
+            "_worker",
+            "_serialized_write",
+            "toggle_service_ui",
+        }
+        nodes = [
+            node
+            for node in source.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in names
+        ]
+        for node in nodes:
+            if node.name == "toggle_service_ui":
+                # Keep the real serialized worker wrapper while omitting only
+                # FastAPI's route registration from this isolated fixture.
+                node.decorator_list = [
+                    decorator
+                    for decorator in node.decorator_list
+                    if not (
+                        isinstance(decorator, ast.Call)
+                        and isinstance(decorator.func, ast.Attribute)
+                        and isinstance(decorator.func.value, ast.Name)
+                        and decorator.func.value.id == "config_router"
+                    )
+                ]
+
+        self.logger = Mock()
+        self.process_handler = Mock()
+        self.save_config = Mock()
+        self.rows = [
+            {
+                "name": "Local service",
+                "host": "127.0.0.1",
+                "port": 8080,
+                "direct_url": "http://127.0.0.1:8080/",
+            }
+        ]
+        self.ensure = Mock(return_value=self.rows)
+        self.setup = Mock()
+        self.config = {"traefik": {"enabled": False, "process_name": "Traefik"}}
+        self.request = SimpleNamespace(
+            headers={"host": "dumb.example", "x-forwarded-proto": "https"},
+            url=SimpleNamespace(scheme="http"),
+        )
+        self.namespace = {
+            "Request": object,
+            "ServiceUiToggleRequest": object,
+            "Depends": lambda dependency: None,
+            "HTTPException": HTTPException,
+            "run_in_threadpool": run_in_threadpool,
+            "wraps": wraps,
+            "CONFIGURATION_WRITE_LOCK": threading.RLock(),
+            "StopRefused": StopRefused,
+            "require_stopped": require_stopped,
+            "get_process_handler": lambda: self.process_handler,
+            "get_logger": lambda: self.logger,
+            "get_optional_current_user": lambda: None,
+            "CONFIG_MANAGER": SimpleNamespace(
+                config=self.config, save_config=self.save_config
+            ),
+            "get_traefik_config_dir": lambda: Path("/example/config"),
+            "get_traefik_dynamic_config_dir": lambda: Path("/example/dynamic"),
+            "ensure_ui_services_config": self.ensure,
+            "setup_traefik": self.setup,
+            "_normalize_direct_url": lambda service, request: {
+                **service,
+                "direct_url": "https://dumb.example:8080/",
+            },
+            "logger": self.logger,
+        }
+        code = compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec")
+        exec(code, self.namespace)  # noqa: S102
+
+    def toggle(self, enabled):
+        return asyncio.run(
+            self.namespace["toggle_service_ui"](
+                self.request,
+                SimpleNamespace(enabled=enabled),
+                process_handler=self.process_handler,
+                logger=self.logger,
+                current_user=None,
+            )
+        )
+
+    def test_enabled_toggle_keeps_event_loop_live_during_traefik_setup(self):
+        setup_started = threading.Event()
+        release_setup = threading.Event()
+        responsive_before_release = threading.Event()
+
+        def blocking_setup(_process_handler):
+            setup_started.set()
+            if not release_setup.wait(timeout=2):
+                raise AssertionError("blocking setup was not released")
+
+        self.setup.side_effect = blocking_setup
+
+        async def exercise():
+            watchdog = threading.Timer(0.5, release_setup.set)
+            watchdog.start()
+
+            async def heartbeat():
+                await asyncio.to_thread(setup_started.wait, 1)
+                await asyncio.sleep(0.01)
+                if not release_setup.is_set():
+                    responsive_before_release.set()
+                release_setup.set()
+
+            try:
+                toggle = asyncio.create_task(
+                    self.namespace["toggle_service_ui"](
+                        self.request,
+                        SimpleNamespace(enabled=True),
+                        process_handler=self.process_handler,
+                        logger=self.logger,
+                        current_user=None,
+                    )
+                )
+                pulse = asyncio.create_task(heartbeat())
+                result = await toggle
+                await pulse
+                return result
+            finally:
+                release_setup.set()
+                watchdog.cancel()
+
+        result = asyncio.run(exercise())
+
+        self.assertTrue(responsive_before_release.is_set())
+        self.assertTrue(self.config["traefik"]["enabled"])
+        self.save_config.assert_called_once_with(process_name="Traefik")
+        self.ensure.assert_called_once_with("/example/config")
+        self.setup.assert_called_once_with(self.process_handler)
+        self.process_handler.stop_process.assert_called_once_with("Traefik")
+        self.process_handler.start_process.assert_called_once_with("Traefik")
+        self.assertEqual(
+            result["services"][0]["direct_url"], "https://dumb.example:8080/"
+        )
+        self.assertEqual(result["traefik_config"], "/example/dynamic/services.yaml")
+
+    def test_disabled_toggle_stops_traefik_without_setup(self):
+        result = self.toggle(False)
+
+        self.assertFalse(self.config["traefik"]["enabled"])
+        self.save_config.assert_called_once_with(process_name="Traefik")
+        self.ensure.assert_called_once_with("/example/config")
+        self.setup.assert_not_called()
+        self.process_handler.stop_process.assert_called_once_with("Traefik")
+        self.process_handler.start_process.assert_not_called()
+        self.assertFalse(result["enabled"])
+
+    def test_stop_refusal_aborts_enabled_toggle_without_starting_traefik(self):
+        self.process_handler.stop_process.return_value = (
+            False,
+            "process group remains active",
+        )
+
+        with self.assertRaises(self.namespace["HTTPException"]) as raised:
+            self.toggle(True)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Check Traefik", raised.exception.detail)
+        self.logger.error.assert_called_once()
+        self.assertFalse(self.config["traefik"]["enabled"])
+        self.save_config.assert_not_called()
+        self.ensure.assert_not_called()
+        self.setup.assert_not_called()
+        self.process_handler.start_process.assert_not_called()
+
+    def test_stop_refusal_aborts_disabled_toggle_without_config_change(self):
+        self.process_handler.stop_process.return_value = False
+
+        with self.assertRaises(self.namespace["HTTPException"]) as raised:
+            self.toggle(False)
+
+        self.assertEqual(raised.exception.status_code, 409)
+        self.assertIn("Check Traefik", raised.exception.detail)
+        self.assertFalse(self.config["traefik"]["enabled"])
+        self.save_config.assert_not_called()
+        self.ensure.assert_not_called()
+        self.setup.assert_not_called()
+        self.process_handler.start_process.assert_not_called()
+
+    def test_concurrent_toggles_serialize_config_and_process_lifecycle(self):
+        setup_started = threading.Event()
+        release_setup = threading.Event()
+        actions = []
+
+        class AttemptTrackingLock:
+            def __init__(self):
+                self._lock = threading.Lock()
+                self._count_lock = threading.Lock()
+                self._entries = 0
+                self.second_entry_attempted = threading.Event()
+
+            def __enter__(self):
+                with self._count_lock:
+                    self._entries += 1
+                    if self._entries == 2:
+                        self.second_entry_attempted.set()
+                self._lock.acquire()
+                return self
+
+            def __exit__(self, *_args):
+                self._lock.release()
+
+        toggle_lock = AttemptTrackingLock()
+        self.namespace["CONFIGURATION_WRITE_LOCK"] = toggle_lock
+
+        def blocking_setup(_process_handler):
+            actions.append("setup-start")
+            setup_started.set()
+            if not release_setup.wait(timeout=2):
+                raise AssertionError("blocking setup was not released")
+            actions.append("setup-end")
+
+        self.setup.side_effect = blocking_setup
+        self.process_handler.stop_process.side_effect = lambda _name: actions.append(
+            "stop"
+        )
+        self.process_handler.start_process.side_effect = lambda _name: actions.append(
+            "start"
+        )
+
+        async def exercise():
+            enabling = asyncio.create_task(
+                self.namespace["toggle_service_ui"](
+                    self.request,
+                    SimpleNamespace(enabled=True),
+                    process_handler=self.process_handler,
+                    logger=self.logger,
+                    current_user=None,
+                )
+            )
+            await asyncio.to_thread(setup_started.wait, 1)
+            disabling = asyncio.create_task(
+                self.namespace["toggle_service_ui"](
+                    self.request,
+                    SimpleNamespace(enabled=False),
+                    process_handler=self.process_handler,
+                    logger=self.logger,
+                    current_user=None,
+                )
+            )
+            self.assertTrue(
+                await asyncio.to_thread(toggle_lock.second_entry_attempted.wait, 1)
+            )
+            self.assertFalse(disabling.done())
+            release_setup.set()
+            return await asyncio.gather(enabling, disabling)
+
+        try:
+            results = asyncio.run(exercise())
+        finally:
+            release_setup.set()
+
+        self.assertEqual(actions, ["stop", "setup-start", "setup-end", "start", "stop"])
+        self.assertEqual([result["enabled"] for result in results], [True, False])
+        self.assertFalse(self.config["traefik"]["enabled"])
 
 
 if __name__ == "__main__":

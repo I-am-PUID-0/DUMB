@@ -487,11 +487,30 @@ class BunEnvironmentTests(unittest.TestCase):
     def _setup(self, root, handler, runtime_result=(True, None)):
         with (
             patch.dict(os.environ, {"BUN_INSTALL": str(root / "runtime")}),
-            patch.object(setup, "chown_recursive"),
+            patch.object(setup, "chown_recursive", return_value=(True, None)),
             patch.object(setup, "_prepare_shared_build_cache"),
             patch.object(setup, "ensure_bun_runtime", return_value=runtime_result),
         ):
             return setup.setup_bun_environment(handler, str(root))
+
+    def test_recursive_ownership_failure_aborts_before_install(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            handler = FakeProcessHandler()
+            with (
+                patch.dict(os.environ, {"BUN_INSTALL": str(root / "runtime")}),
+                patch.object(
+                    setup,
+                    "chown_recursive",
+                    return_value=(False, "ownership denied"),
+                ),
+                patch.object(setup, "_prepare_shared_build_cache"),
+            ):
+                success, error = setup.setup_bun_environment(handler, str(root))
+
+        self.assertFalse(success)
+        self.assertIn("ownership denied", error)
+        self.assertEqual([], handler.started)
 
     def test_lockfiles_remain_frozen_after_runtime_upgrade(self):
         for lockfile in ("bun.lock", "bun.lockb", None):

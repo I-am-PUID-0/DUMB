@@ -1,9 +1,8 @@
-"""Explicit AIOStreams profile presets and public-origin readiness.
+"""Explicit AIOStreams v2 profile presets and public-origin readiness.
 
-Verified against official AIOStreams 2.36.0, aaf4e4ecbf035bde5ba90e02c2ee8a3ddbdfc9e4:
-server routes api/{user,status,auth}, core db/schemas and presets/{prowlarr,zilean}.
-Provider credentials belong to an encrypted user profile, never shared templates
-or public global presets. No search, download, stream or content test is run.
+Runtime preset metadata supplies the required option contract. Provider credentials
+belong to an encrypted user profile, never shared templates or public global presets.
+No search, download, stream or content test is run.
 """
 
 from __future__ import annotations
@@ -288,6 +287,34 @@ def _status(client):
     return data
 
 
+def _fill_required_preset_defaults(meta, options, identifier):
+    advertised = meta.get("OPTIONS")
+    if not isinstance(advertised, list):
+        raise StreamsContractError(
+            "The installed AIOStreams build does not advertise preset option metadata."
+        )
+    for option in advertised:
+        if not isinstance(option, dict):
+            raise StreamsContractError(
+                "The installed AIOStreams build returned malformed preset option metadata."
+            )
+        if option.get("required") is not True:
+            continue
+        key = option.get("id")
+        if not isinstance(key, str) or not key:
+            raise StreamsContractError(
+                "The installed AIOStreams build returned a required preset option without an identifier."
+            )
+        if key in options:
+            continue
+        if "default" not in option:
+            raise StreamsInputError(
+                f"The selected AIOStreams preset {identifier} requires the {key} option and advertises no safe default. Configure it in AIOStreams before retrying."
+            )
+        options[key] = copy.deepcopy(option["default"])
+    return options
+
+
 def _public_origin(action, config, payload, factory):
     cfg, values, rid = (
         config.get("aiostreams") or {},
@@ -515,6 +542,7 @@ def _desired(config, values, rid, status, old, factory):
             options.update({"prowlarrUrl": url, "prowlarrApiKey": key})
         else:
             options["url"] = url
+        _fill_required_preset_defaults(meta, options, identifier)
         presets.append(
             {
                 "instanceId": "dumb-" + fingerprint(identifier)[:20],

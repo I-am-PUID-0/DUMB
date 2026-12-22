@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Iterable
 
 from utils.global_logger import logger
+from utils.runtime_artifacts import is_protected_riven_python_link
 from utils.zilean_runtime_layout import is_zilean_webroot_alias
 
 DEFAULT_CACHE_ROOT = "/config/.cache/dumb"
@@ -612,6 +613,9 @@ class InstallCache:
                         os.path.isabs(target)
                         or resolved_target == ".."
                         or resolved_target.startswith(f"..{os.sep}")
+                    ) and not (
+                        service_key == "riven_backend"
+                        and is_protected_riven_python_link(root, path)
                     ):
                         raise ValueError(
                             f"artifact contains an escaping symlink: {relative}"
@@ -766,9 +770,14 @@ class InstallCache:
                         os.path.isabs(symlink_target)
                         or resolved_target == ".."
                         or resolved_target.startswith(f"..{os.sep}")
-                        or not source.is_symlink()
-                        or os.readlink(source) != symlink_target
+                    ) and not (
+                        service_key == "riven_backend"
+                        and is_protected_riven_python_link(files_dir, source)
                     ):
+                        raise ValueError(
+                            f"artifact contains an escaping symlink: {relative}"
+                        )
+                    if not source.is_symlink() or os.readlink(source) != symlink_target:
                         raise ValueError(f"artifact symlink mismatch: {relative}")
                 else:
                     raise ValueError("artifact manifest contains an unknown entry")

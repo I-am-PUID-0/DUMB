@@ -206,7 +206,12 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
     for resource in plan["services"]:
         cfg = resource_config(proposed, resource["id"])
         fields = ("config_dir", "data_dir", "cache_dir", "mount_dir", "mount_path")
-        if resource["service_key"] in {"cli_debrid", "zilean"}:
+        if resource["service_key"] in {
+            "cli_debrid",
+            "zilean",
+            "riven_backend",
+            "riven_frontend",
+        }:
             key = resource["service_key"]
             application = cfg.get("config_dir") or f"/{key}"
             candidate(
@@ -242,7 +247,7 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
                         # relative native paths require service access today.
                         create_owner=controller_owner if absolute else None,
                     )
-            else:
+            elif key == "zilean":
                 config_file = cfg.get("config_file") or str(
                     Path(application) / "app/data/settings.json"
                 )

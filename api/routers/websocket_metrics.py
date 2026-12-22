@@ -63,12 +63,13 @@ async def websocket_metrics(
                 bucket_seconds=history_bucket,
                 max_points=history_points,
             )
+            snapshot = await run_in_threadpool(collector.snapshot)
             if not await metrics_manager.send(
                 websocket,
                 json.dumps(
                     {
                         "type": "bootstrap",
-                        "snapshot": await run_in_threadpool(collector.snapshot),
+                        "snapshot": snapshot,
                         "items": items,
                         "series": series,
                         "timestamps": [item.get("timestamp") for item in items],

@@ -549,7 +549,7 @@ class OptionalProcessStartupTests(unittest.TestCase):
             config_manager.save_config.assert_not_called()
             updater.auto_update.assert_not_called()
 
-    def test_infinidysk_onboarding_holds_admission_through_startup(self):
+    def test_infinidysk_onboarding_reserves_mutation_without_holding_lock(self):
         service = {"process_name": "Custom Disk"}
         config_manager = types.SimpleNamespace(
             config={"infinidysk": service},
@@ -565,6 +565,8 @@ class OptionalProcessStartupTests(unittest.TestCase):
         entered = threading.Event()
         release = threading.Event()
         errors = []
+        reserve = MagicMock(return_value="startup-token")
+        release_reservation = MagicMock()
 
         def admitted(*_args, **_kwargs):
             entered.set()
@@ -586,6 +588,16 @@ class OptionalProcessStartupTests(unittest.TestCase):
             patch.object(process_router, "CONFIG_MANAGER", config_manager),
             patch.object(
                 process_router,
+                "reserve_infinidysk_external_mutation",
+                reserve,
+            ),
+            patch.object(
+                process_router,
+                "release_infinidysk_external_mutation",
+                release_reservation,
+            ),
+            patch.object(
+                process_router,
                 "_run_startup_admitted",
                 side_effect=admitted,
             ),
@@ -599,13 +611,93 @@ class OptionalProcessStartupTests(unittest.TestCase):
                 )
                 if acquired:
                     process_router.INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
-                self.assertFalse(acquired)
+                self.assertTrue(acquired)
+                reserve.assert_called_once_with("service onboarding startup")
+                release_reservation.assert_not_called()
             finally:
                 release.set()
                 worker.join(timeout=2)
 
         self.assertFalse(worker.is_alive())
         self.assertEqual(errors, [])
+        release_reservation.assert_called_once_with("startup-token")
+
+    def test_concurrent_onboarding_requests_do_not_interleave_config_publication(self):
+        request = types.SimpleNamespace(
+            core_services=[],
+            optional_services=[],
+            optional_service_options={},
+        )
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        second_entered = threading.Event()
+        active = 0
+        maximum_active = 0
+        calls = 0
+        state_lock = threading.Lock()
+
+        def admitted(*_args, **_kwargs):
+            nonlocal active, maximum_active, calls
+            with state_lock:
+                calls += 1
+                call_number = calls
+                active += 1
+                maximum_active = max(maximum_active, active)
+            if call_number == 1:
+                first_entered.set()
+                release_first.wait(timeout=2)
+            else:
+                second_entered.set()
+            with state_lock:
+                active -= 1
+            return {"status": "complete"}
+
+        def run_startup():
+            return process_router._run_startup(
+                request,
+                MagicMock(),
+                MagicMock(),
+                MagicMock(),
+            )
+
+        with (
+            patch.object(
+                process_router,
+                "_startup_requires_migration_admission",
+                return_value=False,
+            ),
+            patch.object(
+                process_router,
+                "reserve_infinidysk_external_mutation",
+                side_effect=("first", "second"),
+            ),
+            patch.object(
+                process_router,
+                "release_infinidysk_external_mutation",
+            ),
+            patch.object(
+                process_router,
+                "_run_startup_admitted",
+                side_effect=admitted,
+            ),
+        ):
+            first = threading.Thread(target=run_startup)
+            second = threading.Thread(target=run_startup)
+            first.start()
+            try:
+                self.assertTrue(first_entered.wait(timeout=1))
+                second.start()
+                self.assertFalse(second_entered.wait(timeout=0.1))
+            finally:
+                release_first.set()
+                first.join(timeout=2)
+                if second.ident is not None:
+                    second.join(timeout=2)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(maximum_active, 1)
+        self.assertTrue(second_entered.is_set())
 
     def test_postgres_optional_onboarding_is_blocked_by_each_active_job(self):
         request = types.SimpleNamespace(

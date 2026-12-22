@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.arrangement_control import _stop_verified, _tracked
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 
 def _needs_restart(result):
@@ -21,6 +22,56 @@ def _needs_restart(result):
 
 
 def reconcile_with_restart(
+    action,
+    config,
+    payload,
+    operation,
+    callback,
+    *,
+    process_handler=None,
+    updater=None,
+    read_only=False,
+):
+    admitted = (
+        not read_only
+        and operation in {"apply", "retry", "start"}
+        and action.get("action") == "provider.decypharr"
+    )
+    if not admitted:
+        return _reconcile_with_restart_admitted(
+            action,
+            config,
+            payload,
+            operation,
+            callback,
+            process_handler=process_handler,
+            updater=updater,
+            read_only=read_only,
+        )
+
+    process_name = (config.get("decypharr") or {}).get("process_name") or "Decypharr"
+    try:
+        with service_start_admission(process_handler, process_name):
+            return _reconcile_with_restart_admitted(
+                action,
+                config,
+                payload,
+                operation,
+                callback,
+                process_handler=process_handler,
+                updater=updater,
+                read_only=read_only,
+            )
+    except ServiceLifecycleBusy as error:
+        return {
+            "execution": "waiting_dependency",
+            "verification": "not_checked",
+            "retryable": True,
+            "reason": f"{error} Retry this action after the service reset finishes.",
+        }
+
+
+def _reconcile_with_restart_admitted(
     action,
     config,
     payload,

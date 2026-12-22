@@ -285,6 +285,90 @@ class StartupReadinessApiTests(unittest.TestCase):
         self.assertEqual(state.shutdown_in_progress, set())
 
     @isolated_api
+    def test_stop_refusal_is_reported_and_media_protection_is_failed(self):
+        from api.routers import process as routes
+        from utils.auth_config import AuthConfigManager
+
+        authorization = AuthConfigManager()
+        authorization.config.enabled = False
+        authorization.save_config()
+        client, handler = self.client()
+        handler.stop_process = Mock(return_value=(False, "Fixture lifecycle blocker"))
+        state = SimpleNamespace(shutdown_in_progress=set())
+        protection, logger = Mock(), Mock()
+        protection.begin_planned.return_value = {
+            "status": "allowed",
+            "token": "fixture",
+        }
+        client.app.dependency_overrides[routes.get_api_state] = lambda: state
+        client.app.dependency_overrides[routes.get_logger] = lambda: logger
+        client.app.dependency_overrides[routes.get_media_protection_manager] = (
+            lambda: protection
+        )
+        with (
+            patch.object(routes, "record_diagnostic_event") as record_event,
+            patch.object(
+                routes,
+                "_run_migration_lifecycle_admitted",
+                side_effect=lambda _name, _action, callback: callback(),
+            ),
+            client,
+        ):
+            response = client.post(
+                "/process/stop-service", json={"process_name": "Example"}
+            )
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Fixture lifecycle blocker", response.json()["detail"])
+        protection.complete_planned.assert_called_once_with("fixture", success=False)
+        record_event.assert_not_called()
+        self.assertEqual(state.shutdown_in_progress, set())
+
+    @isolated_api
+    def test_restart_refusal_does_not_count_existing_process_as_success(self):
+        from api.routers import process as routes
+        from utils.auth_config import AuthConfigManager
+        from utils.processes import CONFIG_MANAGER as fixture_configuration
+
+        authorization = AuthConfigManager()
+        authorization.config.enabled = False
+        authorization.save_config()
+        client, handler = self.client()
+        handler.stop_process = Mock(return_value=(False, "Fixture lifecycle blocker"))
+        state = SimpleNamespace(get_status=Mock(return_value="running"))
+        updater = SimpleNamespace(auto_update=Mock())
+        protection, logger = Mock(), Mock()
+        protection.begin_planned.return_value = {
+            "status": "allowed",
+            "token": "fixture",
+        }
+        client.app.dependency_overrides[routes.get_updater] = lambda: updater
+        client.app.dependency_overrides[routes.get_api_state] = lambda: state
+        client.app.dependency_overrides[routes.get_logger] = lambda: logger
+        client.app.dependency_overrides[routes.get_media_protection_manager] = (
+            lambda: protection
+        )
+        with (
+            patch.object(routes, "CONFIG_MANAGER", fixture_configuration),
+            patch.object(routes, "record_diagnostic_event") as record_event,
+            patch.object(
+                routes,
+                "_run_migration_lifecycle_admitted",
+                side_effect=lambda _name, _action, callback: callback(),
+            ),
+            client,
+        ):
+            response = client.post(
+                "/process/restart-service", json={"process_name": "Example"}
+            )
+
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertIn("Fixture lifecycle blocker", response.json()["detail"])
+        updater.auto_update.assert_not_called()
+        protection.complete_planned.assert_called_once_with("fixture", success=False)
+        record_event.assert_not_called()
+
+    @isolated_api
     def test_invalid_stale_and_oversized_requests_are_bounded_without_echo(self):
         from utils.auth_config import AuthConfigManager
 

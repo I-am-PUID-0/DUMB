@@ -169,13 +169,10 @@ def _baked_satisfies(selector, origin):
         return True
     if kind == "commit":
         return baked["source_commit"].lower() == ref
-    if kind == "branch":
-        return baked["source_kind"] == "branch" and baked["requested_ref"].removeprefix(
-            "refs/heads/"
-        ) == ref.removeprefix("refs/heads/")
-    return baked["source_kind"] in {"release", "tag"} and (
-        ref == "latest" or baked["requested_ref"] == ref
-    )
+    # Branch names and release tags (including "latest") can move after an
+    # image is built. Only the image's own default and an exact commit selector
+    # identify immutable content without resolving the remote ref again.
+    return False
 
 
 def _hash(service, root):
@@ -838,12 +835,7 @@ def ensure_image_runtime_override(
             raise ImageRuntimeOverrideError(
                 "An untracked legacy program cannot be safely replaced as an image override; preserve its code and private files and start from the managed baked program."
             )
-        if (
-            not force
-            and receipt is None
-            and json.loads(selector)["kind"] == "default"
-            and _baked_satisfies(selector, origin)
-        ):
+        if not force and receipt is None and _baked_satisfies(selector, origin):
             return {"runtime_cache_status": "baked", "identity": None}
         cache = cache or InstallCache(root=install_cache_root())
         profile = compatibility

@@ -513,7 +513,7 @@ class ArrangementConnectionTests(unittest.TestCase):
         self.assertTrue(self.api.bazarr["general"]["use_radarr"])
         self.assertTrue(all(row["enabled"] for row in self.api.languages))
         self.assertEqual(self.api.bazarr["general"]["movie_default_profile"], 1)
-        self.assertNotEqual(result["verification"], "passed")
+        self.assertEqual(result["verification"], "passed")
         self.assertTrue(
             all(
                 "rules" not in call[2] and "search" not in call[2]
@@ -543,6 +543,40 @@ class ArrangementConnectionTests(unittest.TestCase):
         outcome = self.apply("maintainerr")
         self.assertEqual(outcome["execution"], "waiting_input")
         self.assertEqual(self.api.writes(), [])
+
+    def test_bazarr_root_arr_endpoint_preserves_empty_base_path(self):
+        self.config["radarr"]["instances"]["Movies"] = self.arr("radarr", 7878, "")
+        self.api.bazarr["general"]["use_radarr"] = True
+        self.api.bazarr["radarr"].update(
+            {"apikey": "fixture-radarr-key", "base_url": ""}
+        )
+
+        result = self.apply("bazarr", operation="recheck")
+
+        self.assertEqual(result["execution"], "already_present", result)
+        self.assertEqual(self.api.bazarr["radarr"]["base_url"], "")
+        self.assertEqual(self.api.writes(), [])
+
+    def test_bazarr_string_profile_select_preserves_native_numeric_id(self):
+        self.config["radarr"]["instances"]["Movies"] = self.arr("radarr", 7878, "")
+        self.api.bazarr["general"].update(
+            {
+                "use_radarr": True,
+                "movie_default_enabled": True,
+                "movie_default_profile": 1,
+            }
+        )
+        self.api.bazarr["radarr"].update(
+            {"apikey": "fixture-radarr-key", "base_url": ""}
+        )
+        payload = self.payload("bazarr")
+        payload["arrangement"]["values"]["bazarr::language_profile"] = "1"
+
+        result = self.apply("bazarr", payload, operation="preview")
+
+        self.assertEqual("already_present", result["execution"], result)
+        self.assertEqual([], result["evidence"]["changes"])
+        self.assertEqual([], self.api.writes())
 
     def test_bazarr_requires_activation_and_rejects_duplicate_arr_family(self):
         result = self.apply("bazarr")

@@ -139,14 +139,24 @@ def _load_yaml(path: str) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _ensure_category(categories: list[Any], name: str, order: int) -> None:
+def _ensure_category(
+    categories: list[Any], name: str, order: int, category_type: str | None = None
+) -> bool:
     for item in categories:
         if (
             isinstance(item, dict)
             and str(item.get("name") or "").lower() == name.lower()
         ):
-            return
-    categories.append({"name": name, "order": order, "priority": 0, "dir": name})
+            # Existing categories remain user-owned; fill only a missing type.
+            if category_type and not str(item.get("type") or "").strip():
+                item["type"] = category_type
+                return True
+            return False
+    item = {"name": name, "order": order, "priority": 0, "dir": name}
+    if category_type:
+        item["type"] = category_type
+    categories.append(item)
+    return True
 
 
 def _sync_arr_instances(instances, service, entries, owned=None):
@@ -744,12 +754,25 @@ def _sync_altmount_config(
         categories = []
         sab_cfg["categories"] = categories
         changed = True
-    before_len = len(categories)
-    _ensure_category(categories, "Default", 0)
-    for idx, name in enumerate(("movies", "tv", "music", "adult"), start=1):
-        _ensure_category(categories, name, idx)
-    if len(categories) != before_len:
-        changed = True
+    changed |= _ensure_category(categories, "Default", 0)
+    for idx, (service, name) in enumerate(_CATEGORY_DEFAULTS.items(), start=1):
+        changed |= _ensure_category(categories, name, idx, service)
+
+    category_orders = []
+    for item in categories:
+        if isinstance(item, dict):
+            try:
+                category_orders.append(int(item.get("order") or 0))
+            except (TypeError, ValueError):
+                continue
+    next_order = max(category_orders, default=0) + 1
+    for entry in arr_entries:
+        service = str(entry.get("service") or "").lower()
+        name = str(entry.get("name") or "").strip()
+        if service in _CATEGORY_DEFAULTS and name:
+            if _ensure_category(categories, name, next_order, service):
+                changed = True
+                next_order += 1
 
     arrs_cfg = data.setdefault("arrs", {})
     if not isinstance(arrs_cfg, dict):

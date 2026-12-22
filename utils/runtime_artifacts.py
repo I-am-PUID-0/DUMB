@@ -85,6 +85,45 @@ def validate_program_boundary(root, *, service_key):
     return _checked_root(root, service_key)
 
 
+def is_protected_riven_python_link(root, path):
+    """Recognize Riven's image-bound relocatable Python 3.13 aliases.
+
+    The DUMB image's Python 3.13 binary uses its /opt/python3.13/bin alias to
+    locate the relocated standard library. Venv links must retain that alias;
+    copying the binary or resolving the alias changes CPython's base prefix.
+    """
+    root = Path(root).absolute()
+    path = Path(path).absolute()
+    try:
+        relative = path.relative_to(root).as_posix()
+    except ValueError:
+        return False
+    if (
+        relative
+        not in {
+            "venv/bin/python",
+            "venv/bin/python3",
+            "venv/bin/python3.13",
+        }
+        or not path.is_symlink()
+    ):
+        return False
+    alias = Path("/opt/python3.13/bin/python3.13")
+    try:
+        expected = alias.resolve(strict=True)
+        target = path.resolve(strict=True)
+        info = target.stat()
+    except OSError:
+        return False
+    return bool(
+        target == expected
+        and stat.S_ISREG(info.st_mode)
+        and info.st_uid in {0, os.geteuid()}
+        and not info.st_mode & 0o022
+        and info.st_mode & 0o111
+    )
+
+
 def _tree_digest(cache, root, *, immutable, service_key):
     root = _checked_root(root, service_key, immutable=immutable)
     excluded = ("bin",) if service_key == "bazarr" else ()
@@ -134,6 +173,8 @@ def _tree_digest(cache, root, *, immutable, service_key):
                     f"Runtime artifact is hard-linked: {path.relative_to(root)}"
                 )
     manifest_options = {}
+    if service_key == "riven_backend":
+        manifest_options["service_key"] = service_key
     if excluded:
         manifest_options["excluded"] = excluded
     if zilean_alias:
@@ -177,6 +218,9 @@ def normalize_candidate(root, *, service_key):
                     os.path.isabs(target)
                     or root not in resolved.parents
                     or not resolved.is_file()
+                ) and not (
+                    service_key == "riven_backend"
+                    and is_protected_riven_python_link(root, path)
                 ):
                     raise ValueError(
                         f"Runtime candidate symlink is unsafe: {path.relative_to(root)}"

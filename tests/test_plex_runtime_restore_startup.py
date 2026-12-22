@@ -41,6 +41,7 @@ class PlexRuntimeRestoreStartupTests(unittest.TestCase):
             process_handler=self.handler,
             start_process=Mock(return_value=(object(), None)),
             stop_process=Mock(),
+            _stop_service_for_update=Mock(return_value=None),
         )
 
     def invoke(self, config=None):

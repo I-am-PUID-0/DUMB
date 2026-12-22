@@ -95,10 +95,13 @@ class AltMountSettingsTests(unittest.TestCase):
             rendered = yaml.safe_load(config_file.read_text(encoding="utf-8"))
             self.assertEqual(rendered["api"]["key_override"], "A" * 33)
             self.assertTrue(rendered["sabnzbd"]["enabled"])
-            self.assertIn(
-                "movies",
-                [category["name"] for category in rendered["sabnzbd"]["categories"]],
-            )
+            categories = {
+                category["name"]: category
+                for category in rendered["sabnzbd"]["categories"]
+            }
+            self.assertEqual("radarr", categories["movies"]["type"])
+            self.assertEqual("radarr", categories["radarr:Usenet"]["type"])
+            self.assertEqual("radarr:Usenet", categories["radarr:Usenet"]["name"])
             self.assertTrue(rendered["arrs"]["enabled"])
             self.assertEqual(
                 rendered["arrs"]["radarr_instances"],

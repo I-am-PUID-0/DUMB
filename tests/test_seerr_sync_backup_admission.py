@@ -1,6 +1,7 @@
 """Real bidirectional admission between Seerr's daemon and cold installation work."""
 
 import json
+import copy
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -187,13 +188,13 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
                 original = {"one||a": {}, "one||b": {}, "two||a": {}}
                 self.state_file.write_text(json.dumps({"failed": original}))
                 cycle = sync._load_sync_state()
-                baseline = cycle["failed"].copy()
-                sync.clear_sync_failures(fingerprint)
-                cycle["failed"]["one||b"] = {}
+                baseline = copy.deepcopy(cycle)
+                sync.clear_failed_sync_requests(fingerprint)
+                cycle["failed"]["one||b"] = {"attempt": 2}
                 cycle["failed"]["new||a"] = {}
                 cycle["requests"] = {"updated": {}}
                 sync._save_sync_state(cycle, baseline)
-                saved = sync.read_sync_state()
+                saved = json.loads(self.state_file.read_text())
                 expected = {"one||b", "new||a"}
                 if fingerprint:
                     expected.add("two||a")
@@ -203,7 +204,8 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
     def test_failed_atomic_replace_preserves_previous_checkpoint(self):
         before = self.state_file.read_bytes()
         with patch("utils.private_files.os.replace", side_effect=OSError("busy")):
-            sync._save_sync_state({"failed": {}}, {})
+            with self.assertRaisesRegex(OSError, "busy"):
+                sync._save_sync_state({"failed": {}}, {})
         self.assertEqual(self.state_file.read_bytes(), before)
 
     def test_unreadable_checkpoint_is_not_overwritten_as_empty(self):

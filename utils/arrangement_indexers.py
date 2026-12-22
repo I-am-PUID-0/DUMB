@@ -83,6 +83,26 @@ def _rows(source, payload):
     return entries
 
 
+def _indexer_is_enabled(row):
+    """Return the enabled state across Prowlarr and native Arr indexers.
+
+    Prowlarr exposes a generic ``enable`` field. Native Radarr/Sonarr/Lidarr/
+    Whisparr indexers may omit it and instead expose the three operation flags.
+    Preserve the generic field's explicit state when present, and otherwise
+    treat an indexer as usable when it enables at least one operation.
+    """
+    if "enable" in row:
+        return row.get("enable") is True
+    return any(
+        row.get(key) is True
+        for key in (
+            "enableRss",
+            "enableAutomaticSearch",
+            "enableInteractiveSearch",
+        )
+    )
+
+
 def _definition(row):
     identity = {
         key: row.get(key)
@@ -345,19 +365,49 @@ def apply_indexers(
     source, _, _ = _scope(action)
     try:
         entries = _rows(source, payload)
-        if not entries:
-            return {
-                "execution": "declined",
-                "verification": "unavailable",
-                "retryable": False,
-                "reason": "No indexer provisioning was selected; existing native indexers are preserved.",
-            }
         writes = operation in {"apply", "retry", "start"}
         client, prefix = _endpoint(
             action, config, payload, client_factory, write=writes
         )
-        definitions = {_definition(row): row for row in _schemas(client, prefix)}
         native = _list(_request(client, "GET", prefix + "/indexer"))
+        if not entries:
+            if native:
+                enabled = sum(_indexer_is_enabled(row) for row in native)
+                if enabled == 0:
+                    return {
+                        "execution": "waiting_input",
+                        "verification": "not_checked",
+                        "retryable": False,
+                        "reason": "Native indexers exist, but all are disabled. Enable at least one usable indexer in the app before this setup step can be considered ready.",
+                        "missing_inputs": [source + "::indexers"],
+                        "evidence": {
+                            "level": "native_indexer_inventory",
+                            "indexer_count": len(native),
+                            "enabled_count": 0,
+                            "disabled_count": len(native),
+                        },
+                    }
+                return {
+                    "execution": "already_present",
+                    "verification": "not_checked",
+                    "retryable": False,
+                    "reason": "Existing native indexers were read back and left unchanged. DUMB did not run connection tests for each provider.",
+                    "evidence": {
+                        "level": "native_indexer_inventory",
+                        "indexer_count": len(native),
+                        "enabled_count": enabled,
+                        "disabled_count": len(native) - enabled,
+                        "connection_tests": "not_run",
+                    },
+                }
+            return {
+                "execution": "waiting_input",
+                "verification": "not_checked",
+                "retryable": False,
+                "reason": "No native indexers were found. Add an indexer in the app or select an existing setup entry.",
+                "missing_inputs": [source + "::indexers"],
+            }
+        definitions = {_definition(row): row for row in _schemas(client, prefix)}
         ledger = _ledger_path(ownership_directory, source + ".indexers", write=False)
         owned = {
             key: record

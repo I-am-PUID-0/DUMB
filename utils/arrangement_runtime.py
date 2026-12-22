@@ -14,6 +14,7 @@ import defusedxml.ElementTree as ET
 from utils.arrangement_http import ApiClient, ApiError
 from utils.arrangement_inputs import resolve_provider_inputs
 from utils.arrangement_plan import resource_config
+from utils.service_lifecycle import service_start_admission
 
 
 def _result(execution, verification="not_checked", reason="", **extra):
@@ -76,6 +77,11 @@ class ArrangementRuntime:
             return json.load(handle)
 
     def start(self, payload):
+        handler = self.process_handler or getattr(self.updater, "process_handler", None)
+        with service_start_admission(handler, "DUMB arrangement"):
+            return self._start_admitted(payload)
+
+    def _start_admitted(self, payload):
         from api.routers.process import UnifiedStartRequest, _run_startup
         from utils.arrangement_plan import project_configuration
         from utils.arrangement_providers import validate_connection_budgets
@@ -309,6 +315,17 @@ class ArrangementRuntime:
         )
 
     def apply(self, action, payload, operation="apply"):
+        handler = self.process_handler or getattr(self.updater, "process_handler", None)
+        process_name = (
+            action.get("process_name")
+            or action.get("service_key")
+            or action.get("source")
+            or "DUMB arrangement action"
+        )
+        with service_start_admission(handler, process_name):
+            return self._apply_admitted(action, payload, operation)
+
+    def _apply_admitted(self, action, payload, operation="apply"):
         if operation == "start":
             operation = "apply"
         return self._normalise_outcome(
@@ -359,6 +376,21 @@ class ArrangementRuntime:
         if action.get("action") == "native_transition":
             return manual_outcome(
                 "The native topology changed outside this setup plan. Create a fresh plan after the guarded wizard finishes."
+            )
+        if (
+            action.get("service_key") == "decypharr"
+            and action.get("action") == "indexers"
+        ):
+            return _result(
+                "not_applicable",
+                "passed",
+                "This Decypharr setup exposes no direct Prowlarr/indexer settings. DUMB does not create duplicate indexer entries here; Prowlarr-to-Arr connectivity is checked by separate tasks.",
+                retryable=False,
+                evidence={
+                    "level": "supported_adapter_scope",
+                    "direct_prowlarr_settings": False,
+                    "related_checks": "prowlarr_arr_connections",
+                },
             )
         if uses_legacy_adapter(action, proposed, payload):
             return manual_outcome()

@@ -1,4 +1,3 @@
-from utils.lifecycle_guard import require_stopped
 from utils.config_loader import CONFIG_MANAGER
 from utils.download import Downloader
 from utils.global_logger import logger
@@ -64,6 +63,16 @@ UI_SERVICE_DEFS = [
         "name": "audiobookshelf",
         "config_key": "audiobookshelf",
         "path": "/audiobookshelf/",
+    },
+    {
+        "name": "navidrome",
+        "config_key": "navidrome",
+        "path_prefix": "/navidrome",
+    },
+    {
+        "name": "kavita",
+        "config_key": "kavita",
+        "path_prefix": "/kavita",
     },
     {"name": "chaptarr", "config_key": "chaptarr", "path": "/chaptarr/"},
     {"name": "sabnzbd", "config_key": "sabnzbd", "path": "/sabnzbd/"},
@@ -514,11 +523,9 @@ def generate_traefik_config(services: List[Dict[str, Any]]) -> Dict[str, Any]:
             # Skip prefix middleware for services where path already handles routing
             # Emby/Jellyfin use path_prefix="/web" but path="/web/index.html" handles root
             # The negative lookahead regex isn't supported by Go regex engine
-            if service.get("config_key") == "cleanuparr":
-                # The document adapter removes the native base from browser
-                # URLs, but the native server still needs it for assets, APIs
-                # and hubs. Normalize an already-prefixed path before adding
-                # it exactly once. Both rules use Go/RE2-compatible syntax.
+            if service.get("config_key") in {"cleanuparr", "navidrome", "kavita"}:
+                # Normalize an already-prefixed path before adding the native
+                # base exactly once. Both rules use Go/RE2-compatible syntax.
                 normalize_base = f"{service_name}_native_base"
                 traefik_config["http"]["middlewares"][normalize_base] = {
                     "replacePathRegex": {
@@ -910,7 +917,21 @@ def _setup_traefik_locked(
     if not _traefik_version_matches(pinned_version):
         process_name = traefik_config.get("process_name", "Traefik")
         if process_name in process_handler.process_names:
-            require_stopped(process_handler.stop_process(process_name))
+            stop_result = process_handler.stop_process(process_name)
+            if stop_result is False or (
+                isinstance(stop_result, tuple)
+                and bool(stop_result)
+                and stop_result[0] is False
+            ):
+                reason = (
+                    stop_result[1]
+                    if isinstance(stop_result, tuple) and len(stop_result) > 1
+                    else None
+                )
+                detail = f"Could not stop {process_name}; its binary was not replaced."
+                if reason:
+                    detail = f"{detail} {reason}"
+                return False, detail
     if configure_only:
         traefik_bin = get_traefik_bin()
         if not os.path.exists(traefik_bin):

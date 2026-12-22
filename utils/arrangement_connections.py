@@ -736,7 +736,7 @@ def _consumer_connections(
     source, family, _ = _scope(action)
     values = _values(payload)
     selected = _value(values, source, "arr_instances")
-    if not isinstance(selected, list) or not selected:
+    if not isinstance(selected, list):
         raise InputNeeded(
             "Select the exact Arr instances to connect.", [f"{source}::arr_instances"]
         )
@@ -744,6 +744,20 @@ def _consumer_connections(
         not isinstance(identifier, str) for identifier in selected
     ):
         raise InputNeeded("Choose a bounded list of Arr instance identities.")
+    if not selected:
+        evidence = {"level": "accepted_routing_choice", "targets": []}
+        if operation in {"start", "apply", "retry", "verify", "recheck"}:
+            return _outcome(
+                "applied" if operation == "apply" else "already_present",
+                "The explicit Arr assignment selects no connections; existing native connections are preserved.",
+                verification="passed",
+                evidence=evidence,
+            )
+        return _outcome(
+            "waiting_input",
+            "The empty Arr assignment is recorded. Apply or recheck it to finish this setup task; existing native connections are preserved.",
+            evidence=evidence,
+        )
     client, _ = _client(config, source, values, factory)
     path = _ledger_path(ownership_directory, source)
     ownership = read_ownership(path)
@@ -1039,7 +1053,7 @@ def _bazarr(
         desired = {
             "ip": parsed.hostname,
             "port": parsed.port or (443 if parsed.scheme == "https" else 80),
-            "base_url": parsed.path or "/",
+            "base_url": parsed.path,
             "ssl": parsed.scheme == "https",
             "apikey": target["key"],
         }
@@ -1076,17 +1090,30 @@ def _bazarr(
     profile = _value(values, source, "language_profile")
     if profile not in (None, ""):
         profiles = _list(_request(client, "GET", "/api/system/languages/profiles"))
-        if str(profile) not in {str(row.get("profileId")) for row in profiles}:
+        profile_record = next(
+            (row for row in profiles if str(row.get("profileId")) == str(profile)),
+            None,
+        )
+        if profile_record is None:
             raise InputNeeded(
                 "Choose an existing Bazarr language profile; create a new profile in Bazarr first."
             )
+        native_profile = profile_record.get("profileId")
+        if (
+            isinstance(native_profile, bool)
+            or not isinstance(native_profile, (int, str))
+            or native_profile == ""
+        ):
+            raise UnsupportedContract(
+                "Bazarr returned a language profile without a supported native identifier."
+            )
         for target in targets:
             kind = "movie" if target["family"] == "radarr" else "serie"
-            if str(general.get(f"{kind}_default_profile")) != str(profile):
-                form[f"settings-general-{kind}_default_profile"] = str(profile)
+            if str(general.get(f"{kind}_default_profile")) != str(native_profile):
+                form[f"settings-general-{kind}_default_profile"] = str(native_profile)
             if not general.get(f"{kind}_default_enabled"):
                 form[f"settings-general-{kind}_default_enabled"] = "true"
-            general_expected[f"{kind}_default_profile"] = str(profile)
+            general_expected[f"{kind}_default_profile"] = native_profile
             general_expected[f"{kind}_default_enabled"] = True
     before_fields = {
         family + "." + key: (settings.get(family) or {}).get(key)
@@ -1206,11 +1233,18 @@ def _bazarr(
         )
     return _outcome(
         "applied" if form else "already_present",
-        "Bazarr connection fields were read back. Target authentication was checked from DUMB; configure subtitle providers separately.",
-        evidence=[
-            {"method": "configuration_readback", "result": "passed"},
-            {"method": "target_authenticated_from_controller", "result": "passed"},
-        ],
+        (
+            "Bazarr connection fields were read back. Target authentication was checked from DUMB; configure subtitle providers separately."
+            if targets
+            else "Bazarr connection fields were read back; no Arr integrations are selected. Configure subtitle providers separately."
+        ),
+        verification="passed",
+        evidence=[{"method": "configuration_readback", "result": "passed"}]
+        + (
+            [{"method": "target_authenticated_from_controller", "result": "passed"}]
+            if targets
+            else []
+        ),
     )
 
 

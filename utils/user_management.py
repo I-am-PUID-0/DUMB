@@ -35,6 +35,8 @@ NETWORK_FILESYSTEM_TYPES = {
     "sshfs",
 }
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
+MANAGED_CONFIG_MAX_ENTRIES = 100000
+MANAGED_CONFIG_MAX_DEPTH = 64
 PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
     {
         ".dumb-setup",
@@ -394,20 +396,29 @@ def _set_user_password(username, hashed_password):
 
 
 def chown_single(path, user_id, group_id):
-    info = os.stat(path, follow_symlinks=False)
-    if (info.st_uid, info.st_gid) == (user_id, group_id):
-        return
-    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-        raise ValueError(f"Refusing to change shared file ownership: {path}")
-    os.chown(path, user_id, group_id, follow_symlinks=False)
-    after = os.stat(path, follow_symlinks=False)
-    if not os.path.samestat(info, after) or (after.st_uid, after.st_gid) != (
-        user_id,
-        group_id,
-    ):
-        raise OSError(
-            f"Ownership change could not be verified for {path}; check host mount permissions."
-        )
+    try:
+        stat_info = os.stat(path, follow_symlinks=False)
+        if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
+            return True, None
+        if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
+            raise ValueError(f"Refusing to change shared file ownership: {path}")
+        os.chown(path, user_id, group_id, follow_symlinks=False)
+        updated_stat = os.stat(path, follow_symlinks=False)
+        if (
+            not os.path.samestat(stat_info, updated_stat)
+            or updated_stat.st_uid != user_id
+            or updated_stat.st_gid != group_id
+        ):
+            raise OSError(
+                f"filesystem kept ownership {updated_stat.st_uid}:{updated_stat.st_gid}"
+            )
+        return True, None
+    except FileNotFoundError:
+        return True, None
+    except Exception as error:
+        message = f"Error changing ownership of '{path}': {error}"
+        logger.error(message)
+        raise RuntimeError(message) from error
 
 
 def _decode_mountinfo_path(value):
@@ -469,7 +480,9 @@ def _mounted_paths():
 
 def _chown_discovered_entry(path, user_id, group_id):
     try:
-        chown_single(path, user_id, group_id)
+        success, error = chown_single(path, user_id, group_id)
+        if not success:
+            raise OSError(error or f"Ownership could not be verified for {path}.")
     except FileNotFoundError:
         # SQLite can unlink WAL/SHM sidecars between enumeration and repair.
         # A replacement, inaccessible path or missing required root is not OK.
@@ -480,8 +493,30 @@ def _chown_discovered_entry(path, user_id, group_id):
         raise
 
 
-def chown_recursive(directory, user_id, group_id):
+def chown_recursive(
+    directory, user_id, group_id, *, allow_mounted_root_descendants=False
+):
+    """Repair descendants, optionally beneath a root mount checked by the caller."""
     try:
+        try:
+            root_stat = os.lstat(directory)
+        except FileNotFoundError:
+            return True, None
+        if stat.S_ISLNK(root_stat.st_mode):
+            return chown_single(directory, user_id, group_id)
+
+        root_path = os.path.normpath(os.path.abspath(directory))
+        mounted_paths = {
+            os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
+        }
+        if root_path in mounted_paths and not allow_mounted_root_descendants:
+            if (root_stat.st_uid, root_stat.st_gid) == (user_id, group_id):
+                return True, None
+            return False, (
+                f"Mounted path '{directory}' must be owned on the host by "
+                f"{user_id}:{group_id}; no ownership change was attempted."
+            )
+
         max_workers = get_dynamic_workers(directory)
         start_time = time.time()
         logger.debug(
@@ -489,43 +524,80 @@ def chown_recursive(directory, user_id, group_id):
             max_workers,
             _filesystem_type(directory) or "unknown filesystem",
         )
-        if not os.path.lexists(directory):
-            return True, None
-        if os.path.islink(directory):
-            chown_single(directory, user_id, group_id)
-            return True, None
-
-        def fail(error):
-            raise error
-
-        mounts = _mounted_paths()
+        ownership_errors = []
         submitted = 0
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        pending = []
+
+        def finish_pending():
+            nonlocal pending
+            for entry_path, future in pending:
+                try:
+                    success, error = future.result()
+                except Exception as worker_error:
+                    ownership_errors.append(
+                        f"Error changing ownership of '{entry_path}': {worker_error}"
+                    )
+                    continue
+                if not success:
+                    ownership_errors.append(
+                        error or f"Ownership could not be verified for '{entry_path}'."
+                    )
             pending = []
-            for root, dirs, files in os.walk(directory, onerror=fail):
-                dirs[:] = [
-                    name for name in dirs if os.path.join(root, name) not in mounts
-                ]
-                for name in dirs + files:
-                    if os.path.join(root, name) in mounts:
+
+        def record_walk_error(error):
+            ownership_errors.append(str(error))
+
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            for root, dirs, files in os.walk(
+                directory, followlinks=False, onerror=record_walk_error
+            ):
+                root_abs = os.path.normpath(os.path.abspath(root))
+                if root_abs in mounted_paths and not (
+                    allow_mounted_root_descendants and root_abs == root_path
+                ):
+                    dirs[:] = []
+                    continue
+                safe_dirs = []
+                for name in dirs:
+                    entry_path = os.path.join(root, name)
+                    entry_abs = os.path.normpath(os.path.abspath(entry_path))
+                    if entry_abs in mounted_paths:
                         continue
+                    safe_dirs.append(name)
                     pending.append(
-                        executor.submit(
-                            _chown_discovered_entry,
-                            os.path.join(root, name),
-                            user_id,
-                            group_id,
+                        (
+                            entry_path,
+                            executor.submit(
+                                chown_single, entry_path, user_id, group_id
+                            ),
                         )
                     )
                     submitted += 1
                     if len(pending) >= max_workers * 4:
-                        for future in pending:
-                            future.result()
-                        pending.clear()
-            for future in pending:
-                future.result()
-            chown_single(directory, user_id, group_id)
+                        finish_pending()
+                dirs[:] = safe_dirs
+                for name in files:
+                    entry_path = os.path.join(root, name)
+                    if os.path.normpath(os.path.abspath(entry_path)) in mounted_paths:
+                        continue
+                    pending.append(
+                        (
+                            entry_path,
+                            executor.submit(
+                                chown_single, entry_path, user_id, group_id
+                            ),
+                        )
+                    )
+                    submitted += 1
+                    if len(pending) >= max_workers * 4:
+                        finish_pending()
+
+            pending.append(
+                (directory, executor.submit(chown_single, directory, user_id, group_id))
+            )
             submitted += 1
+            finish_pending()
+
         end_time = time.time()
         logger.debug(
             "chown_recursive for %s checked %s entries in %.2f seconds",
@@ -533,9 +605,231 @@ def chown_recursive(directory, user_id, group_id):
             submitted,
             end_time - start_time,
         )
+        if ownership_errors:
+            details = "; ".join(str(error) for error in ownership_errors[:10])
+            if len(ownership_errors) > 10:
+                details += f"; and {len(ownership_errors) - 10} more error(s)"
+            message = (
+                f"Could not ensure ownership under '{directory}' for "
+                f"{len(ownership_errors)} item(s): {details}"
+            )
+            logger.error(message)
+            return False, message
         return True, None
-    except Exception as e:
-        return False, f"Error changing ownership of '{directory}': {e}"
+    except Exception as error:
+        return False, f"Error changing ownership of '{directory}': {error}"
+
+
+def _require_ownership(operation_result, path):
+    success, error = operation_result
+    if not success:
+        raise RuntimeError(error or f"Could not ensure managed ownership of '{path}'.")
+
+
+def _chown_config_entry_at(directory_fd, name, user_id, group_id, config_mount_id):
+    try:
+        entry_fd = os.open(
+            name,
+            os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC,
+            dir_fd=directory_fd,
+        )
+    except FileNotFoundError:
+        return
+    try:
+        entry_mount_id = _controller_state_mount_id(entry_fd)
+        info = os.fstat(entry_fd)
+    finally:
+        os.close(entry_fd)
+    if entry_mount_id != config_mount_id:
+        if info.st_uid != user_id or info.st_gid != group_id:
+            raise ValueError(
+                f"Nested mount '{name}' is owned by "
+                f"{info.st_uid}:{info.st_gid}; "
+                f"set its ownership on the host to {user_id}:{group_id}."
+            )
+        logger.debug(
+            "Skipping nested config mount %s; " "its ownership is managed by the host.",
+            name,
+        )
+        return
+    if info.st_uid == user_id and info.st_gid == group_id:
+        return
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Refusing to change shared file ownership: {name}")
+    os.chown(
+        name,
+        user_id,
+        group_id,
+        dir_fd=directory_fd,
+        follow_symlinks=False,
+    )
+    updated = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    if updated.st_uid != user_id or updated.st_gid != group_id:
+        raise OSError(f"filesystem kept ownership {updated.st_uid}:{updated.st_gid}")
+
+
+def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id):
+    """Repair managed config ownership without following links or nested mounts."""
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        try:
+            root_stat = os.lstat(directory)
+        except FileNotFoundError:
+            return True, None
+        if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
+            entry_fd = os.open(
+                directory,
+                os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC,
+            )
+            try:
+                entry_mount_id = _controller_state_mount_id(entry_fd)
+                entry_info = os.fstat(entry_fd)
+            finally:
+                os.close(entry_fd)
+            if entry_mount_id != config_mount_id:
+                if entry_info.st_uid != user_id or entry_info.st_gid != group_id:
+                    raise ValueError(
+                        "Nested mount is owned by "
+                        f"{entry_info.st_uid}:{entry_info.st_gid}; "
+                        f"set its ownership on the host to {user_id}:{group_id}."
+                    )
+                logger.debug(
+                    "Skipping nested config mount %s; "
+                    "its ownership is managed by the host.",
+                    directory,
+                )
+                return True, None
+            return chown_single(directory, user_id, group_id)
+
+        root_fd = os.open(directory, flags)
+        try:
+            entry_mount_id = _controller_state_mount_id(root_fd)
+            root_info = os.fstat(root_fd)
+        finally:
+            os.close(root_fd)
+        if entry_mount_id != config_mount_id:
+            if root_info.st_uid != user_id or root_info.st_gid != group_id:
+                raise ValueError(
+                    "Nested mount is owned by "
+                    f"{root_info.st_uid}:{root_info.st_gid}; "
+                    f"set its ownership on the host to {user_id}:{group_id}."
+                )
+            logger.debug(
+                "Skipping nested config mount %s; "
+                "its ownership is managed by the host.",
+                directory,
+            )
+            return True, None
+
+        checked = 0
+        repaired = 0
+        depth_skipped = 0
+        entry_limit_reached = False
+
+        for current_root, directories, files, directory_fd in os.fwalk(
+            directory, topdown=True, follow_symlinks=False
+        ):
+            if _controller_state_mount_id(directory_fd) != config_mount_id:
+                raise ValueError("Config mount changed during ownership repair.")
+            relative_root = os.path.relpath(current_root, directory)
+            depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
+            if depth > MANAGED_CONFIG_MAX_DEPTH:
+                # Bound one startup's work without making a large but otherwise
+                # usable installation fail to start. fwalk will not descend
+                # further into this branch; other siblings remain checkable.
+                directories[:] = []
+                depth_skipped += 1
+                continue
+            if relative_root == ".":
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
+            info = os.fstat(directory_fd)
+            if info.st_uid != user_id or info.st_gid != group_id:
+                os.fchown(directory_fd, user_id, group_id)
+                updated = os.fstat(directory_fd)
+                if updated.st_uid != user_id or updated.st_gid != group_id:
+                    raise OSError(
+                        f"filesystem kept ownership {updated.st_uid}:{updated.st_gid}"
+                    )
+                repaired += 1
+
+            for name in tuple(directories):
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
+                child_info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                if stat.S_ISLNK(child_info.st_mode) or not stat.S_ISDIR(
+                    child_info.st_mode
+                ):
+                    directories.remove(name)
+                    _chown_config_entry_at(
+                        directory_fd, name, user_id, group_id, config_mount_id
+                    )
+                    continue
+
+                child_fd = os.open(name, flags, dir_fd=directory_fd)
+                try:
+                    child_mount_id = _controller_state_mount_id(child_fd)
+                    child_info = os.fstat(child_fd)
+                finally:
+                    os.close(child_fd)
+                if child_mount_id != config_mount_id:
+                    directories.remove(name)
+                    if child_info.st_uid != user_id or child_info.st_gid != group_id:
+                        raise ValueError(
+                            f"Nested mount '{os.path.join(current_root, name)}' "
+                            f"is owned by {child_info.st_uid}:{child_info.st_gid}; "
+                            f"set its ownership on the host to {user_id}:{group_id}."
+                        )
+                    logger.debug(
+                        "Skipping nested config mount %s; "
+                        "its ownership is managed by the host.",
+                        os.path.join(current_root, name),
+                    )
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
+
+            for name in files:
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
+                _chown_config_entry_at(
+                    directory_fd, name, user_id, group_id, config_mount_id
+                )
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
+
+        if depth_skipped:
+            logger.warning(
+                "Config ownership check for %s skipped %s branch(es) deeper than %s levels.",
+                directory,
+                depth_skipped,
+                MANAGED_CONFIG_MAX_DEPTH,
+            )
+        if entry_limit_reached:
+            logger.warning(
+                "Config ownership check for %s stopped after %s entries; remaining entries were left unchanged.",
+                directory,
+                checked,
+            )
+
+        logger.debug(
+            "Config ownership check for %s checked %s entries and repaired %s.",
+            directory,
+            checked,
+            repaired,
+        )
+        return True, None
+    except Exception as error:
+        return False, f"Error repairing startup ownership of '{directory}': {error}"
 
 
 def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
@@ -606,10 +900,20 @@ def chown_startup_directory(
     controller_uid=None,
     controller_gid=None,
 ):
-    """Repair mismatched top-level ownership without walking healthy subtrees."""
+    """Verify and repair managed config ownership, including nested entries."""
     try:
         os.makedirs(directory, exist_ok=True)
-        chown_single(directory, user_id, group_id)
+        root_owned, ownership_error = chown_single(directory, user_id, group_id)
+        if not root_owned:
+            return False, ownership_error
+        config_fd = os.open(
+            directory,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+        )
+        try:
+            config_mount_id = _controller_state_mount_id(config_fd)
+        finally:
+            os.close(config_fd)
         controller_owned_entries = frozenset(controller_owned_entries or ())
         controller_uid = os.geteuid() if controller_uid is None else controller_uid
         controller_gid = os.getegid() if controller_gid is None else controller_gid
@@ -657,22 +961,18 @@ def chown_startup_directory(
                     stat_info = entry.stat(follow_symlinks=False)
                 except FileNotFoundError:
                     continue
+                success, error = _reconcile_managed_config_tree(
+                    entry.path, user_id, group_id, config_mount_id
+                )
+                if not success:
+                    return False, error
                 if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
                     skipped += 1
-                    continue
-                if entry.path in mounted_paths:
-                    raise ValueError(
-                        f"Check host ownership of mounted path {entry.path}; expected {user_id}:{group_id}."
-                    )
-                repaired.append(entry.path)
-                if entry.is_dir(follow_symlinks=False):
-                    success, error = chown_recursive(entry.path, user_id, group_id)
-                    if not success:
-                        return False, error
                 else:
-                    _chown_discovered_entry(entry.path, user_id, group_id)
+                    repaired.append(entry.path)
         logger.debug(
-            "Startup ownership check for %s skipped %s healthy top-level trees and repaired %s.",
+            "Startup ownership check for %s checked %s top-level entries "
+            "and repaired %s.",
             directory,
             skipped,
             len(repaired),
@@ -798,7 +1098,7 @@ def migrate_and_symlink(
         if not os.path.exists(data_path):
             os.makedirs(data_path, exist_ok=True)
             logger.debug(f"Created data path: {data_path}")
-            chown_recursive(data_path, user_id, group_id)
+            _require_ownership(chown_recursive(data_path, user_id, group_id), data_path)
 
         def empty_dir(path):
             return not os.path.exists(path) or (
@@ -816,7 +1116,9 @@ def migrate_and_symlink(
                     shutil.copytree(
                         original_path, data_path, dirs_exist_ok=True, symlinks=True
                     )
-                    chown_recursive(data_path, user_id, group_id)
+                    _require_ownership(
+                        chown_recursive(data_path, user_id, group_id), data_path
+                    )
                     original_size = sum(
                         os.path.getsize(os.path.join(root, file))
                         for root, _, files in os.walk(original_path)
@@ -951,6 +1253,7 @@ def migrate_symlinks():
                 ("/profilarr", os.path.join(data_root, "profilarr")),
                 ("/pulsarr", os.path.join(data_root, "pulsarr")),
                 ("/maintainerr", os.path.join(data_root, "maintainerr")),
+                ("/kometa", os.path.join(data_root, "kometa")),
                 ("/aiostreams", os.path.join(data_root, "aiostreams")),
                 ("/audiobookshelf", os.path.join(data_root, "audiobookshelf")),
                 ("/chaptarr", os.path.join(data_root, "chaptarr")),
@@ -1046,17 +1349,26 @@ def create_system_user(username="DUMB"):
 
     try:
         start_time = time.time()
+        user_check_start = time.time()
+        existing_user = None
         try:
-            account = pwd.getpwnam(username)
+            existing_user = pwd.getpwnam(username)
         except KeyError:
-            account = None
-        if account is not None and (account.pw_uid, account.pw_gid) != (
-            user_id,
-            group_id,
+            logger.info(f"User '{username}' does not exist. Creating user...")
+        user_check_end = time.time()
+        logger.debug(f"User check took {user_check_end - user_check_start:.2f} seconds")
+
+        if existing_user is not None and (
+            existing_user.pw_uid != user_id or existing_user.pw_gid != group_id
         ):
             raise ValueError(
-                "Managed account UID/GID mismatch; verify PUID and PGID before starting."
+                f"Existing user '{username}' has UID:GID "
+                f"{existing_user.pw_uid}:{existing_user.pw_gid}, but "
+                f"configured PUID/PGID are {user_id}:{group_id}. Align the "
+                "configured IDs with the existing account or perform a "
+                "controlled account and persistent-data ownership migration."
             )
+
         group_check_start = time.time()
         try:
             grp.getgrgid(group_id)
@@ -1070,42 +1382,34 @@ def create_system_user(username="DUMB"):
             f"Group check/creation took {group_check_end - group_check_start:.2f} seconds"
         )
 
-        user_check_start = time.time()
-        if account is not None:
-            ensure_gpu_group_membership(username)
-            ok, error = chown_startup_directory(
-                "/config",
+        home_dir = f"/home/{username}"
+        os.makedirs(home_dir, exist_ok=True)
+        if existing_user is not None:
+            logger.debug(
+                "User '%s' already exists with configured UID:GID %s:%s.",
+                username,
                 user_id,
                 group_id,
-                controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
             )
-            if not ok:
-                raise RuntimeError(error)
-            migrate_symlinks()
-            return
-        logger.info(f"User '{username}' does not exist. Creating user...")
-        user_check_end = time.time()
-        logger.debug(f"User check took {user_check_end - user_check_start:.2f} seconds")
-
-        home_dir = f"/home/{username}"
-        if not os.path.exists(home_dir):
-            os.makedirs(home_dir)
-
-        passwd_write_start = time.time()
-        with open("/etc/passwd", "a") as passwd_file:
-            passwd_file.write(
-                f"{username}:x:{user_id}:{group_id}::/home/{username}:/bin/bash\n"
+        else:
+            passwd_write_start = time.time()
+            with open("/etc/passwd", "a") as passwd_file:
+                passwd_file.write(
+                    f"{username}:x:{user_id}:{group_id}::/home/{username}:/bin/bash\n"
+                )
+            passwd_write_end = time.time()
+            logger.debug(
+                "Writing to /etc/passwd took %.2f seconds",
+                passwd_write_end - passwd_write_start,
             )
-        passwd_write_end = time.time()
-        logger.debug(
-            f"Writing to /etc/passwd took {passwd_write_end - passwd_write_start:.2f} seconds"
-        )
+            user_password = _generate_user_password()
+            hashed_password = _hash_user_password(user_password)
+            _set_user_password(username, hashed_password)
+            logger.info(
+                "Password set for user '%s'. Stored securely in memory.", username
+            )
 
         ensure_gpu_group_membership(username)
-        user_password = _generate_user_password()
-        hashed_password = _hash_user_password(user_password)
-        _set_user_password(username, hashed_password)
-        logger.info(f"Password set for user '{username}'. Stored securely in memory.")
 
         zurg_dir = "/zurg"
         log_dir = config.get("dumb").get("log_dir")
@@ -1117,25 +1421,35 @@ def create_system_user(username="DUMB"):
         rclone_instances = config.get("rclone", {}).get("instances", {})
 
         chown_start = time.time()
-        os.chown(zurg_dir, user_id, group_id)
+        # Create the managed fallback directory before checking its ownership.
+        # Otherwise chown_single() treats the missing path as a no-op and the
+        # directory is then created with root ownership below.
         os.makedirs(debrid_mount_base_dir, exist_ok=True)
-        debrid_stat = os.stat(debrid_mount_base_dir)
-        if debrid_stat.st_uid != user_id or debrid_stat.st_gid != group_id:
-            logger.debug(
-                "Changing ownership of %s to %s:%s",
-                debrid_mount_base_dir,
+        mounted_paths = {
+            os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
+        }
+        for path in (zurg_dir, debrid_mount_base_dir):
+            normalized = os.path.normpath(os.path.abspath(path))
+            ownership = (
+                chown_recursive(path, user_id, group_id)
+                if normalized in mounted_paths
+                else chown_single(path, user_id, group_id)
+            )
+            _require_ownership(ownership, path)
+        normalized_log_dir = os.path.normpath(os.path.abspath(log_dir))
+        if normalized_log_dir in mounted_paths:
+            # Repair the exact managed log mount root before recursive ownership
+            # traversal skips mounted roots. Nested mounts remain untouched.
+            _require_ownership(chown_single(log_dir, user_id, group_id), log_dir)
+        _require_ownership(
+            chown_recursive(
+                log_dir,
                 user_id,
                 group_id,
-            )
-            os.chown(debrid_mount_base_dir, user_id, group_id)
-        else:
-            logger.debug(
-                "Directory %s is already owned by %s:%s",
-                debrid_mount_base_dir,
-                user_id,
-                group_id,
-            )
-        chown_recursive(log_dir, user_id, group_id)
+                allow_mounted_root_descendants=normalized_log_dir in mounted_paths,
+            ),
+            log_dir,
+        )
         config_ownership_ok, config_ownership_error = chown_startup_directory(
             config_dir,
             user_id,
@@ -1145,33 +1459,34 @@ def create_system_user(username="DUMB"):
             controller_gid=os.getegid(),
         )
         if not config_ownership_ok:
-            raise RuntimeError(config_ownership_error)
-        chown_recursive(riven_dir, user_id, group_id)
-        chown_recursive(home_dir, user_id, group_id)
-        chown_recursive(zilean_dir, user_id, group_id)
+            raise RuntimeError(
+                config_ownership_error
+                or "Could not ensure ownership of the managed config directory."
+            )
+        _require_ownership(chown_recursive(riven_dir, user_id, group_id), riven_dir)
+        _require_ownership(chown_recursive(home_dir, user_id, group_id), home_dir)
+        _require_ownership(chown_recursive(zilean_dir, user_id, group_id), zilean_dir)
         _prepare_managed_cli_runtime()
 
         for instance_name, instance_config in rclone_instances.items():
             if instance_config.get("enabled", False):
                 rclone_dir = instance_config.get("mount_dir")
                 if rclone_dir and os.path.exists(rclone_dir):
-                    stat_info = os.stat(rclone_dir)
-                    if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
-                        logger.debug(
-                            f"Directory {rclone_dir} is already owned by {user_id}:{group_id}"
-                        )
+                    if (
+                        is_mount(rclone_dir)
+                        or os.path.realpath(rclone_dir) in _mounted_paths()
+                    ):
+                        stat_info = os.stat(rclone_dir, follow_symlinks=False)
+                        if stat_info.st_uid != user_id or stat_info.st_gid != group_id:
+                            raise RuntimeError(
+                                f"Mounted Rclone path '{rclone_dir}' for {instance_name} "
+                                f"must be owned on the host by {user_id}:{group_id}."
+                            )
                     else:
-                        logger.debug(
-                            f"Directory {rclone_dir} is not owned by {user_id}:{group_id}, changing ownership"
+                        _require_ownership(
+                            chown_single(rclone_dir, user_id, group_id),
+                            f"rclone mount directory '{rclone_dir}' for {instance_name}",
                         )
-                        logger.debug(
-                            f"Changing ownership of {rclone_dir} for {instance_name}"
-                        )
-                        if (
-                            not is_mount(rclone_dir)
-                            and os.path.realpath(rclone_dir) not in _mounted_paths()
-                        ):
-                            chown_single(rclone_dir, user_id, group_id)
                 else:
                     logger.warning(
                         f"Mount directory for {instance_name} does not exist or is not set: {rclone_dir}"

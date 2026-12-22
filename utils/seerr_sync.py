@@ -11,11 +11,19 @@ from utils.private_files import atomic_write_private_text
 from utils.config_loader import CONFIG_MANAGER
 from utils.url_security import safe_request, safe_urlopen
 from typing import Optional
-import json, os, time, threading, urllib.request, urllib.error
+import copy
+import json
+import os
+import tempfile
+import time
+import threading
+import urllib.request
+import urllib.error
 
 _SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 _SYNC_THREAD = None
-_STATE_LOCK = threading.RLock()
+_SYNC_STATE_LOCK = threading.RLock()
+_STATE_LOCK = _SYNC_STATE_LOCK
 
 # Request status constants from Seerr API
 REQUEST_STATUS_PENDING = 1
@@ -23,59 +31,103 @@ REQUEST_STATUS_APPROVED = 2
 REQUEST_STATUS_DECLINED = 3
 
 
-def read_sync_state() -> dict:
-    with _STATE_LOCK:
+def _empty_sync_state() -> dict:
+    return {"last_poll_ts": None, "requests": {}, "failed": {}}
+
+
+def _load_sync_state_unlocked(default_state: Optional[dict] = None) -> dict:
+    fallback = _empty_sync_state() if default_state is None else default_state
+    if os.path.exists(_SYNC_STATE_FILE):
         try:
             with open(_SYNC_STATE_FILE, "r") as f:
                 state = json.load(f)
-                if not isinstance(state, dict) or not isinstance(
-                    state.get("failed", {}), dict
-                ):
-                    raise ValueError("Invalid Seerr sync state")
-                return state
-        except FileNotFoundError:
-            return {}
+                if isinstance(state, dict):
+                    return state
+                raise ValueError("Seerr sync state must contain a JSON object.")
+        except Exception as e:
+            logger.error(
+                "Seerr sync state could not be loaded; refusing to replace it."
+            )
+            raise ValueError(
+                "Seerr sync state is unreadable; refusing to replace it."
+            ) from e
+    return copy.deepcopy(fallback)
 
 
-def _load_sync_state() -> dict:
-    return read_sync_state() or {"last_poll_ts": None, "requests": {}, "failed": {}}
+def _load_sync_state(default_state: Optional[dict] = None) -> dict:
+    """Load persistent sync state while excluding concurrent state writers."""
+    with _SYNC_STATE_LOCK:
+        return _load_sync_state_unlocked(default_state)
 
 
-def _write_sync_state(state):
+_MISSING = object()
+
+
+def _merge_sync_state(latest: dict, baseline: dict, updated: dict) -> dict:
+    """Apply only this sync cycle's state changes to the latest file state."""
+    merged = copy.deepcopy(latest)
+    for key in baseline.keys() | updated.keys():
+        old_value = baseline.get(key, _MISSING)
+        new_value = updated.get(key, _MISSING)
+        if old_value == new_value:
+            continue
+
+        if isinstance(old_value, dict) and isinstance(new_value, dict):
+            current_value = latest.get(key)
+            merged_value = (
+                copy.deepcopy(current_value) if isinstance(current_value, dict) else {}
+            )
+            for item_key in old_value.keys() | new_value.keys():
+                old_item = old_value.get(item_key, _MISSING)
+                new_item = new_value.get(item_key, _MISSING)
+                if old_item == new_item:
+                    continue
+                if new_item is _MISSING:
+                    merged_value.pop(item_key, None)
+                else:
+                    merged_value[item_key] = copy.deepcopy(new_item)
+            merged[key] = merged_value
+        elif new_value is _MISSING:
+            merged.pop(key, None)
+        else:
+            merged[key] = copy.deepcopy(new_value)
+    return merged
+
+
+def _write_sync_state_unlocked(state: dict) -> None:
     atomic_write_private_text(_SYNC_STATE_FILE, json.dumps(state, indent=2))
 
 
-def clear_sync_failures(fingerprint):
-    with _STATE_LOCK:
-        state = read_sync_state()
-        failed = state.get("failed")
-        if not failed:
-            return None
-        keys = [
-            key
-            for key in failed
-            if not fingerprint or key.startswith(f"{fingerprint}||")
-        ]
-        if keys:
-            for key in keys:
-                del failed[key]
-            _write_sync_state(state)
-        return len(keys)
+def _save_sync_state(state: dict, baseline_state: Optional[dict] = None) -> None:
+    """Persist state atomically and merge cycle changes with concurrent edits."""
+    with _SYNC_STATE_LOCK:
+        state_to_save = state
+        if baseline_state is not None:
+            latest = _load_sync_state_unlocked()
+            state_to_save = _merge_sync_state(latest, baseline_state, state)
+        _write_sync_state_unlocked(state_to_save)
 
 
-def _save_sync_state(state: dict, original_failures: dict) -> None:
-    """The poller owns request state, but the API can clear failures during I/O."""
-    try:
-        with _STATE_LOCK:
-            if original_failures:
-                current = read_sync_state().get("failed", {})
-                failed = state.get("failed", {})
-                for key, previous in original_failures.items():
-                    if key not in current and key in failed and failed[key] is previous:
-                        del failed[key]
-            _write_sync_state(state)
-    except Exception as e:
-        logger.warning("Failed to save seerr sync state: %s", e)
+def clear_failed_sync_requests(fingerprint: Optional[str] = None) -> int:
+    """Remove failed entries atomically so a running cycle cannot lose the edit."""
+    with _SYNC_STATE_LOCK:
+        state = _load_sync_state_unlocked()
+        failed = state.get("failed", {})
+        if not isinstance(failed, dict) or not failed:
+            return 0
+
+        if fingerprint:
+            keys_to_remove = [
+                key for key in failed if key.startswith(f"{fingerprint}||")
+            ]
+        else:
+            keys_to_remove = list(failed)
+
+        for key in keys_to_remove:
+            failed.pop(key, None)
+        if keys_to_remove:
+            _write_sync_state_unlocked(state)
+        return len(keys_to_remove)
 
 
 def _seerr_req(
@@ -499,8 +551,7 @@ def _run_sync_cycle() -> None:
 
     options = sync_cfg.get("options", {})
     state = _load_sync_state()
-    # The cycle replaces (never mutates) each failure record on a fresh failure.
-    original_failures = state.get("failed", {}).copy()
+    state_before_cycle = copy.deepcopy(state)
 
     # Get primary connection
     primary_conn = _get_primary_connection(sync_cfg)
@@ -755,7 +806,7 @@ def _run_sync_cycle() -> None:
 
     # Update last poll timestamp
     state["last_poll_ts"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    _save_sync_state(state, original_failures)
+    _save_sync_state(state, state_before_cycle)
 
 
 def _sync_loop() -> None:

@@ -234,6 +234,29 @@ class SetupStateTests(unittest.TestCase):
         self.manager.run_pending(run["run_id"])
         self.assertEqual(len(self.started), 1)
 
+    def test_not_applicable_action_with_stale_verification_is_incomplete(self):
+        record = {
+            "actions": [
+                {
+                    "id": "decypharr::indexers",
+                    "required": True,
+                    "execution": "not_applicable",
+                    "verification": "stale",
+                }
+            ]
+        }
+
+        self.manager._finish(record)
+
+        self.assertEqual(record["status"], "partial")
+        self.assertFalse(record["verification_complete"])
+
+        current = copy.deepcopy(record)
+        current["actions"][0]["verification"] = "passed"
+        self.manager._finish(current)
+        self.assertEqual(current["status"], "complete")
+        self.assertTrue(current["verification_complete"])
+
     def test_changed_plan_cannot_reuse_idempotency_identifier(self):
         run = self._run()
         other = self.manager.plan(

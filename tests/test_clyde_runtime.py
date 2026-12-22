@@ -1,8 +1,10 @@
 import copy
+import io
 import json
 import os
 from pathlib import Path
 import shlex
+import socket
 import stat
 import subprocess
 import sys
@@ -12,7 +14,11 @@ from unittest.mock import patch
 
 from utils.cli_debrid_runtime import cli_battery_is_embedded, cli_mount_backend
 from utils.cli_source_capabilities import cli_source_capability, effective_battery_mode
-from utils.clyde_runtime import prepare_clyde_launch
+from utils.clyde_runtime import (
+    _is_mountpoint,
+    _prepare_storage_directory,
+    prepare_clyde_launch,
+)
 
 
 class ClydeRuntimeTests(unittest.TestCase):
@@ -90,6 +96,18 @@ class ClydeRuntimeTests(unittest.TestCase):
         for path in (self.control, *self.control.iterdir()):
             self.assertEqual(path.stat().st_uid, os.geteuid())
             self.assertEqual(stat.S_IMODE(path.stat().st_mode) & 0o077, 0)
+
+    def test_missing_data_root_uses_container_default(self):
+        command, env = prepare_clyde_launch(
+            self.config,
+            None,
+            os.geteuid(),
+            os.getegid(),
+            control_root=self.control,
+        )
+
+        self.assertIn("supervisor.supervisord", command)
+        self.assertEqual(env["CLID_ENGINE_BIN"], str(self.source / "bin/clid-engine"))
 
     def test_explicit_native_identity_environment_is_preserved(self):
         self.config["env"].update(PUID="1234", PGID="2345")
@@ -174,6 +192,117 @@ class ClydeRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dedicated storage"):
             self.prepare()
 
+    def test_existing_empty_canonical_mountpoint_is_claimed_by_service_user(self):
+        mount = self.root / "mnt" / "clid"
+        mount.mkdir(parents=True)
+        state = {"claimed": False}
+        real_stat = os.stat
+        original_mode = stat.S_IMODE(real_stat(mount).st_mode)
+
+        def fake_stat(target, *args, **kwargs):
+            result = real_stat(target, *args, **kwargs)
+            if os.fspath(target) == os.fspath(mount):
+                fields = list(result)
+                fields[0] = stat.S_IFDIR | 0o755
+                fields[4] = 1000 if state["claimed"] else 0
+                fields[5] = 1000 if state["claimed"] else 0
+                return os.stat_result(fields)
+            return result
+
+        def fake_chown(_path, _uid, _gid, **_kwargs):
+            state["claimed"] = True
+
+        with (
+            patch("utils.clyde_runtime._DEFAULT_CLYDE_MOUNT_PATH", mount),
+            patch("utils.clyde_runtime.os.geteuid", return_value=0, create=True),
+            patch("utils.clyde_runtime.os.stat", side_effect=fake_stat),
+            patch(
+                "utils.clyde_runtime.os.chown", side_effect=fake_chown, create=True
+            ) as chown,
+            patch("utils.clyde_runtime._is_mountpoint", return_value=False),
+        ):
+            _prepare_storage_directory(mount, 1000, 1000, mount=True, canonical=True)
+
+        chown.assert_called_once_with(mount, 1000, 1000, follow_symlinks=False)
+        self.assertTrue(state["claimed"])
+        self.assertEqual(stat.S_IMODE(real_stat(mount).st_mode), original_mode)
+
+    def test_canonical_mountpoint_repair_refuses_nonempty_or_mounted_paths(self):
+        for mounted in (False, True):
+            with self.subTest(mounted=mounted):
+                mount = self.root / f"mnt-{mounted}" / "clid"
+                mount.mkdir(parents=True)
+                if not mounted:
+                    (mount / "keep").write_text("preserve")
+                real_stat = os.stat
+
+                def fake_stat(target, *args, **kwargs):
+                    result = real_stat(target, *args, **kwargs)
+                    if os.fspath(target) == os.fspath(mount):
+                        fields = list(result)
+                        fields[0] = stat.S_IFDIR | 0o755
+                        fields[4] = 0
+                        fields[5] = 0
+                        return os.stat_result(fields)
+                    return result
+
+                with (
+                    patch("utils.clyde_runtime._DEFAULT_CLYDE_MOUNT_PATH", mount),
+                    patch(
+                        "utils.clyde_runtime.os.geteuid", return_value=0, create=True
+                    ),
+                    patch("utils.clyde_runtime.os.stat", side_effect=fake_stat),
+                    patch("utils.clyde_runtime.os.chown", create=True) as chown,
+                    patch("utils.clyde_runtime._is_mountpoint", return_value=mounted),
+                ):
+                    message = "already mounted" if mounted else "must be empty"
+                    with self.assertRaisesRegex(ValueError, message):
+                        _prepare_storage_directory(
+                            mount, 1000, 1000, mount=True, canonical=True
+                        )
+
+                chown.assert_not_called()
+                if not mounted:
+                    self.assertEqual((mount / "keep").read_text(), "preserve")
+
+    def test_existing_custom_mountpoint_is_never_reowned(self):
+        mount = self.root / "custom-clid"
+        mount.mkdir()
+        real_stat = os.stat
+
+        def fake_stat(target, *args, **kwargs):
+            result = real_stat(target, *args, **kwargs)
+            if os.fspath(target) == os.fspath(mount):
+                fields = list(result)
+                fields[0] = stat.S_IFDIR | 0o755
+                fields[4] = 0
+                fields[5] = 0
+                return os.stat_result(fields)
+            return result
+
+        with (
+            patch("utils.clyde_runtime.os.geteuid", return_value=0, create=True),
+            patch("utils.clyde_runtime.os.stat", side_effect=fake_stat),
+            patch("utils.clyde_runtime.os.chown", create=True) as chown,
+            patch("utils.clyde_runtime._is_mountpoint", return_value=False),
+        ):
+            with self.assertRaisesRegex(ValueError, "must be writable"):
+                _prepare_storage_directory(
+                    mount, 1000, 1000, mount=True, canonical=False
+                )
+
+        chown.assert_not_called()
+
+    def test_mountinfo_detects_exact_bind_mount_targets(self):
+        mount = Path("/mnt/clid")
+        record = "36 25 0:27 / /mnt/clid rw,relatime shared:1 - ext4 /dev/loop0 rw\n"
+        with (
+            patch("utils.clyde_runtime.os.path.ismount", return_value=False),
+            patch("utils.clyde_runtime._mountinfo_escape", return_value="/mnt/clid"),
+            patch("utils.clyde_runtime.Path.open", return_value=io.StringIO(record)),
+        ):
+            self.assertTrue(_is_mountpoint(mount))
+
     def test_native_cache_cannot_grant_ownership_beneath_system_paths(self):
         self.prepare()
         native = Path(self.config["env"]["USER_CONFIG"]) / "config.json"
@@ -228,6 +357,37 @@ class ClydeRuntimeTests(unittest.TestCase):
         self.assertFalse((cache / "new").exists())
         cache.chmod(0o755)
 
+    def test_persistent_engine_fallback_replaces_missing_source_default(self):
+        source_engine = self.source / "bin/clid-engine"
+        self.config["env"]["CLID_ENGINE_BIN"] = str(source_engine)
+        source_engine.unlink()
+        persistent_engine = self.root / "data/cli_debrid/bin/clid-engine"
+        persistent_engine.parent.mkdir(parents=True)
+        persistent_engine.write_text("#!/bin/sh\nexit 0\n")
+        persistent_engine.chmod(0o755)
+
+        _command, env = self.prepare()
+
+        self.assertEqual(env["CLID_ENGINE_BIN"], str(persistent_engine))
+
+    def test_disabled_native_engine_does_not_require_missing_binary(self):
+        (self.source / "bin/clid-engine").unlink()
+        native = Path(self.config["env"]["USER_CONFIG"]) / "config.json"
+        native.parent.mkdir(parents=True)
+        native.write_text(
+            json.dumps(
+                {
+                    "Built-in Mount": {"enabled": False},
+                    "Usenet Provider": {"enabled": False, "provider": "builtin"},
+                }
+            )
+        )
+
+        command, _env = self.prepare()
+
+        self.assertIn("supervisor.supervisord", command)
+        self.assertFalse((self.root / "data/cli_debrid/bin/clid-engine").exists())
+
     def test_disabled_native_engine_does_not_prepare_unused_upstream_cache(self):
         native = Path(self.config["env"]["USER_CONFIG"]) / "config.json"
         native.parent.mkdir(parents=True)
@@ -267,7 +427,9 @@ class ClydeRuntimeTests(unittest.TestCase):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(str(path))
             listener.listen(1)
-            with self.assertRaisesRegex(ValueError, "already running"):
+            with self.assertRaisesRegex(
+                ValueError, "active but its saved process does not match"
+            ):
                 self.prepare()
             self.assertTrue(path.exists())
         self.prepare()
@@ -277,9 +439,53 @@ class ClydeRuntimeTests(unittest.TestCase):
         self.prepare()
         content = (self.control / "supervisord.conf").read_bytes()
         (self.control / "supervisor.pid").write_text(str(os.getpid()))
-        with self.assertRaisesRegex(ValueError, "already running"):
-            self.prepare()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(self.control / "supervisor.sock"))
+            listener.listen()
+            with patch(
+                "utils.clyde_runtime._clyde_supervisor_process_state",
+                return_value=True,
+            ):
+                with self.assertRaisesRegex(ValueError, "already running"):
+                    self.prepare()
         self.assertEqual((self.control / "supervisord.conf").read_bytes(), content)
+
+    def test_reused_pid_and_stale_socket_are_cleared_without_signalling_foreign_pid(
+        self,
+    ):
+        self.prepare()
+        pid_file = self.control / "supervisor.pid"
+        socket_path = self.control / "supervisor.sock"
+        pid_file.write_text(str(os.getpid()))
+        stale_socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale_socket.bind(str(socket_path))
+        stale_socket.close()
+
+        with patch("utils.clyde_runtime.os.kill") as kill:
+            command, _env = self.prepare()
+
+        kill.assert_not_called()
+        self.assertIn("supervisor.supervisord", command)
+        self.assertTrue(Path(f"/proc/{os.getpid()}").exists())
+        self.assertFalse(pid_file.exists())
+        self.assertFalse(socket_path.exists())
+
+    def test_live_socket_is_preserved_when_pid_belongs_to_another_process(self):
+        self.prepare()
+        pid_file = self.control / "supervisor.pid"
+        socket_path = self.control / "supervisor.sock"
+        pid_file.write_text(str(os.getpid()))
+        content = (self.control / "supervisord.conf").read_bytes()
+
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(socket_path))
+            listener.listen()
+            with self.assertRaisesRegex(ValueError, "socket is active"):
+                self.prepare()
+
+        self.assertEqual((self.control / "supervisord.conf").read_bytes(), content)
+        self.assertTrue(pid_file.exists())
+        self.assertTrue(socket_path.exists())
 
     def test_untrusted_or_unbounded_pid_state_is_rejected_without_blocking(self):
         self.prepare()

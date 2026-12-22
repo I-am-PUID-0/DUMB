@@ -15,6 +15,7 @@ from utils.startup import (
     frontend_entrypoint_exists,
     run_migration_aware_preinstall,
     start_control_plane_before_preinstall,
+    sync_frontend_source_from_image,
 )
 from utils.notifications import notify_event
 from utils.plex_dbrepair import start_plex_dbrepair_worker
@@ -303,18 +304,36 @@ def start_configured_process(config_obj, updater, key_name, exit_on_error=True):
                 ):
                     return False
                 name = service.get("process_name")
-                with v2_migration_owner("postgres"):
-                    from utils.infinidysk_migration_admission import (
-                        infinidysk_v2_jobs_active,
+                from utils.service_lifecycle import (
+                    ServiceLifecycleBusy,
+                    service_start_admission,
+                )
+
+                try:
+                    with service_start_admission(updater.process_handler, name):
+                        with v2_migration_owner("postgres"):
+                            from utils.infinidysk_migration_admission import (
+                                infinidysk_v2_jobs_active,
+                            )
+
+                            if infinidysk_v2_jobs_active():
+                                return False
+                            from utils.setup import configure_project
+
+                            valid, error = configure_project(
+                                updater.process_handler, name
+                            )
+                            if valid:
+                                valid, error = updater.process_handler.start_process(
+                                    name
+                                )
+                except ServiceLifecycleBusy as error:
+                    logger.warning(
+                        "Native provider recovery startup for %s was refused during service reset: %s",
+                        name,
+                        error,
                     )
-
-                    if infinidysk_v2_jobs_active():
-                        return False
-                    from utils.setup import configure_project
-
-                    valid, error = configure_project(updater.process_handler, name)
-                    if valid:
-                        valid, error = updater.process_handler.start_process(name)
+                    return False
                 if not valid:
                     logger.error(
                         "Native provider recovery startup for %s failed: %s",
@@ -1299,6 +1318,10 @@ def main():
     )
     major_recovery = None if recovery_hold else _major_migration_recovery_reason()
     recovery_hold = recovery_hold or major_recovery
+    if not recovery_hold:
+        # Apply an explicit image-source sync only after installation/migration
+        # recovery has been checked and before normal workers or services start.
+        sync_frontend_source_from_image(config, logger=logger)
     initialize_dependencies(
         process_handler=process_handler,
         updater=updater,
@@ -1456,8 +1479,11 @@ def main():
             "bazarr",
             "pulsarr",
             "maintainerr",
+            "kometa",
             "aiostreams",
             "audiobookshelf",
+            "navidrome",
+            "kavita",
             "chaptarr",
             "sabnzbd",
             "mediastorm",
