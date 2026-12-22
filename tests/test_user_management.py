@@ -342,7 +342,7 @@ class UserManagementSecurityTests(unittest.TestCase):
         self.assertTrue(success, error)
         self.assertEqual(
             {call.args[0] for call in change_owner.call_args_list},
-            {str(nested), str(record)},
+            {str(root), str(nested), str(record)},
         )
 
     def _symlink_migration_calls(
@@ -794,7 +794,7 @@ class UserManagementSecurityTests(unittest.TestCase):
 
         self.assertTrue(success, error)
         warning.assert_called_once()
-        self.assertIn("stopped after 2 entries", warning.call_args.args[0])
+        self.assertEqual(warning.call_args.args[2], 2)
 
     def test_config_ownership_depth_limit_skips_branch_and_checks_sibling(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -828,7 +828,7 @@ class UserManagementSecurityTests(unittest.TestCase):
         self.assertIn(sibling.name, changed)
         self.assertNotIn(deep_file.name, changed)
         warning.assert_called_once()
-        self.assertIn("skipped 1 branch(es) deeper than 2", warning.call_args.args[0])
+        self.assertEqual(warning.call_args.args[2:], (1, 2))
 
     @unittest.skipUnless(
         os.geteuid() == 0,

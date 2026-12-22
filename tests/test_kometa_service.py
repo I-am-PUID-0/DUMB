@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 from jsonschema import validate
 
 from utils import setup, user_management
+import utils.versions as versions_module
 from utils.kometa_settings import prepare_kometa_config
 from utils.versions import Versions
 
@@ -125,12 +126,12 @@ class KometaServiceTests(unittest.TestCase):
                 "commit_sha": commit,
             }
             manager = SimpleNamespace(
-                get=lambda _key, default=None: default,
+                get=lambda key, default=None: config if key == "kometa" else default,
                 get_instance=lambda _instance_name, _key: config,
             )
             version_manager = Versions()
 
-            with patch("utils.versions.CONFIG_MANAGER", manager):
+            with patch.object(versions_module, "CONFIG_MANAGER", manager):
                 success, error = version_manager.version_write(
                     "Kometa",
                     key="kometa",
@@ -140,15 +141,17 @@ class KometaServiceTests(unittest.TestCase):
                 observed, read_error = version_manager.version_check(
                     "Kometa", key="kometa"
                 )
+                operator_config = marker_path.read_text(encoding="utf-8")
+                expected_version_marker = version_manager.version_marker_path(
+                    str(root), str(marker_path)
+                )
 
         self.assertTrue(success, error)
         self.assertIsNone(read_error)
         self.assertEqual(observed, f"commit-{commit[:12]}")
+        self.assertEqual(operator_config, "operator configuration\n")
         self.assertEqual(
-            marker_path.read_text(encoding="utf-8"), "operator configuration\n"
-        )
-        self.assertEqual(
-            version_manager.version_marker_path(str(root), str(marker_path)),
+            expected_version_marker,
             str(root / ".dumb-version-1.txt"),
         )
 

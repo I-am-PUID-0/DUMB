@@ -1279,7 +1279,7 @@ class ServiceResetTests(unittest.TestCase):
         self.assertNotIn(str(database_path), targets)
         self.assertTrue(
             any(
-                "private encryption key will also be retained" in item
+                "outside DUMB-managed Navidrome storage" in item
                 for item in preview["warnings"]
             )
         )

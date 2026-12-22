@@ -733,12 +733,13 @@ def _managed_runtime_cleanup_warning(path: str, service_key: str) -> str | None:
 
 def _candidate_targets(
     config_manager, defaults: dict[str, Any], resolved: dict[str, Any]
-) -> tuple[list[dict[str, Any]], list[str]]:
+) -> tuple[list[dict[str, Any]], list[str], bool]:
     service_key = resolved["service_key"]
     current = resolved["current"]
     process_name = resolved["process_name"]
     instance_name = resolved["instance_name"]
     warnings: list[str] = []
+    navidrome_database_cleanup_planned = False
     if service_key == "sabnzbd":
         warnings.append(
             "SABnzbd settings, queue/history and all download folders are retained. "
@@ -1006,6 +1007,7 @@ def _candidate_targets(
             )
         )
         warnings.extend(database_warnings)
+        navidrome_database_cleanup_planned = not retain_config
         if retain_config:
             targets = [
                 target
@@ -1021,7 +1023,7 @@ def _candidate_targets(
         else:
             targets = database_targets + targets
 
-    return targets, warnings
+    return targets, warnings, navidrome_database_cleanup_planned
 
 
 def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> list[str]:
@@ -1084,6 +1086,7 @@ def service_reset_preview_token_matches(
 
 def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
     public_preview = dict(preview)
+    public_preview.pop("navidrome_database_cleanup_planned", None)
     public_target_fields = {
         "path",
         "resolved_path",
@@ -1133,6 +1136,7 @@ def build_service_reset_preview(
         else "reset_to_defaults"
     )
     targets: list[dict[str, Any]] = []
+    navidrome_database_cleanup_planned = False
     warnings = _reference_warnings(config_manager.config, resolved)
     if action == "remove":
         if resolved["service_key"] == "postgres":
@@ -1140,10 +1144,12 @@ def build_service_reset_preview(
                 "PostgreSQL is a shared dependency. Its cluster files and databases are retained; only its DUMB configuration can be reset."
             )
         else:
-            targets, path_warnings = _candidate_targets(
-                config_manager, defaults, resolved
+            targets, path_warnings, navidrome_database_cleanup_planned = (
+                _candidate_targets(config_manager, defaults, resolved)
             )
             warnings.extend(path_warnings)
+        if resolved["service_key"] != "navidrome":
+            navidrome_database_cleanup_planned = False
     retained = [
         "Media mounts and symlink libraries",
         "Shared install/dependency caches",
@@ -1162,6 +1168,7 @@ def build_service_reset_preview(
         "warnings": warnings,
         "retained": retained,
         "confirmation": resolved["process_name"],
+        "navidrome_database_cleanup_planned": navidrome_database_cleanup_planned,
     }
     preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
     if _include_private_target_metadata:
@@ -1689,7 +1696,9 @@ def _validate_navidrome_database_target_set(
     config_manager, preview: dict[str, Any], *, after_cleanup=False
 ) -> None:
     """Reject SQLite companions that appeared outside planned directory clears."""
-    if preview.get("service_key") != "navidrome":
+    if preview.get("service_key") != "navidrome" or not preview.get(
+        "navidrome_database_cleanup_planned"
+    ):
         return
 
     from utils.navidrome_settings import (
