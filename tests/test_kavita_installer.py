@@ -201,12 +201,15 @@ class KavitaInstallerTests(unittest.TestCase):
             return True, None
 
         self.downloader.download_and_extract.side_effect = download_and_extract
+        # The synthetic ELF must match the simulated host through readiness checks.
+        self.enterContext(
+            patch.object(installer, "kavita_architecture", return_value=("x64", 62))
+        )
         with (
             patch(
                 "utils.transactional_install.install_cache_root",
                 return_value=self.root / "cache",
             ),
-            patch.object(installer, "kavita_architecture", return_value=("x64", 62)),
         ):
             result = installer.install_kavita_runtime(
                 self.config, downloader=self.downloader, target=target

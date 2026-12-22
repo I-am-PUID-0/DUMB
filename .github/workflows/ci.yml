@@ -71,6 +71,11 @@ jobs:
       - name: Install dependencies
         run: poetry install --no-root --with dev
 
+      - name: Validate contributor hooks
+        run: |
+          bash -n .devcontainer/install-hooks.sh
+          poetry run pre-commit validate-config
+
       - name: Project metadata
         run: poetry run python scripts/verify_project.py
 

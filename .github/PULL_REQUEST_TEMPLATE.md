@@ -23,6 +23,7 @@ Describe what you tested and how.
 - [ ] Not run (explain below)
 - [ ] Manual testing completed
 - [ ] Automated tests updated or added
+- [ ] Checked local hooks with `make check-hooks` or described equivalent checks for a custom Git setup
 - [ ] `make verify` passes inside the DUMB devcontainer
 - [ ] `make security` passes when security-sensitive files changed
 

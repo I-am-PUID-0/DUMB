@@ -58,3 +58,7 @@ verify:
 	@bash .devcontainer/verify.sh
 
 verify-checks: metadata lock-check format-check lint syntax test security
+
+.PHONY: check-hooks
+check-hooks:
+	bash .devcontainer/install-hooks.sh --check
