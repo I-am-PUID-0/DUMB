@@ -201,6 +201,10 @@ def navidrome_runtime_ready(runtime: str | Path) -> bool:
     root = Path(runtime)
     if not navidrome_runtime_owned(root):
         return False
+    try:
+        expected_architecture = navidrome_architecture()
+    except NavidromeInstallError:
+        return False
     binary = root / "navidrome"
     version_file = root / "version.txt"
     try:
@@ -212,6 +216,7 @@ def navidrome_runtime_ready(runtime: str | Path) -> bool:
         binary.is_file()
         and not binary.is_symlink()
         and version == metadata.get("version")
+        and metadata.get("architecture") == expected_architecture
         and os.access(binary, os.X_OK)
     )
 

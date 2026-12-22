@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from utils.lifecycle_guard import refused
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 import copy
 import base64
 import json
@@ -209,6 +210,46 @@ def configure_altmount_webdav(
 
 
 def _configure_stopped(
+    action,
+    config,
+    payload,
+    handler,
+    updater,
+    inspect,
+    apply,
+    cfg,
+    path,
+    label,
+    *,
+    manager=None,
+    sidecars=(),
+):
+    process_name = cfg.get("process_name") or label
+    try:
+        with service_start_admission(handler, process_name):
+            return _configure_stopped_admitted(
+                action,
+                config,
+                payload,
+                handler,
+                updater,
+                inspect,
+                apply,
+                cfg,
+                path,
+                label,
+                manager=manager,
+                sidecars=sidecars,
+            )
+    except ServiceLifecycleBusy as error:
+        return _state(
+            "waiting_dependency",
+            f"{error} Retry this setup action after the service reset finishes.",
+            retryable=True,
+        )
+
+
+def _configure_stopped_admitted(
     action,
     config,
     payload,

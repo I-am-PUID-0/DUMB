@@ -630,7 +630,10 @@ class DatabaseHealthCollector:
             return [("main", str(database_path))] if database_path else []
         if key == "kavita":
             base = str(service.get("data_dir") or "/data/kavita")
-            return [("main", os.path.join(base, "config", "kavita.db"))]
+            # Kavita runs with runtime_dir as cwd and its `config` directory is
+            # a symlink to data_dir. Persistent SQLite files therefore live
+            # directly in data_dir, not one level below it.
+            return [("main", os.path.join(base, "kavita.db"))]
         if key in {"cli_debrid", "cli_battery"}:
             env = service.get("env") or {}
             data_dir = str(

@@ -1,14 +1,17 @@
+import contextlib
 import copy
 import json
 import os
 import stat
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import utils.service_reset as service_reset_module
 from utils.service_lifecycle import ServiceLifecycleBusy
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.service_reset import (
     ServiceResetError,
     build_service_reset_preview,
@@ -312,21 +315,62 @@ class ServiceResetTests(unittest.TestCase):
         handler = FakeProcessHandler()
 
         preview = build_service_reset_preview(manager, "Sonarr", "remove")
-        manager.config["sonarr"]["instances"]["Default"]["config_dir"] = str(
-            changed_dir
-        )
+        stop_entered = threading.Event()
+        finish_stop = threading.Event()
+        update_finished = threading.Event()
+        errors = []
 
-        with self.assertRaisesRegex(ServiceResetError, "changed after preview"):
-            execute_service_reset(
-                manager,
-                handler,
-                "Sonarr",
-                "remove",
-                "Sonarr",
-                preview_token=preview["preview_token"],
-            )
+        def mutate_config_during_stop():
+            stop_entered.set()
+            if not finish_stop.wait(timeout=5):
+                raise AssertionError("reset stop hook was not released")
 
-        self.assertEqual(handler.stopped, [])
+        def execute_reset():
+            try:
+                execute_service_reset(
+                    manager,
+                    handler,
+                    "Sonarr",
+                    "remove",
+                    "Sonarr",
+                    preview_token=preview["preview_token"],
+                    before_stop=mutate_config_during_stop,
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        reset_worker = threading.Thread(target=execute_reset, name="service-reset")
+        reset_worker.start()
+        self.assertTrue(stop_entered.wait(timeout=3))
+
+        def update_config_path():
+            try:
+                with CONFIGURATION_WRITE_LOCK:
+                    manager.config["sonarr"]["instances"]["Default"]["config_dir"] = (
+                        str(changed_dir)
+                    )
+                    manager.save_config()
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                update_finished.set()
+
+        config_worker = threading.Thread(target=update_config_path, name="config-write")
+        config_worker.start()
+        try:
+            self.assertTrue(update_finished.wait(timeout=3))
+        finally:
+            finish_stop.set()
+            reset_worker.join(timeout=5)
+            config_worker.join(timeout=5)
+
+        self.assertFalse(reset_worker.is_alive())
+        self.assertFalse(config_worker.is_alive())
+        self.assertEqual(1, len(errors))
+        self.assertIsInstance(errors[0], ServiceResetError)
+        self.assertIn("changed after preview", str(errors[0]))
+
+        self.assertEqual(handler.stopped, ["Sonarr"])
         self.assertTrue((original_dir / "keep.txt").exists())
         self.assertTrue((changed_dir / "keep.txt").exists())
 
@@ -714,6 +758,27 @@ class ServiceResetTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "completed")
         self.assertEqual(handler.stopped, ["Sonarr"])
+
+    def test_configuration_reset_holds_start_admission_without_sibling_stop_check(self):
+        defaults = self._arr_defaults()
+        manager = FakeConfigManager(self.root, defaults, defaults)
+
+        class GuardedResetHandler(FakeProcessHandler):
+            def __init__(self):
+                super().__init__()
+                self.guard_options = None
+
+            @contextlib.contextmanager
+            def service_reset_guard(self, process_name, *, require_siblings_stopped):
+                self.guard_options = (process_name, require_siblings_stopped)
+                yield
+
+        handler = GuardedResetHandler()
+        result = _execute_service_reset(manager, handler, "Sonarr", "reset", "Sonarr")
+
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(("Sonarr", False), handler.guard_options)
+        self.assertEqual(["Sonarr"], handler.stopped)
 
     def test_reset_custom_instance_keeps_files_and_identity_but_clears_secret(self):
         defaults = self._arr_defaults()
@@ -1181,10 +1246,10 @@ class ServiceResetTests(unittest.TestCase):
         self.assertNotIn("inode", database_target)
         paths = [target["path"] for target in preview["file_targets"]]
         self.assertLess(
-            paths.index(f"{database_path}-wal"), paths.index(str(database_path))
+            paths.index(str(database_path)), paths.index(f"{database_path}-wal")
         )
         self.assertLess(
-            paths.index(f"{database_path}-journal"), paths.index(str(database_path))
+            paths.index(str(database_path)), paths.index(f"{database_path}-journal")
         )
         self.assertLess(
             paths.index(str(database_path)), paths.index(service["config_dir"])
@@ -1212,6 +1277,268 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(Path(f"{database_path}-shm").exists())
         self.assertFalse(Path(f"{database_path}-journal").exists())
         self.assertFalse(key_path.exists())
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_unlink_failure_keeps_database_and_all_recovery_journals(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        paths = [
+            database_path,
+            Path(f"{database_path}-wal"),
+            Path(f"{database_path}-shm"),
+            Path(f"{database_path}-journal"),
+        ]
+        for path in paths:
+            path.write_bytes(path.name.encode("utf-8"))
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        key_path = self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+        original_unlink = service_reset_module._unlink_navidrome_database_file
+
+        def fail_database_unlink(parent_fd, filename):
+            if filename == database_path.name:
+                raise PermissionError("database is busy")
+            return original_unlink(parent_fd, filename)
+
+        with mock.patch.object(
+            service_reset_module,
+            "_unlink_navidrome_database_file",
+            side_effect=fail_database_unlink,
+        ):
+            with self.assertRaisesRegex(
+                ServiceResetError, "could not be safely removed"
+            ):
+                execute_service_reset(
+                    manager,
+                    FakeProcessHandler(),
+                    "Navidrome",
+                    "remove",
+                    "Navidrome",
+                    preview_token=preview["preview_token"],
+                )
+
+        for path in paths:
+            self.assertEqual(path.name.encode("utf-8"), path.read_bytes())
+        self.assertTrue(key_path.exists())
+        self.assertTrue(manager.config["navidrome"]["enabled"])
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_partial_cleanup_restores_database_and_sidecars_after_each_failure(
+        self,
+    ):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        shm_path = Path(f"{database_path}-shm")
+        wal_path = Path(f"{database_path}-wal")
+        journal_path = Path(f"{database_path}-journal")
+        paths = (database_path, wal_path, shm_path, journal_path)
+        original_contents = {}
+        for path in paths:
+            path.write_bytes(path.name.encode("utf-8"))
+            original_contents[path] = path.read_bytes()
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        key_path = self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        original_unlink = service_reset_module._unlink_navidrome_database_file
+
+        for failed_path in paths:
+            with self.subTest(failed_path=failed_path.name):
+                preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+                def fail_one_unlink(parent_fd, filename):
+                    if filename == failed_path.name:
+                        raise PermissionError(f"{filename} is busy")
+                    return original_unlink(parent_fd, filename)
+
+                with mock.patch.object(
+                    service_reset_module,
+                    "_unlink_navidrome_database_file",
+                    side_effect=fail_one_unlink,
+                ):
+                    with self.assertRaisesRegex(
+                        ServiceResetError, "could not be safely removed"
+                    ):
+                        execute_service_reset(
+                            manager,
+                            FakeProcessHandler(),
+                            "Navidrome",
+                            "remove",
+                            "Navidrome",
+                            preview_token=preview["preview_token"],
+                        )
+
+                for path, contents in original_contents.items():
+                    self.assertEqual(contents, path.read_bytes())
+                self.assertTrue(key_path.exists())
+                self.assertTrue(manager.config["navidrome"]["enabled"])
+                self.assertEqual(
+                    [],
+                    list(
+                        (
+                            self.root
+                            / service_reset_module._NAVIDROME_RECOVERY_DIRECTORY
+                        ).glob("*")
+                    ),
+                )
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_partial_recovery_copy_cleanup_does_not_restore_incomplete_set(
+        self,
+    ):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        paths = [
+            database_path,
+            Path(f"{database_path}-wal"),
+            Path(f"{database_path}-shm"),
+            Path(f"{database_path}-journal"),
+        ]
+        for path in paths:
+            path.write_bytes(path.name.encode("utf-8"))
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+        original_cleanup = service_reset_module._cleanup_navidrome_recovery_journal
+        partial_snapshot_dirs = []
+
+        def fail_after_removing_one_snapshot_member(root_fd, journal_name, journal_fd):
+            snapshot_dir = (
+                self.root
+                / service_reset_module._NAVIDROME_RECOVERY_DIRECTORY
+                / journal_name
+            )
+            members = sorted(
+                name for name in os.listdir(journal_fd) if name.startswith("database-")
+            )
+            if members:
+                self.assertGreater(len(members), 1)
+                os.unlink(members[0], dir_fd=journal_fd)
+                partial_snapshot_dirs.append(snapshot_dir)
+                raise OSError("simulated partial recovery-copy cleanup")
+            return original_cleanup(root_fd, journal_name, journal_fd)
+
+        with mock.patch.object(
+            service_reset_module,
+            "_cleanup_navidrome_recovery_journal",
+            side_effect=fail_after_removing_one_snapshot_member,
+        ):
+            result = execute_service_reset(
+                manager,
+                FakeProcessHandler(),
+                "Navidrome",
+                "remove",
+                "Navidrome",
+                preview_token=preview["preview_token"],
+            )
+
+        self.assertEqual("completed", result["status"])
+        self.assertEqual(1, len(result["cleanup_warnings"]))
+        self.assertIn(
+            "could not be committed or cleaned", result["cleanup_warnings"][0]
+        )
+        self.assertTrue(partial_snapshot_dirs)
+        self.assertFalse(any(path.exists() for path in paths))
+        self.assertFalse(manager.config["navidrome"]["enabled"])
+        self.assertTrue(partial_snapshot_dirs[0].exists())
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_snapshot_is_retained_until_later_reset_steps_commit(self):
+        database_path = self.data_root / "navidrome" / "navidrome.db"
+        database_path.parent.mkdir(parents=True)
+        paths = [
+            database_path,
+            Path(f"{database_path}-wal"),
+            Path(f"{database_path}-shm"),
+            Path(f"{database_path}-journal"),
+        ]
+        original_contents = {}
+        for path in paths:
+            path.write_bytes(path.name.encode("utf-8"))
+            original_contents[path] = path.read_bytes()
+        defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        manager = FakeConfigManager(self.root, defaults, config)
+        original_delete_target = service_reset_module._delete_target
+        original_validate = service_reset_module._validate_navidrome_database_target_set
+
+        for failure_stage in ("later_target", "final_validation", "config_persist"):
+            with self.subTest(failure_stage=failure_stage):
+                preview = build_service_reset_preview(manager, "Navidrome", "remove")
+                patches = []
+                if failure_stage == "later_target":
+
+                    def fail_later_target(target, *, dry_run=False):
+                        if not dry_run and not str(target.get("source", "")).startswith(
+                            "navidrome_database"
+                        ):
+                            raise ServiceResetError(
+                                "simulated later file-target failure"
+                            )
+                        return original_delete_target(target, dry_run=dry_run)
+
+                    patches.append(
+                        mock.patch.object(
+                            service_reset_module,
+                            "_delete_target",
+                            side_effect=fail_later_target,
+                        )
+                    )
+                elif failure_stage == "final_validation":
+
+                    def fail_final_validation(preview, *, after_cleanup=False):
+                        if after_cleanup:
+                            raise ServiceResetError(
+                                "simulated final Navidrome database validation failure"
+                            )
+                        return original_validate(preview, after_cleanup=after_cleanup)
+
+                    patches.append(
+                        mock.patch.object(
+                            service_reset_module,
+                            "_validate_navidrome_database_target_set",
+                            side_effect=fail_final_validation,
+                        )
+                    )
+                else:
+                    patches.append(
+                        mock.patch.object(
+                            service_reset_module,
+                            "_apply_config_reset",
+                            side_effect=ServiceResetError(
+                                "simulated configuration persistence failure"
+                            ),
+                        )
+                    )
+
+                with contextlib.ExitStack() as stack:
+                    for patcher in patches:
+                        stack.enter_context(patcher)
+                    with self.assertRaises(ServiceResetError):
+                        execute_service_reset(
+                            manager,
+                            FakeProcessHandler(),
+                            "Navidrome",
+                            "remove",
+                            "Navidrome",
+                            preview_token=preview["preview_token"],
+                        )
+
+                for path, contents in original_contents.items():
+                    self.assertEqual(contents, path.read_bytes())
+                self.assertTrue(manager.config["navidrome"]["enabled"])
+                self.assertEqual(
+                    [],
+                    list(database_path.parent.glob(".dumb-navidrome-reset-*")),
+                )
 
     @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
     def test_navidrome_remove_uses_database_path_captured_before_config_cleanup(self):

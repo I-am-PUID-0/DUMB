@@ -98,6 +98,14 @@ class LoggerRedactionTests(unittest.TestCase):
         self.assertEqual(level, "ERROR")
         self.assertEqual(message, line)
 
+    def test_native_header_is_not_overridden_without_a_wrapper_marker(self):
+        line = "ERROR - INFO endpoint is unavailable"
+
+        level, message = SubprocessLogger.parse_log_level_and_message(line, "Other")
+
+        self.assertEqual(level, "ERROR")
+        self.assertEqual(message, line)
+
     def test_message_body_severity_words_do_not_override_the_record_level(self):
         line = "Startup note: [Error] is the service's sample label"
 

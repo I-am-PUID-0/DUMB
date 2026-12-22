@@ -220,6 +220,29 @@ class KavitaInstallerTests(unittest.TestCase):
         self.assertTrue(
             installer.kavita_runtime_ready(runtime, self.config["data_dir"])
         )
+        if os.name == "posix":
+            service_uid = os.geteuid() + 1000
+            service_gid = os.getegid() + 1000
+            self.root.chmod(0o755)
+            runtime.chmod(0o700)
+            self.assertFalse(
+                installer.kavita_runtime_ready(
+                    runtime,
+                    self.config["data_dir"],
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                ),
+                "a controller-owned 0700 runtime is not usable by the managed PUID",
+            )
+            runtime.chmod(0o755)
+            self.assertTrue(
+                installer.kavita_runtime_ready(
+                    runtime,
+                    self.config["data_dir"],
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                )
+            )
         first_run_settings = json.loads(
             (runtime / "appsettings-init.json").read_text(encoding="utf-8")
         )

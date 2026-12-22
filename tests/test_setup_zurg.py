@@ -44,7 +44,7 @@ class SetupZurgTests(unittest.TestCase):
 
             with (
                 patch.object(setup.CONFIG_MANAGER, "get", side_effect=config_get),
-                patch.object(setup, "chown_recursive"),
+                patch.object(setup, "chown_recursive", return_value=(True, None)),
                 patch.object(
                     standalone_runtime,
                     "install_named_native_release",

@@ -237,8 +237,8 @@ _LEGACY_BARE_LOG_LEVEL = re.compile(
 _DUMB_LOG_WRAPPER = re.compile(
     rf"^\s*(?:{_LOG_TIMESTAMP}\s*-\s*)?"
     rf"(?P<level>{_LOG_LEVEL_NAMES})\s+-\s*"
-    r"(?:(?:[^:\r\n]{1,160}\bsubprocess:\s*)|"
-    r"(?:rclone mount name\s+\"[^\"\r\n]*\":\s*))?"
+    r"(?:(?P<marker>(?:[^:\r\n]{1,160}\bsubprocess:\s*)|"
+    r"(?:rclone mount name\s+\"[^\"\r\n]*\":\s*)))?"
     r"(?P<payload>.*)$",
     re.IGNORECASE,
 )
@@ -322,9 +322,15 @@ def _extract_native_log_level(line, *, allow_infinidysk=False):
     clean = _ANSI_CSI_PATTERN.sub("", str(line or ""))
     wrapper = _DUMB_LOG_WRAPPER.match(clean)
     if wrapper:
-        return _native_level_from_prefix(
-            wrapper.group("payload"), allow_infinidysk=allow_infinidysk
-        ) or (_normalize_native_log_level(wrapper.group("level")))
+        header_level = _normalize_native_log_level(wrapper.group("level"))
+        if wrapper.group("marker"):
+            return (
+                _native_level_from_prefix(
+                    wrapper.group("payload"), allow_infinidysk=allow_infinidysk
+                )
+                or header_level
+            )
+        return header_level
     return _native_level_from_prefix(clean, allow_infinidysk=allow_infinidysk)
 
 

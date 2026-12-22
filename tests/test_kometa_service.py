@@ -114,6 +114,75 @@ class KometaServiceTests(unittest.TestCase):
             clear_directory.assert_not_called()
             additional_setup.assert_not_called()
 
+    def test_fresh_commit_pinned_install_then_reuses_runtime_without_rebuild(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sha = "b" * 40
+            config = {
+                "config_dir": str(root),
+                "config_file": "config/config.yml",
+                "repo_owner": "Kometa-Team",
+                "repo_name": "Kometa",
+                "commit_sha": sha,
+                "clear_on_update": False,
+            }
+            manager = SimpleNamespace(
+                get=lambda key, default=None: config if key == "kometa" else default,
+                get_instance=lambda _instance_name, _key: config,
+            )
+
+            def download_and_extract(_url, target_dir, **kwargs):
+                staging = root / "archive-staging"
+                template_dir = staging / "config"
+                template_dir.mkdir(parents=True)
+                (template_dir / "config.yml.template").write_text(
+                    "libraries: {}\n", encoding="utf-8"
+                )
+                valid, error = kwargs["staging_validator"](str(staging))
+                self.assertTrue(valid, error)
+                target = Path(target_dir)
+                (target / "kometa.py").write_text(
+                    "# Kometa entrypoint\n", encoding="utf-8"
+                )
+                python = target / "venv" / "bin" / "python"
+                python.parent.mkdir(parents=True)
+                python.write_text("#!/usr/bin/env python\n", encoding="utf-8")
+                return True, None
+
+            uid = getattr(os, "geteuid", lambda: 0)()
+            gid = getattr(os, "getegid", lambda: 0)()
+            with (
+                patch.object(
+                    setup.downloader,
+                    "get_commit",
+                    return_value=("https://example.test/kometa.zip", "Kometa-sha"),
+                ) as get_commit,
+                patch.object(
+                    setup.downloader,
+                    "download_and_extract",
+                    side_effect=download_and_extract,
+                ) as download,
+                patch.object(
+                    setup, "additional_setup", wraps=setup.additional_setup
+                ) as additional_setup,
+                patch.object(setup, "user_id", uid),
+                patch.object(setup, "group_id", gid),
+                patch.object(versions_module, "CONFIG_MANAGER", manager),
+            ):
+                first = setup.setup_branch_version(Mock(), config, "Kometa", "kometa")
+                second = setup.setup_branch_version(Mock(), config, "Kometa", "kometa")
+
+            self.assertEqual(first, (True, None))
+            self.assertEqual(second, (True, None))
+            self.assertEqual(get_commit.call_count, 2)
+            download.assert_called_once()
+            additional_setup.assert_called_once()
+            self.assertTrue(setup._kometa_runtime_artifacts_ready(str(root)))
+            self.assertEqual(
+                (root / "config" / "config.yml").read_text(encoding="utf-8"),
+                "libraries: {}\n",
+            )
+
     def test_commit_pinned_kometa_version_marker_is_written_and_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

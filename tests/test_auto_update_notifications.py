@@ -188,6 +188,7 @@ class UpdateNotificationTests(unittest.TestCase):
             self.assertFalse((target / ".output").exists())
             updater.start_process.assert_not_called()
             updater._mark_update_downtime_started.assert_not_called()
+            process_handler.stop_process.assert_called_once_with("DUMB Frontend")
 
     def test_tpa_stop_refusal_keeps_current_runtime_and_skips_rollback(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -253,7 +254,7 @@ class UpdateNotificationTests(unittest.TestCase):
             self.assertFalse((target / ".next").exists())
             updater.start_process.assert_not_called()
             updater._mark_update_downtime_started.assert_not_called()
-            self.assertEqual(2, process_handler.stop_process.call_count)
+            process_handler.stop_process.assert_called_once_with("Traefik Proxy Admin")
 
     def test_frontend_candidate_verification_reports_missing_artifacts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -560,6 +561,25 @@ class UpdateNotificationTests(unittest.TestCase):
         self.assertIs(updater._rollback_snapshots["Example"], snapshot)
         snapshot.rollback.assert_not_called()
         update_op.assert_not_called()
+
+    def test_stop_refusal_preserves_preexisting_rollback_snapshot(self):
+        updater = self._updater()
+        snapshot = Mock()
+        updater._rollback_snapshots["Example"] = snapshot
+        updater.process_handler = Mock()
+        updater.process_handler.transactional_update_snapshots = {"Example"}
+        updater.process_handler.stop_process.return_value = (
+            False,
+            "Fixture lifecycle blocker",
+        )
+
+        self.assertFalse(updater.stop_process("Example"))
+
+        updater.process_handler.stop_process.assert_called_once_with("Example")
+        self.assertIs(updater._rollback_snapshots["Example"], snapshot)
+        self.assertIn("Example", updater.process_handler.transactional_update_snapshots)
+        snapshot.commit.assert_not_called()
+        snapshot.rollback.assert_not_called()
 
     def test_runtime_recovery_reports_failure_when_previous_version_will_not_start(
         self,

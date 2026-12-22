@@ -1,4 +1,5 @@
 from utils.lifecycle_guard import reserve_action, refused
+from functools import wraps
 import json
 from fastapi import APIRouter, HTTPException, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -16,6 +17,7 @@ from utils.dependencies import (
     get_media_protection_manager,
 )
 from utils.config_loader import CONFIG_MANAGER, find_service_config
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.ai_diagnostics import record_config_change, record_diagnostic_event
 from utils.setup import (
     COMMIT_PIN_SERVICE_KEYS,
@@ -96,6 +98,7 @@ from utils.service_reset import (
     execute_service_reset,
     service_reset_preview_token_matches,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy
 from utils.auth import get_jwt_secret
 from utils.runtime_logging import (
     get_runtime_log_level_state,
@@ -269,6 +272,7 @@ class UnifiedStartRequest(BaseModel):
 
 process_router = APIRouter()
 SERVICE_RESET_LOCK = threading.Lock()
+ONBOARDING_CONFIGURATION_LOCK = threading.Lock()
 versions = Versions()
 SYMLINK_SNAPSHOT_ROOT = "/config/symlink-repair/snapshots"
 STACKTRACE_MARKERS = (
@@ -276,6 +280,19 @@ STACKTRACE_MARKERS = (
     'File "',
     "line ",
 )
+
+
+def _configuration_write(function):
+    """Serialize short configuration mutations without covering service work."""
+
+    @wraps(function)
+    def write(*args, **kwargs):
+        with CONFIGURATION_WRITE_LOCK:
+            return function(*args, **kwargs)
+
+    return write
+
+
 DEPENDENCY_INSTANCE_SCOPED_KEYS = {"rclone", "zurg"}
 DEPENDENCY_TRUTH_TABLE = [
     {
@@ -2418,7 +2435,7 @@ async def start_service(
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
 ):
-    def start():
+    def start_admitted():
         process_name = request.process_name
         service_config = find_service_config(CONFIG_MANAGER.config, process_name)
 
@@ -2433,7 +2450,7 @@ async def start_service(
                     status_code=500, detail=f"Failed to setup project: {error}"
                 )
 
-        service_config["enabled"] = True
+        service_config = _enable_service_config(service_config)
         command = service_config.get("command")
         if any("{" in c for c in command):
             success, error = setup_project(process_handler, process_name)
@@ -2551,6 +2568,16 @@ async def start_service(
                 detail=f"Unable to start the service '{process_name}'. Please check the logs for more details.",
             )
 
+    def start():
+        guard = getattr(type(process_handler), "service_start_guard", None)
+        if not callable(guard):
+            return start_admitted()
+        try:
+            with guard(process_handler, request.process_name):
+                return start_admitted()
+        except ServiceLifecycleBusy as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+
     return await run_in_threadpool(
         _run_migration_lifecycle_admitted,
         request.process_name,
@@ -2654,7 +2681,7 @@ async def restart_service(
     current_user: str = Depends(get_optional_current_user),
     media_protection=Depends(get_media_protection_manager),
 ):
-    def restart():
+    def restart_admitted():
         process_name = request.process_name
         success = False
         logger.info(f"Received request to restart {process_name}")
@@ -2835,6 +2862,16 @@ async def restart_service(
                 success=success,
             )
 
+    def restart():
+        guard = getattr(type(process_handler), "service_start_guard", None)
+        if not callable(guard):
+            return restart_admitted()
+        try:
+            with guard(process_handler, request.process_name):
+                return restart_admitted()
+        except ServiceLifecycleBusy as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+
     return await run_in_threadpool(
         _run_migration_lifecycle_admitted,
         request.process_name,
@@ -2882,57 +2919,67 @@ async def reset_or_remove_service(
             schedule_snapshot = updater.cancel_service_schedules(request.process_name)
 
     def restore_service_schedules():
+        nonlocal schedules_cancelled
         if not updater or not schedules_cancelled:
             return
-        try:
-            updater.reschedule_service_schedules(
-                request.process_name, schedule_snapshot
-            )
-        except Exception as error:
-            logger.error(
-                "Could not restore schedules for %s after a failed reset: %s",
-                request.process_name,
-                error,
-            )
+        with CONFIGURATION_WRITE_LOCK:
+            try:
+                updater.reschedule_service_schedules(
+                    request.process_name, schedule_snapshot
+                )
+                schedules_cancelled = False
+            except Exception as error:
+                logger.error(
+                    "Could not restore schedules for %s after a failed reset: %s",
+                    request.process_name,
+                    error,
+                )
 
     def run_reset():
         nonlocal before_config
-        with SERVICE_RESET_LOCK:
+        with SERVICE_RESET_LOCK, CONFIGURATION_WRITE_LOCK:
             before_config = copy.deepcopy(CONFIG_MANAGER.config)
-            token_secret = get_jwt_secret()
-            preview = build_service_reset_preview(
-                CONFIG_MANAGER,
-                request.process_name,
-                request.action,
-                _token_secret=token_secret,
-            )
-            if request.confirmation != preview["confirmation"]:
-                raise ServiceResetError(
-                    "Confirmation must exactly match the process name."
+            try:
+                token_secret = get_jwt_secret()
+                preview = build_service_reset_preview(
+                    CONFIG_MANAGER,
+                    request.process_name,
+                    request.action,
+                    _token_secret=token_secret,
                 )
-            if (
-                request.preview_token is not None
-                and not service_reset_preview_token_matches(
-                    preview, request.preview_token
+                if request.confirmation != preview["confirmation"]:
+                    raise ServiceResetError(
+                        "Confirmation must exactly match the process name."
+                    )
+                if (
+                    request.preview_token is not None
+                    and not service_reset_preview_token_matches(
+                        preview, request.preview_token
+                    )
+                ):
+                    raise ServiceResetError(
+                        "The service configuration changed after preview. Refresh the preview before confirming."
+                    )
+                if preview["action"] == "remove" and not request.preview_token:
+                    raise ServiceResetError(
+                        "A current removal preview is required. Refresh the preview before confirming."
+                    )
+                return execute_service_reset(
+                    CONFIG_MANAGER,
+                    process_handler,
+                    request.process_name,
+                    request.action,
+                    request.confirmation,
+                    preview_token=request.preview_token,
+                    before_stop=cancel_service_schedules,
+                    _token_secret=token_secret,
                 )
-            ):
-                raise ServiceResetError(
-                    "The service configuration changed after preview. Refresh the preview before confirming."
-                )
-            if preview["action"] == "remove" and not request.preview_token:
-                raise ServiceResetError(
-                    "A current removal preview is required. Refresh the preview before confirming."
-                )
-            return execute_service_reset(
-                CONFIG_MANAGER,
-                process_handler,
-                request.process_name,
-                request.action,
-                request.confirmation,
-                preview_token=request.preview_token,
-                before_stop=cancel_service_schedules,
-                _token_secret=token_secret,
-            )
+            except BaseException:
+                # The config lock remains held until the old schedules are
+                # restored, so an API/config write cannot be overwritten by
+                # rollback to this reset's older schedule snapshot.
+                restore_service_schedules()
+                raise
 
     try:
         result = await run_in_threadpool(
@@ -4265,9 +4312,15 @@ def _reconcile_cleanuparr_connections(service_key, logger):
         )
 
 
-def ensure_arr_postgres_dependency_running(
-    service_key: str, service_config: dict, updater, api_state, logger
-) -> None:
+@_configuration_write
+def _prepare_arr_postgres_runtime(
+    service_key: str, service_config: dict, logger
+) -> bool | None:
+    process_name = service_config.get("process_name")
+    if process_name:
+        live_config = find_service_config(CONFIG_MANAGER.config, process_name)
+        if isinstance(live_config, dict):
+            service_config = live_config
     arr_keys = {"sonarr", "radarr", "lidarr", "prowlarr", "whisparr"}
     if service_key == "cleanuparr":
         from utils.cleanuparr_postgres import (
@@ -4281,7 +4334,7 @@ def ensure_arr_postgres_dependency_running(
                 service_config, CONFIG_MANAGER.get("postgres") or {}
             )
             if not selected["managed"]:
-                return
+                return None
             _, target_name = CONFIG_MANAGER.find_key_for_process(
                 service_config.get("process_name")
             )
@@ -4300,7 +4353,7 @@ def ensure_arr_postgres_dependency_running(
                 service_config, CONFIG_MANAGER.get("postgres") or {}
             )
             if not selected["managed"]:
-                return
+                return None
             config_changed = configure_chaptarr_postgres_runtime(CONFIG_MANAGER)
         except ChaptarrPostgresError as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
@@ -4309,9 +4362,9 @@ def ensure_arr_postgres_dependency_running(
             from utils.silo_settings import silo_uses_managed_postgres
 
             if not silo_uses_managed_postgres(service_config):
-                return
+                return None
         if service_key not in arr_keys and service_key not in SERVICE_POSTGRES_KEYS:
-            return
+            return None
         if service_key in arr_keys and not arr_postgres_enabled(service_config):
             if ensure_arr_postgres_enabled_flag(
                 service_config.get("process_name") or service_key, service_config
@@ -4322,11 +4375,11 @@ def ensure_arr_postgres_dependency_running(
                     service_config.get("process_name", service_key),
                 )
             else:
-                return
+                return None
         elif service_key in SERVICE_POSTGRES_KEYS and not service_postgres_enabled(
             service_config
         ):
-            return
+            return None
 
         if service_key in arr_keys:
             config_changed = configure_arr_postgres_runtime(CONFIG_MANAGER)
@@ -4339,6 +4392,15 @@ def ensure_arr_postgres_dependency_running(
         # Targeted Cleanuparr preparation already persists its exact disk-derived
         # delta. A second whole-controller save would publish unrelated RAM edits.
         CONFIG_MANAGER.save_config()
+    return config_changed
+
+
+def ensure_arr_postgres_dependency_running(
+    service_key: str, service_config: dict, updater, api_state, logger
+) -> None:
+    config_changed = _prepare_arr_postgres_runtime(service_key, service_config, logger)
+    if config_changed is None:
+        return
 
     postgres_config = CONFIG_MANAGER.config.get("postgres", {}) or {}
     postgres_name = postgres_config.get("process_name", "PostgreSQL")
@@ -4446,9 +4508,16 @@ def _validate_postgres_service_options(config_block: dict, options: dict) -> Non
         raise HTTPException(status_code=400, detail=error)
 
 
+@_configuration_write
 def apply_service_options(
     config_block, options: dict, logger, *, service_key: str | None = None
 ):
+    requested_config_block = config_block
+    process_name = config_block.get("process_name")
+    if process_name:
+        live_config = find_service_config(CONFIG_MANAGER.config, process_name)
+        if isinstance(live_config, dict):
+            config_block = live_config
     if service_key == "whisparr":
         from utils.whisparr_profiles import plan_whisparr_profile
         from utils.whisparr_settings import (
@@ -4509,7 +4578,13 @@ def apply_service_options(
                     updated = True
             if updated:
                 CONFIG_MANAGER.save_config()
-            return
+            if isinstance(requested_config_block, dict) and (
+                requested_config_block is not config_block
+            ):
+                requested_config_block.clear()
+                requested_config_block.update(copy.deepcopy(config_block))
+                return requested_config_block
+            return config_block
     updated = False
     for key, value in options.items():
         if value is None:
@@ -4522,6 +4597,36 @@ def apply_service_options(
             updated = True
     if updated:
         CONFIG_MANAGER.save_config()
+    if (
+        isinstance(requested_config_block, dict)
+        and requested_config_block is not config_block
+    ):
+        requested_config_block.clear()
+        requested_config_block.update(copy.deepcopy(config_block))
+        return requested_config_block
+    return config_block
+
+
+@_configuration_write
+def _enable_service_config(config_block: dict) -> dict:
+    """Enable a live service config and persist it as one serialized write."""
+    requested_config_block = config_block
+    process_name = config_block.get("process_name")
+    if process_name:
+        live_config = find_service_config(CONFIG_MANAGER.config, process_name)
+        if isinstance(live_config, dict):
+            config_block = live_config
+    if not config_block.get("enabled"):
+        config_block["enabled"] = True
+        CONFIG_MANAGER.save_config()
+    if (
+        isinstance(requested_config_block, dict)
+        and requested_config_block is not config_block
+    ):
+        requested_config_block.clear()
+        requested_config_block.update(copy.deepcopy(config_block))
+        return requested_config_block
+    return config_block
 
 
 def normalize_identifier(identifier: str) -> str:
@@ -4642,6 +4747,7 @@ def normalize_instance_name(instance_name: str) -> tuple[str, str]:
     return cleaned_display, cleaned_path
 
 
+@_configuration_write
 def _purge_template_placeholders(
     instances: dict, tmpl_instances: dict, keep: str | None = None
 ) -> bool:
@@ -4652,6 +4758,21 @@ def _purge_template_placeholders(
     """
     if not isinstance(instances, dict) or not isinstance(tmpl_instances, dict):
         return False
+    process_name = next(
+        (
+            item.get("process_name")
+            for item in instances.values()
+            if isinstance(item, dict) and item.get("process_name")
+        ),
+        None,
+    )
+    find_key_for_process = getattr(CONFIG_MANAGER, "find_key_for_process", None)
+    if process_name and callable(find_key_for_process):
+        service_key, instance_name = find_key_for_process(process_name)
+        live_service = (CONFIG_MANAGER.config or {}).get(service_key, {}) or {}
+        live_instances = live_service.get("instances")
+        if instance_name is not None and isinstance(live_instances, dict):
+            instances = live_instances
     changed = False
     template_names = set(tmpl_instances.keys())
     for name in list(instances.keys()):
@@ -5109,6 +5230,7 @@ def _reserve_port(
     return desired
 
 
+@_configuration_write
 def _reserve_config_port(
     service_key: str,
     cfg: dict,
@@ -5123,6 +5245,11 @@ def _reserve_config_port(
     """
     Reserve a global port for a config field, updating config if auto-shifted.
     """
+    process_name = cfg.get("process_name")
+    if process_name:
+        live_config = find_service_config(CONFIG_MANAGER.config, process_name)
+        if isinstance(live_config, dict):
+            cfg = live_config
     desired = cfg.get(field, default)
     if not isinstance(desired, int) or desired <= 0:
         if isinstance(default, int) and default > 0:
@@ -5195,6 +5322,7 @@ def _seed_used_ports(config: dict, used_ports: dict[int, str], logger=None) -> N
             _add(cfg.get("port"), f"{key}:port")
 
 
+@_configuration_write
 def _ensure_unique_instance_port(
     service_key: str,
     inst_name: str,
@@ -5207,6 +5335,19 @@ def _ensure_unique_instance_port(
     Ensure inst_cfg['port'] is unique among this core's instances.
     Excludes `inst_name` itself when calculating collisions.
     """
+    process_name = inst_cfg.get("process_name")
+    if process_name:
+        service_key, live_instance_name = CONFIG_MANAGER.find_key_for_process(
+            process_name
+        )
+        live_service = (CONFIG_MANAGER.config or {}).get(service_key, {}) or {}
+        live_instances = live_service.get("instances", {})
+        if live_instance_name in live_instances and isinstance(
+            live_instances[live_instance_name], dict
+        ):
+            inst_name = live_instance_name
+            inst_cfg = live_instances[live_instance_name]
+            instances = live_instances
     used = _gather_used_ports(instances, exclude_inst=inst_name)
     desired = inst_cfg.get("port")
     if not isinstance(desired, int) or desired <= 0:
@@ -5252,11 +5393,11 @@ def _start_optional_service(
         for inst_name, inst_cfg in instances.items():
             if not isinstance(inst_cfg, dict):
                 continue
-            if not inst_cfg.get("enabled"):
-                inst_cfg["enabled"] = True
-                CONFIG_MANAGER.save_config()
+            inst_cfg = _enable_service_config(inst_cfg)
 
-            apply_service_options(inst_cfg, merged_options, logger, service_key=opt_key)
+            inst_cfg = apply_service_options(
+                inst_cfg, merged_options, logger, service_key=opt_key
+            )
             ensure_arr_postgres_dependency_running(
                 opt_key, inst_cfg, updater, api_state, logger
             )
@@ -5296,12 +5437,14 @@ def _start_optional_service(
 
     if opt_key == "infinidysk":
         infini_options = {**merged_options, "enabled": True}
-        apply_service_options(opt_cfg, infini_options, logger, service_key="infinidysk")
+        opt_cfg = apply_service_options(
+            opt_cfg, infini_options, logger, service_key="infinidysk"
+        )
     else:
-        if not opt_cfg.get("enabled"):
-            opt_cfg["enabled"] = True
-            CONFIG_MANAGER.save_config()
-        apply_service_options(opt_cfg, merged_options, logger, service_key=opt_key)
+        opt_cfg = _enable_service_config(opt_cfg)
+        opt_cfg = apply_service_options(
+            opt_cfg, merged_options, logger, service_key=opt_key
+        )
     ensure_arr_postgres_dependency_running(opt_key, opt_cfg, updater, api_state, logger)
     proc = opt_cfg.get("process_name")
     is_running = api_state.get_status(proc) == "running" if proc else False
@@ -5358,13 +5501,26 @@ def _ensure_optional_process_running(
 @process_router.post("/start-core-service")
 async def start_core_services(
     request: UnifiedStartRequest,
+    process_handler=Depends(get_process_handler),
     updater=Depends(get_updater),
     api_state=Depends(get_api_state),
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
 ):
-    outcome = await run_in_threadpool(_run_startup, request, updater, api_state, logger)
-    return outcome
+    guard = getattr(type(process_handler), "service_start_guard", None)
+    if not callable(guard):
+        return await run_in_threadpool(
+            _run_startup, request, updater, api_state, logger
+        )
+    try:
+        # Onboarding performs setup and auto-update work before ProcessHandler
+        # reaches start_process; hold admission across the complete startup flow.
+        with guard(process_handler, "DUMB onboarding"):
+            return await run_in_threadpool(
+                _run_startup, request, updater, api_state, logger
+            )
+    except ServiceLifecycleBusy as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
 
 
 _POSTGRES_REQUIRED_OPTIONALS = {
@@ -5470,84 +5626,111 @@ def _run_startup(request: UnifiedStartRequest, updater, api_state, logger):
         except InfiniDyskMigrationAdmissionError as error:
             raise HTTPException(status_code=409, detail=str(error)) from None
     try:
-        return _run_startup_admitted(request, updater, api_state, logger)
+        # Serialize complete onboarding flows against each other. The shared
+        # configuration write lock is taken only while _materialize_onboarding_resources
+        # re-reads and publishes the desired configuration, so ordinary config
+        # API writes remain available during installs and service health checks.
+        with ONBOARDING_CONFIGURATION_LOCK:
+            return _run_startup_admitted(request, updater, api_state, logger)
     finally:
         release_infinidysk_external_mutation(mutation_token)
 
 
 def _materialize_onboarding_resources(request: UnifiedStartRequest, logger):
-    """Publish the full desired instance set before any installer can link it."""
+    """Atomically publish desired instances against the latest live config."""
     from utils.arrangement_plan import project_configuration
 
-    with open(CONFIG_MANAGER.default_config_path) as handle:
-        defaults = json.load(handle)
-    payload = request.model_dump()
-    entries = payload.get("core_services") or []
-    entries = [entries] if isinstance(entries, dict) else entries
-    for entry in entries:
-        key, instance = _resolve_startup_service(entry["name"])
-        if key:
-            entry["name"] = key
-            if instance and not entry.get("instance_name"):
-                entry["instance_name"] = instance
-    payload["core_services"] = entries
-    try:
-        proposed, resources = project_configuration(
-            payload, CONFIG_MANAGER.config, defaults
-        )
-    except ValueError as error:
-        raise HTTPException(400, detail=str(error)) from None
-    # Validate special migration/family contracts before publishing any proposed
-    # instance. A failed preflight must not enable half the requested stack.
-    for resource in resources:
-        key, instance = resource["service_key"], resource.get("instance_key")
-        candidate = proposed[key]["instances"][instance] if instance else proposed[key]
-        if key == "infinidysk":
-            _validate_infinidysk_service_options(
-                CONFIG_MANAGER.config.get(key, {}), candidate, service_key=key
-            )
-        elif key == "postgres":
-            _validate_postgres_service_options(
-                CONFIG_MANAGER.config.get(key, {}), candidate
-            )
-        elif key == "whisparr":
-            from utils.whisparr_profiles import plan_whisparr_profile
-            from utils.whisparr_settings import (
-                WhisparrConfigurationError,
-                resolve_whisparr_version,
-            )
+    with CONFIGURATION_WRITE_LOCK:
+        with open(CONFIG_MANAGER.default_config_path) as handle:
+            defaults = json.load(handle)
+        live_config = CONFIG_MANAGER.config
+        payload = request.model_dump()
+        entries = payload.get("core_services") or []
+        entries = [entries] if isinstance(entries, dict) else entries
+        for entry in entries:
+            key, instance = _resolve_startup_service(entry["name"])
+            if key:
+                entry["name"] = key
+                if instance and not entry.get("instance_name"):
+                    entry["instance_name"] = instance
+        payload["core_services"] = entries
+        try:
+            # project_configuration copies the live config, so this projection
+            # cannot publish a stale snapshot over a concurrent API update.
+            proposed, resources = project_configuration(payload, live_config, defaults)
+        except ValueError as error:
+            raise HTTPException(400, detail=str(error)) from None
 
-            existing = (
-                CONFIG_MANAGER.config.get(key, {})
-                .get("instances", {})
-                .get(instance, candidate)
+        # Validate all cross-service contracts against this same live snapshot
+        # before publishing any selected instance.
+        for resource in resources:
+            key, instance = resource["service_key"], resource.get("instance_key")
+            candidate = (
+                proposed[key]["instances"][instance] if instance else proposed[key]
             )
-            try:
-                candidate = plan_whisparr_profile(
-                    existing, candidate, instance_name=instance
+            if key == "infinidysk":
+                _validate_infinidysk_service_options(
+                    live_config.get(key, {}), candidate, service_key=key
                 )
-                resolve_whisparr_version(candidate)
-            except WhisparrConfigurationError as error:
-                raise HTTPException(400, detail=str(error)) from None
-            proposed[key]["instances"][instance] = candidate
-    for resource in resources:
-        key = resource["service_key"]
-        CONFIG_MANAGER.config[key] = proposed[key]
-    # Source-mode Riven credentials do not pass through legacy Zurg/rclone.
-    for entry in entries:
-        key = entry["name"]
-        if key not in {"decypharr", "riven_backend"}:
-            continue
-        providers = entry.get("debrid_service") or []
-        secrets = entry.get("debrid_key") or []
-        providers = [providers] if isinstance(providers, str) else providers
-        secrets = [secrets] if isinstance(secrets, str) else secrets
-        for provider, secret in zip(providers, secrets):
-            if provider and secret:
-                CONFIG_MANAGER.config[key].setdefault("api_keys", {})[
-                    provider.strip().lower()
-                ] = secret
-    CONFIG_MANAGER.save_config()
+            elif key == "postgres":
+                _validate_postgres_service_options(live_config.get(key, {}), candidate)
+            elif key == "whisparr":
+                from utils.whisparr_profiles import plan_whisparr_profile
+                from utils.whisparr_settings import (
+                    WhisparrConfigurationError,
+                    resolve_whisparr_version,
+                )
+
+                existing = (
+                    live_config.get(key, {})
+                    .get("instances", {})
+                    .get(instance, candidate)
+                )
+                try:
+                    candidate = plan_whisparr_profile(
+                        existing, candidate, instance_name=instance
+                    )
+                    resolve_whisparr_version(candidate)
+                except WhisparrConfigurationError as error:
+                    raise HTTPException(400, detail=str(error)) from None
+                proposed[key]["instances"][instance] = candidate
+
+        publish_keys = list(
+            dict.fromkeys(resource["service_key"] for resource in resources)
+        )
+        # Source-mode Riven credentials do not pass through legacy Zurg/rclone.
+        for entry in entries:
+            key = entry["name"]
+            if key not in {"decypharr", "riven_backend"}:
+                continue
+            providers = entry.get("debrid_service") or []
+            secrets = entry.get("debrid_key") or []
+            providers = [providers] if isinstance(providers, str) else providers
+            secrets = [secrets] if isinstance(secrets, str) else secrets
+            for provider, secret in zip(providers, secrets):
+                if provider and secret:
+                    proposed[key].setdefault("api_keys", {})[
+                        provider.strip().lower()
+                    ] = secret
+                    if key not in publish_keys:
+                        publish_keys.append(key)
+
+        previous = {
+            key: copy.deepcopy(live_config[key]) if key in live_config else None
+            for key in publish_keys
+        }
+        missing_keys = {key for key in publish_keys if key not in live_config}
+        try:
+            # One mapping update publishes the complete selected resource set.
+            live_config.update({key: proposed[key] for key in publish_keys})
+            CONFIG_MANAGER.save_config()
+        except Exception:
+            for key in publish_keys:
+                if key in missing_keys:
+                    live_config.pop(key, None)
+                else:
+                    live_config[key] = previous[key]
+            raise
     logger.info("Prepared all selected service instances before startup.")
 
 
@@ -5636,11 +5819,8 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
     for service in priority_services:
         try:
             ident = normalize_identifier(service.name)
-            cfg = config[ident]
-            if not cfg.get("enabled"):
-                cfg["enabled"] = True
-                CONFIG_MANAGER.save_config()
-            apply_service_options(
+            cfg = _enable_service_config(config[ident])
+            cfg = apply_service_options(
                 cfg,
                 service.service_options.get(ident, {}),
                 logger,
@@ -5689,10 +5869,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
         # Priority services may have enabled and started PostgreSQL after the
         # initial port snapshot. Preserve ownership of its existing listener.
         _seed_used_ports(config, used_ports, logger)
-        pg = config["postgres"]
-        if not pg.get("enabled"):
-            pg["enabled"] = True
-            CONFIG_MANAGER.save_config()
+        pg = _enable_service_config(config["postgres"])
         managed_databases = {
             "mediastorm": "mediastorm",
             "traefik_proxy_admin": "traefik_proxy_admin",
@@ -5866,18 +6043,20 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                 # Persist provider API keys from onboarding/runtime requests so both
                 # Decypharr config patching and external_rclone reconciliation can
                 # build the correct provider set before startup.
-                api_keys_map = config[config_key].setdefault("api_keys", {})
-                api_keys_updated = False
-                for svc_name, svc_key in zip(debrid_services, debrid_keys):
-                    if not svc_name or not svc_key:
-                        continue
-                    svc_name_lc = svc_name.strip().lower()
-                    if api_keys_map.get(svc_name_lc) != svc_key:
-                        api_keys_map[svc_name_lc] = svc_key
-                        api_keys_updated = True
-                        logger.debug("Set provider credential for %s", config_key)
-                if api_keys_updated:
-                    CONFIG_MANAGER.save_config()
+                with CONFIGURATION_WRITE_LOCK:
+                    service_config = CONFIG_MANAGER.config[config_key]
+                    api_keys_map = service_config.setdefault("api_keys", {})
+                    api_keys_updated = False
+                    for svc_name, svc_key in zip(debrid_services, debrid_keys):
+                        if not svc_name or not svc_key:
+                            continue
+                        svc_name_lc = svc_name.strip().lower()
+                        if api_keys_map.get(svc_name_lc) != svc_key:
+                            api_keys_map[svc_name_lc] = svc_key
+                            api_keys_updated = True
+                            logger.debug("Set provider credential for %s", config_key)
+                    if api_keys_updated:
+                        CONFIG_MANAGER.save_config()
 
             # Decypharr must start before any DUMB-managed rclone that points at its
             # WebDAV endpoint. Treat external_rclone as a post-core start instead of a
@@ -5958,12 +6137,9 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                         inst = instance_key if instance_key in instances else None
 
                         if inst:
-                            inst_cfg = instances[inst]
-                            if not inst_cfg.get("enabled"):
-                                inst_cfg["enabled"] = True
-                                CONFIG_MANAGER.save_config()
+                            inst_cfg = _enable_service_config(instances[inst])
                             if not native_infinidysk:
-                                apply_service_options(
+                                inst_cfg = apply_service_options(
                                     inst_cfg,
                                     core_service.service_options.get(inst, {}),
                                     logger,
@@ -5974,19 +6150,29 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                                 and service_type == "realdebrid"
                                 and service_key
                             ):
-                                inst_cfg["api_key"] = service_key
-                                CONFIG_MANAGER.save_config()
+                                with CONFIGURATION_WRITE_LOCK:
+                                    live_instance = find_service_config(
+                                        CONFIG_MANAGER.config,
+                                        inst_cfg.get("process_name"),
+                                    )
+                                    if live_instance is not None:
+                                        inst_cfg = live_instance
+                                    inst_cfg["api_key"] = service_key
+                                    CONFIG_MANAGER.save_config()
                         else:
                             # no instance exists → clone from template, enable and override
                             base = template_config[dep]["instances"]["RealDebrid"]
                             new_cfg = copy.deepcopy(base)
 
                             # clean up any disabled “RealDebrid” placeholder
-                            if "RealDebrid" in instances and not instances[
-                                "RealDebrid"
-                            ].get("enabled"):
-                                del instances["RealDebrid"]
-                                CONFIG_MANAGER.save_config()
+                            with CONFIGURATION_WRITE_LOCK:
+                                instances = CONFIG_MANAGER.config[dep]["instances"]
+                                placeholder = instances.get("RealDebrid")
+                                if isinstance(
+                                    placeholder, dict
+                                ) and not placeholder.get("enabled"):
+                                    del instances["RealDebrid"]
+                                    CONFIG_MANAGER.save_config()
 
                             if dep == "zurg":
                                 # allocate a free port
@@ -6072,19 +6258,24 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                                     )
                                 new_cfg.update(rclone_cfg)
 
-                                if config_key == "decypharr":
-                                    for other_name, other_cfg in instances.items():
-                                        if (
-                                            other_name != instance_key
-                                            and isinstance(other_cfg, dict)
-                                            and other_cfg.get("decypharr_enabled")
-                                        ):
-                                            other_cfg["enabled"] = False
-
-                            instances[instance_key] = new_cfg
-                            CONFIG_MANAGER.save_config()
+                            with CONFIGURATION_WRITE_LOCK:
+                                instances = CONFIG_MANAGER.config[dep]["instances"]
+                                existing_instance = instances.get(instance_key)
+                                if isinstance(existing_instance, dict):
+                                    new_cfg = existing_instance
+                                else:
+                                    if config_key == "decypharr":
+                                        for other_name, other_cfg in instances.items():
+                                            if (
+                                                other_name != instance_key
+                                                and isinstance(other_cfg, dict)
+                                                and other_cfg.get("decypharr_enabled")
+                                            ):
+                                                other_cfg["enabled"] = False
+                                    instances[instance_key] = new_cfg
+                                    CONFIG_MANAGER.save_config()
                             apply_service_options(
-                                instances[instance_key],
+                                new_cfg,
                                 core_service.service_options.get(dep, {}),
                                 logger,
                                 service_key=dep,
@@ -6109,10 +6300,8 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                     else:
                         # start any other dependencies that are not zurg/rclone
                         dep_cfg = config.get(dep, {})
-                        if not dep_cfg.get("enabled"):
-                            dep_cfg["enabled"] = True
-                            CONFIG_MANAGER.save_config()
-                        apply_service_options(
+                        dep_cfg = _enable_service_config(dep_cfg)
+                        dep_cfg = apply_service_options(
                             dep_cfg,
                             core_service.service_options.get(dep, {}),
                             logger,
@@ -6141,12 +6330,12 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
             core_cfg = config[config_key]
             is_instance_core = isinstance(core_cfg, dict) and "instances" in core_cfg
             if not is_instance_core and config_key != "infinidysk":
-                if not core_cfg.get("enabled"):
-                    core_cfg["enabled"] = True
-                    CONFIG_MANAGER.save_config()
+                core_cfg = _enable_service_config(core_cfg)
 
             if isinstance(core_cfg, dict) and "instances" in core_cfg:
-                instances = core_cfg.setdefault("instances", {})
+                with CONFIGURATION_WRITE_LOCK:
+                    core_cfg = CONFIG_MANAGER.config[config_key]
+                    instances = core_cfg.setdefault("instances", {})
 
                 # Prefer explicit request value
                 requested_inst = (
@@ -6193,8 +6382,12 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                             inst_name = f"{base} {n}"
                             new_cfg["process_name"] = f"{service_display} {inst_name}"
 
-                        instances[inst_name] = new_cfg
-                        CONFIG_MANAGER.save_config()
+                        with CONFIGURATION_WRITE_LOCK:
+                            live_core = CONFIG_MANAGER.config[config_key]
+                            instances = live_core.setdefault("instances", {})
+                            if inst_name not in instances:
+                                instances[inst_name] = new_cfg
+                                CONFIG_MANAGER.save_config()
                         targets = [inst_name]
                 else:
                     # No explicit target:
@@ -6241,8 +6434,12 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                             _purge_template_placeholders(
                                 instances, tmpl_instances, keep=None
                             )
-                            instances[inst_name] = new_cfg
-                            CONFIG_MANAGER.save_config()
+                            with CONFIGURATION_WRITE_LOCK:
+                                live_core = CONFIG_MANAGER.config[config_key]
+                                instances = live_core.setdefault("instances", {})
+                                if inst_name not in instances:
+                                    instances[inst_name] = new_cfg
+                                    CONFIG_MANAGER.save_config()
                             targets = [inst_name]
                         else:
                             # There are instances but none enabled (or all are templates) — do nothing silently.
@@ -6260,9 +6457,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                             detail=f"Invalid instance config for '{config_key}:{inst_name}'",
                         )
 
-                    if not inst_cfg.get("enabled"):
-                        inst_cfg["enabled"] = True
-                        CONFIG_MANAGER.save_config()
+                    inst_cfg = _enable_service_config(inst_cfg)
 
                     inst_opts = {}
                     if core_service.service_options:
@@ -6276,7 +6471,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                             ].items():
                                 inst_opts.setdefault(k, v)
 
-                    apply_service_options(
+                    inst_cfg = apply_service_options(
                         inst_cfg, inst_opts, logger, service_key=config_key
                     )
                     ensure_arr_postgres_dependency_running(
@@ -6488,8 +6683,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                 # An explicit Arr opt-in selects the fresh helper template.
                 first = next(iter(instances.values()))
                 if isinstance(first, dict):
-                    first["enabled"] = True
-                    CONFIG_MANAGER.save_config()
+                    _enable_service_config(first)
             _start_optional_service(
                 opt_key="cleanuparr",
                 opt_cfg=cleanuparr_cfg,
@@ -6524,8 +6718,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                 if instances and not enabled_any:
                     first = next(iter(instances.values()))
                     if isinstance(first, dict):
-                        first["enabled"] = True
-                        CONFIG_MANAGER.save_config()
+                        _enable_service_config(first)
 
                 merged_options = optional_service_options.get("neutarr", {})
                 _start_optional_service(
@@ -6568,8 +6761,9 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
         logger.warning("Profilarr auto-config skipped: %s", exc)
 
     # Final persist & reload to ensure in-memory matches on-disk
-    CONFIG_MANAGER.save_config()
-    CONFIG_MANAGER.reload()
+    with CONFIGURATION_WRITE_LOCK:
+        CONFIG_MANAGER.save_config()
+        CONFIG_MANAGER.reload()
 
     if errors:
         logger.error("Core service startup completed with errors: %s", errors)

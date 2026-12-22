@@ -10,6 +10,7 @@ import re
 import stat
 import tempfile
 import threading
+import zipfile
 
 MANIFEST_NAME = ".dumb-build-source.json"
 MAX_MANIFEST_BYTES = 16 * 1024
@@ -37,6 +38,41 @@ _CACHE_LOCK = threading.Lock()
 
 class FrontendSourceError(ValueError):
     """The image source marker cannot establish the installed runtime's identity."""
+
+
+def frontend_archive_root(archive_path):
+    """Return the single safe top-level directory in a GitHub source archive.
+
+    GitHub canonicalizes repository names in archive paths. Derive the copied
+    directory from the archive itself instead of the caller's possibly
+    differently-cased repository selector.
+    """
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile) as error:
+        raise FrontendSourceError("Frontend source archive is invalid") from error
+
+    roots = set()
+    if not names:
+        raise FrontendSourceError("Frontend source archive is empty")
+    for name in names:
+        if (
+            not isinstance(name, str)
+            or not name
+            or name.startswith("/")
+            or "\\" in name
+        ):
+            raise FrontendSourceError("Frontend source archive contains an unsafe path")
+        parts = name.rstrip("/").split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise FrontendSourceError("Frontend source archive contains an unsafe path")
+        roots.add(parts[0])
+    if len(roots) != 1:
+        raise FrontendSourceError(
+            "Frontend source archive must have one root directory"
+        )
+    return roots.pop()
 
 
 @contextmanager

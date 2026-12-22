@@ -169,13 +169,10 @@ def _baked_satisfies(selector, origin):
         return True
     if kind == "commit":
         return baked["source_commit"].lower() == ref
-    if kind == "branch":
-        return baked["source_kind"] == "branch" and baked["requested_ref"].removeprefix(
-            "refs/heads/"
-        ) == ref.removeprefix("refs/heads/")
-    return baked["source_kind"] in {"release", "tag"} and (
-        ref == "latest" or baked["requested_ref"] == ref
-    )
+    # Branch names and release tags (including "latest") can move after an
+    # image is built. Only the image's own default and an exact commit selector
+    # identify immutable content without resolving the remote ref again.
+    return False
 
 
 def _hash(service, root):

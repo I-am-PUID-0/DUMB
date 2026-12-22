@@ -6,10 +6,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
 import yaml
+from utils.frontend_source import FrontendSourceError, frontend_archive_root
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -418,19 +420,45 @@ class FrontendImageWorkflowTests(unittest.TestCase):
             self.assertNotIn("DUMB_FRONTEND_TAG=", build["build-args"])
         self.assertEqual(jobs["announce-dev"]["if"], "github.ref == 'refs/heads/dev'")
 
-    def test_frontend_archive_root_uses_the_selected_repository_name(self):
+    def test_frontend_archive_root_comes_from_archive_not_selector_casing(self):
         dockerfile = (ROOT / "Dockerfile").read_text()
 
         self.assertIn(
-            'frontend_repo_name="${DUMB_FRONTEND_REPOSITORY##*/}"', dockerfile
-        )
-        self.assertIn(
-            '"/tmp/dumb-frontend-source/${frontend_repo_name}-${DUMB_FRONTEND_SHA}/."',
+            "frontend_archive_root=\"$(PYTHONPATH=/tmp python3 -c '",
             dockerfile,
         )
         self.assertNotIn(
-            '"/tmp/dumb-frontend-source/dmbdb-${DUMB_FRONTEND_SHA}/."', dockerfile
+            '"/tmp/dumb-frontend-source/${DUMB_FRONTEND_REPOSITORY##*/}-', dockerfile
         )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            archive_path = Path(temp_dir, "frontend.zip")
+            requested_repository = "Nicocapalbo/DMbDB"
+            canonical_archive_root = f"dmbdb-{SHA}"
+            with zipfile.ZipFile(archive_path, "w") as archive:
+                archive.writestr(f"{canonical_archive_root}/package.json", "{}")
+
+            self.assertNotEqual(
+                requested_repository.rsplit("/", 1)[-1],
+                canonical_archive_root.split("-")[0],
+            )
+            self.assertEqual(
+                frontend_archive_root(archive_path), canonical_archive_root
+            )
+
+    def test_frontend_archive_root_rejects_escaping_and_multiple_roots(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for entries in (
+                ("repo-sha/../../outside",),
+                ("repo-sha/package.json", "other-sha/package.json"),
+            ):
+                with self.subTest(entries=entries):
+                    archive_path = Path(temp_dir, "frontend.zip")
+                    with zipfile.ZipFile(archive_path, "w") as archive:
+                        for entry in entries:
+                            archive.writestr(entry, "{}")
+                    with self.assertRaises(FrontendSourceError):
+                        frontend_archive_root(archive_path)
 
     def test_workflow_defaults_to_latest_release_from_default_frontend_repository(self):
         on = self.workflow.get("on", self.workflow.get(True, {}))

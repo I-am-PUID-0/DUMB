@@ -629,6 +629,163 @@ class AutoUpdateSchedulerTests(unittest.TestCase):
         self.assertEqual(datetime(2030, 1, 2, 3, 4, 5), update_job.next_run)
         self.assertEqual(datetime(2030, 1, 2, 3, 5, 6), backup_job.next_run)
 
+    def test_service_reset_recovery_preserves_pending_backup_deadline(self):
+        updater = self.updater()
+        backup_job = updater.scheduler.every(1).minutes.do(Mock())
+        Update._symlink_backup_jobs["Example"] = backup_job
+        Update._symlink_backup_next_at["Example"] = 1_893_465_906
+        Update._active_scheduled_work[("symlink_backup", "Example")] = {
+            "owner": updater,
+            "started_at": 1_893_465_900,
+        }
+
+        snapshot = updater.cancel_service_schedules("Example")
+
+        self.assertTrue(snapshot["symlink_backup_in_flight"])
+        self.assertNotIn(backup_job, updater.scheduler.jobs)
+        self.assertEqual(1_893_465_906, Update._symlink_backup_next_at["Example"])
+
+        updater._ensure_scheduler_running = Mock()
+        updater._calculate_next_run_at = Mock(return_value=1_893_469_506)
+        config = {"symlink_backup_enabled": True, "symlink_backup_interval": 1}
+        try:
+            with (
+                patch(
+                    "utils.auto_update.CONFIG_MANAGER.find_key_for_process",
+                    return_value=("riven_backend", None),
+                ),
+                patch(
+                    "utils.auto_update.CONFIG_MANAGER.get_instance",
+                    return_value=config,
+                ),
+            ):
+                updater.reschedule_service_schedules("Example", snapshot)
+
+            restored_job = Update._symlink_backup_jobs["Example"]
+            self.assertIsNot(restored_job, backup_job)
+            self.assertNotIn(backup_job, updater.scheduler.jobs)
+            self.assertIn(restored_job, updater.scheduler.jobs)
+            self.assertEqual(1_893_465_906, Update._symlink_backup_next_at["Example"])
+            updater._calculate_next_run_at.assert_not_called()
+        finally:
+            Update._active_scheduled_work.pop(("symlink_backup", "Example"), None)
+
+    def test_reset_cancellation_waits_for_due_callback_to_register_inflight_work(self):
+        updater = self.updater()
+        callback_started, release_callback, callback = self.blocked_callback()
+        backup_job = updater.scheduler.every(1).seconds.do(
+            updater._dispatch_scheduled_work,
+            "symlink_backup",
+            "Example",
+            callback,
+        )
+        backup_job.next_run = datetime.now() - timedelta(seconds=1)
+        Update._symlink_backup_jobs["Example"] = backup_job
+        Update._symlink_backup_next_at["Example"] = 1_893_465_906
+        dispatch_entered = threading.Event()
+        release_dispatch = threading.Event()
+        tick_finished = threading.Event()
+        cancel_started = threading.Event()
+        cancel_finished = threading.Event()
+        snapshots = []
+        errors = []
+        dispatch_admitted = updater._dispatch_scheduled_work_admitted
+
+        def block_before_dispatch_registration(*args):
+            dispatch_entered.set()
+            if not release_dispatch.wait(timeout=5):
+                raise TimeoutError("Reset cancellation test did not release dispatch")
+            return dispatch_admitted(*args)
+
+        def run_tick():
+            try:
+                # The production scheduler loop uses this lock around run_pending.
+                with Update._scheduler_lock:
+                    updater.scheduler.run_pending()
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                tick_finished.set()
+
+        def cancel_schedules():
+            try:
+                cancel_started.set()
+                snapshots.append(updater.cancel_service_schedules("Example"))
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                cancel_finished.set()
+
+        with patch.object(
+            updater,
+            "_dispatch_scheduled_work_admitted",
+            side_effect=block_before_dispatch_registration,
+        ):
+            tick_thread = threading.Thread(target=run_tick, name="scheduler-tick")
+            tick_thread.start()
+            self.assertTrue(dispatch_entered.wait(timeout=1))
+            cancel_thread = threading.Thread(
+                target=cancel_schedules, name="reset-cancel-schedules"
+            )
+            cancel_thread.start()
+            self.assertTrue(cancel_started.wait(timeout=1))
+            self.assertFalse(cancel_finished.wait(timeout=0.05))
+
+            release_dispatch.set()
+            self.assertTrue(tick_finished.wait(timeout=1))
+            self.assertTrue(callback_started.wait(timeout=1))
+            self.assertTrue(cancel_finished.wait(timeout=1))
+
+        self.join(tick_thread)
+        self.join(cancel_thread)
+        self.assertEqual([], errors)
+        self.assertEqual(1, len(snapshots))
+        self.assertTrue(snapshots[0]["symlink_backup_in_flight"])
+        self.assertEqual(1_893_465_906, Update._symlink_backup_next_at["Example"])
+        self.assertNotIn(backup_job, updater.scheduler.jobs)
+        release_callback.set()
+        worker = Update._active_scheduled_work[("symlink_backup", "Example")]["thread"]
+        self.join(worker)
+
+    def test_service_reset_recovery_preserves_deadline_advanced_by_active_worker(self):
+        updater = self.updater()
+        backup_job = updater.scheduler.every(1).minutes.do(Mock())
+        Update._symlink_backup_jobs["Example"] = backup_job
+        Update._symlink_backup_next_at["Example"] = 1_893_465_906
+        Update._active_scheduled_work[("symlink_backup", "Example")] = {
+            "owner": updater,
+            "started_at": 1_893_465_900,
+        }
+
+        snapshot = updater.cancel_service_schedules("Example")
+        # Model the worker consuming the current occurrence before reset
+        # recovery re-arms the scheduler.
+        Update._symlink_backup_next_at["Example"] = 1_893_469_506
+
+        updater._ensure_scheduler_running = Mock()
+        updater._calculate_next_run_at = Mock(return_value=1_893_473_106)
+        config = {"symlink_backup_enabled": True, "symlink_backup_interval": 1}
+        try:
+            with (
+                patch(
+                    "utils.auto_update.CONFIG_MANAGER.find_key_for_process",
+                    return_value=("riven_backend", None),
+                ),
+                patch(
+                    "utils.auto_update.CONFIG_MANAGER.get_instance",
+                    return_value=config,
+                ),
+            ):
+                updater.reschedule_service_schedules("Example", snapshot)
+
+            self.assertIn(
+                Update._symlink_backup_jobs["Example"], updater.scheduler.jobs
+            )
+            self.assertEqual(1_893_469_506, Update._symlink_backup_next_at["Example"])
+            updater._calculate_next_run_at.assert_not_called()
+        finally:
+            Update._active_scheduled_work.pop(("symlink_backup", "Example"), None)
+
     def test_heartbeat_bypasses_timing_buffer_and_cannot_overwrite_terminal_status(
         self,
     ):

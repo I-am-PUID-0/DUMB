@@ -607,6 +607,53 @@ class UserManagementSecurityTests(unittest.TestCase):
         single.assert_called_once_with(str(link), 1000, 1001)
         walk.assert_not_called()
 
+    def test_chown_recursive_bounds_pending_work_for_a_flat_directory(self):
+        outstanding = 0
+        maximum_outstanding = 0
+
+        class Future:
+            def __init__(self):
+                self.finished = False
+
+            def result(self):
+                nonlocal outstanding
+                if not self.finished:
+                    outstanding -= 1
+                    self.finished = True
+                return True, None
+
+        class Executor:
+            def __init__(self, max_workers):
+                self.max_workers = max_workers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def submit(self, *_args):
+                nonlocal outstanding, maximum_outstanding
+                outstanding += 1
+                maximum_outstanding = max(maximum_outstanding, outstanding)
+                return Future()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for index in range(24):
+                Path(temp_dir, f"entry-{index:02d}.txt").touch()
+            with (
+                patch.object(user_management, "get_dynamic_workers", return_value=2),
+                patch.object(
+                    user_management,
+                    "ThreadPoolExecutor",
+                    side_effect=lambda max_workers: Executor(max_workers),
+                ),
+            ):
+                success, error = user_management.chown_recursive(temp_dir, 1000, 1001)
+
+        self.assertTrue(success, error)
+        self.assertLessEqual(maximum_outstanding, 8)
+
     def test_chown_recursive_reports_worker_permission_failures(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             Path(temp_dir, "managed.txt").write_text("managed", encoding="utf-8")
@@ -1607,6 +1654,50 @@ class SiloDataAliasTests(unittest.TestCase):
             user_management._controller_state_stamp(before),
         )
 
+    def test_copy_ownership_failure_preserves_original_before_symlink(self):
+        self.original.mkdir()
+        record = self.original / "library.db"
+        record.write_bytes(b"original-library-database")
+
+        with (
+            patch.object(
+                user_management,
+                "chown_recursive",
+                side_effect=[(True, None), (False, "fixture ownership failure")],
+            ),
+            self.assertRaisesRegex(RuntimeError, "fixture ownership failure"),
+        ):
+            user_management.migrate_and_symlink(str(self.original), str(self.target))
+
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(record.read_bytes(), b"original-library-database")
+        self.assertTrue(self.target.is_dir())
+        self.assertEqual(
+            (self.target / "library.db").read_bytes(), b"original-library-database"
+        )
+
+    def test_initial_target_ownership_failure_preserves_original(self):
+        self.original.mkdir()
+        record = self.original / "library.db"
+        record.write_bytes(b"original-library-database")
+
+        with (
+            patch.object(
+                user_management,
+                "chown_recursive",
+                return_value=(False, "fixture ownership failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "fixture ownership failure"),
+        ):
+            user_management.migrate_and_symlink(str(self.original), str(self.target))
+
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(record.read_bytes(), b"original-library-database")
+        self.assertTrue(self.target.is_dir())
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_foreign_empty_original_is_not_adopted(self):
         self.original.mkdir()
         with (
@@ -1657,7 +1748,9 @@ class SiloDataAliasTests(unittest.TestCase):
     def test_other_services_keep_their_existing_creation_mode(self):
         old_umask = os.umask(0o022)
         try:
-            with patch.object(user_management, "chown_recursive"):
+            with patch.object(
+                user_management, "chown_recursive", return_value=(True, None)
+            ):
                 user_management.migrate_and_symlink(
                     str(self.original), str(self.target)
                 )

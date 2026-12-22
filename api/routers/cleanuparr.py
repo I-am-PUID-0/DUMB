@@ -27,6 +27,7 @@ from utils.arrangement_http import ApiError
 from utils.cleanuparr_settings import CleanuparrSetupError, managed_native_credentials
 from utils.cleanuparr_transition_jobs import begin_preparation
 from utils.arrangement_state import SetupConflict
+from utils.service_lifecycle import ServiceLifecycleBusy
 
 cleanuparr_router = APIRouter(route_class=PrivateSetupRoute)
 
@@ -93,6 +94,8 @@ def _call(operation, *args, **kwargs):
     try:
         return operation(*args, **kwargs)
     except (TransitionConflict, CleanuparrSetupError) as error:
+        raise HTTPException(409, detail=str(error)) from None
+    except ServiceLifecycleBusy as error:
         raise HTTPException(409, detail=str(error)) from None
     except (ApiError, OSError, ValueError, TypeError):
         raise HTTPException(

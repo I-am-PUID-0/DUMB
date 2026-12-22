@@ -399,7 +399,7 @@ def ensure_navidrome_password_key(
         if music_folder is not None:
             path_config["music_folder"] = str(music_folder)
         validate_navidrome_storage_paths(path_config)
-        config_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _prepare_navidrome_config_directory(config_path, uid=uid, gid=gid)
         _reject_symlink_components(config_path)
         key_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         _reject_symlink_components(key_path.parent)
@@ -469,6 +469,48 @@ def ensure_navidrome_password_key(
     return key
 
 
+def _prepare_navidrome_config_directory(
+    config_path: Path, *, uid: int | None, gid: int | None
+) -> None:
+    """Create traversable config parents and assign the managed config directory.
+
+    A restrictive process umask must not turn a newly-created parent into a
+    root-only directory. Newly-created ancestors get traversal-only access;
+    the service-owned config directory stays private. The separate key
+    directory and key file retain their stricter 0700/0600 modes below.
+    """
+    missing = []
+    current = config_path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    if current.is_symlink() or not current.is_dir():
+        raise NavidromeConfigurationError(
+            "Navidrome config directory ancestors must be regular directories."
+        )
+
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o711)
+        except FileExistsError:
+            if directory.is_symlink() or not directory.is_dir():
+                raise NavidromeConfigurationError(
+                    "Navidrome config directory changed while it was being created."
+                )
+        if directory != config_path:
+            os.chmod(directory, 0o711)
+            if uid is not None and gid is not None and hasattr(os, "chown"):
+                os.chown(directory, uid, gid)
+
+    if config_path.is_symlink() or not config_path.is_dir():
+        raise NavidromeConfigurationError(
+            "Navidrome config_dir must be a regular directory."
+        )
+    if uid is not None and gid is not None and hasattr(os, "chown"):
+        os.chown(config_path, uid, gid)
+    os.chmod(config_path, 0o750)
+
+
 def _set_private_key_owner(path: Path, uid: int | None, gid: int | None) -> None:
     if uid is None or gid is None or not hasattr(os, "chown"):
         return
@@ -499,6 +541,15 @@ def navidrome_process_environment(
     config_env: dict | None, config_dir: str | Path
 ) -> dict:
     """Inject the private key only into a child-process environment."""
+    if os.name == "posix":
+        # This function is called by ProcessHandler for every Navidrome spawn,
+        # after service-start admission and immediately before Popen. A prior
+        # hard crash may have left only part of SQLite's file set unlinked; do
+        # not let Navidrome open it until the durable reset journal is resolved.
+        from utils.config_loader import CONFIG_MANAGER
+        from utils.service_reset import recover_navidrome_reset_journals
+
+        recover_navidrome_reset_journals(CONFIG_MANAGER)
     env = deepcopy(config_env or {})
     env.pop("ND_PASSWORDENCRYPTIONKEY", None)
     env["ND_PASSWORDENCRYPTIONKEY"] = load_navidrome_password_key(config_dir)

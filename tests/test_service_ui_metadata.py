@@ -393,7 +393,7 @@ class ServiceUiToggleTests(unittest.TestCase):
             "HTTPException": HTTPException,
             "run_in_threadpool": run_in_threadpool,
             "wraps": wraps,
-            "_config_write_lock": threading.Lock(),
+            "CONFIGURATION_WRITE_LOCK": threading.RLock(),
             "StopRefused": StopRefused,
             "require_stopped": require_stopped,
             "get_process_handler": lambda: self.process_handler,
@@ -548,7 +548,7 @@ class ServiceUiToggleTests(unittest.TestCase):
                 self._lock.release()
 
         toggle_lock = AttemptTrackingLock()
-        self.namespace["_config_write_lock"] = toggle_lock
+        self.namespace["CONFIGURATION_WRITE_LOCK"] = toggle_lock
 
         def blocking_setup(_process_handler):
             actions.append("setup-start")

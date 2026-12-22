@@ -14,7 +14,7 @@ from utils.startup import (
     start_control_plane_before_preinstall,
     sync_frontend_source_from_image,
 )
-from utils import startup
+from utils import image_runtime_overrides, runtime_origins, startup
 
 
 class FrontendStartupTests(unittest.TestCase):
@@ -22,12 +22,12 @@ class FrontendStartupTests(unittest.TestCase):
         # These contracts model legacy images without protected origin metadata.
         # Do not inspect the host's /usr hierarchy to choose that fixture mode.
         self.enterContext(
-            patch(
-                "utils.image_runtime_overrides.read_runtime_origin", return_value=None
+            patch.object(
+                image_runtime_overrides, "read_runtime_origin", return_value=None
             )
         )
         self.enterContext(
-            patch("utils.runtime_origins.read_runtime_origin", return_value=None)
+            patch.object(runtime_origins, "read_runtime_origin", return_value=None)
         )
 
     def _frontend_config(self, root: Path, version: str = "1.2.0") -> dict:
@@ -56,6 +56,17 @@ class FrontendStartupTests(unittest.TestCase):
         )
 
         manager.get.assert_not_called()
+        manager.save_config.assert_not_called()
+
+    def test_image_frontend_sync_defaults_to_disabled_without_environment_opt_in(self):
+        manager = Mock()
+        logger = Mock()
+
+        with patch.dict("os.environ", {"DUMB_FRONTEND_SYNC_SOURCE": ""}):
+            self.assertFalse(sync_frontend_source_from_image(manager, logger=logger))
+
+        manager.get.assert_not_called()
+        manager.set.assert_not_called()
         manager.save_config.assert_not_called()
 
     def test_image_frontend_sync_updates_only_source_selectors(self):
@@ -218,6 +229,66 @@ class FrontendStartupTests(unittest.TestCase):
             self.assertFalse(ready)
             self.assertIn("commit installation", reason)
 
+    def test_matching_hash_verified_baked_commit_can_start_early(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = self._frontend_config(Path(temp_dir))
+            config["commit_sha"] = "a" * 40
+            origin = {
+                "runtime_dir": str(Path(temp_dir).resolve()),
+                "identity": {
+                    "repository": "nicocapalbo/dmbdb",
+                    "source_commit": "a" * 40,
+                },
+            }
+            with (
+                patch.object(
+                    image_runtime_overrides,
+                    "image_runtime_override_preinstall_required",
+                    return_value=False,
+                ),
+                patch.object(
+                    image_runtime_overrides, "read_runtime_origin", return_value=origin
+                ),
+                patch.object(
+                    image_runtime_overrides, "baked_payload_matches", return_value=True
+                ) as verify_baked,
+            ):
+                self.assertEqual(frontend_start_readiness(config), (True, None))
+
+            verify_baked.assert_called_once_with(
+                "dumb_frontend", Path(temp_dir).resolve(), origin
+            )
+
+    def test_baked_commit_must_match_repository_commit_and_payload(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = self._frontend_config(Path(temp_dir))
+            config["commit_sha"] = "a" * 40
+            origin = {
+                "runtime_dir": str(Path(temp_dir).resolve()),
+                "identity": {
+                    "repository": "other-owner/dmbdb",
+                    "source_commit": "b" * 40,
+                },
+            }
+            with (
+                patch.object(
+                    image_runtime_overrides,
+                    "image_runtime_override_preinstall_required",
+                    return_value=False,
+                ),
+                patch.object(
+                    image_runtime_overrides, "read_runtime_origin", return_value=origin
+                ),
+                patch.object(
+                    image_runtime_overrides, "baked_payload_matches", return_value=True
+                ) as verify_baked,
+            ):
+                ready, reason = frontend_start_readiness(config)
+
+            self.assertFalse(ready)
+            self.assertIn("commit installation", reason)
+            verify_baked.assert_not_called()
+
     def test_matching_pinned_release_can_start_early(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = self._frontend_config(Path(temp_dir), version="1.2.0")
@@ -353,13 +424,17 @@ class FrontendStartupTests(unittest.TestCase):
 
 
 class FrontendComposeContractTests(unittest.TestCase):
-    def test_shipped_compose_keeps_the_image_frontend_source_authoritative(self):
+    def test_shipped_compose_leaves_image_frontend_source_sync_opt_in(self):
         compose_path = Path(__file__).resolve().parents[1] / "docker-compose.yml"
         compose = compose_path.read_text(encoding="utf-8")
 
-        self.assertRegex(
+        self.assertNotRegex(
             compose,
             r"(?m)^\s*-\s*DUMB_FRONTEND_SYNC_SOURCE=1\s*$",
+        )
+        self.assertRegex(
+            compose,
+            r"(?m)^\s*#\s*-\s*DUMB_FRONTEND_SYNC_SOURCE=1\s*$",
         )
 
         self.assertRegex(

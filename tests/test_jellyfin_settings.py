@@ -29,7 +29,7 @@ class JellyfinSettingsTests(unittest.TestCase):
                     ),
                 ),
                 patch.object(setup.os.path, "exists", return_value=True),
-                patch.object(setup, "chown_recursive"),
+                patch.object(setup, "chown_recursive", return_value=(True, None)),
                 patch.object(jellyfin_settings, "patch_jellyfin_config"),
                 patch("utils.jellyfin.JellyfinInstaller") as factory,
             ):

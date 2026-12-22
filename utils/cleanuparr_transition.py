@@ -63,6 +63,7 @@ from utils.cleanuparr_transition_target import (
     save_owned_configuration,
     retained_target_guard,
 )
+from utils.service_lifecycle import service_start_admission
 
 _DIRECTORY = "/config/.dumb-setup/transitions/cleanuparr"
 _LOCK = threading.RLock()
@@ -831,6 +832,42 @@ def prepare_transition(
     recovery_fingerprint=None,
     confirm_removed_target_recreation=False,
 ):
+    with service_start_admission(handler, target_instance or "Cleanuparr transition"):
+        return _prepare_transition_admitted(
+            manager,
+            handler,
+            source_instance,
+            target_instance,
+            source_fingerprint,
+            directory=directory,
+            client_factory=client_factory,
+            updater=updater,
+            target_fingerprint=target_fingerprint,
+            target_mode=target_mode,
+            prepared_id=prepared_id,
+            recover_removed_target=recover_removed_target,
+            recovery_fingerprint=recovery_fingerprint,
+            confirm_removed_target_recreation=confirm_removed_target_recreation,
+        )
+
+
+def _prepare_transition_admitted(
+    manager,
+    handler,
+    source_instance,
+    target_instance,
+    source_fingerprint,
+    *,
+    directory=None,
+    client_factory=None,
+    updater=None,
+    target_fingerprint=None,
+    target_mode=None,
+    prepared_id=None,
+    recover_removed_target=False,
+    recovery_fingerprint=None,
+    confirm_removed_target_recreation=False,
+):
     with _LOCK:
         if recover_removed_target and (
             confirm_removed_target_recreation is not True or not recovery_fingerprint
@@ -1268,6 +1305,28 @@ def cutover_transition(
     directory=None,
     client_factory=None,
 ):
+    with service_start_admission(handler, "Cleanuparr transition cutover"):
+        return _cutover_transition_admitted(
+            manager,
+            handler,
+            prepared_id,
+            source_fingerprint,
+            confirm_policy_review,
+            directory=directory,
+            client_factory=client_factory,
+        )
+
+
+def _cutover_transition_admitted(
+    manager,
+    handler,
+    prepared_id,
+    source_fingerprint,
+    confirm_policy_review,
+    *,
+    directory=None,
+    client_factory=None,
+):
     with _LOCK:
         path = _path(prepared_id, directory=directory)
         record = read_ownership(path)
@@ -1494,6 +1553,19 @@ def cutover_transition(
 
 
 def rollback_transition(
+    manager, handler, prepared_id, *, directory=None, client_factory=None
+):
+    with service_start_admission(handler, "Cleanuparr transition rollback"):
+        return _rollback_transition_admitted(
+            manager,
+            handler,
+            prepared_id,
+            directory=directory,
+            client_factory=client_factory,
+        )
+
+
+def _rollback_transition_admitted(
     manager, handler, prepared_id, *, directory=None, client_factory=None
 ):
     with _LOCK:

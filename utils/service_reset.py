@@ -14,12 +14,15 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import tempfile
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.service_lifecycle import ServiceLifecycleBusy
 
 # API routes supply the persistent auth secret; keep direct helper calls opaque too.
@@ -28,6 +31,13 @@ _PROCESS_SERVICE_RESET_TOKEN_SECRET = secrets.token_bytes(32)
 
 class ServiceResetError(ValueError):
     """Raised when a requested reset cannot be performed safely."""
+
+
+_NAVIDROME_RECOVERY_DIRECTORY = ".dumb-navidrome-recovery"
+_NAVIDROME_RECOVERY_FORMAT = 1
+_NAVIDROME_RECOVERY_MANIFEST = "manifest.json"
+_NAVIDROME_RECOVERY_JOURNAL_NAME = re.compile(r"^[0-9a-f]{32}$")
+_NAVIDROME_RECOVERY_SNAPSHOT_NAME = re.compile(r"^database-[0-9]{4}$")
 
 
 PROTECTED_SERVICE_KEYS = {"dumb", "dumb_api_service", "dumb_frontend"}
@@ -505,9 +515,10 @@ def _navidrome_external_database_targets(
         )
 
     targets = []
-    # Remove SQLite journals before the main file in case a partially applied
-    # cleanup must leave a recoverable database behind.
-    suffixes = ("-wal", "-shm", "-journal", "")
+    # Unlink the main database first. If cleanup stops partway through, never
+    # leave a surviving database after removing a WAL or rollback journal that
+    # may still be required to recover its last committed state.
+    suffixes = ("", "-wal", "-shm", "-journal")
     for suffix in suffixes:
         candidate = path + suffix
         try:
@@ -1073,6 +1084,16 @@ def _service_reset_preview_token(
     return hmac.new(key, serialized, hashlib.sha256).hexdigest()
 
 
+def _service_reset_configuration_fingerprint(config_manager, defaults) -> str:
+    serialized = json.dumps(
+        {"config": config_manager.config, "defaults": defaults},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
 def service_reset_preview_token_matches(
     preview: dict[str, Any], token: str | None
 ) -> bool:
@@ -1088,6 +1109,7 @@ def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
     public_preview = dict(preview)
     public_preview.pop("navidrome_database_cleanup_planned", None)
     public_preview.pop("navidrome_database_path_for_cleanup", None)
+    public_preview.pop("configuration_fingerprint", None)
     public_target_fields = {
         "path",
         "resolved_path",
@@ -1195,6 +1217,9 @@ def build_service_reset_preview(
         "confirmation": resolved["process_name"],
         "navidrome_database_cleanup_planned": navidrome_database_cleanup_planned,
         "navidrome_database_path_for_cleanup": navidrome_database_path_for_cleanup,
+        "configuration_fingerprint": _service_reset_configuration_fingerprint(
+            config_manager, defaults
+        ),
     }
     preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
     if _include_private_target_metadata:
@@ -1542,7 +1567,7 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
             )
         if not dry_run:
             try:
-                os.unlink(filename, dir_fd=parent_fd)
+                _unlink_navidrome_database_file(parent_fd, filename)
             except FileNotFoundError:
                 return False
         return True
@@ -1554,6 +1579,740 @@ def _delete_navidrome_database_target(target: dict[str, Any], *, dry_run=False) 
         if file_fd is not None:
             os.close(file_fd)
         os.close(parent_fd)
+
+
+def _unlink_navidrome_database_file(parent_fd: int, filename: str) -> None:
+    """Unlink one SQLite file relative to its already verified parent."""
+    os.unlink(filename, dir_fd=parent_fd)
+
+
+def _copy_fd_contents(source_fd: int, destination_fd: int) -> None:
+    while True:
+        chunk = os.read(source_fd, 1024 * 1024)
+        if not chunk:
+            return
+        view = memoryview(chunk)
+        while view:
+            written = os.write(destination_fd, view)
+            if written <= 0:
+                raise OSError("Short write while preserving Navidrome database state")
+            view = view[written:]
+
+
+def _copy_navidrome_file(source_fd: int, destination_fd: int, source_info) -> None:
+    _copy_fd_contents(source_fd, destination_fd)
+    if hasattr(os, "fchown"):
+        destination_info = os.fstat(destination_fd)
+        if (destination_info.st_uid, destination_info.st_gid) != (
+            source_info.st_uid,
+            source_info.st_gid,
+        ):
+            os.fchown(destination_fd, source_info.st_uid, source_info.st_gid)
+    os.fchmod(destination_fd, stat.S_IMODE(source_info.st_mode))
+    os.fsync(destination_fd)
+
+
+def _navidrome_recovery_root(config_manager, *, create: bool) -> tuple[str, int] | None:
+    """Open the private, durable journal directory beside DUMB's config file."""
+    config_path = getattr(config_manager, "file_path", None) or getattr(
+        config_manager, "default_config_path", None
+    )
+    if not config_path:
+        raise ServiceResetError(
+            "DUMB's configuration path is unavailable for Navidrome recovery."
+        )
+    config_parent = os.path.dirname(_normalized_absolute(str(config_path)))
+    parent_fd = _open_directory_without_symlinks(config_parent)
+    root_fd = None
+    try:
+        try:
+            root_fd = os.open(
+                _NAVIDROME_RECOVERY_DIRECTORY,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=parent_fd,
+            )
+        except FileNotFoundError:
+            if not create:
+                return None
+            try:
+                os.mkdir(_NAVIDROME_RECOVERY_DIRECTORY, 0o700, dir_fd=parent_fd)
+            except FileExistsError:
+                pass
+            os.fsync(parent_fd)
+            root_fd = os.open(
+                _NAVIDROME_RECOVERY_DIRECTORY,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=parent_fd,
+            )
+
+        info = os.fstat(root_fd)
+        effective_uid = getattr(os, "geteuid", lambda: info.st_uid)()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != effective_uid:
+            raise ServiceResetError(
+                "Navidrome recovery storage is not a private DUMB-owned directory."
+            )
+        if stat.S_IMODE(info.st_mode) & 0o077:
+            os.fchmod(root_fd, 0o700)
+            os.fsync(root_fd)
+        root_path = os.path.join(config_parent, _NAVIDROME_RECOVERY_DIRECTORY)
+        result_fd = root_fd
+        root_fd = None
+        return root_path, result_fd
+    finally:
+        if root_fd is not None:
+            os.close(root_fd)
+        os.close(parent_fd)
+
+
+def _write_all(fd: int, value: bytes) -> None:
+    view = memoryview(value)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("Short write while publishing Navidrome recovery metadata")
+        view = view[written:]
+
+
+def _sha256_fd(fd: int) -> str:
+    digest = hashlib.sha256()
+    offset = 0
+    while True:
+        chunk = os.pread(fd, 1024 * 1024, offset)
+        if not chunk:
+            return digest.hexdigest()
+        digest.update(chunk)
+        offset += len(chunk)
+
+
+def _write_navidrome_recovery_manifest(
+    journal_fd: int, manifest: dict[str, Any]
+) -> None:
+    """Atomically publish or advance the durable reset state marker."""
+    temporary_name = f".manifest-{uuid.uuid4().hex}.tmp"
+    temporary_fd = None
+    try:
+        encoded = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        temporary_fd = os.open(
+            temporary_name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=journal_fd,
+        )
+        _write_all(temporary_fd, encoded)
+        os.fsync(temporary_fd)
+        os.close(temporary_fd)
+        temporary_fd = None
+        os.replace(
+            temporary_name,
+            _NAVIDROME_RECOVERY_MANIFEST,
+            src_dir_fd=journal_fd,
+            dst_dir_fd=journal_fd,
+        )
+        os.fsync(journal_fd)
+    finally:
+        if temporary_fd is not None:
+            os.close(temporary_fd)
+        try:
+            os.unlink(temporary_name, dir_fd=journal_fd)
+        except FileNotFoundError:
+            pass
+
+
+def _navidrome_manifest_entry(
+    target: dict[str, Any], source_info, snapshot_name: str, digest: str
+) -> dict[str, Any]:
+    return {
+        "path": target["path"],
+        "device": int(source_info.st_dev),
+        "inode": int(source_info.st_ino),
+        "mode": int(stat.S_IMODE(source_info.st_mode)),
+        "uid": int(source_info.st_uid),
+        "gid": int(source_info.st_gid),
+        "size": int(source_info.st_size),
+        "parent_device": int(target["parent_device"]),
+        "parent_inode": int(target["parent_inode"]),
+        "parent_mount_id": int(target["parent_mount_id"]),
+        "mount_id": int(target["mount_id"]),
+        "sha256": digest,
+        "snapshot": snapshot_name,
+    }
+
+
+def _snapshot_navidrome_database_targets(
+    targets: list[dict[str, Any]],
+    config_manager,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Durably journal the full SQLite file set before deleting any member."""
+    if not targets:
+        return "", []
+    parent_paths = {os.path.dirname(target["path"]) for target in targets}
+    if len(parent_paths) != 1:
+        raise ServiceResetError(
+            "Navidrome's SQLite files do not share one safe parent directory."
+        )
+    parent_path = parent_paths.pop()
+    recovery_root = _navidrome_recovery_root(config_manager, create=True)
+    if recovery_root is None:
+        raise ServiceResetError("Navidrome recovery storage could not be created.")
+    root_path, root_fd = recovery_root
+    journal_name = uuid.uuid4().hex
+    journal_fd = None
+    snapshot_dir = os.path.join(root_path, journal_name)
+    entries = []
+    parent_fd = None
+    manifest_published = False
+    try:
+        os.mkdir(journal_name, 0o700, dir_fd=root_fd)
+        os.fsync(root_fd)
+        journal_fd = os.open(
+            journal_name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=root_fd,
+        )
+        parent_fd = _open_directory_without_symlinks(parent_path)
+        parent_info = os.fstat(parent_fd)
+        for index, target in enumerate(targets):
+            if not _delete_navidrome_database_target(target, dry_run=True):
+                continue
+            filename = os.path.basename(target["path"])
+            source_fd = None
+            snapshot_fd = None
+            snapshot_name = f"database-{index:04d}"
+            snapshot_path = os.path.join(snapshot_dir, snapshot_name)
+            try:
+                source_fd = os.open(
+                    filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd
+                )
+                source_info = os.fstat(source_fd)
+                if (
+                    (source_info.st_dev, source_info.st_ino)
+                    != (target["device"], target["inode"])
+                    or (parent_info.st_dev, parent_info.st_ino)
+                    != (target["parent_device"], target["parent_inode"])
+                    or _mount_id_for_fd(source_fd) != target["mount_id"]
+                ):
+                    raise ServiceResetError(
+                        "A Navidrome SQLite file changed while its recovery copy was created."
+                    )
+                snapshot_fd = os.open(
+                    snapshot_name,
+                    os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=journal_fd,
+                )
+                _copy_navidrome_file(source_fd, snapshot_fd, source_info)
+                after_copy = os.fstat(source_fd)
+                if (
+                    after_copy.st_size != source_info.st_size
+                    or after_copy.st_mtime_ns != source_info.st_mtime_ns
+                    or after_copy.st_ctime_ns != source_info.st_ctime_ns
+                ):
+                    raise ServiceResetError(
+                        "A Navidrome SQLite file changed while its recovery copy was created."
+                    )
+                digest = _sha256_fd(snapshot_fd)
+                snapshot_info = os.fstat(snapshot_fd)
+                if snapshot_info.st_size != source_info.st_size:
+                    raise ServiceResetError(
+                        "A Navidrome SQLite recovery copy is incomplete."
+                    )
+                os.fsync(journal_fd)
+                entries.append(
+                    {
+                        "target": target,
+                        "snapshot_name": snapshot_name,
+                        "snapshot_path": snapshot_path,
+                        "source_info": source_info,
+                        "sha256": digest,
+                    }
+                )
+            finally:
+                if snapshot_fd is not None:
+                    os.close(snapshot_fd)
+                if source_fd is not None:
+                    os.close(source_fd)
+        if not entries:
+            for name in os.listdir(journal_fd):
+                os.unlink(name, dir_fd=journal_fd)
+            os.fsync(journal_fd)
+            os.rmdir(journal_name, dir_fd=root_fd)
+            os.fsync(root_fd)
+            return "", []
+        os.fsync(journal_fd)
+        manifest = {
+            "format": _NAVIDROME_RECOVERY_FORMAT,
+            "state": "prepared",
+            "entries": [
+                _navidrome_manifest_entry(
+                    entry["target"],
+                    entry["source_info"],
+                    entry["snapshot_name"],
+                    entry["sha256"],
+                )
+                for entry in entries
+            ],
+        }
+        _write_navidrome_recovery_manifest(journal_fd, manifest)
+        manifest_published = True
+        os.fsync(root_fd)
+        return snapshot_dir, entries
+    except Exception:
+        # If the durable marker exists, recovery owns this journal even though
+        # no database entry may have been unlinked yet. Never destroy it here.
+        if not manifest_published and journal_fd is not None:
+            for name in os.listdir(journal_fd):
+                try:
+                    info = os.stat(name, dir_fd=journal_fd, follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode):
+                        os.unlink(name, dir_fd=journal_fd)
+                except OSError:
+                    pass
+            try:
+                os.rmdir(journal_name, dir_fd=root_fd)
+                os.fsync(root_fd)
+            except OSError:
+                pass
+        raise
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+        if journal_fd is not None:
+            os.close(journal_fd)
+        os.close(root_fd)
+
+
+def _restore_navidrome_database_snapshot(
+    snapshot_dir: str,
+    entries: list[dict[str, Any]],
+    *,
+    journal_fd: int | None = None,
+) -> None:
+    """Restore every removed SQLite member after a partial cleanup failure."""
+    failures = []
+    for entry in entries:
+        target = entry["target"]
+        path = target["path"]
+        parent_path = os.path.dirname(path)
+        filename = os.path.basename(path)
+        parent_fd = None
+        source_fd = None
+        temporary_fd = None
+        temporary_name = f".{filename}.dumb-restore-{uuid.uuid4().hex}"
+        try:
+            parent_fd = _open_directory_without_symlinks(parent_path)
+            parent_info = os.fstat(parent_fd)
+            if (parent_info.st_dev, parent_info.st_ino) != (
+                target["parent_device"],
+                target["parent_inode"],
+            ) or _mount_id_for_fd(parent_fd) != target["parent_mount_id"]:
+                raise ServiceResetError(
+                    f"Navidrome's database parent for {filename} changed; its recovery copy was retained."
+                )
+            try:
+                current_fd = os.open(
+                    filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd
+                )
+            except FileNotFoundError:
+                current_fd = None
+            if current_fd is not None:
+                try:
+                    current_info = os.fstat(current_fd)
+                    current_is_original = (
+                        current_info.st_dev,
+                        current_info.st_ino,
+                    ) == (target["device"], target["inode"])
+                    current_matches_snapshot = (
+                        stat.S_ISREG(current_info.st_mode)
+                        and _mount_id_for_fd(current_fd) == target["mount_id"]
+                        and _sha256_fd(current_fd) == entry["sha256"]
+                        and stat.S_IMODE(current_info.st_mode)
+                        == stat.S_IMODE(entry["source_info"].st_mode)
+                        and current_info.st_uid == entry["source_info"].st_uid
+                        and current_info.st_gid == entry["source_info"].st_gid
+                    )
+                    if current_matches_snapshot:
+                        continue
+                    if current_is_original:
+                        raise ServiceResetError(
+                            f"Navidrome's {filename} changed after its recovery copy was created."
+                        )
+                finally:
+                    os.close(current_fd)
+                raise ServiceResetError(
+                    f"Navidrome's {filename} was replaced during cleanup; its recovery copy was retained."
+                )
+
+            snapshot_name = entry.get("snapshot_name")
+            if journal_fd is not None and snapshot_name:
+                source_fd = os.open(
+                    snapshot_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal_fd
+                )
+            else:
+                source_fd = os.open(entry["snapshot_path"], os.O_RDONLY | os.O_NOFOLLOW)
+            temporary_fd = os.open(
+                temporary_name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=parent_fd,
+            )
+            _copy_navidrome_file(source_fd, temporary_fd, entry["source_info"])
+            os.close(temporary_fd)
+            temporary_fd = None
+            os.link(
+                temporary_name,
+                filename,
+                src_dir_fd=parent_fd,
+                dst_dir_fd=parent_fd,
+                follow_symlinks=False,
+            )
+            os.unlink(temporary_name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+        except Exception as error:
+            failures.append(f"{filename}: {error}")
+        finally:
+            if temporary_fd is not None:
+                os.close(temporary_fd)
+            if source_fd is not None:
+                os.close(source_fd)
+            if parent_fd is not None:
+                try:
+                    os.unlink(temporary_name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    pass
+                os.close(parent_fd)
+
+    if failures:
+        raise ServiceResetError(
+            "Navidrome's SQLite cleanup could not be fully rolled back; "
+            f"the complete recovery copy remains at {snapshot_dir} ("
+            + "; ".join(failures)
+            + ")."
+        )
+
+
+def _cleanup_navidrome_recovery_journal(
+    root_fd: int, journal_name: str, journal_fd: int
+) -> None:
+    """Remove only flat regular files from a validated private journal."""
+    for name in os.listdir(journal_fd):
+        if name != _NAVIDROME_RECOVERY_MANIFEST and not (
+            _NAVIDROME_RECOVERY_SNAPSHOT_NAME.fullmatch(name)
+            or re.fullmatch(r"\.manifest-[0-9a-f]{32}\.tmp", name)
+        ):
+            raise ServiceResetError(
+                "Navidrome recovery storage contains an unexpected entry; it was retained."
+            )
+        info = os.stat(name, dir_fd=journal_fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            raise ServiceResetError(
+                "Navidrome recovery storage contains a non-file entry; it was retained."
+            )
+        os.unlink(name, dir_fd=journal_fd)
+    os.fsync(journal_fd)
+    os.rmdir(journal_name, dir_fd=root_fd)
+    os.fsync(root_fd)
+
+
+def _open_navidrome_recovery_journal(
+    config_manager, snapshot_dir: str
+) -> tuple[int, str, int]:
+    opened_root = _navidrome_recovery_root(config_manager, create=False)
+    if opened_root is None:
+        raise ServiceResetError("Navidrome's recovery journal is missing.")
+    root_path, root_fd = opened_root
+    journal_name = os.path.basename(snapshot_dir)
+    if (
+        not _NAVIDROME_RECOVERY_JOURNAL_NAME.fullmatch(journal_name)
+        or _normalized_absolute(os.path.dirname(snapshot_dir)) != root_path
+    ):
+        os.close(root_fd)
+        raise ServiceResetError("Navidrome's recovery journal path changed.")
+    try:
+        journal_fd = os.open(
+            journal_name,
+            os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+            dir_fd=root_fd,
+        )
+        journal_info = os.fstat(journal_fd)
+        effective_uid = getattr(os, "geteuid", lambda: journal_info.st_uid)()
+        if (
+            not stat.S_ISDIR(journal_info.st_mode)
+            or journal_info.st_uid != effective_uid
+            or stat.S_IMODE(journal_info.st_mode) & 0o077
+        ):
+            os.close(journal_fd)
+            raise ServiceResetError(
+                "Navidrome's recovery journal is not private; it was retained."
+            )
+        return root_fd, journal_name, journal_fd
+    except Exception:
+        os.close(root_fd)
+        raise
+
+
+def _set_navidrome_recovery_state(
+    config_manager, snapshot_dir: str, state: str, *, cleanup: bool = False
+) -> None:
+    root_fd, journal_name, journal_fd = _open_navidrome_recovery_journal(
+        config_manager, snapshot_dir
+    )
+    try:
+        manifest = _read_navidrome_recovery_manifest(journal_fd)
+        if state not in {"prepared", "restored", "committed"}:
+            raise ServiceResetError("Invalid Navidrome recovery state.")
+        manifest["state"] = state
+        _write_navidrome_recovery_manifest(journal_fd, manifest)
+        if cleanup:
+            _cleanup_navidrome_recovery_journal(root_fd, journal_name, journal_fd)
+    finally:
+        os.close(journal_fd)
+        os.close(root_fd)
+
+
+def _rollback_navidrome_recovery_journal(
+    config_manager, snapshot_dir: str, entries: list[dict[str, Any]]
+) -> None:
+    root_fd, journal_name, journal_fd = _open_navidrome_recovery_journal(
+        config_manager, snapshot_dir
+    )
+    try:
+        _restore_navidrome_database_snapshot(
+            snapshot_dir, entries, journal_fd=journal_fd
+        )
+        manifest = _read_navidrome_recovery_manifest(journal_fd)
+        manifest["state"] = "restored"
+        _write_navidrome_recovery_manifest(journal_fd, manifest)
+        _cleanup_navidrome_recovery_journal(root_fd, journal_name, journal_fd)
+    finally:
+        os.close(journal_fd)
+        os.close(root_fd)
+
+
+def _read_navidrome_recovery_manifest(journal_fd: int) -> dict[str, Any]:
+    manifest_fd = os.open(
+        _NAVIDROME_RECOVERY_MANIFEST, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal_fd
+    )
+    try:
+        info = os.fstat(manifest_fd)
+        effective_uid = getattr(os, "geteuid", lambda: info.st_uid)()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != effective_uid
+            or stat.S_IMODE(info.st_mode) & 0o077
+            or info.st_size > 1024 * 1024
+        ):
+            raise ServiceResetError(
+                "Navidrome recovery metadata is not a private regular file."
+            )
+        chunks = []
+        remaining = info.st_size
+        while remaining:
+            chunk = os.read(manifest_fd, min(remaining, 64 * 1024))
+            if not chunk:
+                raise ServiceResetError("Navidrome recovery metadata is truncated.")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        os.close(manifest_fd)
+    try:
+        manifest = json.loads(b"".join(chunks).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ServiceResetError("Navidrome recovery metadata is invalid.") from error
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("format") != _NAVIDROME_RECOVERY_FORMAT
+        or manifest.get("state") not in {"prepared", "restored", "committed"}
+        or not isinstance(manifest.get("entries"), list)
+        or not manifest["entries"]
+    ):
+        raise ServiceResetError("Navidrome recovery metadata has an invalid schema.")
+    return manifest
+
+
+def _manifest_integer(entry: dict[str, Any], key: str) -> int:
+    value = entry.get(key)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ServiceResetError(
+            "Navidrome recovery metadata has invalid file identities."
+        )
+    return value
+
+
+def _validated_navidrome_recovery_entries(
+    manifest: dict[str, Any], journal_path: str
+) -> list[dict[str, Any]]:
+    entries = []
+    paths = set()
+    snapshots = set()
+    for value in manifest["entries"]:
+        if not isinstance(value, dict):
+            raise ServiceResetError("Navidrome recovery metadata has an invalid entry.")
+        path = value.get("path")
+        snapshot_name = value.get("snapshot")
+        if (
+            not isinstance(path, str)
+            or path != _normalized_absolute(path)
+            or os.path.basename(path) in {"", ".", ".."}
+            or not _NAVIDROME_RECOVERY_SNAPSHOT_NAME.fullmatch(str(snapshot_name or ""))
+            or path in paths
+            or snapshot_name in snapshots
+        ):
+            raise ServiceResetError(
+                "Navidrome recovery metadata names an unsafe or duplicate file."
+            )
+        paths.add(path)
+        snapshots.add(snapshot_name)
+        digest = value.get("sha256")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ServiceResetError(
+                "Navidrome recovery metadata has an invalid digest."
+            )
+        target = {
+            "path": path,
+            "device": _manifest_integer(value, "device"),
+            "inode": _manifest_integer(value, "inode"),
+            "parent_device": _manifest_integer(value, "parent_device"),
+            "parent_inode": _manifest_integer(value, "parent_inode"),
+            "parent_mount_id": _manifest_integer(value, "parent_mount_id"),
+            "mount_id": _manifest_integer(value, "mount_id"),
+        }
+        source_info = SimpleNamespace(
+            st_mode=_manifest_integer(value, "mode"),
+            st_uid=_manifest_integer(value, "uid"),
+            st_gid=_manifest_integer(value, "gid"),
+            st_size=_manifest_integer(value, "size"),
+        )
+        entries.append(
+            {
+                "target": target,
+                "snapshot_name": snapshot_name,
+                "snapshot_path": os.path.join(journal_path, snapshot_name),
+                "source_info": source_info,
+                "sha256": digest,
+            }
+        )
+    return entries
+
+
+def _validate_navidrome_recovery_snapshot_files(
+    journal_fd: int, entries: list[dict[str, Any]]
+) -> None:
+    for entry in entries:
+        snapshot_fd = os.open(
+            entry["snapshot_name"], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=journal_fd
+        )
+        try:
+            info = os.fstat(snapshot_fd)
+            expected = entry["source_info"]
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_size != expected.st_size
+                or stat.S_IMODE(info.st_mode) != stat.S_IMODE(expected.st_mode)
+                or info.st_uid != expected.st_uid
+                or info.st_gid != expected.st_gid
+                or _sha256_fd(snapshot_fd) != entry["sha256"]
+            ):
+                raise ServiceResetError(
+                    "A Navidrome recovery copy is incomplete or changed; it was retained."
+                )
+        finally:
+            os.close(snapshot_fd)
+
+
+def recover_navidrome_reset_journals(config_manager) -> int:
+    """Restore incomplete Navidrome resets before the service can be started.
+
+    The journals live beside DUMB's config file, outside Navidrome cleanup
+    targets. A ``prepared`` journal means deletion may have started and must be
+    rolled back. ``restored`` and ``committed`` journals are cleanup-only.
+    """
+    if os.name != "posix":
+        return 0
+    opened_root = _navidrome_recovery_root(config_manager, create=False)
+    if opened_root is None:
+        return 0
+    root_path, root_fd = opened_root
+    recovered = 0
+    try:
+        journal_names = sorted(os.listdir(root_fd))
+        for journal_name in journal_names:
+            if not _NAVIDROME_RECOVERY_JOURNAL_NAME.fullmatch(journal_name):
+                raise ServiceResetError(
+                    "Navidrome recovery storage contains an unexpected journal; it was retained."
+                )
+            journal_fd = os.open(
+                journal_name,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=root_fd,
+            )
+            try:
+                journal_info = os.fstat(journal_fd)
+                effective_uid = getattr(os, "geteuid", lambda: journal_info.st_uid)()
+                if (
+                    not stat.S_ISDIR(journal_info.st_mode)
+                    or journal_info.st_uid != effective_uid
+                    or stat.S_IMODE(journal_info.st_mode) & 0o077
+                ):
+                    raise ServiceResetError(
+                        "A Navidrome recovery journal is not private; it was retained."
+                    )
+                try:
+                    manifest = _read_navidrome_recovery_manifest(journal_fd)
+                except FileNotFoundError:
+                    # A crash while copying cannot have deleted a database file:
+                    # the manifest is fsynced before the first unlink.
+                    continue
+                if manifest["state"] == "prepared":
+                    journal_path = os.path.join(root_path, journal_name)
+                    entries = _validated_navidrome_recovery_entries(
+                        manifest, journal_path
+                    )
+                    _validate_navidrome_recovery_snapshot_files(journal_fd, entries)
+                    _restore_navidrome_database_snapshot(
+                        journal_path, entries, journal_fd=journal_fd
+                    )
+                    manifest["state"] = "restored"
+                    _write_navidrome_recovery_manifest(journal_fd, manifest)
+                    recovered += 1
+                _cleanup_navidrome_recovery_journal(root_fd, journal_name, journal_fd)
+            finally:
+                os.close(journal_fd)
+        return recovered
+    finally:
+        os.close(root_fd)
+
+
+def _remove_navidrome_database_targets(
+    targets: list[dict[str, Any]],
+    config_manager,
+) -> tuple[list[str], str, list[dict[str, Any]]]:
+    """Remove SQLite files while retaining the complete recovery snapshot.
+
+    The caller owns the snapshot until every later file cleanup, final database
+    validation, and configuration persistence step has committed.
+    """
+    snapshot_dir, entries = _snapshot_navidrome_database_targets(
+        targets, config_manager
+    )
+    if not entries:
+        return [], "", []
+    removed = []
+    try:
+        for entry in entries:
+            target = entry["target"]
+            if _delete_navidrome_database_target(target):
+                removed.append(target["path"])
+    except Exception as error:
+        try:
+            _rollback_navidrome_recovery_journal(config_manager, snapshot_dir, entries)
+        except Exception as recovery_error:
+            raise recovery_error from error
+        raise
+    return removed, snapshot_dir, entries
 
 
 def _delete_target(target: dict[str, Any], *, dry_run=False) -> bool:
@@ -1787,6 +2546,9 @@ def _execute_service_reset_after_admission(
     process_handler,
     preview: dict[str, Any],
     before_stop: Callable[[], None] | None,
+    confirmation: str,
+    preview_token: str | None,
+    token_secret: str | bytes | None,
 ) -> dict[str, Any]:
     if preview["action"] == "remove":
         for target in preview["file_targets"]:
@@ -1794,35 +2556,121 @@ def _execute_service_reset_after_admission(
     if before_stop is not None:
         before_stop()
     _stop_and_verify(process_handler, preview["process_name"])
-    if preview["action"] == "remove":
-        _validate_navidrome_database_target_set(preview)
-        for target in preview["file_targets"]:
-            _delete_target(target, dry_run=True)
-    config_before = copy.deepcopy(config_manager.config)
-    backup_path = _write_private_config_backup(config_manager, preview["process_name"])
-    removed_paths = []
-    try:
-        if preview["action"] == "remove":
-            for target in preview["file_targets"]:
-                if str(target.get("source", "")).startswith("navidrome_database"):
-                    _validate_navidrome_database_target_set(preview)
-                if _delete_target(target):
-                    removed_paths.append(target["path"])
-            _validate_navidrome_database_target_set(preview, after_cleanup=True)
-        defaults = _load_defaults(config_manager)
-        _apply_config_reset(config_manager, preview, defaults)
-    except Exception:
-        config_manager.config = config_before
-        # File removal is intentionally irreversible, but the full DUMB config
-        # backup remains available for manual recovery if a later step fails.
-        raise
+    if preview.get("service_key") == "navidrome":
+        # A previous process may have crashed after unlinking only part of the
+        # SQLite file set. Recover it while the service lifecycle guard still
+        # owns Navidrome and before this reset plans any further cleanup.
+        recover_navidrome_reset_journals(config_manager)
 
-    return {
-        **_public_service_reset_preview(preview),
-        "status": "completed",
-        "config_backup_path": backup_path,
-        "removed_paths": removed_paths,
-    }
+    # Rebuild and revalidate the preview only after the service is stopped, then
+    # hold the shared config lock from that point through filesystem changes and
+    # persistence. An API edit to config_dir during the stop therefore invalidates
+    # the removal token instead of redirecting cleanup to a new destination.
+    with CONFIGURATION_WRITE_LOCK:
+        current_preview = build_service_reset_preview(
+            config_manager,
+            preview["process_name"],
+            preview["action"],
+            _include_private_target_metadata=True,
+            _token_secret=token_secret,
+        )
+        if str(confirmation or "") != current_preview["confirmation"]:
+            raise ServiceResetError("Confirmation must exactly match the process name.")
+        if current_preview["configuration_fingerprint"] != preview.get(
+            "configuration_fingerprint"
+        ):
+            raise ServiceResetError(
+                "The service configuration changed after preview. Refresh the preview before confirming."
+            )
+        if current_preview["action"] == "remove" and not preview_token:
+            raise ServiceResetError(
+                "A current removal preview is required. Refresh the preview before confirming."
+            )
+
+        # Preserve the originally previewed file identities. A fresh preview
+        # may have new inode data after a stop-time race; validating the old
+        # identities below must refuse those replacements instead of adopting
+        # them as newly approved cleanup targets.
+        current_preview = preview
+        if current_preview["action"] == "remove":
+            _validate_navidrome_database_target_set(current_preview)
+            for target in current_preview["file_targets"]:
+                _delete_target(target, dry_run=True)
+
+        config_before = copy.deepcopy(config_manager.config)
+        backup_path = _write_private_config_backup(
+            config_manager, current_preview["process_name"]
+        )
+        removed_paths = []
+        cleanup_warnings = []
+        recovery_snapshot = None
+        try:
+            if current_preview["action"] == "remove":
+                database_targets = [
+                    target
+                    for target in current_preview["file_targets"]
+                    if str(target.get("source", "")).startswith("navidrome_database")
+                ]
+                if database_targets:
+                    _validate_navidrome_database_target_set(current_preview)
+                    (
+                        database_paths,
+                        snapshot_dir,
+                        snapshot_entries,
+                    ) = _remove_navidrome_database_targets(
+                        database_targets, config_manager
+                    )
+                    removed_paths.extend(database_paths)
+                    if snapshot_dir:
+                        recovery_snapshot = (snapshot_dir, snapshot_entries)
+                for target in current_preview["file_targets"]:
+                    if str(target.get("source", "")).startswith("navidrome_database"):
+                        continue
+                    if _delete_target(target):
+                        removed_paths.append(target["path"])
+                _validate_navidrome_database_target_set(
+                    current_preview, after_cleanup=True
+                )
+            defaults = _load_defaults(config_manager)
+            _apply_config_reset(config_manager, current_preview, defaults)
+        except Exception as error:
+            config_manager.config = config_before
+            if recovery_snapshot is not None:
+                snapshot_dir, snapshot_entries = recovery_snapshot
+                try:
+                    _rollback_navidrome_recovery_journal(
+                        config_manager, snapshot_dir, snapshot_entries
+                    )
+                except Exception as recovery_error:
+                    raise recovery_error from error
+            raise
+
+        if recovery_snapshot is not None:
+            snapshot_dir, _snapshot_entries = recovery_snapshot
+            try:
+                # Persist the commit decision before deleting any recovery
+                # material. If that write fails, the prepared journal remains
+                # and the next start restores the complete SQLite set.
+                _set_navidrome_recovery_state(
+                    config_manager, snapshot_dir, "committed", cleanup=True
+                )
+            except (OSError, ServiceResetError) as error:
+                cleanup_warnings.append(
+                    "Navidrome's reset configuration was saved, but its durable "
+                    "database recovery journal could not be committed or cleaned. "
+                    "The complete database copy was retained and will be checked "
+                    f"before Navidrome starts: {error}"
+                )
+
+        result = {
+            **_public_service_reset_preview(current_preview),
+            "status": "completed",
+            "config_backup_path": backup_path,
+            "removed_paths": removed_paths,
+        }
+        if cleanup_warnings:
+            result["cleanup_warnings"] = cleanup_warnings
+        return result
 
 
 def execute_service_reset(
@@ -1856,15 +2704,37 @@ def execute_service_reset(
         )
 
     guard = getattr(process_handler, "service_reset_guard", None)
-    if preview["action"] == "remove" and callable(guard):
+    if callable(guard):
         try:
-            with guard(preview["process_name"]):
+            if preview["action"] == "remove":
+                lifecycle_guard = guard(preview["process_name"])
+            else:
+                # Configuration-only resets still stop the selected service
+                # and write its config. Block any concurrent managed start for
+                # the whole operation, but don't require unrelated services to
+                # stop because no shared runtime files are being removed.
+                lifecycle_guard = guard(
+                    preview["process_name"], require_siblings_stopped=False
+                )
+            with lifecycle_guard:
                 return _execute_service_reset_after_admission(
-                    config_manager, process_handler, preview, before_stop
+                    config_manager,
+                    process_handler,
+                    preview,
+                    before_stop,
+                    confirmation,
+                    preview_token,
+                    _token_secret,
                 )
         except ServiceLifecycleBusy as error:
             raise ServiceResetError(str(error)) from error
 
     return _execute_service_reset_after_admission(
-        config_manager, process_handler, preview, before_stop
+        config_manager,
+        process_handler,
+        preview,
+        before_stop,
+        confirmation,
+        preview_token,
+        _token_secret,
     )

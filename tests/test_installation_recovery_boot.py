@@ -210,6 +210,34 @@ class RecoveryBootTests(unittest.TestCase):
                 "wait",
             ],
         )
+        ns["sync_frontend_source_from_image"].assert_not_called()
+
+    def test_frontend_image_sync_runs_after_recovery_gate_before_normal_workers(self):
+        ns, _, handler, _, _, events, _ = self.namespace()
+        ns["sync_frontend_source_from_image"].side_effect = (
+            lambda *_args, **_kwargs: events.append("frontend_sync")
+        )
+
+        def stop_after_auto_restart():
+            events.append("auto_restart")
+            raise StopBoot()
+
+        handler.start_auto_restart_monitor.side_effect = stop_after_auto_restart
+        with self.assertRaises(StopBoot):
+            ns["main"]()
+
+        self.assertLess(
+            events.index("initialize_controller"), events.index("frontend_sync")
+        )
+        self.assertLess(
+            events.index("frontend_sync"), events.index("dependencies_normal")
+        )
+        self.assertLess(
+            events.index("dependencies_normal"), events.index("auto_restart")
+        )
+        ns["sync_frontend_source_from_image"].assert_called_once_with(
+            ns["config"], logger=ns["logger"]
+        )
 
     def test_unreadable_major_recovery_state_holds_normal_startup_without_secrets(self):
         ns, _, handler, _, users, _, _ = self.namespace()

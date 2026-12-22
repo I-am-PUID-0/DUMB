@@ -1278,6 +1278,23 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
                 self.install(service, origin=newer)["runtime_cache_status"],
             )
 
+    def test_mutable_branch_and_release_selectors_do_not_match_baked_shortcut(self):
+        service = "dumb_frontend"
+        for selection in (
+            {"branch_enabled": True, "branch": "main"},
+            {"release_version_enabled": True, "release_version": "latest"},
+            {"release_version_enabled": True, "release_version": "v1.2.3"},
+        ):
+            with self.subTest(selection=selection):
+                config = {**self.configs[service], **selection, "commit_sha": ""}
+                selector = overrides._selector(service, config)
+                self.assertFalse(
+                    overrides._baked_satisfies(
+                        selector,
+                        self.origins[service],
+                    )
+                )
+
     def test_receiptless_matching_commit_reuses_verified_baked_program(self):
         service = "dumb_frontend"
         commit = "a" * 40

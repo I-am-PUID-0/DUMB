@@ -1,6 +1,7 @@
 """Manual-only SABnzbd service lifecycle and preservation contracts."""
 
 import copy
+import contextlib
 import importlib.util
 import json
 import os
@@ -627,7 +628,15 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
             branch_enabled=True, branch="development", commit_sha="b" * 40
         )
         manager = ResetConfigManager(self.root, defaults, config)
-        result = execute_service_reset(manager, Mock(), "SABnzbd", "reset", "SABnzbd")
+        process_handler = Mock(
+            service_reset_guard=Mock(return_value=contextlib.nullcontext())
+        )
+        result = execute_service_reset(
+            manager, process_handler, "SABnzbd", "reset", "SABnzbd"
+        )
+        process_handler.service_reset_guard.assert_called_once_with(
+            "SABnzbd", require_siblings_stopped=False
+        )
         self.assertEqual(result["file_targets"], [])
         self.assertEqual(manager.config["sabnzbd"], defaults["sabnzbd"])
         self.assertTrue((runtime / "application.txt").exists())

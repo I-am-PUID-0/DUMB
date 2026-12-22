@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import stat
+from functools import wraps
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal
@@ -36,6 +37,7 @@ from utils.traefik_setup import (
     get_traefik_dynamic_config_dir,
     write_traefik_config,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 authelia_router = APIRouter()
 
@@ -281,6 +283,24 @@ def _external_route_target_host(value: str) -> str:
 
 def _save_service_config(config: dict) -> None:
     CONFIG_MANAGER.save_config(config.get("process_name", "Authelia"))
+
+
+def _admit_managed_authelia(fn):
+    """Keep reset/removal out of Authelia config, file and restart operations."""
+
+    @wraps(fn)
+    def admitted(*args, **kwargs):
+        updater = kwargs.get("updater")
+        handler = getattr(updater, "process_handler", None)
+        config = _service_config()
+        process_name = config.get("process_name", "Authelia")
+        try:
+            with service_start_admission(handler, process_name):
+                return fn(*args, **kwargs)
+        except ServiceLifecycleBusy as error:
+            raise HTTPException(409, detail=str(error)) from None
+
+    return admitted
 
 
 def _stop_before_managed_restart(updater, process_name: str) -> None:
@@ -696,6 +716,7 @@ def configure_tpa_route(
 
 
 @authelia_router.post("/bootstrap")
+@_admit_managed_authelia
 def bootstrap_managed_authelia(
     request: BootstrapRequest,
     _current_user: str = Depends(get_optional_current_user),
@@ -772,6 +793,7 @@ def bootstrap_managed_authelia(
 
 
 @authelia_router.post("/link-dumb")
+@_admit_managed_authelia
 def link_dumb_auth(
     request: LinkDumbRequest,
     _current_user: str = Depends(get_optional_current_user),
@@ -854,6 +876,7 @@ def link_dumb_auth(
 
 
 @authelia_router.post("/link-tpa")
+@_admit_managed_authelia
 def link_tpa(
     request: LinkTPARequest,
     _current_user: str = Depends(get_optional_current_user),

@@ -204,10 +204,10 @@ COPY utils/frontend_source.py /tmp/frontend_source.py
 RUN python3 -c 'import os,re; repo=os.environ.get("DUMB_FRONTEND_REPOSITORY", ""); pattern=r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"; assert re.fullmatch(pattern, repo), "A valid frontend repository is required"; assert re.fullmatch(r"[0-9a-f]{40}", os.environ.get("DUMB_FRONTEND_SHA", "")), "A resolved full frontend SHA is required"' && \
     curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
       "https://github.com/${DUMB_FRONTEND_REPOSITORY}/archive/${DUMB_FRONTEND_SHA}.zip" -o /tmp/dumb-frontend.zip && \
+    frontend_archive_root="$(PYTHONPATH=/tmp python3 -c 'from frontend_source import frontend_archive_root; print(frontend_archive_root("/tmp/dumb-frontend.zip"))')" && \
     mkdir -p /tmp/dumb-frontend-source /dumb/frontend && \
     unzip -q /tmp/dumb-frontend.zip -d /tmp/dumb-frontend-source && \
-    frontend_repo_name="${DUMB_FRONTEND_REPOSITORY##*/}" && \
-    cp -a "/tmp/dumb-frontend-source/${frontend_repo_name}-${DUMB_FRONTEND_SHA}/." /dumb/frontend/ && \
+    cp -a "/tmp/dumb-frontend-source/${frontend_archive_root}/." /dumb/frontend/ && \
     rm -rf /tmp/dumb-frontend.zip /tmp/dumb-frontend-source
 WORKDIR /dumb/frontend
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store,sharing=locked \

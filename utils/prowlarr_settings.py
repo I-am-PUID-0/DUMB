@@ -372,10 +372,20 @@ def ensure_custom_indexers(config_dir: str, zilean_port: int) -> None:
             )
     _prune_duplicate_custom_indexers(custom_dir)
 
+    _ensure_definitions_ownership(definitions_dir)
+
+
+def _ensure_definitions_ownership(definitions_dir: str) -> None:
     try:
         user_id = int(_setting("puid"))
         group_id = int(_setting("pgid"))
-        chown_recursive(definitions_dir, user_id, group_id)
+        success, error = chown_recursive(definitions_dir, user_id, group_id)
+        if not success:
+            logger.warning(
+                "Failed to update ownership for %s: %s",
+                definitions_dir,
+                error or "ownership could not be verified",
+            )
     except Exception as exc:
         logger.warning("Failed to update ownership for %s: %s", definitions_dir, exc)
 

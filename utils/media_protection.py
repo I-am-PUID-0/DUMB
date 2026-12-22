@@ -986,7 +986,6 @@ class MediaProtectionManager:
                         stop_error,
                     )
                     self.complete_planned(token, success=False)
-                    self._recover(token)
                     return {"status": "deferred", "token": None, "preflight": preflight}
                 state["stopped_by_dumb"] = True
                 state.pop("stop_error", None)

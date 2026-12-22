@@ -54,7 +54,7 @@ def _install_runtime_stubs():
 
     if not _module_available("utils.user_management"):
         user_management = types.ModuleType("utils.user_management")
-        user_management.chown_recursive = lambda *args, **kwargs: None
+        user_management.chown_recursive = lambda *args, **kwargs: (True, None)
         sys.modules["utils.user_management"] = user_management
 
 
@@ -162,6 +162,26 @@ TORZNAB_INDEXER_SCHEMA = {
 
 
 class ProwlarrWhisparrCategoryTests(unittest.TestCase):
+
+    def test_definitions_ownership_failure_is_logged(self):
+        with (
+            mock.patch.object(
+                prowlarr_settings, "_setting", side_effect=["1000", "1000"]
+            ),
+            mock.patch.object(
+                prowlarr_settings,
+                "chown_recursive",
+                return_value=(False, "fixture ownership failure"),
+            ),
+            mock.patch.object(prowlarr_settings.logger, "warning") as warning,
+        ):
+            prowlarr_settings._ensure_definitions_ownership("/tmp/prowlarr/Definitions")
+
+        warning.assert_called_once_with(
+            "Failed to update ownership for %s: %s",
+            "/tmp/prowlarr/Definitions",
+            "fixture ownership failure",
+        )
 
     def test_prune_duplicate_custom_indexers_removes_legacy_elfhosted_copy(self):
         with tempfile.TemporaryDirectory() as temp_dir:

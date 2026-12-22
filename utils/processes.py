@@ -1012,64 +1012,84 @@ class ProcessHandler:
                 self._service_start_inflight -= 1
 
     @contextmanager
-    def service_reset_guard(self, process_name):
-        """Exclude managed sibling writers while service files are removed."""
+    def service_start_guard(self, process_name):
+        """Reserve service startup before setup/update work can touch its files."""
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                raise ServiceLifecycleBusy(
+                    "A service reset or removal is in progress; service startup is temporarily blocked."
+                )
+            self._service_start_inflight += 1
+        try:
+            yield
+        finally:
+            with self._service_lifecycle_lock:
+                self._service_start_inflight -= 1
+
+    @contextmanager
+    def service_reset_guard(self, process_name, *, require_siblings_stopped=True):
+        """Block starts while resetting service state, optionally excluding siblings."""
         internal_name = self._prefixed_name(process_name)
         with self._service_lifecycle_lock:
             if self._service_reset_in_progress:
                 raise ServiceLifecycleBusy(
-                    "Another service removal is already in progress."
+                    "Another service reset or removal is already in progress."
                 )
             if self._service_start_inflight:
                 raise ServiceLifecycleBusy(
-                    "A DUMB-managed process is still starting. Wait for it to finish and retry service removal."
+                    "A DUMB-managed process is still starting. Wait for it to finish and retry the service reset."
                 )
 
-            try:
-                process_details = {
-                    details.get("internal_name"): details.get("name")
-                    for details in list(self.processes.values())
-                    if isinstance(details, dict)
-                }
-                process_snapshot = list(self.process_names.items())
-                external_snapshot = list(self.external_processes.items())
-            except RuntimeError as error:
-                raise ServiceLifecycleBusy(
-                    "DUMB's process roster changed during service removal; retry after it settles."
-                ) from error
             active_siblings = []
-            for name, process in process_snapshot:
-                process_name_from_details = process_details.get(name)
-                if name == internal_name or process_name_from_details == process_name:
-                    continue
+            user_id = None
+            if require_siblings_stopped:
                 try:
-                    running = process.poll() is None
-                except Exception:
-                    running = True
-                if running:
-                    active_siblings.append(process_name_from_details or name)
+                    process_details = {
+                        details.get("internal_name"): details.get("name")
+                        for details in list(self.processes.values())
+                        if isinstance(details, dict)
+                    }
+                    process_snapshot = list(self.process_names.items())
+                    external_snapshot = list(self.external_processes.items())
+                except RuntimeError as error:
+                    raise ServiceLifecycleBusy(
+                        "DUMB's process roster changed during service removal; retry after it settles."
+                    ) from error
+                for name, process in process_snapshot:
+                    process_name_from_details = process_details.get(name)
+                    if (
+                        name == internal_name
+                        or process_name_from_details == process_name
+                    ):
+                        continue
+                    try:
+                        running = process.poll() is None
+                    except Exception:
+                        running = True
+                    if running:
+                        active_siblings.append(process_name_from_details or name)
 
-            user_id = CONFIG_MANAGER.get("puid")
-            for name, pid in external_snapshot:
-                if name == process_name:
-                    continue
-                try:
-                    external_pid = int(pid)
-                except (TypeError, ValueError, OverflowError):
-                    active_siblings.append(name)
-                    continue
-                if external_pid == os.getpid():
-                    continue
-                try:
-                    external_process = psutil.Process(external_pid)
-                    external_user_id = external_process.uids().effective
-                except psutil.NoSuchProcess:
-                    continue
-                except (psutil.AccessDenied, AttributeError, OSError, ValueError):
-                    active_siblings.append(name)
-                    continue
-                if external_user_id == user_id:
-                    active_siblings.append(name)
+                user_id = CONFIG_MANAGER.get("puid")
+                for name, pid in external_snapshot:
+                    if name == process_name:
+                        continue
+                    try:
+                        external_pid = int(pid)
+                    except (TypeError, ValueError, OverflowError):
+                        active_siblings.append(name)
+                        continue
+                    if external_pid == os.getpid():
+                        continue
+                    try:
+                        external_process = psutil.Process(external_pid)
+                        external_user_id = external_process.uids().effective
+                    except psutil.NoSuchProcess:
+                        continue
+                    except (psutil.AccessDenied, AttributeError, OSError, ValueError):
+                        active_siblings.append(name)
+                        continue
+                    if external_user_id == user_id:
+                        active_siblings.append(name)
 
             if active_siblings:
                 names = ", ".join(sorted(set(map(str, active_siblings))))
@@ -1253,7 +1273,12 @@ class ProcessHandler:
                 key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
                 config_for_wait = CONFIG_MANAGER.get_instance(instance_name, key)
 
-            if key == "postgres":
+            if key == "kometa":
+                from utils.kometa_settings import kometa_launch_command
+
+                command = kometa_launch_command(command, config_for_wait)
+
+            elif key == "postgres":
                 from utils.postgres_launch import postgres_launch_command
 
                 command = postgres_launch_command(

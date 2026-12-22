@@ -573,6 +573,8 @@ def chown_recursive(
                         )
                     )
                     submitted += 1
+                    if len(pending) >= max_workers * 4:
+                        finish_pending()
                 dirs[:] = safe_dirs
                 for name in files:
                     entry_path = os.path.join(root, name)
@@ -587,8 +589,8 @@ def chown_recursive(
                         )
                     )
                     submitted += 1
-                if len(pending) >= max_workers * 4:
-                    finish_pending()
+                    if len(pending) >= max_workers * 4:
+                        finish_pending()
 
             pending.append(
                 (directory, executor.submit(chown_single, directory, user_id, group_id))
@@ -1096,7 +1098,7 @@ def migrate_and_symlink(
         if not os.path.exists(data_path):
             os.makedirs(data_path, exist_ok=True)
             logger.debug(f"Created data path: {data_path}")
-            chown_recursive(data_path, user_id, group_id)
+            _require_ownership(chown_recursive(data_path, user_id, group_id), data_path)
 
         def empty_dir(path):
             return not os.path.exists(path) or (
@@ -1114,7 +1116,9 @@ def migrate_and_symlink(
                     shutil.copytree(
                         original_path, data_path, dirs_exist_ok=True, symlinks=True
                     )
-                    chown_recursive(data_path, user_id, group_id)
+                    _require_ownership(
+                        chown_recursive(data_path, user_id, group_id), data_path
+                    )
                     original_size = sum(
                         os.path.getsize(os.path.join(root, file))
                         for root, _, files in os.walk(original_path)

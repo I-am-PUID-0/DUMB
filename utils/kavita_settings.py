@@ -164,32 +164,45 @@ def _atomic_write_appsettings(path: Path, value: dict) -> None:
             "Kavita appsettings.json must be a regular file."
         )
 
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".appsettings-", suffix=".tmp", dir=path.parent
-    )
+    descriptor = -1
+    temporary = None
+    handle = None
     try:
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".appsettings-", suffix=".tmp", dir=path.parent
+        )
         if existing is not None and os.name != "nt":
             # Atomic replacement creates a new inode. Keep the service user's
             # ownership so root-run setup does not strand Kavita after restart.
             os.fchown(descriptor, existing.st_uid, existing.st_gid)
         os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        # fdopen takes ownership only after it succeeds. Keep the descriptor
+        # tracked until then, and never close it directly after the file object
+        # has become its owner.
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = -1
+        try:
             json.dump(value, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
+        finally:
+            # fdopen owns the descriptor now. Close only through its file
+            # object, exactly once, even when serialization or fsync fails.
+            handle.close()
         os.replace(temporary, path)
         path.chmod(0o600)
-    except Exception:
-        try:
-            os.close(descriptor)
-        except OSError:
-            pass
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    finally:
+        if descriptor >= 0:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 def sync_kavita_appsettings(data_dir: str | Path, port: int) -> bool:
