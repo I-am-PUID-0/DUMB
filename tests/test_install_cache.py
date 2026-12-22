@@ -26,6 +26,9 @@ class InstallCacheTests(unittest.TestCase):
             nested.mkdir(parents=True)
             cached_file = nested / "release.bin"
             cached_file.write_bytes(b"cached")
+            shared = nested / "pnpm-exec"
+            shared.write_bytes(b"runtime")
+            os.link(shared, Path(temp_dir, "installed"))
             real_lstat = Path.lstat
 
             def changed_root_owner(path):
@@ -55,6 +58,7 @@ class InstallCacheTests(unittest.TestCase):
             self.assertIn(root / "downloads", secured_paths)
             self.assertIn(nested, secured_paths)
             self.assertIn(cached_file, secured_paths)
+            self.assertNotIn(shared, secured_paths)
 
     def test_cache_mode_repair_preserves_executable_files(self):
         with tempfile.TemporaryDirectory() as temp_dir:

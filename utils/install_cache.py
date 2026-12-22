@@ -99,6 +99,10 @@ def _repair_cache_tree(root: Path, user_id: int, group_id: int) -> None:
         ):
             current = Path(current_root)
             for name in filenames:
+                # Shared package-store files may also back an installed runtime.
+                info = (current / name).lstat()
+                if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                    continue
                 _secure_cache_entry(current / name, user_id, group_id)
             for name in directories:
                 _secure_cache_entry(current / name, user_id, group_id)

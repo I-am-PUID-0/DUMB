@@ -799,6 +799,24 @@ class UserManagementSecurityTests(unittest.TestCase):
                 healthy, stat_info.st_uid, stat_info.st_gid, 42
             )
 
+    def test_startup_leaves_install_cache_to_controller_only(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cache = Path(temp_dir, ".cache")
+            store = cache / "dumb" / "dependencies" / "pnpm"
+            store.mkdir(parents=True)
+            shared = store / "exec"
+            shared.write_bytes(b"runtime")
+            os.link(shared, store / "alias")
+            sibling = cache / "other"
+            sibling.mkdir()
+            (sibling / "state").touch()
+            with patch.object(user_management, "_chown_config_entry_at") as check:
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, os.geteuid(), os.getegid()
+                )
+            self.assertTrue(success, error)
+            self.assertEqual([call.args[1] for call in check.call_args_list], ["state"])
+
     def test_startup_ownership_does_not_traverse_nested_mounts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_root = Path(temp_dir) / "config"

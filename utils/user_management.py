@@ -755,6 +755,15 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                     )
                 repaired += 1
 
+            # The installer owns this cache, including shared pnpm store inodes.
+            # Leave sibling application caches under normal ownership checks.
+            if (
+                relative_root == "."
+                and Path(directory).name == ".cache"
+                and "dumb" in directories
+            ):
+                directories.remove("dumb")
+
             for name in tuple(directories):
                 if checked >= MANAGED_CONFIG_MAX_ENTRIES:
                     entry_limit_reached = True
