@@ -134,7 +134,7 @@ class KometaServiceTests(unittest.TestCase):
             def download_and_extract(_url, target_dir, **kwargs):
                 staging = root / "archive-staging"
                 template_dir = staging / "config"
-                template_dir.mkdir(parents=True)
+                template_dir.mkdir(parents=True, exist_ok=True)
                 (template_dir / "config.yml.template").write_text(
                     "libraries: {}\n", encoding="utf-8"
                 )

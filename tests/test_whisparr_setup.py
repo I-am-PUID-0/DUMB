@@ -308,6 +308,7 @@ class WhisparrSetupTests(unittest.TestCase):
                     ),
                 ),
                 patch.object(setup, "chown_single"),
+                patch.object(setup, "_chown_recursive_if_needed"),
                 patch.object(setup, "apply_arr_postgres_config"),
             ):
                 success, error = setup.setup_arr_instance(
