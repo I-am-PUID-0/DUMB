@@ -287,7 +287,8 @@ def _configuration_write(function):
 
     @wraps(function)
     def write(*args, **kwargs):
-        with CONFIGURATION_WRITE_LOCK:
+        # Service options may re-enter admission while publishing configuration.
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK, CONFIGURATION_WRITE_LOCK:
             return function(*args, **kwargs)
 
     return write
@@ -445,6 +446,9 @@ STATIC_URLS_BY_KEY = {
 }
 
 SPONSORSHIP_URLS_BY_KEY = {
+    "kometa": "https://github.com/sponsors/meisnate12",
+    "kavita": "https://opencollective.com/kavita",
+    "navidrome": "https://opencollective.com/navidrome",
     "rclone": "https://rclone.org/sponsor/",
     "pgadmin": "https://www.pgadmin.org/donate/",
     "postgres": "https://www.postgresql.org/about/donate/",
@@ -1026,7 +1030,7 @@ Kavita
 - Self-hosted reader for comics, manga, ebooks, and PDFs, with per-user reading progress and OPDS.
 - Uses an official stable Linux release and keeps persistent library and account state across updates.
 
-Documentation: https://dumbarr.com/services/optional/kavita""",
+Documentation: https://dumbarr.com/services/optional/#kavita""",
     "mediastorm": """\
 mediastorm
 - Fully self-hosted streaming server for Debrid, Torrent, and Usenet sources.
@@ -2960,7 +2964,10 @@ async def reset_or_remove_service(
                     raise ServiceResetError(
                         "The service configuration changed after preview. Refresh the preview before confirming."
                     )
-                if preview["action"] == "remove" and not request.preview_token:
+                if (
+                    preview["action"] in {"detach", "remove"}
+                    and not request.preview_token
+                ):
                     raise ServiceResetError(
                         "A current removal preview is required. Refresh the preview before confirming."
                     )
@@ -3011,11 +3018,19 @@ async def reset_or_remove_service(
         logger=logger,
     )
     record_diagnostic_event(
-        "service_removed" if request.action == "remove" else "service_reset",
+        (
+            "service_removed"
+            if result.get("action", request.action) in {"remove", "detach"}
+            else "service_reset"
+        ),
         (
             "Service files removed and DUMB configuration reset"
-            if request.action == "remove"
-            else "DUMB service configuration reset"
+            if result.get("removed_paths")
+            else (
+                "Custom instance removed; application files retained"
+                if result.get("config_action") == "remove_instance"
+                else "DUMB service configuration reset"
+            )
         ),
         process_name=request.process_name,
         actor=current_user,
@@ -5392,7 +5407,17 @@ def _start_optional_service(
 ) -> None:
     if "instances" in opt_cfg and isinstance(opt_cfg["instances"], dict):
         instances = opt_cfg["instances"]
-        for inst_name, inst_cfg in instances.items():
+        selected = instances
+        if opt_key == "kometa":
+            # The reviewed selection was validated and published atomically
+            # by _materialize_onboarding_resources before any service starts.
+            rows = merged_options.get("instances", [{"instance_name": "Default"}])
+            selected = {
+                row["instance_name"]: instances[row["instance_name"]] for row in rows
+            }
+            # No second write: the plan already applied the shared settings.
+            merged_options = {}
+        for inst_name, inst_cfg in selected.items():
             if not isinstance(inst_cfg, dict):
                 continue
             inst_cfg = _enable_service_config(inst_cfg)
@@ -5409,7 +5434,7 @@ def _start_optional_service(
                     500, detail=f"Process name not defined for '{opt_key}:{inst_name}'."
                 )
             is_running = api_state.get_status(proc) == "running"
-            if not is_running:
+            if not is_running and opt_key != "kometa":
                 _ensure_unique_instance_port(
                     service_key=opt_key,
                     inst_name=inst_name,
@@ -5670,6 +5695,13 @@ def _materialize_onboarding_resources(request: UnifiedStartRequest, logger):
             candidate = (
                 proposed[key]["instances"][instance] if instance else proposed[key]
             )
+            if key == "kometa" and instance not in live_config.get(key, {}).get(
+                "instances", {}
+            ):
+                if CONFIG_MANAGER.find_key_for_process(candidate["process_name"])[0]:
+                    raise HTTPException(
+                        409, detail="That process name is already configured."
+                    )
             if key == "infinidysk":
                 _validate_infinidysk_service_options(
                     live_config.get(key, {}), candidate, service_key=key
@@ -7198,6 +7230,55 @@ async def cleanup_install_cache(
         raise HTTPException(status_code=400, detail=str(error)) from None
 
 
+class KometaInstanceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    schedule: str = "05:00"
+
+
+@process_router.post("/kometa/instances", status_code=201)
+def create_kometa_instance(
+    request: KometaInstanceRequest,
+    current_user: str = Depends(get_optional_current_user),
+):
+    from os.path import lexists
+    from utils.kometa_settings import new_kometa_instance, validate_kometa_instances
+
+    with CONFIGURATION_WRITE_LOCK:
+        with open(CONFIG_MANAGER.default_config_path) as handle:
+            template = json.load(handle)["kometa"]["instances"]["Default"]
+        instances = CONFIG_MANAGER.config["kometa"]["instances"]
+        name = request.name.strip()
+        try:
+            candidate = new_kometa_instance(
+                template, name, request.schedule, CONFIG_MANAGER.config.get("data_root")
+            )
+            if (
+                any(k.casefold() == name.casefold() for k in instances)
+                or CONFIG_MANAGER.find_key_for_process(candidate["process_name"])[0]
+            ):
+                raise HTTPException(409, detail="That Kometa instance already exists.")
+            if lexists(candidate["config_dir"]):
+                raise HTTPException(
+                    409,
+                    detail="A retained Kometa installation already uses this name. Choose another name to keep its files separate.",
+                )
+            validate_kometa_instances({**instances, name: candidate})
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from None
+        instances[name] = candidate
+        try:
+            CONFIG_MANAGER.save_config()
+        except Exception:
+            instances.pop(name, None)
+            raise
+        return {
+            "process_name": candidate["process_name"],
+            "instance_name": name,
+            "enabled": False,
+        }
+
+
 @process_router.get("/capabilities")
 async def get_capabilities(current_user: str = Depends(get_optional_current_user)):
     return {
@@ -7210,6 +7291,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "setup_infinidysk_runtime_protocol": 1,
         "optional_only_onboarding": True,
         "optional_service_options": True,
+        "kometa_instances": True,
+        "kometa_onboarding_instances": True,
         "manual_update_check": True,
         "dashboard_bulk_updates": True,
         "update_timing_metrics": True,

@@ -780,6 +780,81 @@ class ServiceResetTests(unittest.TestCase):
         self.assertEqual(("Sonarr", False), handler.guard_options)
         self.assertEqual(["Sonarr"], handler.stopped)
 
+    def test_detach_keeps_neutarr_files_and_distinguishes_the_provider(self):
+        defaults = json.loads(Path("utils/dumb_config.json").read_text())
+        instance = copy.deepcopy(defaults["neutarr"]["instances"]["Default"])
+        name = "NeutArr InfiniDysk"
+        data = self.root / "library.db"
+        data.write_text("keep")
+        instance.update(
+            process_name=name,
+            enabled=False,
+            config_dir=str(self.root),
+            core_service="infinidysk",
+        )
+        config = {
+            "neutarr": {"instances": {"InfiniDysk": instance}},
+            "infinidysk": {"process_name": "InfiniDysk"},
+            "sonarr": {
+                "instances": {
+                    "InfiniDysk": {
+                        "process_name": "Sonarr InfiniDysk",
+                        "core_service": "infinidysk",
+                    }
+                }
+            },
+            "other": {"process_name": "Actual dependent", "core_service": "neutarr"},
+        }
+        manager = FakeConfigManager(self.root, defaults, config)
+        preview = build_service_reset_preview(manager, name, "detach")
+        self.assertTrue(preview["can_detach"])
+        self.assertIn("Actual dependent", str(preview["warnings"]))
+        self.assertNotIn("Sonarr", str(preview["warnings"]))
+        handler = FakeProcessHandler()
+        with self.assertRaises(ServiceResetError):
+            execute_service_reset(manager, handler, name, "detach", name)
+        self.assertEqual(handler.stopped, [])
+        with mock.patch.object(service_reset_module, "_delete_target") as delete:
+            result = _execute_service_reset(manager, handler, name, "detach", name)
+            delete.assert_not_called()
+        self.assertEqual(result["file_targets"], [])
+        self.assertEqual(data.read_text(), "keep")
+        self.assertEqual(manager.config["sonarr"], config["sonarr"])
+        self.assertEqual(list(manager.config["neutarr"]["instances"]), ["Default"])
+        with self.assertRaises(ServiceResetError):
+            build_service_reset_preview(manager, "NeutArr", "detach")
+
+    def test_remove_unused_rclone_instance_without_quiescing_unrelated_services(self):
+        defaults = json.loads(Path("utils/dumb_config.json").read_text())
+        instance = copy.deepcopy(defaults["rclone"]["instances"]["RealDebrid"])
+        name = "Rclone w/ InfiniDysk"
+        instance.update(
+            process_name=name,
+            enabled=False,
+            mount_name="infinidysk",
+            log_file="/log/rclone_w_infinidysk.log",
+            core_service="infinidysk",
+        )
+        manager = FakeConfigManager(
+            self.root, defaults, {"rclone": {"instances": {"InfiniDysk": instance}}}
+        )
+        handler = FakeProcessHandler()
+
+        @contextlib.contextmanager
+        def guard(process_name, *, require_siblings_stopped=True):
+            self.assertEqual(name, process_name)
+            self.assertFalse(require_siblings_stopped)
+            yield
+
+        handler.service_reset_guard = guard
+        with mock.patch.object(service_reset_module, "_delete_target") as delete:
+            result = _execute_service_reset(manager, handler, name, "remove", name)
+            delete.assert_not_called()
+        self.assertEqual(result["file_targets"], [])
+        self.assertEqual(handler.stopped, [name])
+        self.assertEqual(list(manager.config["rclone"]["instances"]), ["RealDebrid"])
+        self.assertFalse(manager.config["rclone"]["instances"]["RealDebrid"]["enabled"])
+
     def test_reset_custom_instance_keeps_files_and_identity_but_clears_secret(self):
         defaults = self._arr_defaults()
         movies_dir = self.root / "sonarr" / "movies"
@@ -1465,7 +1540,8 @@ class ServiceResetTests(unittest.TestCase):
         defaults = self._navidrome_defaults(env={"ND_DBPATH": str(database_path)})
         config = copy.deepcopy(defaults)
         config["navidrome"]["enabled"] = True
-        self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        key_path = self._write_navidrome_private_key(config["navidrome"]["config_dir"])
+        original_key = key_path.read_bytes()
         manager = FakeConfigManager(self.root, defaults, config)
         original_delete_target = service_reset_module._delete_target
         original_validate = service_reset_module._validate_navidrome_database_target_set
@@ -1534,6 +1610,7 @@ class ServiceResetTests(unittest.TestCase):
 
                 for path, contents in original_contents.items():
                     self.assertEqual(contents, path.read_bytes())
+                self.assertEqual(key_path.read_bytes(), original_key)
                 self.assertTrue(manager.config["navidrome"]["enabled"])
                 self.assertEqual(
                     [],
@@ -2264,6 +2341,27 @@ class ServiceResetTests(unittest.TestCase):
             service_reset_module._stop_and_verify(handler, "Sonarr")
 
         handler.stop_process.assert_called_once_with("Sonarr")
+
+    def test_kometa_remove_retains_shared_runtime_and_yaml(self):
+        runtime = self.root / "kometa"
+        data = self.data_root / "kometa"
+        (data / "config").mkdir(parents=True)
+        runtime.symlink_to(data, target_is_directory=True)
+        yaml = runtime / "config" / "config.yml"
+        yaml.write_text("libraries: {}")
+        service = {
+            "enabled": True,
+            "process_name": "Kometa",
+            "config_dir": str(runtime),
+            "config_file": str(yaml),
+            "log_file": str(self.root / "logs" / "kometa.log"),
+        }
+        defaults = {"data_root": str(self.data_root), "kometa": service}
+        manager = FakeConfigManager(self.root, defaults, defaults)
+        preview = build_service_reset_preview(manager, "Kometa", "remove")
+        self.assertEqual([t["source"] for t in preview["file_targets"]], ["log_file"])
+        self.assertTrue(any("library assets" in w for w in preview["warnings"]))
+        self.assertEqual(yaml.read_text(), "libraries: {}")
 
     def test_kavita_config_alias_cannot_bypass_unrecognized_runtime_guard(self):
         if os.name == "nt":

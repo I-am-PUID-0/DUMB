@@ -67,6 +67,7 @@ ROLES = {
             "profilarr",
             "bazarr",
             "maintainerr",
+            "kometa",
         ),
     ),
     "media-playback": (
@@ -77,6 +78,8 @@ ROLES = {
             "emby",
             "silo",
             "audiobookshelf",
+            "navidrome",
+            "kavita",
             "mediastorm",
             "aiostreams",
         ),
@@ -123,6 +126,9 @@ OPTIONAL_KEYS = frozenset(
         "bazarr",
         "pulsarr",
         "maintainerr",
+        "kometa",
+        "navidrome",
+        "kavita",
         "aiostreams",
         "audiobookshelf",
         "chaptarr",
@@ -137,6 +143,9 @@ ARR_KEYS = frozenset(("radarr", "sonarr", "lidarr", "whisparr"))
 MEDIA_KEYS = frozenset(("plex", "jellyfin", "emby", "audiobookshelf", "silo"))
 PROVIDER_KEYS = frozenset(("decypharr", "infinidysk", "altmount"))
 SERVICE_NAMES = {
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "altmount": "AltMount",
     "audiobookshelf": "Audiobookshelf",
@@ -427,6 +436,30 @@ MANUAL_TASKS = {
             True,
         ),
     ),
+    "navidrome": (
+        (
+            "music_setup",
+            "Set up Navidrome",
+            "Create or sign in as the administrator, check the mounted music folder and verify that an album scans and plays.",
+            True,
+        ),
+    ),
+    "kavita": (
+        (
+            "reader_setup",
+            "Set up Kavita",
+            "Sign in as administrator, create a library using the mounted books or comics folder, and open a title. The application data directory is not the library.",
+            True,
+        ),
+    ),
+    "kometa": (
+        (
+            "metadata_setup",
+            "Configure Kometa before its scheduled run",
+            "In Service Config, review the YAML, configure Plex and TMDb credentials and scope rules to a test library. Check the logs and verify the result in Plex. Kometa has no web UI.",
+            True,
+        ),
+    ),
     "tautulli": (
         (
             "account",
@@ -545,6 +578,8 @@ def service_roles(key: str) -> list[dict]:
 
 
 def docs_url(key: str) -> str:
+    if key in {"navidrome", "kavita", "kometa"}:
+        return f"https://dumbarr.com/services/optional/#{key}"
     if key == "plex":
         return "https://dumbarr.com/services/core/plex-media-server/"
     if key == "postgres":

@@ -118,6 +118,19 @@ class KavitaSettingsTests(unittest.TestCase):
         self.assertEqual(configured["Port"], 5200)
         self.assertEqual(configured["BaseUrl"], "/kavita/")
 
+    def test_seed_private_settings_without_moving_runtime_template(self):
+        template = self.root / "appsettings-init.json"
+        template.write_text('{"TokenKey":"initial"}', encoding="utf-8")
+        data = self.root / "data"
+        settings.sync_kavita_appsettings(data, 5100, self.root)
+        target = data / "appsettings.json"
+        self.assertTrue(template.is_file())
+        self.assertEqual(json.loads(target.read_text())["Port"], 5100)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        target.write_text('{"TokenKey":"existing"}', encoding="utf-8")
+        settings.sync_kavita_appsettings(data, 5200, self.root)
+        self.assertEqual(json.loads(target.read_text())["TokenKey"], "existing")
+
     def test_first_run_template_requires_upstream_secret(self):
         template = self.root / "appsettings-init.json"
         template.write_text(json.dumps({"Port": 5000}), encoding="utf-8")

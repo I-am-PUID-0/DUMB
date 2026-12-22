@@ -12,6 +12,7 @@ import stat
 import struct
 
 from utils.kavita_settings import (
+    KAVITA_BASE_URL,
     KAVITA_REPO_NAME,
     KAVITA_REPO_OWNER,
     KavitaConfigurationError,
@@ -298,6 +299,7 @@ def kavita_runtime_ready(
         and os.access(binary, os.X_OK)
         and machine_code == expected_machine_code
         and version == metadata.get("version")
+        and metadata.get("web_base_url") == KAVITA_BASE_URL
         and (root / "wwwroot" / "index.html").is_file()
         and (root / "LICENSE.txt").is_file()
         and _service_can_traverse(root, service_uid, service_gid)
@@ -441,6 +443,8 @@ def _prepare_candidate(
         raise KavitaInstallError(
             "Kavita release binary failed its ELF architecture check."
         ) from error
+    if (candidate / "wwwroot").is_symlink():
+        raise KavitaInstallError("Kavita web root cannot be a symbolic link.")
     for path in (
         candidate / "wwwroot" / "index.html",
         candidate / "LICENSE.txt",
@@ -449,6 +453,18 @@ def _prepare_candidate(
             raise KavitaInstallError(
                 f"Kavita release archive is missing {path.relative_to(candidate)}."
             )
+
+    # The unprivileged server cannot rewrite controller-owned web assets.
+    # Set the same base as appsettings before publishing the staged release.
+    index = candidate / "wwwroot" / "index.html"
+    if index.stat().st_nlink != 1 or index.stat().st_size > 2 * 1024 * 1024:
+        raise KavitaInstallError("Unexpected Kavita web entry point.")
+    page = index.read_bytes()
+    managed = f'<base href="{KAVITA_BASE_URL}">'.encode()
+    if page.count(b'<base href="/">') == 1:
+        index.write_bytes(page.replace(b'<base href="/">', managed))
+    elif page.count(managed) != 1:
+        raise KavitaInstallError("Unrecognized Kavita web base URL.")
 
 
 def install_kavita_runtime(
@@ -517,6 +533,7 @@ def install_kavita_runtime(
             "asset_url": resolved["download_url"],
             "digest": resolved["digest"],
             "data_dir": str(data_dir),
+            "web_base_url": KAVITA_BASE_URL,
         }
         (candidate / _MARKER).write_text(
             json.dumps(metadata, sort_keys=True), encoding="utf-8"

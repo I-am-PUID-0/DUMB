@@ -205,12 +205,21 @@ def _atomic_write_appsettings(path: Path, value: dict) -> None:
                 pass
 
 
-def sync_kavita_appsettings(data_dir: str | Path, port: int) -> bool:
+def sync_kavita_appsettings(
+    data_dir: str | Path, port: int, runtime: str | Path | None = None
+) -> bool:
     """Keep the DUMB-managed listener and proxy prefix while preserving other settings."""
     path = kavita_appsettings_path(data_dir)
     if not path.exists() and not path.is_symlink():
-        return False
-    settings = _read_appsettings(path)
+        if runtime is None:
+            return False
+        # Kavita would move this file out of the controller-owned runtime.
+        # Seed private data instead; never grant the service runtime write access.
+        settings = _read_appsettings(Path(runtime) / "appsettings-init.json")
+        if not isinstance(settings.get("TokenKey"), str):
+            raise KavitaConfigurationError("Invalid Kavita first-run template.")
+    else:
+        settings = _read_appsettings(path)
     settings["Port"] = int(port)
     settings["BaseUrl"] = KAVITA_BASE_URL
     _atomic_write_appsettings(path, settings)

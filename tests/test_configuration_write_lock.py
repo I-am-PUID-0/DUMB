@@ -15,6 +15,29 @@ from api.routers import config, process
 
 
 class ConfigurationWriteLockTests(unittest.TestCase):
+    def test_short_writes_take_migration_admission_before_config_like_reset(self):
+        for router, decorator in (
+            (config, config._serialized_write),
+            (process, process._configuration_write),
+        ):
+            with self.subTest(router=router.__name__):
+                order = []
+                migration = unittest.mock.MagicMock()
+                migration.__enter__.side_effect = lambda: order.append("admission")
+                write = unittest.mock.MagicMock()
+                write.__enter__.side_effect = lambda: order.append("config")
+                with (
+                    patch.object(
+                        router, "INFINIDYSK_MIGRATION_ADMISSION_LOCK", migration
+                    ),
+                    patch.object(router, "CONFIGURATION_WRITE_LOCK", write),
+                ):
+                    wrapped = decorator(lambda: order.append("write"))
+                    if router is config:
+                        wrapped = wrapped.__wrapped__
+                    wrapped()
+                self.assertEqual(order, ["admission", "config", "write"])
+
     def _startup_patches(self, admitted):
         patchers = (
             patch.object(

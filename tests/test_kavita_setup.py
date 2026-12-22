@@ -23,6 +23,7 @@ class KavitaSetupTests(unittest.TestCase):
             data_dir.mkdir(mode=0o700)
             metadata = {
                 "repo_owner": kavita_installer.KAVITA_REPO_OWNER,
+                "web_base_url": "/kavita/",
                 "repo_name": kavita_installer.KAVITA_REPO_NAME,
                 "version": "0.9.2",
                 "release_tag": "v0.9.2",
@@ -47,7 +48,9 @@ class KavitaSetupTests(unittest.TestCase):
             binary.write_bytes(binary_header)
             binary.chmod(0o755)
             (runtime / "wwwroot").mkdir()
-            (runtime / "wwwroot" / "index.html").write_text("<html></html>")
+            (runtime / "wwwroot" / "index.html").write_text(
+                '<html><head><base href="/kavita/"></head></html>'
+            )
             (runtime / "LICENSE.txt").write_text("license")
             (runtime / "config").symlink_to(data_dir, target_is_directory=True)
             config = {

@@ -181,6 +181,7 @@ user_id = CONFIG_MANAGER.get("puid")
 group_id = CONFIG_MANAGER.get("pgid")
 downloader = Downloader()
 versions = Versions()
+_BRANCH_STATE_DIR = "/config/.dumb_branch_state"
 _INSTALL_LOCKS = {}
 _INSTALL_CLEAR_SCOPE = contextvars.ContextVar("dumb_install_clear_scope", default=None)
 _MEDIASTORM_RUNTIME_LINK_DIR = "/"
@@ -1237,14 +1238,14 @@ def _update_persistent_excludes(
 
 
 def _kometa_config_file(config: dict, target_dir: str) -> Path:
-    from utils.kometa_settings import resolve_kometa_config_path
+    from utils.kometa_settings import (
+        resolve_kometa_config_path,
+        resolve_kometa_runtime_root,
+    )
 
     # Resolve relative custom files against the runtime root and canonicalize
     # existing symlink components before any update cleanup or template staging.
-    configured_runtime = Path(target_dir)
-    if configured_runtime.is_symlink():
-        raise ValueError("Kometa's runtime directory cannot be a symlink.")
-    runtime = configured_runtime.resolve(strict=False)
+    runtime = resolve_kometa_runtime_root(target_dir)
     return resolve_kometa_config_path(
         {**config, "config_dir": str(runtime)}, runtime_dir=runtime
     )
@@ -2038,6 +2039,9 @@ def setup_release_version(process_handler, config, process_name, key):
 
     if key == "kometa":
         try:
+            from utils.kometa_settings import resolve_kometa_runtime_root
+
+            target_dir = str(resolve_kometa_runtime_root(target_dir))
             _kometa_config_file(config, target_dir)
         except (OSError, ValueError) as error:
             return False, str(error)
@@ -2279,7 +2283,6 @@ def setup_branch_version(process_handler, config, process_name, key):
         return True, None
 
     def _branch_state_path(target_dir: str, service_key: str) -> str:
-        state_dir = "/config/.dumb_branch_state"
         process_slug = re.sub(
             r"[^a-z0-9]+", "-", str(process_name or service_key).lower()
         ).strip("-")
@@ -2287,7 +2290,7 @@ def setup_branch_version(process_handler, config, process_name, key):
             os.path.realpath(target_dir).encode("utf-8")
         ).hexdigest()[:8]
         return os.path.join(
-            state_dir,
+            _BRANCH_STATE_DIR,
             f"{service_key}-{process_slug or service_key}-{target_hash}.json",
         )
 
@@ -2297,7 +2300,7 @@ def setup_branch_version(process_handler, config, process_name, key):
     def _read_branch_state(target_dir: str, service_key: str) -> dict:
         for state_path in (
             _branch_state_path(target_dir, service_key),
-            os.path.join("/config/.dumb_branch_state", f"{service_key}.json"),
+            os.path.join(_BRANCH_STATE_DIR, f"{service_key}.json"),
             _legacy_branch_state_path(target_dir),
         ):
             if not os.path.isfile(state_path):
@@ -2427,6 +2430,9 @@ def setup_branch_version(process_handler, config, process_name, key):
         target_dir = config["config_dir"]
     if key == "kometa":
         try:
+            from utils.kometa_settings import resolve_kometa_runtime_root
+
+            target_dir = str(resolve_kometa_runtime_root(target_dir))
             _kometa_config_file(config, target_dir)
         except (OSError, ValueError) as error:
             return False, str(error)
@@ -2976,6 +2982,10 @@ def _setup_project_inner(
     if not config:
         raise ValueError(f"Configuration for {process_name} not found.")
 
+    if key == "kometa" and instance_name:
+        from utils.kometa_settings import validate_kometa_instances
+
+        validate_kometa_instances(CONFIG_MANAGER.config["kometa"]["instances"])
     if key in {"phalanx_db", "riven_frontend", "riven_backend"} and install_phase:
         from utils.node_program_runtime import install_node_program
 
@@ -10404,10 +10414,6 @@ def setup_kavita(
             )
         if not install_only:
             ensure_private_kavita_data_dir(launch)
-            sync_kavita_appsettings(data_dir, launch["port"])
-            _chown_recursive_if_needed(
-                data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
-            )
         if not matches:
             with _get_install_lock("kavita"):
                 install_kavita_runtime(
@@ -10415,6 +10421,11 @@ def setup_kavita(
                 )
         if install_only:
             return True, None
+
+        sync_kavita_appsettings(data_dir, launch["port"], runtime)
+        _chown_recursive_if_needed(
+            data_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+        )
 
         previous = copy.deepcopy(config)
         config.update(launch)

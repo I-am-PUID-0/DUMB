@@ -40,10 +40,21 @@ def _worker(function):
     return dispatch
 
 
-def _serialized_write(function):
+def _serialized_ui_write(function):
+    # This route controls Traefik and never enters migration admission.
     @wraps(function)
     def write(*args, **kwargs):
         with CONFIGURATION_WRITE_LOCK:
+            return function(*args, **kwargs)
+
+    return _worker(write)
+
+
+def _serialized_write(function):
+    @wraps(function)
+    def write(*args, **kwargs):
+        # Match reset/lifecycle lock order; nested migration guards are reentrant.
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK, CONFIGURATION_WRITE_LOCK:
             return function(*args, **kwargs)
 
     return _worker(write)
@@ -1016,6 +1027,18 @@ def update_config(
         try:
             merged = {**service_config, **updates}
             validate(instance=merged, schema=instance_schema)
+            if path_parts[:2] == ["kometa", "instances"]:
+                from utils.kometa_settings import validate_kometa_instances
+
+                try:
+                    validate_kometa_instances(
+                        {
+                            **CONFIG_MANAGER.config["kometa"]["instances"],
+                            path_parts[2]: merged,
+                        }
+                    )
+                except ValueError as exc:
+                    raise HTTPException(400, detail=str(exc)) from None
         except ValidationError as e:
             loc = " -> ".join(map(str, e.absolute_path)) or "root"
             raise HTTPException(
@@ -1543,7 +1566,7 @@ async def get_service_ui_links(
 
 
 @config_router.post("/service-ui")
-@_serialized_write
+@_serialized_ui_write
 def toggle_service_ui(
     request: Request,
     body: ServiceUiToggleRequest,

@@ -756,6 +756,13 @@ def _candidate_targets(
             "SABnzbd settings, queue/history and all download folders are retained. "
             "Only its recognized application runtime can be removed."
         )
+    if service_key == "kometa":
+        # User YAML, libraries and assets coexist with the downloaded source.
+        # Never traverse the persistent runtime link to delete operator data.
+        warnings.append(
+            "Kometa runtime, configuration and library assets are retained together. "
+            "Only the default log is eligible for file removal."
+        )
     candidates: list[tuple[str, str, str]] = []
     allowed_roots = _default_owned_roots(defaults, service_key)
 
@@ -791,6 +798,8 @@ def _candidate_targets(
     seen_resolved: set[str] = set()
     accepted_directories: list[str] = []
     for raw_path, kind, source in candidates:
+        if service_key == "kometa":
+            continue
         path = _normalized_absolute(raw_path)
         if not _directory_allowed(path, allowed_roots):
             warnings.append(
@@ -928,6 +937,8 @@ def _candidate_targets(
     _, default_template = _default_template(defaults, resolved)
     rclone_shared_config = service_key == "rclone"
     for field in FILE_FIELDS:
+        if service_key == "kometa" and field != "log_file":
+            continue
         if service_key == "sabnzbd":
             # An INI or log may share a native state/download tree. Do not infer
             # permission to delete it from the DUMB service-removal action.
@@ -1042,8 +1053,17 @@ def _reference_warnings(config: dict[str, Any], resolved: dict[str, Any]) -> lis
         str(resolved["service_key"]).casefold(),
         str(resolved["process_name"]).casefold(),
     }
-    if resolved["instance_name"]:
-        selected_tokens.add(str(resolved["instance_name"]).casefold())
+    # core_service names a provider, not the suffix of every consumer
+    # provisioned for it (e.g. NeutArr InfiniDysk and Sonarr InfiniDysk).
+    instance = str(resolved["instance_name"] or "").casefold()
+    if instance and instance not in {key.casefold() for key in config}:
+        owners = [
+            key
+            for key, name, _ in _configured_entries(config)
+            if str(name or "").casefold() == instance
+        ]
+        if len(owners) == 1:
+            selected_tokens.add(instance)
     references = []
     for _, _, entry in _configured_entries(config):
         owner = str(entry.get("process_name") or "").strip()
@@ -1135,8 +1155,8 @@ def build_service_reset_preview(
     _token_secret: str | bytes | None = None,
 ) -> dict[str, Any]:
     action = str(action or "reset").strip().lower()
-    if action not in {"reset", "remove"}:
-        raise ServiceResetError("action must be 'reset' or 'remove'.")
+    if action not in {"reset", "remove", "detach"}:
+        raise ServiceResetError("action must be 'reset', 'detach' or 'remove'.")
     defaults = _load_defaults(config_manager)
     resolved = _resolve_service(config_manager, process_name)
     template_name, _ = _default_template(defaults, resolved)
@@ -1144,10 +1164,14 @@ def build_service_reset_preview(
         resolved["instance_name"] is not None
         and resolved["instance_name"] != template_name
     )
+    if action == "detach" and not is_custom_instance:
+        raise ServiceResetError(
+            "Only a custom instance can be removed while keeping files."
+        )
     instances = resolved["section"].get("instances")
     default_instance_after_removal = (
         template_name
-        if action == "remove"
+        if action in {"remove", "detach"}
         and is_custom_instance
         and isinstance(instances, dict)
         and len(instances) == 1
@@ -1155,7 +1179,7 @@ def build_service_reset_preview(
     )
     config_action = (
         "remove_instance"
-        if action == "remove" and is_custom_instance
+        if action in {"remove", "detach"} and is_custom_instance
         else "reset_to_defaults"
     )
     targets: list[dict[str, Any]] = []
@@ -1209,6 +1233,7 @@ def build_service_reset_preview(
         "instance_name": resolved["instance_name"],
         "action": action,
         "config_action": config_action,
+        "can_detach": is_custom_instance,
         "default_instance_after_removal": default_instance_after_removal,
         "will_stop": True,
         "file_targets": targets,
@@ -2470,6 +2495,22 @@ def _apply_config_reset(
         if instance_name == template_name:
             template["enabled"] = False
             instances[instance_name] = template
+        elif service_key == "kometa":
+            # Generic name substitution would rewrite Kometa-Team/Kometa.
+            current = resolved["current"]
+            for field in ("process_name", "config_dir", "config_file", "log_file"):
+                template[field] = current[field]
+            venv = Path(current["config_dir"]) / "venv"
+            template["exclude_dirs"] = [str(venv)]
+            template["command"][0] = str(venv / "bin/python")
+            command = current.get("command") or []
+            if (
+                len(command) >= 2
+                and command[-2] == "--times"
+                and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", str(command[-1]))
+            ):
+                template["command"].extend(command[-2:])
+            instances[instance_name] = template
         else:
             instances[instance_name] = _reset_instance_config(
                 template, resolved["current"]
@@ -2582,7 +2623,7 @@ def _execute_service_reset_after_admission(
             raise ServiceResetError(
                 "The service configuration changed after preview. Refresh the preview before confirming."
             )
-        if current_preview["action"] == "remove" and not preview_token:
+        if current_preview["action"] in {"detach", "remove"} and not preview_token:
             raise ServiceResetError(
                 "A current removal preview is required. Refresh the preview before confirming."
             )
@@ -2604,6 +2645,7 @@ def _execute_service_reset_after_admission(
         removed_paths = []
         cleanup_warnings = []
         recovery_snapshot = None
+        deferred_config = None
         try:
             if current_preview["action"] == "remove":
                 database_targets = [
@@ -2625,6 +2667,12 @@ def _execute_service_reset_after_admission(
                         recovery_snapshot = (snapshot_dir, snapshot_entries)
                 for target in current_preview["file_targets"]:
                     if str(target.get("source", "")).startswith("navidrome_database"):
+                        continue
+                    # A prepared journal can restore the external database after
+                    # an exception or restart. Keep its encryption key until the
+                    # journal commits; a restored DB without this key is unusable.
+                    if recovery_snapshot and target.get("source") == "config_dir":
+                        deferred_config = target
                         continue
                     if _delete_target(target):
                         removed_paths.append(target["path"])
@@ -2662,6 +2710,16 @@ def _execute_service_reset_after_admission(
                     f"before Navidrome starts: {error}"
                 )
 
+            else:
+                if deferred_config is not None:
+                    try:
+                        if _delete_target(deferred_config):
+                            removed_paths.append(deferred_config["path"])
+                    except (OSError, ServiceResetError) as error:
+                        cleanup_warnings.append(
+                            f"Navidrome removal committed, but configuration cleanup was incomplete: {error}"
+                        )
+
         result = {
             **_public_service_reset_preview(current_preview),
             "status": "completed",
@@ -2698,7 +2756,7 @@ def execute_service_reset(
         raise ServiceResetError(
             "The service configuration changed after preview. Refresh the preview before confirming."
         )
-    if preview["action"] == "remove" and not preview_token:
+    if preview["action"] in {"detach", "remove"} and not preview_token:
         raise ServiceResetError(
             "A current removal preview is required. Refresh the preview before confirming."
         )
@@ -2706,10 +2764,14 @@ def execute_service_reset(
     guard = getattr(process_handler, "service_reset_guard", None)
     if callable(guard):
         try:
-            if preview["action"] == "remove":
+            if preview["action"] == "remove" and (
+                preview["file_targets"]
+                or preview.get("navidrome_database_cleanup_planned")
+            ):
                 lifecycle_guard = guard(preview["process_name"])
             else:
-                # Configuration-only resets still stop the selected service
+                # Removing a custom instance with no cleanup targets is also
+                # configuration-only. Still stop the selected service
                 # and write its config. Block any concurrent managed start for
                 # the whole operation, but don't require unrelated services to
                 # stop because no shared runtime files are being removed.

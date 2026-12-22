@@ -344,7 +344,7 @@ class ServiceUiToggleTests(unittest.TestCase):
         source = ast.parse(path.read_text())
         names = {
             "_worker",
-            "_serialized_write",
+            "_serialized_ui_write",
             "toggle_service_ui",
         }
         nodes = [

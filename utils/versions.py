@@ -265,6 +265,9 @@ class Versions:
                 )
             except Exception:
                 config = None
+            if key == "kometa" and isinstance(config, dict) and "instances" in config:
+                _, instance = CONFIG_MANAGER.find_key_for_process(process_name)
+                config = config["instances"][instance]
             is_file = True
             configured_source_marker = isinstance(config, dict) and (
                 str(config.get("commit_sha") or "").strip()
@@ -295,6 +298,26 @@ class Versions:
                 version_path = self.version_marker_path(
                     config.get("config_dir") or "/kometa", config.get("config_file")
                 )
+                # Release archives ship VERSION, not DUMB's commit marker.
+                # Never expose a custom configuration file as a version.
+                if not configured_source_marker and not os.path.exists(version_path):
+                    release_file = os.path.join(
+                        os.path.dirname(version_path), "VERSION"
+                    )
+                    custom = config.get("config_file")
+                    if (
+                        os.path.isfile(release_file)
+                        and not os.path.islink(release_file)
+                        and not (
+                            custom
+                            and os.path.exists(custom)
+                            and os.path.samefile(custom, release_file)
+                        )
+                    ):
+                        with open(release_file, encoding="ascii") as handle:
+                            value = handle.read(128).strip()
+                        if re.fullmatch(r"v?\d+\.\d+\.\d+", value):
+                            return "v" + value.lstrip("v"), None
                 is_file = True
             elif key == "infinidysk":
                 config = CONFIG_MANAGER.get("infinidysk") or {}
@@ -817,6 +840,9 @@ class Versions:
                     f.write(version)
             elif key == "kometa":
                 config = CONFIG_MANAGER.get("kometa") or {}
+                if "instances" in config:
+                    _, instance = CONFIG_MANAGER.find_key_for_process(process_name)
+                    config = config["instances"][instance]
                 if not config:
                     try:
                         config = CONFIG_MANAGER.get_instance(None, "kometa") or {}

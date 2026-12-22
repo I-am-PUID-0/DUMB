@@ -136,6 +136,20 @@ class ArrangementRuntime:
                 key for key in requested.get("optional_services", []) if key in allowed
             ]
             resources = list(allowed_resources.values())
+            selected = {
+                r["instance_key"] for r in resources if r["service_key"] == "kometa"
+            }
+            if selected:
+                requested["optional_services"].append("kometa")
+                options = (requested.get("optional_service_options") or {}).get(
+                    "kometa", {}
+                )
+                if "instances" in options:
+                    options["instances"] = [
+                        row
+                        for row in options["instances"]
+                        if row["instance_name"] in selected
+                    ]
         for resource in resources:
             rid, key = resource["id"], resource["service_key"]
             choices = {

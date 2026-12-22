@@ -24,22 +24,87 @@ class KometaServiceTests(unittest.TestCase):
         self.defaults = json.loads((ROOT / "utils/dumb_config.json").read_text())
         self.schema = json.loads((ROOT / "utils/dumb_config_schema.json").read_text())
 
+    def test_create_and_onboard_without_reusing_secrets_or_allocating_ports(self):
+        router = importlib.import_module(
+            "tests.test_process_update_notices"
+        ).process_router
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.path = self.root / "config.json"
+        self.template = self.defaults["kometa"]["instances"]["Default"]
+        self.path.write_text(json.dumps(self.defaults))
+        self.defaults["data_root"] = str(self.root)
+        self.template["env"] = {"CUSTOM": "private"}
+        manager = SimpleNamespace(
+            default_config_path=str(self.path),
+            config=self.defaults,
+            find_key_for_process=lambda _: (None, None),
+            save_config=Mock(),
+        )
+        service = self.defaults["kometa"]
+        instances = service["instances"]
+        with patch.object(router, "CONFIG_MANAGER", manager):
+
+            def add(name):
+                return router.create_kometa_instance(
+                    SimpleNamespace(name=name, schedule="04:15")
+                )
+
+            self.assertFalse(add("Movies")["enabled"])
+            self.assertNotIn("CUSTOM", instances["Movies"].get("env", {}))
+            for name in ("movies", "Shows"):
+                (self.root / "kometa-instances" / name.lower()).mkdir(parents=True)
+                with self.assertRaises(router.HTTPException) as error:
+                    add(name)
+                self.assertEqual(error.exception.status_code, 409)
+            with (
+                patch.object(router, "_ensure_optional_process_running") as run,
+                patch.object(router, "ensure_arr_postgres_dependency_running"),
+            ):
+                router._start_optional_service(
+                    "kometa", service, {}, {}, Mock(), Mock(), Mock(), self.defaults
+                )
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], "Kometa")
+                self.assertNotIn("port", self.template)
+                self.assertFalse(instances["Movies"]["enabled"])
+                run.reset_mock()
+                router._start_optional_service(
+                    "kometa",
+                    service,
+                    {"instances": [{"instance_name": "Movies", "schedule": "04:15"}]},
+                    {},
+                    Mock(),
+                    Mock(),
+                    Mock(),
+                    self.defaults,
+                )
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0], "Kometa Movies")
+                self.assertNotIn("instances", instances["Movies"])
+                self.assertNotIn("port", instances["Movies"])
+            manager.save_config.side_effect = OSError
+            with self.assertRaises(OSError):
+                add("Anime")
+            self.assertNotIn("Anime", instances)
+
     def test_defaults_validate_and_kometa_is_optional(self):
         validate(self.defaults, self.schema)
-        config = self.defaults["kometa"]
+        config = self.defaults["kometa"]["instances"]["Default"]
 
         self.assertFalse(config["enabled"])
         self.assertEqual(config["process_name"], "Kometa")
         self.assertEqual(config["config_file"], "/kometa/config/config.yml")
         self.assertEqual(config["platforms"], ["python"])
         self.assertNotIn("port", config)
-        validate(config, self.schema["properties"]["kometa"])
+        validate(self.defaults["kometa"], self.schema["properties"]["kometa"])
         self.assertIn("kometa", setup.COMMIT_PIN_SERVICE_KEYS)
 
     def test_default_kometa_setup_bootstraps_missing_runtime_artifacts(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            config = dict(self.defaults["kometa"])
+            config = dict(self.defaults["kometa"]["instances"]["Default"])
             config.update(enabled=True, config_dir=str(root))
             manager = SimpleNamespace(
                 find_key_for_process=lambda _process_name: ("kometa", None),
@@ -152,6 +217,7 @@ class KometaServiceTests(unittest.TestCase):
             uid = getattr(os, "geteuid", lambda: 0)()
             gid = getattr(os, "getegid", lambda: 0)()
             with (
+                patch.object(setup, "_BRANCH_STATE_DIR", str(root / "branch-state")),
                 patch.object(
                     setup.downloader,
                     "get_commit",
@@ -170,6 +236,7 @@ class KometaServiceTests(unittest.TestCase):
                 patch.object(versions_module, "CONFIG_MANAGER", manager),
             ):
                 first = setup.setup_branch_version(Mock(), config, "Kometa", "kometa")
+                self.assertEqual(len(list((root / "branch-state").glob("*.json"))), 1)
                 second = setup.setup_branch_version(Mock(), config, "Kometa", "kometa")
 
             self.assertEqual(first, (True, None))
@@ -182,6 +249,23 @@ class KometaServiceTests(unittest.TestCase):
                 (root / "config" / "config.yml").read_text(encoding="utf-8"),
                 "libraries: {}\n",
             )
+
+    def test_release_version_uses_upstream_file_but_not_operator_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            version = root / "VERSION"
+            version.write_text("2.5.5\n")
+            config = {"config_dir": temporary}
+            manager = Mock()
+            manager.get_instance.return_value = config
+            with patch.object(versions_module, "CONFIG_MANAGER", manager):
+                check = Versions().version_check
+                self.assertEqual(check("Kometa", key="kometa"), ("v2.5.5", None))
+                config["config_file"] = str(version)
+                self.assertIsNone(check("Kometa", key="kometa")[0])
+                config.pop("config_file")
+                version.write_text("not a version")
+                self.assertIsNone(check("Kometa", key="kometa")[0])
 
     def test_commit_pinned_kometa_version_marker_is_written_and_read(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -242,7 +326,7 @@ class KometaServiceTests(unittest.TestCase):
             assets.mkdir()
             asset = assets / "logo.svg"
             asset.write_text("<svg>keep</svg>\n", encoding="utf-8")
-            config = dict(self.defaults["kometa"])
+            config = dict(self.defaults["kometa"]["instances"]["Default"])
             config.update(
                 config_dir=str(root),
                 config_file=str(config_dir / "config.yml"),
@@ -274,7 +358,10 @@ class KometaServiceTests(unittest.TestCase):
             self.assertIn("config/operator.yml", normalized)
             self.assertIn("config/assets", normalized)
             self.assertNotIn("config", normalized)
-            self.assertNotIn("/kometa/config", self.defaults["kometa"]["exclude_dirs"])
+            self.assertNotIn(
+                "/kometa/config",
+                self.defaults["kometa"]["instances"]["Default"]["exclude_dirs"],
+            )
             self.assertNotIn("config/config.yml.template", normalized)
             success, error = setup._stage_kometa_config_template(
                 config, str(root), str(staging)
@@ -300,7 +387,7 @@ class KometaServiceTests(unittest.TestCase):
             existing_template.write_text("stale template\n", encoding="utf-8")
             operator_file = config_dir / "operator.yml"
             operator_file.write_text("operator: keep\n", encoding="utf-8")
-            config = dict(self.defaults["kometa"])
+            config = dict(self.defaults["kometa"]["instances"]["Default"])
             config.update(
                 config_dir=str(root),
                 config_file=str(config_dir / "custom.yml"),
@@ -382,7 +469,7 @@ class KometaServiceTests(unittest.TestCase):
             item for item in response["optional_services"] if item["key"] == "kometa"
         )
         self.assertEqual(service["name"], "Kometa")
-        self.assertFalse(service["supports_instances"])
+        self.assertTrue(service["supports_instances"])
         self.assertNotIn("port", service["service_options"])
         self.assertIn("first scheduled run", service["description"].lower())
 

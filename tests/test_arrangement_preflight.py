@@ -359,6 +359,30 @@ class ApplicationStoragePreflightTests(unittest.TestCase):
             )
         return {record["path"]: record for record in records}
 
+    def test_optional_installers_and_existing_private_state(self):
+        for key in ("kavita", "navidrome", "kometa"):
+            with self.subTest(key=key):
+                config = self.config(key)
+                config[key].update(
+                    runtime_dir=str(self.install), data_dir=str(self.state)
+                )
+                if key == "navidrome":
+                    config[key]["config_dir"] = str(self.state / "config")
+                checks = self.checks(key, config)
+                self.assertTrue(checks[str(self.install)]["ok"])
+                self.assertFalse(checks[str(self.state)]["ok"])
+
+    def test_navidrome_requires_existing_but_not_writable_music_folder(self):
+        config = self.config("navidrome")
+        folder = self.root / "music"
+        config["navidrome"]["music_folder"] = str(folder)
+        missing = self.checks("navidrome", config)[str(folder)]
+        self.assertTrue(missing["critical"])
+        self.assertFalse(missing["ok"])
+        self.assertFalse(folder.exists())
+        folder.mkdir(mode=0o555)
+        self.assertTrue(self.checks("navidrome", config)[str(folder)]["ok"])
+
     def writable_state(self, key):
         self.state.chmod(0o777)
         if key == "cli_debrid":

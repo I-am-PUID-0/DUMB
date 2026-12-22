@@ -3262,6 +3262,7 @@ class Update:
                 "branch_enabled": config.get("branch_enabled"),
                 "branch": config.get("branch"),
             }
+            original_fields = set(config)
             temporary_source_guard = {
                 source_key: config.get(source_key)
                 for source_key in (
@@ -3272,6 +3273,15 @@ class Update:
                     "branch",
                 )
             }
+            native_override = (
+                key in {"navidrome", "kavita"}
+                and allow_override
+                and not apply_configured_target
+            )
+            if native_override:
+                temporary_source_guard["release_version"] = config.get(
+                    "release_version"
+                )
             try:
                 if apply_configured_target:
                     success, message = self._install_configured_target(
@@ -3283,11 +3293,16 @@ class Update:
                     )
                 else:
                     if allow_override:
-                        config["pinned_version"] = ""
-                        config["commit_sha"] = ""
-                        config["branch_enabled"] = False
+                        if not native_override:
+                            config["pinned_version"] = ""
+                            config["commit_sha"] = ""
+                            config["branch_enabled"] = False
                         config["release_version_enabled"] = False
-                        config["release_version"] = ""
+                        # Service setup can persist this temporary selection.
+                        # Native installers require a nonempty release selector.
+                        config["release_version"] = (
+                            "latest" if key in {"navidrome", "kavita"} else ""
+                        )
                         temporary_source_guard.update(
                             {
                                 source_key: config.get(source_key)
@@ -3344,6 +3359,13 @@ class Update:
                     config["release_version"] = original.get("release_version")
                     config["branch_enabled"] = original.get("branch_enabled")
                     config["branch"] = original.get("branch")
+                    if native_override:
+                        # configure_project writes the temporary selector to disk.
+                        # Restore the saved pin too, unless a newer selection won.
+                        for field in original.keys() - original_fields:
+                            config.pop(field, None)
+                        if CONFIG_MANAGER.get_instance(instance_name, key) is config:
+                            CONFIG_MANAGER.save_config(process_name)
 
     def _install_configured_target(
         self,

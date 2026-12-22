@@ -193,7 +193,9 @@ class KavitaInstallerTests(unittest.TestCase):
             header[18:20] = (62).to_bytes(2, "little")
             binary.write_bytes(header)
             (candidate / "wwwroot").mkdir()
-            (candidate / "wwwroot" / "index.html").write_text("<html></html>")
+            (candidate / "wwwroot" / "index.html").write_text(
+                '<html><head><base href="/"></head></html>'
+            )
             (candidate / "LICENSE.txt").write_text("license")
             (candidate / "appsettings-init.json").write_text(
                 json.dumps({"TokenKey": "private-token", "Port": 5000, "BaseUrl": "/"})
@@ -248,6 +250,9 @@ class KavitaInstallerTests(unittest.TestCase):
             )
         first_run_settings = json.loads(
             (runtime / "appsettings-init.json").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            '<base href="/kavita/">', (runtime / "wwwroot" / "index.html").read_text()
         )
         self.assertEqual(first_run_settings["BaseUrl"], "/kavita/")
         self.assertEqual(first_run_settings["Port"], self.config["port"])

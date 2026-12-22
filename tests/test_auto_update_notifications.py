@@ -998,6 +998,32 @@ class UpdateNotificationTests(unittest.TestCase):
         self.assertEqual(payload["status"], "error")
         updater._safe_record_update_status.assert_called_once_with("Example", payload)
 
+    def test_native_manual_override_never_saves_an_empty_release(self):
+        for key in ("navidrome", "kavita"):
+            updater = self._updater()
+            config = {"release_version_enabled": True, "release_version": "v1.2.3"}
+            manager = Mock()
+            manager.find_key_for_process.return_value = (key, None)
+            manager.get_instance.return_value = config
+
+            def check(*args):
+                self.assertEqual(config["release_version"], "latest")
+                self.assertFalse(config["release_version_enabled"])
+                return True, "Updated"
+
+            updater.update_check = check
+            with (
+                self.subTest(key=key),
+                patch("utils.auto_update.CONFIG_MANAGER", manager),
+            ):
+                result = updater._manual_update_install_unprotected(
+                    key.title(), True, "latest"
+                )
+                self.assertEqual(result["status"], "updated")
+                self.assertEqual(config["release_version"], "v1.2.3")
+                manager.save_config.assert_called_once_with(key.title())
+                self.assertNotIn("branch", config)
+
     def test_missing_navidrome_music_mount_records_manual_update_as_error(self):
         updater = self._updater()
         config = {
@@ -2332,6 +2358,7 @@ class UpdateNotificationTests(unittest.TestCase):
         config_manager.get_instance.return_value = config
 
         def assert_latest_selection(*_args):
+            self.assertEqual("", config["release_version"])
             self.assertFalse(config["branch_enabled"])
             self.assertFalse(config["release_version_enabled"])
             self.assertEqual("", config["commit_sha"])

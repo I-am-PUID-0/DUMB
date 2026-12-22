@@ -11,6 +11,42 @@ from utils import kometa_settings, setup
 
 
 class KometaConfigPathTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "managed Linux persistence alias")
+    def test_managed_runtime_alias_preserves_config_and_rejects_redirects(self):
+        data = self.root / "data"
+        target = data / "kometa"
+        (target / "config").mkdir(parents=True)
+        saved = target / "config" / "config.yml"
+        saved.write_text("libraries: {}\n", encoding="utf-8")
+        self.runtime.symlink_to(target, target_is_directory=True)
+        config = {
+            "config_dir": str(self.runtime),
+            "config_file": str(self.runtime / "config/config.yml"),
+        }
+        with (
+            patch.object(kometa_settings, "_KOMETA_ALIAS", self.runtime),
+            patch("utils.config_loader.CONFIG_MANAGER.get", return_value=str(data)),
+        ):
+            self.assertEqual(
+                setup._kometa_config_file(config, str(self.runtime)), saved
+            )
+            self.assertEqual(
+                kometa_settings.kometa_launch_command(["kometa"], config)[-1],
+                str(saved),
+            )
+            self.assertTrue(kometa_settings.prepare_kometa_config(config)[0])
+            self.assertEqual(saved.read_text(), "libraries: {}\n")
+            self.runtime.unlink()
+            self.runtime.symlink_to(self.root, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                setup._kometa_config_file(config, str(self.runtime))
+            self.runtime.unlink()
+            self.runtime.symlink_to(target, target_is_directory=True)
+            target.rename(data / "saved")
+            target.symlink_to(data / "saved", target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                kometa_settings.resolve_kometa_config_path(config)
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="dumb-kometa-path-")
         self.addCleanup(temporary.cleanup)

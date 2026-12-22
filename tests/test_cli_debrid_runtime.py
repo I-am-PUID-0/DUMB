@@ -15,6 +15,28 @@ from utils.dependency_map import build_conditional_dependency_map
 
 
 class CliDebridRuntimeTests(unittest.TestCase):
+    def test_topology_reuses_parsing_but_not_stale_file_or_entry_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli, _ = self._configs(root)
+            self._source(root, "embedded")
+            runtime._cached_battery_contract.cache_clear()
+            self.addCleanup(runtime._cached_battery_contract.cache_clear)
+            with patch.object(runtime.ast, "parse", wraps=ast.parse) as parse:
+                for _ in range(3):
+                    self.assertEqual("embedded", runtime.cli_battery_topology(cli))
+                self.assertEqual(2, parse.call_count)
+                source = root / "cli_battery/app/direct_api.py"
+                previous = source.stat()
+                source.write_text("class OtherName: pass\n", encoding="utf-8")
+                os.utime(source, ns=(previous.st_atime_ns, previous.st_mtime_ns))
+                self.assertEqual("unknown", runtime.cli_battery_topology(cli))
+                (root / "cli_battery/main.py").touch()
+                self.assertEqual("standalone", runtime.cli_battery_topology(cli))
+                self.assertEqual(4, parse.call_count)
+                source.unlink()
+                self.assertEqual("standalone", runtime.cli_battery_topology(cli))
+
     def setUp(self):
         # These contracts model legacy images without protected origin metadata.
         # Do not inspect the host's /usr hierarchy to choose that fixture mode.

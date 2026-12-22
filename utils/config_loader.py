@@ -51,6 +51,10 @@ class ConfigManager:
         # self.update_config_with_top_level_defaults()
         self.schema = self._load_schema()
         self.config = self._load_and_validate_config()
+        if "kometa" in self.config:
+            from utils.kometa_settings import validate_kometa_instances
+
+            validate_kometa_instances(self.config["kometa"]["instances"])
 
     @staticmethod
     def _map_infinidysk_identity(config, target_key):
@@ -121,6 +125,9 @@ class ConfigManager:
     def _canonicalize_runtime_config(self, config):
         mapped = self._map_infinidysk_identity(config, INFINIDYSK_KEY)
         mapped = self._map_infinidysk_tokens(mapped, INFINIDYSK_KEY)
+        kometa = mapped.get("kometa")
+        if isinstance(kometa, dict) and "instances" not in kometa:
+            mapped["kometa"] = {"instances": {"Default": kometa}}
         return normalize_release_selectors(normalize_config(mapped))
 
     def _serialize_config_for_disk(self, config):
@@ -486,6 +493,8 @@ class ConfigManager:
             pass
 
         value = os.getenv(env_var)
+        if not value and keys[:3] == ["kometa", "instances", "Default"]:
+            return self._get_env_var(["kometa", *keys[3:]])
         if not value and keys and str(keys[0]).lower() == INFINIDYSK_KEY:
             legacy_keys = [INFINIDYSK_LEGACY_KEY, *keys[1:]]
             legacy_env_var = "_".join(str(key).upper() for key in legacy_keys)
