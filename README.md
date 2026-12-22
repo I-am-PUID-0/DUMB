@@ -243,56 +243,56 @@ See the [environment example](.env.example) and [Docker setup guide](https://dum
 
 The included Compose file publishes only **3005**. These are container defaults, not ports you need to open. Check the assigned port for each instance, especially when two services share a default. See the [port guide](https://dumbarr.com/dev/reference/ports/).
 
-| Service | Default TCP port |
-| --- | ---: |
-| AIOStreams | `3006` |
-| AltMount | `8088` |
-| Audiobookshelf | `13378` |
-| Authelia | `9091` |
-| Bazarr | `6767` |
-| Chaptarr | `8789` |
-| Cleanuparr (loopback) | `11011` |
-| CLI Battery API (legacy only) | `5001` |
-| cloudflared | — |
-| Clyde (formerly CLI Debrid) | `5000` |
-| Decypharr | `8282` |
-| DUMB API (loopback, includes Prometheus metrics) | `8000` |
-| DUMB frontend and API gateway | `3005` |
-| Emby Media Server | `8096` |
-| InfiniDysk backend | `8080` |
-| InfiniDysk frontend | `3000` |
-| Jellyfin Media Server | `8096` |
-| Kavita | `5000` |
-| Kometa | — |
-| Lidarr | `8686` |
-| Maintainerr | `6246` |
-| mediastorm | `7777` |
-| Navidrome | `4533` |
-| NeutArr | `9705` |
-| pgAdmin 4 | `5050` |
-| Phalanx DB | `8888` |
-| Plex Media Server | `32400` |
-| PostgreSQL | `5432` |
-| Profilarr | `6868` |
-| Prowlarr | `9696` |
-| Pulsarr | `3003` |
-| Radarr | `7878` |
-| rclone mounts | — |
-| Riven backend | `8080` |
-| Riven frontend | `3000` |
-| SABnzbd | `8085` |
-| Seerr | `5055` |
-| Silo Server (Audiobookshelf compatibility listener) | `8072` |
-| Silo Server (Jellyfin compatibility listener) | `8071` |
-| Silo Server (Native web UI and API) | `8070` |
-| Sonarr | `8989` |
-| Tautulli | `8181` |
-| Traefik (dashboard/API) | `18081` |
-| Traefik (reverse proxy) | `18080` |
-| Traefik Proxy Admin | `3004` |
-| Whisparr | `6969` |
-| Zilean | `8182` |
-| Zurg | `9090` |
+| Service | Default TCP port | Purpose / access |
+| --- | ---: | --- |
+| AIOStreams | `3006` | Stremio addon configuration and API |
+| AltMount | `8088` | Web interface and API for mounted media |
+| Audiobookshelf | `13378` | Audiobook and podcast playback, library management and WebSockets |
+| Authelia | `9091` | Sign-in portal and authentication API |
+| Bazarr | `6767` | Subtitle management for Radarr and Sonarr |
+| Chaptarr | `8789` | Book and audiobook automation |
+| Cleanuparr | `11011` | Loopback only; use the embedded UI for queue cleanup |
+| CLI Battery API (legacy only) | `5001` | Standalone API for legacy CLI Debrid installations |
+| cloudflared | — | Outbound Cloudflare Tunnel connector; no local web interface |
+| Clyde (formerly CLI Debrid) | `5000` | Debrid library management |
+| Decypharr | `8282` | Debrid download client and web interface |
+| DUMB API | `8000` | Loopback only; includes the optional Prometheus metrics endpoint |
+| DUMB frontend and API gateway | `3005` | Dashboard, REST API and WebSockets for the browser and embedded services |
+| Emby Media Server | `8096` | Emby web player and client API |
+| InfiniDysk backend | `8080` | API for the InfiniDysk frontend |
+| InfiniDysk frontend | `3000` | InfiniDysk web interface |
+| Jellyfin Media Server | `8096` | Jellyfin web player and client API |
+| Kavita | `5000` | Web reader and OPDS catalog |
+| Kometa | — | Scheduled Plex metadata and collection updates; no web interface |
+| Lidarr | `8686` | Music library automation |
+| Maintainerr | `6246` | Media retention rules and collection management |
+| mediastorm | `7777` | Streaming administration at `/admin` |
+| Navidrome | `4533` | Music streaming and Subsonic API |
+| NeutArr | `9705` | Search automation for Arr services |
+| pgAdmin 4 | `5050` | PostgreSQL administration |
+| Phalanx DB | `8888` | Database API |
+| Plex Media Server | `32400` | Plex web player and client API |
+| PostgreSQL | `5432` | SQL connections, not a web interface |
+| Profilarr | `6868` | Quality profile management |
+| Prowlarr | `9696` | Indexer management and API |
+| Pulsarr | `3003` | Plex watchlist automation |
+| Radarr | `7878` | Movie library automation |
+| rclone mounts | — | Remote storage mounts; no default web listener |
+| Riven backend | `8080` | API for the Riven frontend |
+| Riven frontend | `3000` | Riven web interface |
+| SABnzbd | `8085` | Usenet download queue and API |
+| Seerr | `5055` | Media requests and approvals |
+| Silo Server | `8070` | Native web interface and API |
+| Silo Server | `8071` | Jellyfin-compatible clients |
+| Silo Server | `8072` | Audiobookshelf-compatible clients |
+| Sonarr | `8989` | TV library automation |
+| Tautulli | `8181` | Plex activity and playback statistics |
+| Traefik | `18081` | Internal dashboard and API for proxy diagnostics |
+| Traefik | `18080` | Reverse proxy for embedded interfaces and configured routes |
+| Traefik Proxy Admin | `3004` | Route management and diagnostics |
+| Whisparr | `6969` | Adult media library automation |
+| Zilean | `8182` | Search API and Swagger documentation |
+| Zurg | `9090` | WebDAV and web interface |
 
 ## 📂 Data Volumes
 
