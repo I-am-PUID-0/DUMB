@@ -90,6 +90,56 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
             stamp.st_ctime_ns,
         )
 
+    def test_forget_only_stale_local_history(self):
+        active = "http://subordinate.example.invalid"
+        stale = "internal:old"
+        self.state_file.write_text(
+            json.dumps(
+                {
+                    "requests": {
+                        "movie": {"subordinates": {active: {"id": 3}, stale: {"id": 4}}}
+                    },
+                    "failed": {"movie||" + stale: {}, "movie||" + active: {}},
+                }
+            )
+        )
+        with patch.object(sync, "_seerr_req") as network:
+            with self.assertRaises(RuntimeError):
+                sync.forget_subordinate(active)
+            with sync._CYCLE_LOCK, self.assertRaises(RuntimeError):
+                sync.forget_subordinate(stale)
+            self.assertEqual(sync.forget_subordinate(stale), 2)
+            self.assertEqual(sync.forget_subordinate(stale), 0)
+            network.assert_not_called()
+        state = json.loads(self.state_file.read_text())
+        self.assertEqual(
+            state["requests"]["movie"]["subordinates"], {active: {"id": 3}}
+        )
+        self.assertEqual(state["failed"], {"movie||" + active: {}})
+
+    def test_conflict_rechecks_changed_source_without_owning_remote_request(self):
+        request = {"id": 42, "status": 2, "media": {"mediaType": "movie", "tmdbId": 42}}
+        self.poll.return_value = [request]
+        with (
+            patch.object(
+                sync, "_create_request", return_value=(None, "already_exists")
+            ) as create,
+            patch.object(sync, "_delete_request") as delete,
+        ):
+            sync.run_sync_cycle()
+            sync.run_sync_cycle()
+            create.assert_called_once()
+            request["id"] = 44
+            sync.run_sync_cycle()
+            self.assertEqual(create.call_count, 2)
+            self.poll.return_value = None
+            before = self.state_identity()
+            sync.run_sync_cycle()
+            self.assertEqual(before, self.state_identity())
+            self.poll.return_value = []
+            sync.run_sync_cycle()
+            delete.assert_not_called()
+
     def test_admitted_backup_defers_all_sync_io_then_next_cycle_writes(self):
         entered, release = threading.Event(), threading.Event()
         original = backup.write_archive

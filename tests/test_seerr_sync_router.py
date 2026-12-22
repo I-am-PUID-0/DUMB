@@ -3,6 +3,8 @@ import json
 import threading
 import tempfile
 import unittest
+import io
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,6 +98,61 @@ class SeerrSyncRouterConcurrencyTests(unittest.TestCase):
 
 
 class SeerrSyncPersistentStateTests(unittest.TestCase):
+    def test_only_explicit_duplicate_conflicts_use_the_daily_recheck(self):
+        for message, reason in [
+            ("Request for this media already exists", "already_exists"),
+            ("Unexpected conflict", "HTTP 409"),
+        ]:
+            error = urllib.error.HTTPError(
+                "https://example.invalid",
+                409,
+                "Conflict",
+                {},
+                io.BytesIO(json.dumps({"message": message}).encode()),
+            )
+            with patch.object(seerr_sync, "safe_urlopen", side_effect=error):
+                self.assertEqual(
+                    seerr_sync._create_request(
+                        "https://example.invalid",
+                        "test",
+                        {"media": {"mediaType": "movie", "tmdbId": 42}},
+                    ),
+                    (None, reason),
+                )
+
+    def test_idless_responses_do_not_create_owned_mappings(self):
+        covered = {"message": "No seasons available to request"}
+        for kind, seasons, response, expected in [
+            ("tv", [{"seasonNumber": 1}], covered, "already_exists"),
+            ("tv", [], covered, "response missing id"),
+            ("movie", [1], covered, "response missing id"),
+            ("tv", [1], {"media": {"private": True}}, "response missing id"),
+        ]:
+            with (
+                self.subTest(kind=kind, seasons=seasons),
+                patch.object(seerr_sync, "_seerr_req", return_value=response),
+            ):
+                request = {
+                    "media": {"mediaType": kind, "tmdbId": 42},
+                    "seasons": seasons,
+                }
+                self.assertEqual(
+                    seerr_sync._create_request(
+                        "https://example.invalid", "test", request
+                    ),
+                    (None, expected),
+                )
+
+    def test_incomplete_page_is_not_a_deletion(self):
+        page = {"results": [{"status": 2}], "pageInfo": {"results": 2}}
+        with patch.object(
+            seerr_sync, "_seerr_req", side_effect=[page, None]
+        ) as request:
+            self.assertIsNone(
+                seerr_sync._poll_requests("https://example.invalid", "test", {})
+            )
+            self.assertEqual(request.call_count, 2)
+
     def test_clear_all_failed_requests_preserves_other_state(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = Path(temp_dir) / "seerr_sync_state.json"
