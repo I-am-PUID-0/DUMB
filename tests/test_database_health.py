@@ -93,6 +93,28 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
             self.assertEqual(str(custom_database), service["databases"][0]["path"])
             self.assertTrue(service["databases"][0]["exists"])
 
+    def test_kavita_monitoring_uses_persistent_data_dir_database_root(self):
+        collector = DatabaseHealthCollector()
+        runtime_dir = "/opt/kavita/runtime"
+        data_dir = "/data/kavita/custom-instance"
+        candidate = collector._candidate(
+            "kavita",
+            {
+                "runtime_dir": runtime_dir,
+                "config_dir": f"{runtime_dir}/config",
+                "data_dir": data_dir,
+            },
+            None,
+        )
+
+        paths = collector._sqlite_paths(candidate)
+
+        self.assertEqual([("main", f"{data_dir}/kavita.db")], paths)
+        self.assertNotEqual(
+            [("main", f"{runtime_dir}/config/kavita.db")],
+            paths,
+        )
+
     def test_navidrome_malformed_toml_yields_unknown_health_without_crashing(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_dir = Path(temp_dir) / "config"

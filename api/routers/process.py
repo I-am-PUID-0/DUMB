@@ -2991,10 +2991,8 @@ async def reset_or_remove_service(
     except HTTPException:
         raise
     except ServiceResetError as error:
-        await run_in_threadpool(restore_service_schedules)
         raise HTTPException(status_code=400, detail=str(error)) from None
     except Exception:
-        await run_in_threadpool(restore_service_schedules)
         logger.error("Service reset/remove failed for %s.", request.process_name)
         raise HTTPException(
             status_code=500,
@@ -3397,9 +3395,11 @@ async def reschedule_auto_update(
     if not updater:
         raise HTTPException(status_code=500, detail="Updater not available")
 
-    success, message = await run_in_threadpool(
-        updater.reschedule_auto_update, request.process_name
-    )
+    def reschedule():
+        with SERVICE_RESET_LOCK, CONFIGURATION_WRITE_LOCK:
+            return updater.reschedule_auto_update(request.process_name)
+
+    success, message = await run_in_threadpool(reschedule)
     payload = {
         "status": "ok" if success else "error",
         "message": message,
@@ -3571,9 +3571,11 @@ async def reschedule_symlink_backup(
     if not updater:
         raise HTTPException(status_code=500, detail="Updater not available")
 
-    success, message = await run_in_threadpool(
-        updater.reschedule_symlink_backup, request.process_name
-    )
+    def reschedule():
+        with SERVICE_RESET_LOCK, CONFIGURATION_WRITE_LOCK:
+            return updater.reschedule_symlink_backup(request.process_name)
+
+    success, message = await run_in_threadpool(reschedule)
     payload = {
         "status": "ok" if success else "error",
         "message": message,
