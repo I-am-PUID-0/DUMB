@@ -25,6 +25,7 @@ from utils.setup import (
     _prepare_whisparr_profile_config,
     _audiobookshelf_launch_configuration,
     _chaptarr_launch_configuration,
+    _navidrome_launch_configuration,
 )
 from utils.plex import PlexInstaller
 from utils.arr import ArrInstaller
@@ -2563,13 +2564,11 @@ class Update:
         force=False,
     ):
         try:
-            from utils.setup import _navidrome_launch_configuration
-
             launch = _navidrome_launch_configuration(config)
             if not os.path.isdir(launch["music_folder"]):
                 return False, (
-                    f"Navidrome MusicFolder {launch['music_folder']} does not exist; "
-                    "create or mount it before updating."
+                    f"Failed Navidrome update: MusicFolder {launch['music_folder']} "
+                    "does not exist; create or mount it before updating."
                 )
             ensure_navidrome_password_key(
                 launch["config_dir"],
@@ -7399,7 +7398,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -7424,7 +7423,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -7478,7 +7477,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,

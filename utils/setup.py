@@ -1246,6 +1246,9 @@ def _kometa_download_excludes(
         config_dir = config_file.parent
         template_path = config_file.with_name(f"{config_file.name}.template")
         target = Path(os.path.abspath(target_dir))
+        # The release archive always ships this canonical source template,
+        # even when an operator selects a different destination filename.
+        archive_template = target / "config" / "config.yml.template"
         result = []
         for excluded in exclude_dirs:
             path = Path(str(excluded))
@@ -1256,7 +1259,8 @@ def _kometa_download_excludes(
 
         if config_dir.exists():
             for entry in config_dir.iterdir():
-                if Path(os.path.abspath(entry)) != template_path:
+                entry_path = Path(os.path.abspath(entry))
+                if entry_path not in {template_path, archive_template}:
                     result.append(str(entry))
         return sorted(set(result)), None
     except OSError:

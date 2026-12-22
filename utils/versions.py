@@ -722,6 +722,7 @@ class Versions:
                             or key == "profilarr"
                             or key == "emby"
                             or key == "navidrome"
+                            or key == "kometa"
                             or key == "kavita"
                         ):
                             version = f.read().strip()

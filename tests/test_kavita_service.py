@@ -4,6 +4,7 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest import mock
 
 from utils import kavita_settings as settings
 
@@ -67,7 +68,27 @@ class KavitaSettingsTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        self.assertTrue(settings.sync_kavita_appsettings(self.config["data_dir"], 5100))
+        owner_before = appsettings.stat()
+        if os.name == "nt":
+            self.assertTrue(
+                settings.sync_kavita_appsettings(self.config["data_dir"], 5100)
+            )
+        else:
+            with mock.patch.object(
+                settings.os, "fchown", wraps=os.fchown
+            ) as preserve_owner:
+                self.assertTrue(
+                    settings.sync_kavita_appsettings(self.config["data_dir"], 5100)
+                )
+            preserve_owner.assert_called_once()
+            self.assertEqual(
+                preserve_owner.call_args.args[1:],
+                (owner_before.st_uid, owner_before.st_gid),
+            )
+            self.assertEqual(
+                (appsettings.stat().st_uid, appsettings.stat().st_gid),
+                (owner_before.st_uid, owner_before.st_gid),
+            )
         saved = json.loads(appsettings.read_text(encoding="utf-8"))
         self.assertEqual(saved["BaseUrl"], "/kavita/")
         self.assertEqual(saved["Port"], 5100)

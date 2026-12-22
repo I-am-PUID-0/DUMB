@@ -1214,6 +1214,42 @@ class ServiceResetTests(unittest.TestCase):
         self.assertFalse(key_path.exists())
 
     @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
+    def test_navidrome_remove_uses_database_path_captured_before_config_cleanup(self):
+        defaults = self._navidrome_defaults()
+        config_dir = self.data_root
+        data_dir = config_dir / "navidrome"
+        database_path = data_dir / "navidrome.db"
+        service = defaults["navidrome"]
+        service.update(config_dir=str(config_dir), data_dir=str(data_dir))
+        config_file = config_dir / "custom.toml"
+        config_file.write_text("# Use the default ND_DATAFOLDER database path.\n")
+        database_path.parent.mkdir(parents=True, exist_ok=True)
+        database_path.write_bytes(b"navidrome data")
+
+        config = copy.deepcopy(defaults)
+        config["navidrome"]["enabled"] = True
+        config["navidrome"]["env"] = {"ND_CONFIGFILE": "custom.toml"}
+        key_path = self._write_navidrome_private_key(config_dir)
+        manager = FakeConfigManager(self.root, defaults, config)
+
+        preview = build_service_reset_preview(manager, "Navidrome", "remove")
+
+        result = execute_service_reset(
+            manager,
+            FakeProcessHandler(),
+            "Navidrome",
+            "remove",
+            "Navidrome",
+            preview_token=preview["preview_token"],
+        )
+
+        self.assertEqual("completed", result["status"])
+        self.assertFalse(database_path.exists())
+        self.assertFalse(config_file.exists())
+        self.assertFalse(key_path.exists())
+        self.assertFalse(manager.config["navidrome"]["enabled"])
+
+    @unittest.skipIf(os.name == "nt", "uses POSIX service paths")
     def test_navidrome_remove_aborts_when_sqlite_sidecar_appears_after_stop(self):
         database_path = self.data_root / "navidrome" / "navidrome.db"
         database_path.parent.mkdir(parents=True)

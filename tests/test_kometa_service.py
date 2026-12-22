@@ -145,6 +145,11 @@ class KometaServiceTests(unittest.TestCase):
                 expected_version_marker = version_manager.version_marker_path(
                     str(root), str(marker_path)
                 )
+                config["commit_sha"] = ""
+                config["branch_enabled"] = False
+                unpinned_version, unpinned_error = version_manager.version_check(
+                    "Kometa", key="kometa"
+                )
 
         self.assertTrue(success, error)
         self.assertIsNone(read_error)
@@ -154,6 +159,8 @@ class KometaServiceTests(unittest.TestCase):
             expected_version_marker,
             str(root / ".dumb-version-1.txt"),
         )
+        self.assertIsNone(unpinned_error)
+        self.assertEqual(unpinned_version, f"commit-{commit[:12]}")
 
     def test_kometa_persistent_yaml_is_excluded_without_skipping_template(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -214,6 +221,52 @@ class KometaServiceTests(unittest.TestCase):
                 sibling_yaml.read_text(encoding="utf-8"), "operator: keep\n"
             )
             self.assertEqual(asset.read_text(encoding="utf-8"), "<svg>keep</svg>\n")
+
+    def test_custom_kometa_filename_keeps_canonical_archive_template(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_dir = root / "config"
+            config_dir.mkdir()
+            existing_template = config_dir / "config.yml.template"
+            existing_template.write_text("stale template\n", encoding="utf-8")
+            operator_file = config_dir / "operator.yml"
+            operator_file.write_text("operator: keep\n", encoding="utf-8")
+            config = dict(self.defaults["kometa"])
+            config.update(
+                config_dir=str(root),
+                config_file=str(config_dir / "custom.yml"),
+                exclude_dirs=[str(config_dir)],
+            )
+            excludes, error = setup._kometa_download_excludes(
+                config, str(root), list(config["exclude_dirs"])
+            )
+            self.assertIsNone(error)
+            normalized = setup.downloader._normalized_archive_excludes(
+                str(root), excludes
+            )
+            self.assertNotIn("config/config.yml.template", normalized)
+            self.assertIn("config/operator.yml", normalized)
+
+            staging = root / "archive-staging"
+            source = staging / "config" / "config.yml.template"
+            source.parent.mkdir(parents=True)
+            source.write_text("libraries:\n  Movies:\n    collection_files: []\n")
+
+            success, error = setup._stage_kometa_config_template(
+                config, str(root), str(staging)
+            )
+
+            self.assertTrue(success, error)
+            self.assertEqual(
+                (config_dir / "custom.yml.template").read_text(encoding="utf-8"),
+                source.read_text(encoding="utf-8"),
+            )
+            self.assertEqual(
+                existing_template.read_text(encoding="utf-8"), "stale template\n"
+            )
+            self.assertEqual(
+                operator_file.read_text(encoding="utf-8"), "operator: keep\n"
+            )
 
     def test_startup_persists_kometa_runtime_under_data_root(self):
         manager = SimpleNamespace(

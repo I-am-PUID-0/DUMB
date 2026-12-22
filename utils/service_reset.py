@@ -1087,6 +1087,7 @@ def service_reset_preview_token_matches(
 def _public_service_reset_preview(preview: dict[str, Any]) -> dict[str, Any]:
     public_preview = dict(preview)
     public_preview.pop("navidrome_database_cleanup_planned", None)
+    public_preview.pop("navidrome_database_path_for_cleanup", None)
     public_target_fields = {
         "path",
         "resolved_path",
@@ -1137,6 +1138,7 @@ def build_service_reset_preview(
     )
     targets: list[dict[str, Any]] = []
     navidrome_database_cleanup_planned = False
+    navidrome_database_path_for_cleanup: str | None = None
     warnings = _reference_warnings(config_manager.config, resolved)
     if action == "remove":
         if resolved["service_key"] == "postgres":
@@ -1148,6 +1150,29 @@ def build_service_reset_preview(
                 _candidate_targets(config_manager, defaults, resolved)
             )
             warnings.extend(path_warnings)
+            if navidrome_database_cleanup_planned:
+                from utils.navidrome_settings import (
+                    NavidromeConfigurationError,
+                    navidrome_database_path as resolve_navidrome_database_path,
+                )
+
+                try:
+                    captured_database_path = resolve_navidrome_database_path(
+                        resolved["current"]
+                    )
+                    if captured_database_path is not None:
+                        navidrome_database_path_for_cleanup = _normalized_absolute(
+                            str(captured_database_path)
+                        )
+                except (
+                    NavidromeConfigurationError,
+                    OSError,
+                    ServiceResetError,
+                    ValueError,
+                ) as error:
+                    raise ServiceResetError(
+                        "Navidrome's SQLite location could not be captured safely for removal."
+                    ) from error
         if resolved["service_key"] != "navidrome":
             navidrome_database_cleanup_planned = False
     retained = [
@@ -1169,6 +1194,7 @@ def build_service_reset_preview(
         "retained": retained,
         "confirmation": resolved["process_name"],
         "navidrome_database_cleanup_planned": navidrome_database_cleanup_planned,
+        "navidrome_database_path_for_cleanup": navidrome_database_path_for_cleanup,
     }
     preview["preview_token"] = _service_reset_preview_token(preview, _token_secret)
     if _include_private_target_metadata:
@@ -1693,31 +1719,23 @@ def _apply_config_reset(
 
 
 def _validate_navidrome_database_target_set(
-    config_manager, preview: dict[str, Any], *, after_cleanup=False
+    preview: dict[str, Any], *, after_cleanup=False
 ) -> None:
-    """Reject SQLite companions that appeared outside planned directory clears."""
+    """Reject SQLite companions using the path pinned before cleanup starts."""
     if preview.get("service_key") != "navidrome" or not preview.get(
         "navidrome_database_cleanup_planned"
     ):
         return
 
-    from utils.navidrome_settings import (
-        NavidromeConfigurationError,
-        navidrome_database_path,
-    )
-
-    try:
-        resolved = _resolve_service(config_manager, preview["process_name"])
-        database_path = navidrome_database_path(resolved["current"])
-    except (KeyError, NavidromeConfigurationError, OSError, ValueError) as error:
-        raise ServiceResetError(
-            "Navidrome's SQLite location could not be revalidated after stopping; no service paths were removed."
-        ) from error
+    database_path = preview.get("navidrome_database_path_for_cleanup")
     if database_path is None:
         return
-
+    if not isinstance(database_path, str):
+        raise ServiceResetError(
+            "Navidrome's SQLite location could not be revalidated after stopping; no service paths were removed."
+        )
     try:
-        database_path = _normalized_absolute(str(database_path))
+        database_path = _normalized_absolute(database_path)
     except ServiceResetError as error:
         raise ServiceResetError(
             "Navidrome's SQLite location could not be revalidated after stopping; no service paths were removed."
@@ -1777,7 +1795,7 @@ def _execute_service_reset_after_admission(
         before_stop()
     _stop_and_verify(process_handler, preview["process_name"])
     if preview["action"] == "remove":
-        _validate_navidrome_database_target_set(config_manager, preview)
+        _validate_navidrome_database_target_set(preview)
         for target in preview["file_targets"]:
             _delete_target(target, dry_run=True)
     config_before = copy.deepcopy(config_manager.config)
@@ -1787,12 +1805,10 @@ def _execute_service_reset_after_admission(
         if preview["action"] == "remove":
             for target in preview["file_targets"]:
                 if str(target.get("source", "")).startswith("navidrome_database"):
-                    _validate_navidrome_database_target_set(config_manager, preview)
+                    _validate_navidrome_database_target_set(preview)
                 if _delete_target(target):
                     removed_paths.append(target["path"])
-            _validate_navidrome_database_target_set(
-                config_manager, preview, after_cleanup=True
-            )
+            _validate_navidrome_database_target_set(preview, after_cleanup=True)
         defaults = _load_defaults(config_manager)
         _apply_config_reset(config_manager, preview, defaults)
     except Exception:

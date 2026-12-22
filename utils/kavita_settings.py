@@ -155,10 +155,23 @@ def _atomic_write_appsettings(path: Path, value: dict) -> None:
         raise KavitaConfigurationError(
             "Kavita appsettings.json cannot be a symbolic link."
         )
+    try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise KavitaConfigurationError(
+            "Kavita appsettings.json must be a regular file."
+        )
+
     descriptor, temporary = tempfile.mkstemp(
         prefix=".appsettings-", suffix=".tmp", dir=path.parent
     )
     try:
+        if existing is not None and os.name != "nt":
+            # Atomic replacement creates a new inode. Keep the service user's
+            # ownership so root-run setup does not strand Kavita after restart.
+            os.fchown(descriptor, existing.st_uid, existing.st_gid)
         os.fchmod(descriptor, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             json.dump(value, handle, indent=2, ensure_ascii=False)
@@ -168,6 +181,10 @@ def _atomic_write_appsettings(path: Path, value: dict) -> None:
         os.replace(temporary, path)
         path.chmod(0o600)
     except Exception:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
         try:
             os.unlink(temporary)
         except OSError:
