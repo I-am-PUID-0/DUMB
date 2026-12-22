@@ -12,15 +12,6 @@
     "calculate": "node calculate.mjs"
   },
   "dependencies": {
-    "release-please": "17.12.0"
-  },
-  "overrides": {
-    "release-please": {
-      "node-html-parser": {
-        "css-select": {
-          "css-what": "8.1.0"
-        }
-      }
-    }
+    "release-please": "17.13.1"
   }
 }
