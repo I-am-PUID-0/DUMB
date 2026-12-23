@@ -190,6 +190,12 @@ def _overlap(first, second, records=(), *, observations=None):
         left, right = observe(first), observe(second)
     except FileNotFoundError:
         return False
+    except OSError:
+        # A cyclic or unreadable alias cannot be proven disjoint. Fail closed
+        # with a stable public reason instead of exposing host filesystem text.
+        raise ServiceBackupScopeError(
+            "A service persistence alias is cyclic or unreadable."
+        ) from None
     return (left.st_dev, left.st_ino) == (right.st_dev, right.st_ino)
 
 

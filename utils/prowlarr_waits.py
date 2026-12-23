@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-_ARRS = ("sonarr", "radarr", "lidarr", "whisparr")
+_ARRS = ("sonarr", "radarr", "lidarr", "sportarr", "whisparr")
 _LOCAL = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 

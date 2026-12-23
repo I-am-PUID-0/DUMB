@@ -256,7 +256,9 @@ class DecypharrSettingsTests(unittest.TestCase):
                 }
                 self.assertEqual(f"{service}:Default", fields[category_field])
                 self.assertIn(category_field.lower(), managed)
-                self.assertNotIn("category", managed)
+                # The ownership projection keeps legacy aliases even when the
+                # current Arr schema does not expose them.
+                self.assertTrue({"category", "nzbcategory"} <= managed)
 
     def test_provider_api_defaults_cover_all_bootstrap_and_append_modes(self):
         modes = [

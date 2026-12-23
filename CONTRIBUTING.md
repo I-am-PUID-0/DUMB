@@ -43,10 +43,16 @@ configure your own identity once with `git config --local user.name` and
 `git config --local user.email`, or provide both `GIT_USER_NAME` and
 `GIT_USER_EMAIL` as explicit devcontainer environment values.
 
+Git does not copy hooks when cloning a fork. Run `make check-hooks` in the
+checkout you actually commit from. A custom `core.hooksPath` is preserved;
+in that case, wire `make verify` into your existing hooks. GitHub web edits
+and bypassed hooks still depend on the independent CI checks.
+
 To install the same hooks manually in an existing checkout:
 
 ```bash
 bash .devcontainer/install-hooks.sh
+make check-hooks
 ```
 
 Run the lightweight backend checks before opening a PR when touching `api/`, `utils/`, or `tests/`:

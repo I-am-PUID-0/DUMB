@@ -193,7 +193,9 @@ class KavitaInstallerTests(unittest.TestCase):
             header[18:20] = (62).to_bytes(2, "little")
             binary.write_bytes(header)
             (candidate / "wwwroot").mkdir()
-            (candidate / "wwwroot" / "index.html").write_text("<html></html>")
+            (candidate / "wwwroot" / "index.html").write_text(
+                '<html><head><base href="/"></head></html>'
+            )
             (candidate / "LICENSE.txt").write_text("license")
             (candidate / "appsettings-init.json").write_text(
                 json.dumps({"TokenKey": "private-token", "Port": 5000, "BaseUrl": "/"})
@@ -201,12 +203,15 @@ class KavitaInstallerTests(unittest.TestCase):
             return True, None
 
         self.downloader.download_and_extract.side_effect = download_and_extract
+        # The synthetic ELF must match the simulated host through readiness checks.
+        self.enterContext(
+            patch.object(installer, "kavita_architecture", return_value=("x64", 62))
+        )
         with (
             patch(
                 "utils.transactional_install.install_cache_root",
                 return_value=self.root / "cache",
             ),
-            patch.object(installer, "kavita_architecture", return_value=("x64", 62)),
         ):
             result = installer.install_kavita_runtime(
                 self.config, downloader=self.downloader, target=target
@@ -220,8 +225,34 @@ class KavitaInstallerTests(unittest.TestCase):
         self.assertTrue(
             installer.kavita_runtime_ready(runtime, self.config["data_dir"])
         )
+        if os.name == "posix":
+            service_uid = os.geteuid() + 1000
+            service_gid = os.getegid() + 1000
+            self.root.chmod(0o755)
+            runtime.chmod(0o700)
+            self.assertFalse(
+                installer.kavita_runtime_ready(
+                    runtime,
+                    self.config["data_dir"],
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                ),
+                "a controller-owned 0700 runtime is not usable by the managed PUID",
+            )
+            runtime.chmod(0o755)
+            self.assertTrue(
+                installer.kavita_runtime_ready(
+                    runtime,
+                    self.config["data_dir"],
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                )
+            )
         first_run_settings = json.loads(
             (runtime / "appsettings-init.json").read_text(encoding="utf-8")
+        )
+        self.assertIn(
+            '<base href="/kavita/">', (runtime / "wwwroot" / "index.html").read_text()
         )
         self.assertEqual(first_run_settings["BaseUrl"], "/kavita/")
         self.assertEqual(first_run_settings["Port"], self.config["port"])

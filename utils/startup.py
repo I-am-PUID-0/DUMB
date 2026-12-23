@@ -5,6 +5,7 @@ import re
 import shlex
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
 from utils.resource_limits import preinstall_worker_count
 
@@ -32,9 +33,9 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
     if not isinstance(frontend, dict) or not frontend.get("enabled"):
         return False
 
-    try:
-        from utils.runtime_origins import read_runtime_origin
+    from utils.runtime_origins import RuntimeOriginError, read_runtime_origin
 
+    try:
         origin = read_runtime_origin("dumb_frontend")
         identity = origin.get("identity") if isinstance(origin, dict) else None
         repository = identity.get("repository") if isinstance(identity, dict) else None
@@ -60,9 +61,31 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
             or not re.fullmatch(r"[0-9a-f]{40}", commit_sha)
         ):
             raise ValueError("Invalid image frontend identity")
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RuntimeOriginError):
         logger.error(
             "DUMB Frontend source sync skipped because validated image source metadata is unavailable."
+        )
+        return False
+
+    configured_dir = frontend.get("config_dir")
+    runtime_dir = origin.get("runtime_dir") if isinstance(origin, dict) else None
+    configured_runtime_matches = False
+    if (
+        isinstance(configured_dir, str)
+        and configured_dir.strip()
+        and isinstance(runtime_dir, str)
+    ):
+        try:
+            configured_path = Path(configured_dir)
+            configured_runtime_matches = (
+                not configured_path.is_symlink()
+                and str(configured_path.resolve()) == runtime_dir
+            )
+        except (OSError, RuntimeError, ValueError):
+            configured_runtime_matches = False
+    if not configured_runtime_matches:
+        logger.info(
+            "DUMB Frontend source sync skipped because the configured runtime is not the image-managed frontend directory."
         )
         return False
 
@@ -125,14 +148,20 @@ def frontend_start_readiness(frontend_config: dict) -> tuple[bool, str | None]:
         return False, None
     if not frontend_entrypoint_exists(frontend_config):
         return False, "DUMB Frontend runtime artifacts are missing."
-    if str(frontend_config.get("commit_sha") or "").strip():
-        return False, "DUMB Frontend commit installation is enabled."
-    if frontend_config.get("branch_enabled"):
-        return False, "DUMB Frontend branch installation is enabled."
-    from utils.image_runtime_overrides import image_runtime_override_preinstall_required
+
+    from utils.image_runtime_overrides import (
+        image_runtime_override_preinstall_required,
+    )
 
     if image_runtime_override_preinstall_required("dumb_frontend", frontend_config):
         return False, "DUMB Frontend accepted runtime preparation is required."
+
+    if str(frontend_config.get("commit_sha") or "").strip():
+        if _verified_baked_frontend_commit_matches(frontend_config):
+            return True, None
+        return False, "DUMB Frontend commit installation is enabled."
+    if frontend_config.get("branch_enabled"):
+        return False, "DUMB Frontend branch installation is enabled."
     if not frontend_config.get("release_version_enabled"):
         return True, None
 
@@ -158,6 +187,48 @@ def frontend_start_readiness(frontend_config: dict) -> tuple[bool, str | None]:
             f"{installed_version or 'an unknown version'} is installed.",
         )
     return True, None
+
+
+def _verified_baked_frontend_commit_matches(frontend_config: dict) -> bool:
+    """Allow early startup for the exact, hash-verified frontend baked in this image."""
+    from utils.image_runtime_overrides import (
+        baked_payload_matches,
+        read_runtime_origin,
+    )
+
+    try:
+        origin = read_runtime_origin("dumb_frontend")
+        if not isinstance(origin, dict):
+            return False
+        identity = origin.get("identity")
+        if not isinstance(identity, dict):
+            return False
+
+        configured_dir = frontend_config.get("config_dir")
+        runtime_dir = origin.get("runtime_dir")
+        if not isinstance(configured_dir, str) or not isinstance(runtime_dir, str):
+            return False
+        configured_path = Path(configured_dir)
+        if (
+            configured_path.is_symlink()
+            or str(configured_path.resolve()) != runtime_dir
+        ):
+            return False
+
+        owner = str(frontend_config.get("repo_owner") or "nicocapalbo")
+        repository = str(frontend_config.get("repo_name") or "dmbdb")
+        expected_repository = f"{owner}/{repository}"
+        selected_commit = str(frontend_config.get("commit_sha") or "").strip().lower()
+        if (
+            not selected_commit
+            or identity.get("repository", "").casefold()
+            != expected_repository.casefold()
+            or identity.get("source_commit", "").lower() != selected_commit
+        ):
+            return False
+        return baked_payload_matches("dumb_frontend", configured_path, origin)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
 
 
 def start_control_plane_before_preinstall(

@@ -230,6 +230,28 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._start_process_with_admission.assert_not_called()
         self.assertFalse(handler._service_reset_in_progress)
 
+    def test_configuration_reset_guard_blocks_starts_without_stopping_siblings(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        sibling = Mock()
+        sibling.poll.return_value = None
+        handler.process_names["Radarr"] = sibling
+        handler.processes[sibling.pid] = {
+            "name": "Radarr",
+            "internal_name": "Radarr",
+        }
+        handler._start_process_with_admission = Mock(return_value=(True, None))
+
+        with patch("utils.processes.CONFIG_MANAGER.get") as get_config:
+            with handler.service_reset_guard("Sonarr", require_siblings_stopped=False):
+                result = handler.start_process("Sonarr")
+
+        self.assertFalse(result[0])
+        self.assertIn("process starts are temporarily blocked", result[1])
+        handler._start_process_with_admission.assert_not_called()
+        get_config.assert_not_called()
+        self.assertFalse(handler._service_reset_in_progress)
+
     def test_service_reset_guard_rejects_inflight_process_start(self):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
@@ -1226,7 +1248,8 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._maybe_schedule_restart.assert_not_called()
         latest_error = handler.logger.error.call_args
         self.assertIn("Auto-restart monitor failed", latest_error.args[0])
-        self.assertNotIn("private probe detail", latest_error.args)
+        rendered_error = latest_error.args[0] % latest_error.args[1:]
+        self.assertNotIn("private probe detail", rendered_error)
 
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)

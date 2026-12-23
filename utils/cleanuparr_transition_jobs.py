@@ -14,6 +14,7 @@ from utils.cleanuparr_transition_io import (
     write_receipt as write_ownership,
 )
 from utils.cleanuparr_transition_errors import failure_diagnostics, safe_failure_frames
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 _LOCK = threading.RLock()
 _JOBS = {}
@@ -160,27 +161,35 @@ def _mark_failed(path, error=None):
 
 def _run(key, identifier, path, manager, handler, updater, options, guard_factory):
     try:
-        with guard_factory() if guard_factory else nullcontext():
-            record = read_ownership(path)
-            record.update(phase="preparing", updated_at=time.time())
-            write_ownership(path, record)
-            _transition().prepare_transition(
-                manager,
-                handler,
-                options["source_instance"],
-                options["target_instance"],
-                options["source_fingerprint"],
-                prepared_id=identifier,
-                directory=options["directory"],
-                client_factory=options["client_factory"],
-                updater=updater,
-                target_fingerprint=options["target_fingerprint"],
-                target_mode=options["target_mode"],
-                **options.get("recovery_options", {}),
-            )
+        with service_start_admission(
+            handler, options.get("target_instance") or "Cleanuparr transition"
+        ):
+            with guard_factory() if guard_factory else nullcontext():
+                record = read_ownership(path)
+                record.update(phase="preparing", updated_at=time.time())
+                write_ownership(path, record)
+                _transition().prepare_transition(
+                    manager,
+                    handler,
+                    options["source_instance"],
+                    options["target_instance"],
+                    options["source_fingerprint"],
+                    prepared_id=identifier,
+                    directory=options["directory"],
+                    client_factory=options["client_factory"],
+                    updater=updater,
+                    target_fingerprint=options["target_fingerprint"],
+                    target_mode=options["target_mode"],
+                    **options.get("recovery_options", {}),
+                )
         # Successful preparation must have committed its complete native receipt.
         if read_ownership(path).get("status") in _PENDING:
             _mark_failed(path)
+    except ServiceLifecycleBusy:
+        # A reset owns service files now. Leave the queued receipt intact so it
+        # becomes a visible interrupted attempt; never write a failure receipt
+        # into a directory that reset may be removing.
+        return
     except Exception as error:
         # Exception text may contain native credentials or installer output.
         try:
@@ -205,6 +214,47 @@ def _run(key, identifier, path, manager, handler, updater, options, guard_factor
 
 
 def begin_preparation(
+    manager,
+    handler,
+    updater,
+    source_instance,
+    target_instance,
+    source_fingerprint,
+    *,
+    target_fingerprint=None,
+    target_mode=None,
+    directory=None,
+    client_factory=None,
+    guard_factory=None,
+    recover_removed_target=False,
+    recovery_fingerprint=None,
+    confirm_removed_target_recreation=False,
+):
+    try:
+        with service_start_admission(
+            handler, target_instance or "Cleanuparr transition"
+        ):
+            return _begin_preparation_admitted(
+                manager,
+                handler,
+                updater,
+                source_instance,
+                target_instance,
+                source_fingerprint,
+                target_fingerprint=target_fingerprint,
+                target_mode=target_mode,
+                directory=directory,
+                client_factory=client_factory,
+                guard_factory=guard_factory,
+                recover_removed_target=recover_removed_target,
+                recovery_fingerprint=recovery_fingerprint,
+                confirm_removed_target_recreation=confirm_removed_target_recreation,
+            )
+    except ServiceLifecycleBusy as error:
+        raise _transition().TransitionConflict(str(error)) from None
+
+
+def _begin_preparation_admitted(
     manager,
     handler,
     updater,

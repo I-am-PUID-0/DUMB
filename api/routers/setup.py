@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from utils.arrangement_state import SetupConflict, SetupCoordinator
 from utils.dependencies import get_optional_current_user
+from utils.service_lifecycle import ServiceLifecycleBusy
 
 
 class PrivateSetupRoute(APIRoute):
@@ -260,6 +261,8 @@ def _call(function, *args, **kwargs):
             404, detail="The requested setup record was not found."
         ) from None
     except SetupConflict as error:
+        raise HTTPException(409, detail=str(error)) from None
+    except ServiceLifecycleBusy as error:
         raise HTTPException(409, detail=str(error)) from None
     except ValueError as error:
         # Validation messages are authored locally and contain no supplied values.

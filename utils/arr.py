@@ -58,6 +58,11 @@ class ArrInstaller:
         self.repo_name = repo_name
         self.whisparr_config = None
         self._whisparr_release_tag = None
+        # Sportarr publishes flat, self-contained GitHub archives, not Servarr builds.
+        if self.app_name == "sportarr":
+            self.repo_owner = repo_owner or "Sportarr"
+            self.repo_name = repo_name or "Sportarr"
+            release_selector = release_selector or "latest"
         self.release_selector = release_selector
         self.install_state = install_state
         self.cache = cache
@@ -876,6 +881,12 @@ class ArrInstaller:
                 "armv7l": "arm",
             }.get(platform.machine().lower())
             runtime = "linux-musl" if "musl" in platform.libc_ver()[0] else "linux"
+            if self.app_name == "sportarr" and (
+                runtime != "linux" or arch not in {"x64", "arm64"}
+            ):
+                raise PrebuiltRuntimeError(
+                    "Sportarr requires Linux x64 or ARM64 with glibc."
+                )
             url, _ = client.find_asset_download_url(info, f"{runtime}-{arch}")
             if not url:
                 raise PrebuiltRuntimeError("No matching Arr native release asset.")
@@ -960,6 +971,13 @@ class ArrInstaller:
             raise PrebuiltRuntimeError("The Arr package has no native apphost.")
         if self.whisparr_config is not None:
             validate_whisparr_runtime(self.whisparr_config, str(binary))
+        if (
+            self.app_name == "sportarr"
+            and not (binary.parent / "wwwroot" / "index.html").is_file()
+        ):
+            raise PrebuiltRuntimeError(
+                "Sportarr release is missing the web application."
+            )
         actual = self._program_version(root)
         if actual != identity["version"]:
             raise PrebuiltRuntimeError(
@@ -1348,6 +1366,11 @@ class ArrInstaller:
         return None
 
     def get_latest_version(self):
+        if self.app_name == "sportarr":
+            try:
+                return self._resolve_runtime_release()["version"], None
+            except (PrebuiltRuntimeError, requests.RequestException) as error:
+                return None, str(error)
         if self.whisparr_config is not None:
             try:
                 tag = self._resolve_whisparr_release_tag()

@@ -13,7 +13,10 @@ from utils.seerr_sync import (
     _load_sync_state as _load_persistent_sync_state,
     _seerr_req,
     clear_failed_sync_requests,
+    configured_subordinate_labels,
+    forget_subordinate,
 )
+import calendar
 import time
 import urllib.error
 
@@ -42,7 +45,11 @@ def _count_subordinate_stats(state: dict) -> dict:
         for sub_label, sub_info in req_info.get("subordinates", {}).items():
             if sub_label not in stats:
                 stats[sub_label] = {"synced": 0}
-            stats[sub_label]["synced"] += 1
+            if "conflict_at" in sub_info:
+                stats[sub_label].setdefault("duplicates", 0)
+                stats[sub_label]["duplicates"] += 1
+            else:
+                stats[sub_label]["synced"] += 1
 
     # Count failures per subordinate
     for failed_key, failed_info in state.get("failed", {}).items():
@@ -53,6 +60,9 @@ def _count_subordinate_stats(state: dict) -> dict:
             stats[sub_label].setdefault("failed", 0)
             stats[sub_label]["failed"] += 1
 
+    configured = configured_subordinate_labels()
+    for label, counts in stats.items():
+        counts["stale"] = label.rstrip("/") not in configured
     return stats
 
 
@@ -64,13 +74,13 @@ async def get_seerr_sync_status(
     sync_cfg = _get_sync_config()
     enabled = sync_cfg.get("enabled", False)
 
+    state = await run_in_threadpool(_load_sync_state)
     if not enabled:
         return {
             "enabled": False,
             "status": "disabled",
+            "subordinates": _count_subordinate_stats(state),
         }
-
-    state = await run_in_threadpool(_load_sync_state)
     if not state:
         return {
             "enabled": True,
@@ -84,7 +94,7 @@ async def get_seerr_sync_status(
     next_poll_ts = None
     if last_poll_ts:
         try:
-            last_poll_time = time.mktime(
+            last_poll_time = calendar.timegm(
                 time.strptime(last_poll_ts, "%Y-%m-%dT%H:%M:%SZ")
             )
             next_poll_time = last_poll_time + poll_interval
@@ -201,3 +211,32 @@ async def clear_failed_requests(
         raise HTTPException(
             status_code=500, detail="Failed to clear failed requests"
         ) from None
+
+
+class ForgetSubordinateRequest(BaseModel):
+    label: str
+
+
+@seerr_sync_router.post("/forget-subordinate")
+async def forget_stale_subordinate(
+    request: ForgetSubordinateRequest,
+    current_user: str = Depends(get_optional_current_user),
+):
+    """Forget stale local bookkeeping only, never remote media requests."""
+    from utils.installation_backup import installation_persistence_work
+
+    with installation_persistence_work("Forget stale Seerr subordinate") as admitted:
+        if not admitted:
+            raise HTTPException(
+                status_code=409,
+                detail="Seerr sync state is paused during backup or recovery.",
+            )
+        try:
+            removed = await run_in_threadpool(forget_subordinate, request.label)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+        except (ValueError, OSError):
+            raise HTTPException(
+                status_code=500, detail="Could not safely update Seerr sync history."
+            ) from None
+        return {"removed": removed}

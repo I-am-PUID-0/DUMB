@@ -54,7 +54,7 @@ def _install_runtime_stubs():
 
     if not _module_available("utils.user_management"):
         user_management = types.ModuleType("utils.user_management")
-        user_management.chown_recursive = lambda *args, **kwargs: None
+        user_management.chown_recursive = lambda *args, **kwargs: (True, None)
         sys.modules["utils.user_management"] = user_management
 
 
@@ -162,6 +162,26 @@ TORZNAB_INDEXER_SCHEMA = {
 
 
 class ProwlarrWhisparrCategoryTests(unittest.TestCase):
+
+    def test_definitions_ownership_failure_is_logged(self):
+        with (
+            mock.patch.object(
+                prowlarr_settings, "_setting", side_effect=["1000", "1000"]
+            ),
+            mock.patch.object(
+                prowlarr_settings,
+                "chown_recursive",
+                return_value=(False, "fixture ownership failure"),
+            ),
+            mock.patch.object(prowlarr_settings.logger, "warning") as warning,
+        ):
+            prowlarr_settings._ensure_definitions_ownership("/tmp/prowlarr/Definitions")
+
+        warning.assert_called_once_with(
+            "Failed to update ownership for %s: %s",
+            "/tmp/prowlarr/Definitions",
+            "fixture ownership failure",
+        )
 
     def test_prune_duplicate_custom_indexers_removes_legacy_elfhosted_copy(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -302,6 +322,21 @@ class ProwlarrPayloadHelperTests(unittest.TestCase):
                 "syncCategories": [6000],
             },
         )
+
+    def test_sports_uses_sonarr_schema_without_reusing_sonarr_identity(self):
+        payload = prowlarr_settings._build_application_payload(
+            {**APPLICATION_SCHEMA, "implementation": "Sonarr"},
+            "Sportarr",
+            "http://127.0.0.1:1867",
+            "arr-key",
+            "Sports",
+            "http://127.0.0.1:9696",
+        )
+        fields = {field["name"]: field["value"] for field in payload["fields"]}
+        self.assertEqual(payload["name"], "Sportarr (Sports)")
+        self.assertEqual(payload["implementation"], "Sonarr")
+        self.assertIn(5060, fields["syncCategories"])
+        self.assertEqual(fields["baseUrl"], "http://127.0.0.1:1867")
 
     def test_build_whisparr_application_payload_sets_adult_categories(self):
         payload = prowlarr_settings._build_application_payload(

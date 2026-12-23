@@ -86,7 +86,7 @@ def _wait_for_altmount(port: int, timeout_s: int = 20, interval_s: float = 1.0) 
 
 def _collect_arr_entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    for svc_name in ("sonarr", "radarr", "lidarr", "whisparr"):
+    for svc_name in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
         svc_cfg = CONFIG_MANAGER.get(svc_name) or {}
         instances = (svc_cfg.get("instances") or {}) or {}
         for inst_key, inst in instances.items():
@@ -769,7 +769,7 @@ def _sync_altmount_config(
     for entry in arr_entries:
         service = str(entry.get("service") or "").lower()
         name = str(entry.get("name") or "").strip()
-        if service in _CATEGORY_DEFAULTS and name:
+        if (service in _CATEGORY_DEFAULTS or service == "sportarr") and name:
             if _ensure_category(categories, name, next_order, service):
                 changed = True
                 next_order += 1
@@ -891,6 +891,23 @@ def _patch_altmount_arr_integration() -> tuple[bool, str | None]:
                 "Arr not up yet, skipping AltMount download client ensure for %s", host
             )
             _schedule_altmount_retry()
+            continue
+        if service == "sportarr":
+            from utils.sportarr_settings import provision
+
+            outcome = emit_action(
+                provision(
+                    CONFIG_MANAGER,
+                    host,
+                    token,
+                    "altmount",
+                    port=port,
+                    category=entry["name"],
+                    api_key=api_key,
+                )
+            )
+            if outcome.retryable:
+                _schedule_altmount_retry()
             continue
         _with_retries(
             ensure_decypharr_sabnzbd_client,

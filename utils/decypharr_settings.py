@@ -125,7 +125,7 @@ def _collect_arr_entries(
         if isinstance(entry, dict)
     }
     has_download_uncached_override = "arrs_download_uncached" in decypharr_cfg
-    for svc_name in ("sonarr", "radarr", "lidarr", "whisparr"):
+    for svc_name in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
         svc_cfg = CONFIG_MANAGER.get(svc_name) or {}
         instances = (svc_cfg.get("instances") or {}) or {}
         for inst_key, inst in instances.items():
@@ -831,7 +831,11 @@ def ensure_decypharr_sabnzbd_client(
         arr_api_key,
         desired,
         provider="altmount" if name == "altmount" else "decypharr",
-        managed_fields=set(overrides),
+        # Keep the complete historical alias projection even when the current
+        # Arr schema advertises only one category field. Existing ownership
+        # ledger records may contain the other aliases, and dropping them would
+        # make an otherwise unchanged managed client fail ownership proof.
+        managed_fields=set(overrides) | set(category_aliases),
         api_version=api_version,
         test_connection=test_before_save,
     )
@@ -2106,7 +2110,15 @@ def _patch_decypharr_config(
                     )
                     continue
                 try:
-                    if svc in ("radarr", "sonarr", "lidarr", "whisparr"):
+                    if svc == "sportarr":
+                        from utils.sportarr_settings import provision
+
+                        emit_action(
+                            provision(
+                                CONFIG_MANAGER, host, token, "decypharr", root=root_path
+                            )
+                        )
+                    elif svc in ("radarr", "sonarr", "lidarr", "whisparr"):
                         _with_retries(
                             _ensure_arr_permissions,
                             host,
@@ -2170,6 +2182,25 @@ def _patch_decypharr_config(
                         )
                         continue
                     try:
+                        if svc == "sportarr":
+                            from utils.sportarr_settings import provision
+
+                            outcome = emit_action(
+                                provision(
+                                    CONFIG_MANAGER,
+                                    host,
+                                    token,
+                                    "decypharr",
+                                    port=decypharr_port,
+                                    category=entry["name"],
+                                    usenet=usenet_enabled,
+                                    api_key=api_token,
+                                    url_base=str(config_data.get("url_base") or ""),
+                                )
+                            )
+                            if outcome.retryable:
+                                _schedule_decypharr_retry()
+                            continue
                         _with_retries(
                             ensure_decypharr_download_client,
                             arr_host=host,

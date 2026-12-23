@@ -30,6 +30,7 @@ def _setting(key, default=None):
 ARR_SERVICES = [
     "sonarr",
     "radarr",
+    "sportarr",
     "lidarr",
     "readarr",
     "whisparr",
@@ -39,6 +40,7 @@ ARR_SERVICES = [
 ARR_APP_MAP = {
     "sonarr": "Sonarr",
     "radarr": "Radarr",
+    "sportarr": "Sportarr",
     "lidarr": "Lidarr",
     "readarr": "Readarr",
     "whisparr": "Whisparr",
@@ -372,10 +374,20 @@ def ensure_custom_indexers(config_dir: str, zilean_port: int) -> None:
             )
     _prune_duplicate_custom_indexers(custom_dir)
 
+    _ensure_definitions_ownership(definitions_dir)
+
+
+def _ensure_definitions_ownership(definitions_dir: str) -> None:
     try:
         user_id = int(_setting("puid"))
         group_id = int(_setting("pgid"))
-        chown_recursive(definitions_dir, user_id, group_id)
+        success, error = chown_recursive(definitions_dir, user_id, group_id)
+        if not success:
+            logger.warning(
+                "Failed to update ownership for %s: %s",
+                definitions_dir,
+                error or "ownership could not be verified",
+            )
     except Exception as exc:
         logger.warning("Failed to update ownership for %s: %s", definitions_dir, exc)
 
@@ -840,6 +852,8 @@ def _build_application_payload(
         "syncLevel": "fullSync",
         "prowlarrUrl": prowlarr_host,
     }
+    if app_name.lower() == "sportarr":
+        overrides["syncCategories"] = [5000, 5040, 5045, 5060]
     if app_name.lower() == "whisparr":
         overrides["syncCategories"] = WHISPARR_SYNC_CATEGORIES
     fields = _build_fields_from_schema(schema, overrides)
@@ -1447,6 +1461,8 @@ def _patch_prowlarr_apps(
                 )
                 owned_id = ownership["applications"].get(identity)
                 schema = _find_schema(schemas, app_name)
+                if not schema and entry["service"] == "sportarr":
+                    schema = _find_schema(schemas, "Sonarr")
                 if not schema:
                     report(
                         identity,

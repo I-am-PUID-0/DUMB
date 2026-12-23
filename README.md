@@ -1,4 +1,4 @@
-﻿<div align="center" style="max-width: 100%; height: auto;">
+<div align="center" style="max-width: 100%; height: auto;">
   <h1>🎬 Distributed Unlimited Media Bridge 🎬</h1>
   <a href="https://dumbarr.com/#overview">
     <picture>
@@ -78,6 +78,8 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Audiobookshelf](https://github.com/advplyr/audiobookshelf) | [advplyr](https://github.com/advplyr) | [Docs](https://www.audiobookshelf.org/docs/) • [Issues](https://github.com/advplyr/audiobookshelf/issues) | — |
 | [Emby Media Server](https://emby.media) | [Emby, LLC](https://emby.media)                                     | [Support](https://emby.media/support/)                                                                                                              | [Donate](https://emby.media/premiere.html) (via Emby Premiere)                                           |
 | [Jellyfin Media Server](https://jellyfin.org/)                    | [Jellyfin Team](https://github.com/jellyfin)                         | [Docs](https://jellyfin.org/docs/) • [Support](https://jellyfin.org/contact/)                                                                   | [Donate](https://opencollective.com/jellyfin)                                                     |
+| [Kavita](https://github.com/Kareadita/Kavita) | [Kavita team](https://github.com/Kareadita) | [Docs](https://wiki.kavitareader.com/) • [Issues](https://github.com/Kareadita/Kavita/issues) | [Sponsor](https://opencollective.com/kavita) |
+| [Navidrome](https://github.com/navidrome/navidrome) | [Navidrome contributors](https://github.com/navidrome/navidrome/graphs/contributors) | [Docs](https://www.navidrome.org/docs/) • [Issues](https://github.com/navidrome/navidrome/issues) | [Sponsor](https://opencollective.com/navidrome) |
 | [Plex Media Server](https://www.plex.tv/media-server-downloads/) | [plexinc](https://www.plex.tv/)                                     | [Support](https://support.plex.tv/)                                                                                                              | [Donate](https://www.plex.tv/plex-pass/) (via Plex Pass)                                           |
 | [Silo Server](https://github.com/Silo-Server/silo-server) | [Silo Server](https://github.com/Silo-Server) | [DUMB setup guide](https://dumbarr.com/dev/services/core/silo/) • [Issues](https://github.com/Silo-Server/silo-server/issues) | — |
 
@@ -95,6 +97,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Profilarr](https://github.com/Dictionarry-Hub/profilarr)         | [Dictionarry Hub](https://github.com/Dictionarry-Hub)                | [Docs](https://dictionarry.dev/profilarr-setup/installation) • [Issues](https://github.com/Dictionarry-Hub/profilarr/issues)                   | [Sponsor](https://github.com/sponsors/Dictionarry-Hub)                                            |
 | [Radarr](https://radarr.video/)                                   | [Radarr Team](https://github.com/Radarr/Radarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://radarr.video/discord)                                                                       | [Sponsor](https://github.com/sponsors/Radarr)                                                     |
 | [Sonarr](https://sonarr.tv/)                                      | [Sonarr Team](https://github.com/Sonarr/Sonarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://discord.gg/M6BvZn5)                                                                       | [Sponsor](https://opencollective.com/sonarr)                                                     |
+| [Sportarr](https://github.com/Sportarr/Sportarr)                  | [Sportarr Team](https://sportarr.net/)                               | [Docs](https://wiki.sportarr.net/) • [Issues](https://github.com/Sportarr/Sportarr/issues)                                                      | [Donate](https://opencollective.com/sportarr)                                                    |
 | [Tautulli](https://tautulli.com/)                                | [Tautulli](https://github.com/Tautulli)                             | [Docs](https://github.com/Tautulli/Tautulli/wiki) • [Issues](https://github.com/Tautulli/Tautulli/issues)                                       | [Donate](https://tautulli.com/#donate)                                                            |
 | [Whisparr](https://github.com/Whisparr/Whisparr)                  | [Whisparr Team](https://github.com/Whisparr)                         | [Docs](https://wiki.servarr.com/) • [Discord](https://whisparr.com/discord)                                                                       | [Sponsor](https://opencollective.com/whisparr)                                                   |
 
@@ -146,7 +149,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | --- | --- | --- | --- |
 | [Authelia](https://github.com/authelia/authelia)                  | [Authelia Team](https://github.com/authelia)                         | [Docs](https://www.authelia.com/) • [Issues](https://github.com/authelia/authelia/issues)                                                       | [Sponsor](https://github.com/sponsors/authelia)                                                           |
 | [cloudflared](https://github.com/cloudflare/cloudflared)          | [Cloudflare](https://github.com/cloudflare)                         | [Docs](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) • [Issues](https://github.com/cloudflare/cloudflared/issues) | —                                                                                                   |
-| [dmbdb fork](https://github.com/divicioso/dmbdb)                  | [divicioso](https://github.com/divicioso) • upstream [nicocapalbo/dmbdb](https://github.com/nicocapalbo/dmbdb) | [Fork issues](https://github.com/divicioso/dmbdb/issues) • [upstream issues](https://github.com/nicocapalbo/dmbdb/issues) | — |
+| [dmbdb](https://github.com/nicocapalbo/dmbdb) | [nicocapalbo](https://github.com/nicocapalbo) | [Issues](https://github.com/nicocapalbo/dmbdb/issues) | — |
 | [Traefik](https://github.com/traefik/traefik)                    | [Traefik Labs](https://github.com/traefik)                          | [Docs](https://doc.traefik.io/traefik/) • [Issues](https://github.com/traefik/traefik/issues)                                                    | —                                                                                                   |
 | [Traefik Proxy Admin](https://github.com/I-am-PUID-0/traefik-proxy-admin) | [I-am-PUID-0](https://github.com/I-am-PUID-0) | [Docs](https://github.com/I-am-PUID-0/traefik-proxy-admin/tree/main/docs) • [Issues](https://github.com/I-am-PUID-0/traefik-proxy-admin/issues) | [Sponsor](https://github.com/sponsors/I-am-PUID-0) |
 
@@ -163,8 +166,7 @@ DUMB provides a guided, single-deployment control plane for configurable media
 stacks, including:
 
 - Debrid and Usenet workflows, Arr automation, media servers, and request tools
-- Optional Audiobookshelf audiobook, podcast, and eBook libraries managed alongside the media stack
-- Optional Kavita comic, manga, ebook, and PDF libraries with an embedded reader
+- Music, audiobooks, podcasts, comics and ebooks with Navidrome, Audiobookshelf and Kavita
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
 - Service logs retain native severity across common text, JSON, and logfmt formats;
@@ -230,114 +232,69 @@ services:
 
 ## 🌐 Environment Variables
 
-The following table lists the required environment variables used by the container. The environment variables are set via the `-e` parameter or via the docker-compose file within the `environment:` section or with a .env file saved to the config directory. Value of this parameter is listed as `<VARIABLE_NAME>=<Value>`
-
-Variables required by DUMB:
-
 | Variable       | Default  | Description                                                       |
 | -------------- | -------- | ------------------------------------------------------------------|
 | `PUID`         | `1000`   | Managed-service user ID; must be greater than `0` |
 | `PGID`         | `1000`   | Managed-service group ID; must be greater than `0` |
 | `TZ`           | `(null)` | Your time zone listed as `Area/Location` |
 
-DUMB verifies and repairs ownership of its managed paths at every startup,
-including nested entries in `/config`. Startup stops with an error when it
-cannot verify ownership of a required path. Keep `PUID` and `PGID` aligned with
-an existing `DUMB` account. Changing them on an installed system requires a
-controlled account and persistent-data ownership migration. Nested mounts
-inside `/config` are managed on the host and are not traversed by DUMB. Host
-mount rules can prevent ownership changes, including read-only mounts, network
-filesystems with root squashing, and restrictive ACLs. In those cases, align
-the host-side UID/GID or mount permissions with DUMB.
-
-See the [.env.example](https://github.com/I-am-PUID-0/DUMB/blob/master/.env.example)
+See the [environment example](.env.example) and [Docker setup guide](https://dumbarr.com/dev/deployment/docker/).
 
 ## 🌐 Default Ports Used
 
-> [!NOTE]
-> The below examples are default and may be configurable with the use of additional environment variables.
+The included Compose file publishes only **3005**. These are container defaults, not ports you need to open. Check the assigned port for each instance, especially when two services share a default. See the [port guide](https://dumbarr.com/dev/reference/ports/).
 
-The following table describes the ports used by the container. The mappings are set via the `-p` parameter or via the docker-compose file within the `ports:` section. Each mapping is specified with the following format: `<HOST_PORT>:<CONTAINER_PORT>[:PROTOCOL]`.
-
-| Container port | Protocol | Description                                                                          |
-| -------------- | -------- | ------------------------------------------------------------------------------------ |
-| `3006`         | TCP      | AIOStreams - Web UI/API accessible at the assigned port                              |
-| `8088`         | TCP      | AltMount - Web UI/API accessible at the assigned port                                |
-| `13378`        | TCP      | Audiobookshelf - Web UI/API accessible at the assigned port                          |
-| `8789`         | TCP      | Chaptarr - Optional audiobook/ebook automation, native UI at `/chaptarr/`               |
-| `11011`        | TCP      | Cleanuparr - Internal loopback UI/API; access through DUMB's embedded interface       |
-| `8085`         | TCP      | SABnzbd - Optional local downloader; server, storage and Arr setup are manual         |
-| `9091`         | TCP      | Authelia - Identity portal/API accessible at the assigned port                       |
-| `6767`         | TCP      | Bazarr - Web UI accessible at the assigned port                                      |
-| `5001`         | TCP      | Standalone CLI Battery API for legacy CLI Debrid sources only                       |
-| `5000`         | TCP      | Clyde (formerly CLI Debrid) web UI                                                  |
-| `8282`         | TCP      | Decypharr -  Web UI accessible at the assigned port                                  |
-| `8000`         | TCP      | DUMB API - The API is accessible at the assigned port                                |
-| `4533`         | TCP      | Navidrome - Web UI/Subsonic API; host publication is not configured by default       |
-| `5000`         | TCP      | Kavita - Web UI/API; host publication is not configured by default                   |
-| `3005`         | TCP      | DUMB frontend -  Web UI accessible at the assigned port                              |
-| `8096`         | TCP      | Emby Media Server - Web UI accessible at the assigned port (default HTTP)            |
-| `8080`         | TCP      | InfiniDysk backend - The API is accessible at the assigned port                          |
-| `3000`         | TCP      | InfiniDysk frontend - Web UI accessible at the assigned port                             |
-| `8096`         | TCP      | Jellyfin Media Server - Web UI accessible at the assigned port (default HTTP)        |
-| `8686`         | TCP      | Lidarr - Web UI accessible at the assigned port                                      |
-| `6246`         | TCP      | Maintainerr - Web UI accessible at the assigned port                                  |
-| `9705`         | TCP      | NeutArr - Web UI accessible at the assigned port                                     |
-| `5050`         | TCP      | pgAdmin 4 -  Web UI accessible at the assigned port                                  |
-| `8888`         | TCP      | Phalanx DB - The API is accessible at the assigned port                              |
-| `32400`        | TCP      | Plex Media Server -  Web UI accessible at the assigned port                          |
-| `5432`         | TCP      | PostgreSQL - The SQL server is accessible at the assigned port                       |
-| `6868`         | TCP      | Profilarr - Web UI accessible at the assigned port                                   |
-| `9696`         | TCP      | Prowlarr - Web UI accessible at the assigned port                                    |
-| `3003`         | TCP      | Pulsarr - Web UI accessible at the assigned port                                     |
-| `7878`         | TCP      | Radarr - Web UI accessible at the assigned port                                      |
-| `8080`         | TCP      | Riven backend - The API is accessible at the assigned port                           |
-| `3000`         | TCP      | Riven frontend -  Web UI accessible at the assigned port                             |
-| `5055`         | TCP      | Seerr - Web UI accessible at the assigned port                                       |
-| `8070`         | TCP      | Silo Server - Native web UI and API                                                  |
-| `8071`         | TCP      | Silo Server - Jellyfin compatibility listener                                        |
-| `8072`         | TCP      | Silo Server - Audiobookshelf compatibility listener                                  |
-| `8989`         | TCP      | Sonarr - Web UI accessible at the assigned port                                      |
-| `8181`         | TCP      | Tautulli - Web UI accessible at the assigned port                                    |
-| `18080`        | TCP      | Traefik - Reverse proxy entrypoint for embedded UIs and TPA-managed routes           |
-| `18081`        | TCP      | Traefik - Dashboard/API used by Traefik Proxy Admin diagnostics                      |
-| `3004`         | TCP      | Traefik Proxy Admin - Web UI/API accessible at the assigned port                     |
-| `6969`         | TCP      | Whisparr - Web UI accessible at the assigned port                                    |
-| `8182`         | TCP      | Zilean - The API and Web UI (/swagger/index.html) is accessible at the assigned port |
-| `9090`         | TCP      | Zurg -  Web UI accessible at the assigned port                                       |
-
-Navidrome is disabled by default and port `4533` is not published by DUMB's Compose
-configuration. If external Subsonic clients need direct access, add a manual
-Compose mapping such as `4533:4533` (or `<HOST_PORT>:4533`) to the DUMB service;
-this intentionally exposes Navidrome on that host port. The built-in Traefik UI
-route remains available when Navidrome is enabled.
-
-### Navidrome
-
-Navidrome is optional and disabled by default. It follows the official latest
-release or an exact pinned release, stores its database and settings under
-`/config/navidrome`, and uses `/data/music` as its default library. DUMB restricts
-artwork uploads to administrators, opts out of insights collection, and configures the app's base
-path as `/navidrome`. FFmpeg must be available at `/usr/bin/ffmpeg` in the image.
-The private `PasswordEncryptionKey` is stored at
-`/config/navidrome/.dumb-secrets/PasswordEncryptionKey`; include that file in
-backups. If a database exists but the key file is missing, Navidrome will not
-start until the original key is restored. A custom relative `DbPath` also
-requires the private key to be provisioned before first start because its
-effective path depends on the service working directory.
-
-### Kavita
-
-Kavita is optional and disabled by default. DUMB installs an official stable
-Linux release on amd64 or arm64, checks its published SHA-256 digest, and keeps
-replaceable program files under `/opt/kavita` separate from persistent
-configuration and library state under `/data/kavita`. DUMB configures the app's
-base path as `/kavita/` and keeps that state through runtime updates and service
-reset. Releases older than `v0.9.2` are blocked because of a known authorization
-vulnerability. The embedded UI uses DUMB's service route; publish Kavita's
-current listener port only when a direct OPDS client needs it.
-
-`cloudflared` does not expose a local web UI port. It opens an outbound Cloudflare Tunnel connection and forwards public hostname traffic to DUMB Traefik.
+| Service | Default TCP port | Purpose / access |
+| --- | ---: | --- |
+| AIOStreams | `3006` | Stremio addon configuration and API |
+| AltMount | `8088` | Web interface and API for mounted media |
+| Audiobookshelf | `13378` | Audiobook and podcast playback, library management and WebSockets |
+| Authelia | `9091` | Sign-in portal and authentication API |
+| Bazarr | `6767` | Subtitle management for Radarr and Sonarr |
+| Chaptarr | `8789` | Book and audiobook automation |
+| Cleanuparr | `11011` | Loopback only; use the embedded UI for queue cleanup |
+| CLI Battery API (legacy only) | `5001` | Standalone API for legacy CLI Debrid installations |
+| cloudflared | — | Outbound Cloudflare Tunnel connector; no local web interface |
+| Clyde (formerly CLI Debrid) | `5000` | Debrid library management |
+| Decypharr | `8282` | Debrid download client and web interface |
+| DUMB API | `8000` | Loopback only; includes the optional Prometheus metrics endpoint |
+| DUMB frontend and API gateway | `3005` | Dashboard, REST API and WebSockets for the browser and embedded services |
+| Emby Media Server | `8096` | Emby web player and client API |
+| InfiniDysk backend | `8080` | API for the InfiniDysk frontend |
+| InfiniDysk frontend | `3000` | InfiniDysk web interface |
+| Jellyfin Media Server | `8096` | Jellyfin web player and client API |
+| Kavita | `5000` | Web reader and OPDS catalog |
+| Kometa | — | Scheduled Plex metadata and collection updates; no web interface |
+| Lidarr | `8686` | Music library automation |
+| Maintainerr | `6246` | Media retention rules and collection management |
+| mediastorm | `7777` | Streaming administration at `/admin` |
+| Navidrome | `4533` | Music streaming and Subsonic API |
+| NeutArr | `9705` | Search automation for Arr services |
+| pgAdmin 4 | `5050` | PostgreSQL administration |
+| Phalanx DB | `8888` | Database API |
+| Plex Media Server | `32400` | Plex web player and client API |
+| PostgreSQL | `5432` | SQL connections, not a web interface |
+| Profilarr | `6868` | Quality profile management |
+| Prowlarr | `9696` | Indexer management and API |
+| Pulsarr | `3003` | Plex watchlist automation |
+| Radarr | `7878` | Movie library automation |
+| rclone mounts | — | Remote storage mounts; no default web listener |
+| Riven backend | `8080` | API for the Riven frontend |
+| Riven frontend | `3000` | Riven web interface |
+| SABnzbd | `8085` | Usenet download queue and API |
+| Seerr | `5055` | Media requests and approvals |
+| Silo Server | `8070` | Native web interface and API |
+| Silo Server | `8071` | Jellyfin-compatible clients |
+| Silo Server | `8072` | Audiobookshelf-compatible clients |
+| Sonarr | `8989` | TV library automation |
+| Sportarr | `1867` | Sports event and replay automation |
+| Tautulli | `8181` | Plex activity and playback statistics |
+| Traefik | `18081` | Internal dashboard and API for proxy diagnostics |
+| Traefik | `18080` | Reverse proxy for embedded interfaces and configured routes |
+| Traefik Proxy Admin | `3004` | Route management and diagnostics |
+| Whisparr | `6969` | Adult media library automation |
+| Zilean | `8182` | Search API and Swagger documentation |
+| Zurg | `9090` | WebDAV and web interface |
 
 ## 📂 Data Volumes
 

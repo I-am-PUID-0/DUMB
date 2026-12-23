@@ -4,9 +4,11 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from utils import navidrome_settings as settings
+from utils import setup as dumb_setup
 
 
 class NavidromeSettingsTests(unittest.TestCase):
@@ -62,6 +64,50 @@ class NavidromeSettingsTests(unittest.TestCase):
         with self.assertRaises(settings.NavidromeConfigurationError):
             settings.navidrome_paths({**self.paths, "data_dir": str(self.config_dir)})
 
+    def test_setup_validates_full_custom_launch_layout(self):
+        # Match the review's exact path relationships. All filesystem mutations
+        # in setup are mocked; validation itself only inspects these path names.
+        runtime_dir = "/opt/navidrome-bin"
+        config_dir = "/opt/navidrome/config"
+        data_dir = "/opt/navidrome/config/data"
+        music_folder = "/data/music"
+        config = {
+            "enabled": True,
+            "process_name": "Navidrome",
+            "runtime_dir": runtime_dir,
+            "config_dir": config_dir,
+            "data_dir": data_dir,
+            "music_folder": music_folder,
+            "env": {},
+        }
+
+        def manager_get(key, default=None):
+            return {"navidrome": config, "puid": 1000, "pgid": 1000}.get(key, default)
+
+        with (
+            patch.object(dumb_setup.CONFIG_MANAGER, "get", side_effect=manager_get),
+            patch.object(dumb_setup.CONFIG_MANAGER, "save_config"),
+            patch.object(dumb_setup, "navidrome_runtime_ready", return_value=True),
+            patch.object(
+                dumb_setup, "navidrome_runtime_matches_selection", return_value=True
+            ),
+            patch.object(dumb_setup, "_chown_recursive_if_needed"),
+            patch.object(dumb_setup, "ensure_navidrome_password_key"),
+            patch("os.path.isdir", return_value=True),
+            patch("os.makedirs"),
+            patch("utils.navidrome_settings.os.path.isfile", return_value=True),
+            patch("utils.navidrome_settings.os.access", return_value=True),
+            patch("utils.navidrome_settings._reject_symlink_components"),
+            patch("utils.user_management._filesystem_type", return_value="ext4"),
+        ):
+            success, message = dumb_setup.setup_navidrome(None, configure_only=True)
+
+        self.assertTrue(success, message)
+        self.assertEqual(config["runtime_dir"], runtime_dir)
+        self.assertEqual(config["config_dir"], config_dir)
+        self.assertEqual(config["data_dir"], data_dir)
+        self.assertEqual(config["music_folder"], music_folder)
+
     def test_private_key_is_generated_once_and_uses_private_file_mode(self):
         with patch(
             "utils.navidrome_settings.secrets.token_urlsafe",
@@ -80,6 +126,35 @@ class NavidromeSettingsTests(unittest.TestCase):
         self.assertEqual(key_path.read_text(encoding="utf-8").strip(), first)
         if os.name != "nt":
             self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+
+    @unittest.skipIf(os.name == "nt", "managed ownership and modes are POSIX-specific")
+    def test_new_config_ancestors_are_traversable_under_restrictive_umask(self):
+        config_dir = self.root / "new-parent" / "nested" / "navidrome"
+        data_dir = config_dir / "data"
+        old_umask = os.umask(0o077)
+        try:
+            settings.ensure_navidrome_password_key(
+                config_dir,
+                data_dir,
+                uid=os.geteuid(),
+                gid=os.getegid(),
+            )
+        finally:
+            os.umask(old_umask)
+
+        for directory in (
+            self.root / "new-parent",
+            self.root / "new-parent" / "nested",
+        ):
+            self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o711)
+            self.assertEqual(directory.stat().st_uid, os.geteuid())
+            self.assertEqual(directory.stat().st_gid, os.getegid())
+        self.assertEqual(stat.S_IMODE(config_dir.stat().st_mode), 0o750)
+        self.assertEqual(config_dir.stat().st_uid, os.geteuid())
+        secret_dir = settings.navidrome_password_key_path(config_dir).parent
+        key_path = settings.navidrome_password_key_path(config_dir)
+        self.assertEqual(stat.S_IMODE(secret_dir.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
 
     def test_existing_default_database_without_key_fails_closed_and_preserves_state(
         self,
@@ -300,10 +375,17 @@ class NavidromeSettingsTests(unittest.TestCase):
 
     def test_child_environment_injects_file_key_and_ignores_config_value(self):
         settings.ensure_navidrome_password_key(self.config_dir, self.data_dir)
-        env = settings.navidrome_process_environment(
-            {"ND_PASSWORDENCRYPTIONKEY": "public-config-secret", "CUSTOM": "1"},
-            self.config_dir,
-        )
+        config_path = self.root / "dumb_config.json"
+        config_path.write_text("{}", encoding="utf-8")
+        config_manager = SimpleNamespace(file_path=str(config_path))
+        with patch("utils.config_loader.CONFIG_MANAGER", config_manager):
+            env = settings.navidrome_process_environment(
+                {
+                    "ND_PASSWORDENCRYPTIONKEY": "public-config-secret",
+                    "CUSTOM": "1",
+                },
+                self.config_dir,
+            )
         self.assertNotEqual(env["ND_PASSWORDENCRYPTIONKEY"], "public-config-secret")
         self.assertEqual(
             env["ND_PASSWORDENCRYPTIONKEY"],

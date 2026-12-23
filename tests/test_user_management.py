@@ -253,6 +253,21 @@ class UserManagementSecurityTests(unittest.TestCase):
         migrate.assert_not_called()
 
     def test_existing_user_reconciles_gpu_groups_on_startup(self):
+        config = {"dumb": {"log_dir": "/log"}, "rclone": {"instances": {}}}
+        mounted_paths = {"/zurg", "/log"}
+        ownership_events = []
+
+        def record_makedirs(path, **kwargs):
+            ownership_events.append(("mkdir", path))
+
+        def record_single_chown(path, user_id, group_id):
+            ownership_events.append(("chown", path))
+            return True, None
+
+        def record_recursive_chown(path, user_id, group_id, **kwargs):
+            ownership_events.append(("recursive", path, kwargs))
+            return True, None
+
         with (
             patch.object(user_management.grp, "getgrgid"),
             patch.object(
@@ -261,6 +276,15 @@ class UserManagementSecurityTests(unittest.TestCase):
                 return_value=Mock(
                     pw_uid=user_management.user_id, pw_gid=user_management.group_id
                 ),
+            ),
+            patch.object(user_management, "config", config),
+            patch.object(user_management.os, "makedirs", side_effect=record_makedirs),
+            patch.object(user_management, "_mounted_paths", return_value=mounted_paths),
+            patch.object(
+                user_management, "chown_single", side_effect=record_single_chown
+            ),
+            patch.object(
+                user_management, "chown_recursive", side_effect=record_recursive_chown
             ),
             patch.object(
                 user_management, "chown_startup_directory", return_value=(True, None)
@@ -272,6 +296,54 @@ class UserManagementSecurityTests(unittest.TestCase):
             user_management.create_system_user()
         reconcile.assert_called_once_with("DUMB")
         ownership.assert_called_once()
+        self.assertIn(("chown", "/mnt/debrid"), ownership_events)
+        self.assertLess(
+            ownership_events.index(("mkdir", "/mnt/debrid")),
+            ownership_events.index(("chown", "/mnt/debrid")),
+        )
+        self.assertNotIn(("chown", "/zurg"), ownership_events)
+        log_recursive_event = next(
+            event for event in ownership_events if event[:2] == ("recursive", "/log")
+        )
+        self.assertLess(
+            ownership_events.index(("chown", "/log")),
+            ownership_events.index(log_recursive_event),
+        )
+        self.assertEqual(
+            log_recursive_event[2], {"allow_mounted_root_descendants": True}
+        )
+
+    def test_chown_recursive_can_repair_descendants_of_mounted_log_root(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "mounted-logs"
+            nested = root / "nested"
+            nested.mkdir(parents=True)
+            record = nested / "service.log"
+            record.write_text("log", encoding="utf-8")
+
+            with (
+                patch.object(
+                    user_management, "_mounted_paths", return_value={str(root)}
+                ),
+                patch.object(user_management, "get_dynamic_workers", return_value=1),
+                patch.object(
+                    user_management, "chown_single", return_value=(True, None)
+                ) as change_owner,
+            ):
+                uid = getattr(os, "geteuid", lambda: 1000)()
+                gid = getattr(os, "getegid", lambda: 1000)()
+                success, error = user_management.chown_recursive(
+                    str(root),
+                    uid,
+                    gid,
+                    allow_mounted_root_descendants=True,
+                )
+
+        self.assertTrue(success, error)
+        self.assertEqual(
+            {call.args[0] for call in change_owner.call_args_list},
+            {str(root), str(nested), str(record)},
+        )
 
     def _symlink_migration_calls(
         self,
@@ -471,10 +543,20 @@ class UserManagementSecurityTests(unittest.TestCase):
     def test_chown_single_changes_symlink_ownership_without_following_target(self):
         path = "/managed/link"
         original = types.SimpleNamespace(
-            st_uid=10, st_gid=20, st_mode=stat.S_IFLNK | 0o777
+            st_uid=10,
+            st_gid=20,
+            st_mode=stat.S_IFLNK | 0o777,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
         )
         repaired = types.SimpleNamespace(
-            st_uid=1000, st_gid=1001, st_mode=stat.S_IFLNK | 0o777
+            st_uid=1000,
+            st_gid=1001,
+            st_mode=stat.S_IFLNK | 0o777,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
         )
 
         with (
@@ -488,16 +570,23 @@ class UserManagementSecurityTests(unittest.TestCase):
 
     def test_chown_single_verifies_requested_ownership_was_applied(self):
         path = "/managed/file"
-        original = types.SimpleNamespace(st_uid=10, st_gid=20)
+        original = types.SimpleNamespace(
+            st_uid=10,
+            st_gid=20,
+            st_mode=stat.S_IFREG | 0o600,
+            st_ino=123,
+            st_dev=456,
+            st_nlink=1,
+        )
 
         with (
             patch.object(user_management.os, "stat", side_effect=[original, original]),
             patch.object(user_management.os, "chown"),
         ):
-            success, error = user_management.chown_single(path, 1000, 1001)
-
-        self.assertFalse(success)
-        self.assertIn("filesystem kept ownership 10:20", error)
+            with self.assertRaisesRegex(
+                RuntimeError, "filesystem kept ownership 10:20"
+            ):
+                user_management.chown_single(path, 1000, 1001)
 
     def test_chown_recursive_does_not_walk_a_symlink_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -517,6 +606,53 @@ class UserManagementSecurityTests(unittest.TestCase):
         self.assertEqual(result, (True, None))
         single.assert_called_once_with(str(link), 1000, 1001)
         walk.assert_not_called()
+
+    def test_chown_recursive_bounds_pending_work_for_a_flat_directory(self):
+        outstanding = 0
+        maximum_outstanding = 0
+
+        class Future:
+            def __init__(self):
+                self.finished = False
+
+            def result(self):
+                nonlocal outstanding
+                if not self.finished:
+                    outstanding -= 1
+                    self.finished = True
+                return True, None
+
+        class Executor:
+            def __init__(self, max_workers):
+                self.max_workers = max_workers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def submit(self, *_args):
+                nonlocal outstanding, maximum_outstanding
+                outstanding += 1
+                maximum_outstanding = max(maximum_outstanding, outstanding)
+                return Future()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for index in range(24):
+                Path(temp_dir, f"entry-{index:02d}.txt").touch()
+            with (
+                patch.object(user_management, "get_dynamic_workers", return_value=2),
+                patch.object(
+                    user_management,
+                    "ThreadPoolExecutor",
+                    side_effect=lambda max_workers: Executor(max_workers),
+                ),
+            ):
+                success, error = user_management.chown_recursive(temp_dir, 1000, 1001)
+
+        self.assertTrue(success, error)
+        self.assertLessEqual(maximum_outstanding, 8)
 
     def test_chown_recursive_reports_worker_permission_failures(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -663,6 +799,24 @@ class UserManagementSecurityTests(unittest.TestCase):
                 healthy, stat_info.st_uid, stat_info.st_gid, 42
             )
 
+    def test_startup_leaves_install_cache_to_controller_only(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            cache = Path(temp_dir, ".cache")
+            store = cache / "dumb" / "dependencies" / "pnpm"
+            store.mkdir(parents=True)
+            shared = store / "exec"
+            shared.write_bytes(b"runtime")
+            os.link(shared, store / "alias")
+            sibling = cache / "other"
+            sibling.mkdir()
+            (sibling / "state").touch()
+            with patch.object(user_management, "_chown_config_entry_at") as check:
+                success, error = user_management.chown_startup_directory(
+                    temp_dir, os.geteuid(), os.getegid()
+                )
+            self.assertTrue(success, error)
+            self.assertEqual([call.args[1] for call in check.call_args_list], ["state"])
+
     def test_startup_ownership_does_not_traverse_nested_mounts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_root = Path(temp_dir) / "config"
@@ -683,6 +837,63 @@ class UserManagementSecurityTests(unittest.TestCase):
 
             self.assertTrue(success, error)
             self.assertEqual(mount_id.call_count, 4)
+
+    def test_config_ownership_entry_limit_warns_and_returns_success(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "config"
+            root.mkdir()
+            for name in ("one", "two", "three"):
+                (root / f"{name}.json").write_text("{}", encoding="utf-8")
+            uid, gid = os.geteuid(), os.getegid()
+
+            with (
+                patch.object(user_management, "MANAGED_CONFIG_MAX_ENTRIES", 2),
+                patch.object(
+                    user_management, "_controller_state_mount_id", return_value=42
+                ),
+                patch.object(user_management.logger, "warning") as warning,
+            ):
+                success, error = user_management._reconcile_managed_config_tree(
+                    str(root), uid, gid, 42
+                )
+
+        self.assertTrue(success, error)
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[2], 2)
+
+    def test_config_ownership_depth_limit_skips_branch_and_checks_sibling(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "config"
+            deep = root / "one" / "two" / "three"
+            deep.mkdir(parents=True)
+            deep_file = deep / "nested.json"
+            deep_file.write_text("{}", encoding="utf-8")
+            sibling = root / "sibling.json"
+            sibling.write_text("{}", encoding="utf-8")
+            uid, gid = os.geteuid(), os.getegid()
+            changed = []
+
+            with (
+                patch.object(user_management, "MANAGED_CONFIG_MAX_DEPTH", 2),
+                patch.object(
+                    user_management, "_controller_state_mount_id", return_value=42
+                ),
+                patch.object(
+                    user_management,
+                    "_chown_config_entry_at",
+                    side_effect=lambda _fd, name, *_args: changed.append(name),
+                ),
+                patch.object(user_management.logger, "warning") as warning,
+            ):
+                success, error = user_management._reconcile_managed_config_tree(
+                    str(root), uid, gid, 42
+                )
+
+        self.assertTrue(success, error)
+        self.assertIn(sibling.name, changed)
+        self.assertNotIn(deep_file.name, changed)
+        warning.assert_called_once()
+        self.assertEqual(warning.call_args.args[2:], (1, 2))
 
     @unittest.skipUnless(
         os.geteuid() == 0,
@@ -1461,6 +1672,50 @@ class SiloDataAliasTests(unittest.TestCase):
             user_management._controller_state_stamp(before),
         )
 
+    def test_copy_ownership_failure_preserves_original_before_symlink(self):
+        self.original.mkdir()
+        record = self.original / "library.db"
+        record.write_bytes(b"original-library-database")
+
+        with (
+            patch.object(
+                user_management,
+                "chown_recursive",
+                side_effect=[(True, None), (False, "fixture ownership failure")],
+            ),
+            self.assertRaisesRegex(RuntimeError, "fixture ownership failure"),
+        ):
+            user_management.migrate_and_symlink(str(self.original), str(self.target))
+
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(record.read_bytes(), b"original-library-database")
+        self.assertTrue(self.target.is_dir())
+        self.assertEqual(
+            (self.target / "library.db").read_bytes(), b"original-library-database"
+        )
+
+    def test_initial_target_ownership_failure_preserves_original(self):
+        self.original.mkdir()
+        record = self.original / "library.db"
+        record.write_bytes(b"original-library-database")
+
+        with (
+            patch.object(
+                user_management,
+                "chown_recursive",
+                return_value=(False, "fixture ownership failure"),
+            ),
+            self.assertRaisesRegex(RuntimeError, "fixture ownership failure"),
+        ):
+            user_management.migrate_and_symlink(str(self.original), str(self.target))
+
+        self.assertTrue(self.original.is_dir())
+        self.assertFalse(self.original.is_symlink())
+        self.assertEqual(record.read_bytes(), b"original-library-database")
+        self.assertTrue(self.target.is_dir())
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_foreign_empty_original_is_not_adopted(self):
         self.original.mkdir()
         with (
@@ -1511,7 +1766,9 @@ class SiloDataAliasTests(unittest.TestCase):
     def test_other_services_keep_their_existing_creation_mode(self):
         old_umask = os.umask(0o022)
         try:
-            with patch.object(user_management, "chown_recursive"):
+            with patch.object(
+                user_management, "chown_recursive", return_value=(True, None)
+            ):
                 user_management.migrate_and_symlink(
                     str(self.original), str(self.target)
                 )

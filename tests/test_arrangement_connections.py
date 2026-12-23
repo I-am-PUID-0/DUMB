@@ -513,7 +513,7 @@ class ArrangementConnectionTests(unittest.TestCase):
         self.assertTrue(self.api.bazarr["general"]["use_radarr"])
         self.assertTrue(all(row["enabled"] for row in self.api.languages))
         self.assertEqual(self.api.bazarr["general"]["movie_default_profile"], 1)
-        self.assertNotEqual(result["verification"], "passed")
+        self.assertEqual(result["verification"], "passed")
         self.assertTrue(
             all(
                 "rules" not in call[2] and "search" not in call[2]

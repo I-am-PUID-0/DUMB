@@ -12,6 +12,7 @@ import stat
 import struct
 
 from utils.kavita_settings import (
+    KAVITA_BASE_URL,
     KAVITA_REPO_NAME,
     KAVITA_REPO_OWNER,
     KavitaConfigurationError,
@@ -236,8 +237,39 @@ def kavita_runtime_owned(runtime: str | Path) -> bool:
     return _valid_metadata(_read_metadata(root))
 
 
+def _service_can_traverse(path: str | Path, service_uid, service_gid) -> bool:
+    """Return whether the configured service identity can search a directory tree."""
+    if service_uid is None:
+        return True
+    try:
+        service_uid = int(service_uid)
+        service_gid = int(service_gid) if service_gid is not None else None
+        if service_uid == 0:
+            return True
+        directory = Path(path).resolve()
+        for candidate in (directory, *directory.parents):
+            info = candidate.stat()
+            if not stat.S_ISDIR(info.st_mode):
+                return False
+            if info.st_uid == service_uid:
+                searchable = bool(info.st_mode & stat.S_IXUSR)
+            elif service_gid is not None and info.st_gid == service_gid:
+                searchable = bool(info.st_mode & stat.S_IXGRP)
+            else:
+                searchable = bool(info.st_mode & stat.S_IXOTH)
+            if not searchable:
+                return False
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+    return True
+
+
 def kavita_runtime_ready(
-    runtime: str | Path, data_dir: str | Path | None = None
+    runtime: str | Path,
+    data_dir: str | Path | None = None,
+    *,
+    service_uid=None,
+    service_gid=None,
 ) -> bool:
     root = Path(runtime)
     if not kavita_runtime_owned(root):
@@ -248,17 +280,16 @@ def kavita_runtime_ready(
     config_link = root / "config"
     expected_data_dir = Path(data_dir or metadata.get("data_dir") or "").resolve()
     try:
+        host_architecture, expected_machine_code = kavita_architecture()
+        if metadata.get("architecture") != host_architecture:
+            return False
         version = version_file.read_text(encoding="utf-8").strip()
         link_info = config_link.lstat()
         machine_code = _read_elf_machine(binary)
         if expected_data_dir != Path(metadata["data_dir"]).resolve():
             return False
-    except (OSError, KeyError, ValueError):
+    except (KavitaInstallError, OSError, KeyError, ValueError):
         return False
-    _, expected_machine_code = _ARCHITECTURES.get(
-        "x86_64" if metadata.get("architecture") == "x64" else "aarch64",
-        ("", -1),
-    )
     return bool(
         stat.S_ISLNK(link_info.st_mode)
         and config_link.resolve() == expected_data_dir
@@ -268,8 +299,10 @@ def kavita_runtime_ready(
         and os.access(binary, os.X_OK)
         and machine_code == expected_machine_code
         and version == metadata.get("version")
+        and metadata.get("web_base_url") == KAVITA_BASE_URL
         and (root / "wwwroot" / "index.html").is_file()
         and (root / "LICENSE.txt").is_file()
+        and _service_can_traverse(root, service_uid, service_gid)
     )
 
 
@@ -282,10 +315,17 @@ def _read_elf_machine(binary: Path) -> int:
 
 
 def kavita_runtime_matches_selection(
-    runtime: str | Path, selector: str, data_dir: str | Path | None = None
+    runtime: str | Path,
+    selector: str,
+    data_dir: str | Path | None = None,
+    *,
+    service_uid=None,
+    service_gid=None,
 ) -> bool:
     root = Path(runtime)
-    if not kavita_runtime_ready(root, data_dir):
+    if not kavita_runtime_ready(
+        root, data_dir, service_uid=service_uid, service_gid=service_gid
+    ):
         return False
     metadata = _read_metadata(root)
     if selector == "latest":
@@ -297,18 +337,34 @@ def kavita_runtime_matches_selection(
 
 
 def kavita_target_status(
-    config: dict, *, downloader=None, machine: str | None = None
+    config: dict,
+    *,
+    downloader=None,
+    machine: str | None = None,
+    service_uid=None,
+    service_gid=None,
 ) -> dict:
     selector = kavita_install_selector(config)
     architecture, _ = kavita_architecture(machine)
     target = _resolve_release(downloader or _new_downloader(), selector, architecture)
     paths = kavita_paths(config)
     runtime = Path(paths["runtime_dir"])
-    ready = kavita_runtime_ready(runtime, paths["data_dir"])
+    ready = kavita_runtime_ready(
+        runtime,
+        paths["data_dir"],
+        service_uid=service_uid,
+        service_gid=service_gid,
+    )
     current = _read_metadata(runtime) if ready else {}
     installed = bool(
         ready
-        and kavita_runtime_matches_selection(runtime, selector, paths["data_dir"])
+        and kavita_runtime_matches_selection(
+            runtime,
+            selector,
+            paths["data_dir"],
+            service_uid=service_uid,
+            service_gid=service_gid,
+        )
         and current.get("version") == target["version"]
         and current.get("digest") == target["digest"]
     )
@@ -387,6 +443,8 @@ def _prepare_candidate(
         raise KavitaInstallError(
             "Kavita release binary failed its ELF architecture check."
         ) from error
+    if (candidate / "wwwroot").is_symlink():
+        raise KavitaInstallError("Kavita web root cannot be a symbolic link.")
     for path in (
         candidate / "wwwroot" / "index.html",
         candidate / "LICENSE.txt",
@@ -396,6 +454,18 @@ def _prepare_candidate(
                 f"Kavita release archive is missing {path.relative_to(candidate)}."
             )
 
+    # The unprivileged server cannot rewrite controller-owned web assets.
+    # Set the same base as appsettings before publishing the staged release.
+    index = candidate / "wwwroot" / "index.html"
+    if index.stat().st_nlink != 1 or index.stat().st_size > 2 * 1024 * 1024:
+        raise KavitaInstallError("Unexpected Kavita web entry point.")
+    page = index.read_bytes()
+    managed = f'<base href="{KAVITA_BASE_URL}">'.encode()
+    if page.count(b'<base href="/">') == 1:
+        index.write_bytes(page.replace(b'<base href="/">', managed))
+    elif page.count(managed) != 1:
+        raise KavitaInstallError("Unrecognized Kavita web base URL.")
+
 
 def install_kavita_runtime(
     config: dict,
@@ -404,6 +474,8 @@ def install_kavita_runtime(
     force: bool = False,
     downloader=None,
     target: dict | None = None,
+    service_uid=None,
+    service_gid=None,
 ) -> dict:
     selector = kavita_install_selector(config)
     paths = kavita_paths(config)
@@ -416,7 +488,13 @@ def install_kavita_runtime(
         raise KavitaInstallError(
             "Resolved Kavita release does not match the configured selector."
         )
-    if not force and kavita_runtime_matches_selection(runtime, selector, data_dir):
+    if not force and kavita_runtime_matches_selection(
+        runtime,
+        selector,
+        data_dir,
+        service_uid=service_uid,
+        service_gid=service_gid,
+    ):
         current = _read_metadata(runtime)
         if (
             current.get("version") == resolved["version"]
@@ -455,6 +533,7 @@ def install_kavita_runtime(
             "asset_url": resolved["download_url"],
             "digest": resolved["digest"],
             "data_dir": str(data_dir),
+            "web_base_url": KAVITA_BASE_URL,
         }
         (candidate / _MARKER).write_text(
             json.dumps(metadata, sort_keys=True), encoding="utf-8"
@@ -465,7 +544,12 @@ def install_kavita_runtime(
         )
         (candidate / "version.txt").chmod(0o644)
         candidate.chmod(0o755)
-        if not kavita_runtime_ready(candidate, data_dir):
+        if not kavita_runtime_ready(
+            candidate,
+            data_dir,
+            service_uid=service_uid,
+            service_gid=service_gid,
+        ):
             raise KavitaInstallError("Kavita candidate runtime is incomplete.")
         if before_activate is not None:
             before_activate()

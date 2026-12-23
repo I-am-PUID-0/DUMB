@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -98,6 +99,43 @@ class NavidromeInstallerTests(unittest.TestCase):
                 "architecture"
             ],
         )
+
+    def test_runtime_ready_rejects_another_architecture_and_reuses_matching_runtime(
+        self,
+    ):
+        with tempfile.TemporaryDirectory(prefix="dumb-navidrome-arch-") as temporary:
+            runtime = Path(temporary) / "runtime"
+            runtime.mkdir(mode=0o700)
+            runtime.chmod(0o700)
+            metadata = {
+                "version": "0.65.0",
+                "release_tag": "v0.65.0",
+                "digest": self.digest,
+                "asset_name": "navidrome_0.65.0_linux_arm64.tar.gz",
+                "asset_url": (
+                    "https://github.com/navidrome/navidrome/releases/download/"
+                    "v0.65.0/navidrome_0.65.0_linux_arm64.tar.gz"
+                ),
+                "repo_owner": installer.NAVIDROME_REPO_OWNER,
+                "repo_name": installer.NAVIDROME_REPO_NAME,
+                "architecture": "arm64",
+            }
+            (runtime / installer._MARKER).write_text(
+                json.dumps(metadata), encoding="utf-8"
+            )
+            (runtime / "version.txt").write_text("0.65.0\n", encoding="utf-8")
+            binary = runtime / "navidrome"
+            binary.write_bytes(b"executable fixture")
+            binary.chmod(0o700)
+
+            with patch.object(
+                installer, "navidrome_architecture", return_value="amd64"
+            ):
+                self.assertFalse(installer.navidrome_runtime_ready(runtime))
+            with patch.object(
+                installer, "navidrome_architecture", return_value="arm64"
+            ):
+                self.assertTrue(installer.navidrome_runtime_ready(runtime))
 
     def test_missing_digest_or_nonofficial_asset_url_fails_closed(self):
         for changes in (

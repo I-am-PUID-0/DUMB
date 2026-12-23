@@ -2,6 +2,7 @@ name: Bug report
 description: Report a DUMB backend bug so it can be reproduced and fixed.
 title: "[BUG] "
 labels: ["bug"]
+type: Bug
 body:
   - type: markdown
     attributes:

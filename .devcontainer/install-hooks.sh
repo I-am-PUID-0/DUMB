@@ -6,6 +6,22 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd -- "$repo_root"
 hook_dir=$(git rev-parse --git-path hooks)
 marker='# DUMB isolated verification hook'
+if git config --get core.hooksPath >/dev/null; then
+    echo "Custom core.hooksPath configured; preserve it and integrate make verify manually." >&2
+    exit 1
+fi
+if [[ ${1:-} == --check ]]; then
+    for hook in pre-commit pre-push; do
+        path="$hook_dir/$hook"
+        if [[ ! -x "$path" ]] || ! grep -Fxq "$marker" "$path" || ! grep -Fq -- "--hook $hook " "$path"; then
+            echo "Missing or stale $hook; run bash .devcontainer/install-hooks.sh" >&2
+            exit 1
+        fi
+    done
+    poetry run pre-commit validate-config
+    echo "DUMB pre-commit and pre-push hooks are installed."
+    exit 0
+fi
 
 # Restore our saved generated launcher before reinstalling, so pre-commit never
 # mistakes our wrapper for a foreign hook and creates a recursive legacy hook.
@@ -62,3 +78,5 @@ for hook in pre-commit pre-push; do
     mv -- "$temporary" "$destination"
     trap - EXIT
 done
+
+bash "$repo_root/.devcontainer/install-hooks.sh" --check

@@ -147,7 +147,53 @@ def project_configuration(
     resources = []
     seen = set()
     entries = [(entry, "chosen") for entry in _core_list(payload)]
+    core_count = len(entries)
     for key in payload.get("optional_services") or []:
+        if key == "kometa" and "instances" in defaults.get(key, {}):
+            from utils.kometa_settings import kometa_selection
+
+            instances = proposed.setdefault(key, copy.deepcopy(defaults[key]))[
+                "instances"
+            ]
+            choices = (payload.get("optional_service_options") or {}).get(key, {})
+            if not isinstance(choices, dict):
+                raise ValueError("Kometa options must be an object.")
+            shared = {k: v for k, v in choices.items() if k != "instances"}
+            if set(shared) - {
+                "repo_owner",
+                "repo_name",
+                "release_version_enabled",
+                "release_version",
+                "commit_sha",
+                "branch_enabled",
+                "branch",
+                "suppress_logging",
+                "log_level",
+                "auto_update",
+                "auto_update_mode",
+                "auto_update_interval",
+                "auto_update_start_time",
+            }:
+                raise ValueError("Unsupported Kometa setup option.")
+            selected = kometa_selection(
+                choices,
+                instances,
+                defaults[key]["instances"]["Default"],
+                current.get("data_root"),
+            )
+            instances.update(selected)
+            entries.extend(
+                (
+                    {
+                        "name": key,
+                        "instance_name": name,
+                        "service_options": {key: shared},
+                    },
+                    "chosen",
+                )
+                for name in selected
+            )
+            continue
         entries.append(
             (
                 {
@@ -163,7 +209,7 @@ def project_configuration(
         )
     if len(entries) > MAX_RESOURCES:
         raise ValueError("Too many selected services.")
-    for entry, selection in entries:
+    for index, (entry, selection) in enumerate(entries):
         fresh_cleanuparr = False
         key = str(entry.get("name") or "").strip().lower()
         if key == "nzbdav":
@@ -177,6 +223,10 @@ def project_configuration(
         instance = entry.get("instance_name")
         if "instances" in defaults[key]:
             templates = defaults[key]["instances"]
+            if key == "kometa" and index < core_count:
+                if instance and instance != "Default":
+                    raise ValueError("Select Kometa under optional services.")
+                instance = "Default"
             instances = block.setdefault("instances", {})
             if instance:
                 instance = clean_instance_name(instance)
@@ -1087,7 +1137,7 @@ def build_plan(
     registry["ui_url"] = ""
     registry["docs_url"] = "https://dumbarr.com/features/setup-checklist/"
     registry["previewable"] = True
-    arrs = [r for r in resources if r["service_key"] in ARR_KEYS]
+    arrs = [r for r in resources if r["service_key"] in ARR_KEYS | {"sportarr"}]
     media = [r for r in resources if r["service_key"] in MEDIA_KEYS]
     media_options = [{"value": r["id"], "label": r["name"]} for r in media]
     for resource in resources:
@@ -1200,7 +1250,7 @@ def build_plan(
                     fields=required_fields,
                 )
             )
-        if key in ARR_KEYS:
+        if key in ARR_KEYS | {"sportarr"}:
             actions.append(
                 action(
                     resource,
@@ -1534,7 +1584,11 @@ def build_plan(
             options = [
                 {"value": r["id"], "label": r["name"]}
                 for r in arrs
-                if key not in {"bazarr", "profilarr", "seerr", "pulsarr"}
+                if (
+                    r["service_key"] != "sportarr"
+                    and key not in {"bazarr", "profilarr", "seerr", "pulsarr"}
+                )
+                or key == "prowlarr"
                 or r["service_key"] in {"radarr", "sonarr"}
             ]
             fields.append(

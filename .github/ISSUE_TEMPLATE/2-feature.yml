@@ -2,6 +2,7 @@ name: Feature request
 description: Suggest a backend improvement for DUMB.
 title: "[FEATURE] "
 labels: ["enhancement"]
+type: Feature
 body:
   - type: markdown
     attributes:

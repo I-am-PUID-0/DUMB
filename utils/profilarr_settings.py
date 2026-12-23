@@ -914,8 +914,9 @@ def _ensure_repo_ownership(
     except FileNotFoundError:
         return
     except Exception as exc:
-        logger.debug("Profilarr repo ownership check failed for %s: %s", repo_path, exc)
-        return
+        raise RuntimeError(
+            f"Could not verify Profilarr repository ownership for {repo_path}: {exc}"
+        ) from exc
 
     if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
         return
@@ -930,7 +931,9 @@ def _ensure_repo_ownership(
     )
     ok, err = chown_recursive(repo_path, user_id, group_id)
     if not ok:
-        logger.warning("Profilarr repo chown failed for %s: %s", repo_path, err)
+        raise RuntimeError(
+            err or f"Could not set Profilarr repository ownership for {repo_path}."
+        )
 
 
 def _ensure_config_ownership(
@@ -939,18 +942,25 @@ def _ensure_config_ownership(
     if not config_root or user_id is None or group_id is None:
         return
     db_path = os.path.join(config_root, "profilarr.db")
-    try:
-        chown_single(config_root, user_id, group_id)
-    except Exception as exc:
-        logger.debug("Profilarr config chown failed for %s: %s", config_root, exc)
-    try:
-        chown_single(db_path, user_id, group_id)
-    except Exception:
-        pass
+    for path in (config_root, db_path):
+        ownership = chown_single(path, user_id, group_id)
+        if ownership is False or (
+            isinstance(ownership, tuple) and ownership and ownership[0] is False
+        ):
+            detail = (
+                ownership[1]
+                if isinstance(ownership, tuple) and len(ownership) > 1
+                else None
+            )
+            raise RuntimeError(
+                detail or f"Could not set Profilarr configuration ownership for {path}."
+            )
     if os.path.isdir(os.path.join(config_root, "db")):
         ok, err = chown_recursive(os.path.join(config_root, "db"), user_id, group_id)
         if not ok:
-            logger.warning("Profilarr config db chown failed: %s", err)
+            raise RuntimeError(
+                err or "Could not set ownership on the Profilarr config database."
+            )
 
 
 def any_arr_uses_profilarr() -> bool:

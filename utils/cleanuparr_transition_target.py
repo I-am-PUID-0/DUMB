@@ -38,6 +38,7 @@ from utils.cleanuparr_transition_persistence import (
     validate_changes,
     present,
 )
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 
 
 def _default_target(manager=None):
@@ -590,6 +591,38 @@ def provisioned_configuration_identities(manager, source, name, path):
 
 
 def provision_target(
+    manager,
+    handler,
+    updater,
+    source_instance,
+    target_instance,
+    expected_fingerprint,
+    directory,
+    *,
+    client_factory=ApiClient,
+    target_mode=None,
+    configuration_identities=(),
+):
+    process_name = target_instance or "Cleanuparr target"
+    try:
+        with service_start_admission(handler, process_name):
+            return _provision_target_admitted(
+                manager,
+                handler,
+                updater,
+                source_instance,
+                target_instance,
+                expected_fingerprint,
+                directory,
+                client_factory=client_factory,
+                target_mode=target_mode,
+                configuration_identities=configuration_identities,
+            )
+    except ServiceLifecycleBusy as error:
+        raise CleanuparrSetupError(str(error)) from None
+
+
+def _provision_target_admitted(
     manager,
     handler,
     updater,

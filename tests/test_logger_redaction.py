@@ -98,6 +98,14 @@ class LoggerRedactionTests(unittest.TestCase):
         self.assertEqual(level, "ERROR")
         self.assertEqual(message, line)
 
+    def test_native_header_is_not_overridden_without_a_wrapper_marker(self):
+        line = "ERROR - INFO endpoint is unavailable"
+
+        level, message = SubprocessLogger.parse_log_level_and_message(line, "Other")
+
+        self.assertEqual(level, "ERROR")
+        self.assertEqual(message, line)
+
     def test_message_body_severity_words_do_not_override_the_record_level(self):
         line = "Startup note: [Error] is the service's sample label"
 
@@ -362,6 +370,34 @@ class InfiniDyskTracingLogTests(unittest.TestCase):
                 self.assertEqual(
                     SubprocessLogger.parse_log_level_and_message(line, "InfiniDysk"),
                     ("WARNING", line),
+                )
+
+    def test_log_level_is_not_consumed_as_a_timezone(self):
+        for timestamp in (
+            "2026-01-02T03:04:05",
+            "2026-01-02T03:04:05 UTC",
+        ):
+            with self.subTest(timestamp=timestamp):
+                line = f"{timestamp} INFO ERROR is only payload text"
+                self.assertEqual(
+                    SubprocessLogger.parse_log_level_and_message(line, "Other"),
+                    ("INFO", line),
+                )
+
+    def test_logfmt_parser_handles_long_quoted_fields_without_overlap(self):
+        line = 'message="' + ("x" * 300) + '" level=INFO'
+        self.assertEqual(
+            SubprocessLogger.parse_log_level_and_message(line, "Other"),
+            ("INFO", line),
+        )
+
+    def test_logfmt_parser_rejects_all_whitespace_without_backtracking_overlap(self):
+        for separator in ("\u00a0", "\v"):
+            with self.subTest(separator=repr(separator)):
+                line = ("a=x" + separator) * 24 + "!"
+                self.assertEqual(
+                    SubprocessLogger.parse_log_level_and_message(line, "Other"),
+                    ("UNKNOWN", line),
                 )
 
     def test_literal_sql_newlines_and_level_words_are_preserved(self):

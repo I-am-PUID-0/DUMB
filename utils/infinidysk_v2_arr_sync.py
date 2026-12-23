@@ -86,9 +86,12 @@ def record_managed_binding(scope, connection, record, key):
         ) from None
 
 
+_STARTUP_FAMILIES = {**_FAMILIES, "sportarr": ""}
+
+
 def _all_scopes(config):
     consumers = []
-    for family in _FAMILIES:
+    for family in _STARTUP_FAMILIES:
         section = config.get(family) or {}
         entries = section.get("instances")
         entries = entries.items() if isinstance(entries, dict) else [(None, section)]
@@ -105,7 +108,12 @@ def _all_scopes(config):
                         "process_name": entry.get("process_name"),
                     }
                 )
-    return _scopes(config, consumers, [item["process_name"] for item in consumers])
+    return _scopes(
+        config,
+        consumers,
+        [item["process_name"] for item in consumers],
+        families=_STARTUP_FAMILIES,
+    )
 
 
 def _generic_owned(records, client):
@@ -259,6 +267,12 @@ def _provision_root(config, scope, connection, check_current):
             execution="waiting_input",
             detail="Check media root ownership and symlinks. DUMB preserved the existing path.",
         )
+    if scope["service_key"] == "sportarr":
+        from utils.sportarr_settings import provision
+
+        return provision(
+            config, *connection, "infinidysk", root=path, before_write=before_write
+        )
     return _ensure_arr_rootfolder(
         *connection,
         path,
@@ -372,6 +386,37 @@ def _sync_arr_clients(
                 raise ArrClientReconciliationError(
                     "scope_changed", scope["process_name"]
                 )
+        if scope["service_key"] == "sportarr":
+            from utils.sportarr_settings import provision
+
+            def check_sportarr():
+                check_current()
+                if _connection(scope) != connection:
+                    raise ArrClientReconciliationError(
+                        "scope_changed", scope["process_name"]
+                    )
+
+            _ensure_sab_category(config, scope, service, check_sportarr)
+            outcome = provision(
+                config,
+                *connection,
+                "infinidysk",
+                port=service["backend_port"],
+                category=scope["category"],
+                api_key=key,
+                before_write=check_sportarr,
+            )
+            emit_action(outcome, collector=result_collector)
+            results.append(
+                {
+                    "process_name": scope["process_name"],
+                    "changed": outcome.changed,
+                    "connection_verified": outcome.verification == "passed",
+                    "message": outcome.detail,
+                    "retryable": outcome.retryable,
+                }
+            )
+            continue
         try:
             with _SIDECAR_LOCK:
                 records = read_ownership(_ledger(scope))
@@ -781,7 +826,7 @@ class ArrSync:
 
 def schedule_arr_sync(handler, service_key, service):
     if service_key != "infinidysk" and not (
-        service_key in _FAMILIES
+        service_key in _STARTUP_FAMILIES
         and isinstance(service, dict)
         and service.get("enabled") is True
         and has_core_service(service, "infinidysk")

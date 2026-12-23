@@ -1,4 +1,5 @@
 from utils.lifecycle_guard import StopRefused
+from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 from utils.whisparr_settings import (
     WhisparrConfigurationError,
     read_whisparr_version,
@@ -25,6 +26,7 @@ from utils.setup import (
     _prepare_whisparr_profile_config,
     _audiobookshelf_launch_configuration,
     _chaptarr_launch_configuration,
+    _navidrome_launch_configuration,
 )
 from utils.plex import PlexInstaller
 from utils.arr import ArrInstaller
@@ -493,6 +495,7 @@ class Update:
             "emby",
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -1149,6 +1152,7 @@ class Update:
         if key in [
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -1182,6 +1186,7 @@ class Update:
             official_repos = {
                 "sonarr": ("Sonarr", "Sonarr"),
                 "radarr": ("Radarr", "Radarr"),
+                "sportarr": ("Sportarr", "Sportarr"),
                 "lidarr": ("Lidarr", "Lidarr"),
                 "prowlarr": ("Prowlarr", "Prowlarr"),
                 "readarr": ("Readarr", "Readarr"),
@@ -2563,13 +2568,11 @@ class Update:
         force=False,
     ):
         try:
-            from utils.setup import _navidrome_launch_configuration
-
             launch = _navidrome_launch_configuration(config)
             if not os.path.isdir(launch["music_folder"]):
                 return False, (
-                    f"Navidrome MusicFolder {launch['music_folder']} does not exist; "
-                    "create or mount it before updating."
+                    f"Failed Navidrome update: MusicFolder {launch['music_folder']} "
+                    "does not exist; create or mount it before updating."
                 )
             ensure_navidrome_password_key(
                 launch["config_dir"],
@@ -2577,6 +2580,8 @@ class Update:
                 env=launch["env"],
                 uid=CONFIG_MANAGER.get("puid"),
                 gid=CONFIG_MANAGER.get("pgid"),
+                runtime_dir=launch["runtime_dir"],
+                music_folder=launch["music_folder"],
             )
             target = navidrome_target_status(config)
             if not force and (
@@ -2619,7 +2624,11 @@ class Update:
         next_check_at,
     ):
         try:
-            target = kavita_target_status(config)
+            target = kavita_target_status(
+                config,
+                service_uid=CONFIG_MANAGER.get("puid"),
+                service_gid=CONFIG_MANAGER.get("pgid"),
+            )
         except (KavitaInstallError, KavitaConfigurationError) as error:
             return {
                 "status": "error",
@@ -2668,7 +2677,11 @@ class Update:
             from utils.setup import _kavita_launch_configuration
 
             _kavita_launch_configuration(config)
-            target = kavita_target_status(config)
+            target = kavita_target_status(
+                config,
+                service_uid=CONFIG_MANAGER.get("puid"),
+                service_gid=CONFIG_MANAGER.get("pgid"),
+            )
             if not force and (
                 target["installed"] or kavita_install_selector(config) != "latest"
             ):
@@ -2689,6 +2702,8 @@ class Update:
                     before_activate=before_activate,
                     force=True,
                     target=target,
+                    service_uid=CONFIG_MANAGER.get("puid"),
+                    service_gid=CONFIG_MANAGER.get("pgid"),
                 )
         except (KavitaInstallError, KavitaConfigurationError) as error:
             return False, f"Failed Kavita update: {error}"
@@ -3250,6 +3265,7 @@ class Update:
                 "branch_enabled": config.get("branch_enabled"),
                 "branch": config.get("branch"),
             }
+            original_fields = set(config)
             temporary_source_guard = {
                 source_key: config.get(source_key)
                 for source_key in (
@@ -3260,6 +3276,15 @@ class Update:
                     "branch",
                 )
             }
+            native_override = (
+                key in {"navidrome", "kavita"}
+                and allow_override
+                and not apply_configured_target
+            )
+            if native_override:
+                temporary_source_guard["release_version"] = config.get(
+                    "release_version"
+                )
             try:
                 if apply_configured_target:
                     success, message = self._install_configured_target(
@@ -3271,11 +3296,16 @@ class Update:
                     )
                 else:
                     if allow_override:
-                        config["pinned_version"] = ""
-                        config["commit_sha"] = ""
-                        config["branch_enabled"] = False
+                        if not native_override:
+                            config["pinned_version"] = ""
+                            config["commit_sha"] = ""
+                            config["branch_enabled"] = False
                         config["release_version_enabled"] = False
-                        config["release_version"] = ""
+                        # Service setup can persist this temporary selection.
+                        # Native installers require a nonempty release selector.
+                        config["release_version"] = (
+                            "latest" if key in {"navidrome", "kavita"} else ""
+                        )
                         temporary_source_guard.update(
                             {
                                 source_key: config.get(source_key)
@@ -3332,6 +3362,13 @@ class Update:
                     config["release_version"] = original.get("release_version")
                     config["branch_enabled"] = original.get("branch_enabled")
                     config["branch"] = original.get("branch")
+                    if native_override:
+                        # configure_project writes the temporary selector to disk.
+                        # Restore the saved pin too, unless a newer selection won.
+                        for field in original.keys() - original_fields:
+                            config.pop(field, None)
+                        if CONFIG_MANAGER.get_instance(instance_name, key) is config:
+                            CONFIG_MANAGER.save_config(process_name)
 
     def _install_configured_target(
         self,
@@ -3365,7 +3402,7 @@ class Update:
             return self._update_whisparr(
                 process_name, config, key, instance_name, force=True
             )
-        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+        if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
             return self.update_check_arr_latest(
                 process_name, config, key, instance_name, force=True
             )
@@ -3555,8 +3592,15 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    raise RuntimeError(
-                        f"Could not stop {process_name} before frontend activation: {stop_error}"
+                    if operation_id:
+                        INSTALL_CACHE.update_operation(
+                            operation_id,
+                            stage="activation_refused",
+                            rollback_performed=0,
+                        )
+                    return (
+                        False,
+                        f"Candidate frontend activation was refused because {process_name} could not be stopped safely; rollback was not attempted: {stop_error}",
                     )
                 self._mark_update_downtime_started(process_name)
             transaction.activate()
@@ -3580,9 +3624,19 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({source_identity}).",
             )
-        except StopRefused:
-            # No activation took place. Never try to roll back over a live process.
-            raise
+        except StopRefused as error:
+            # A refusal before activation is terminal for this attempt. Do not
+            # retry stop or roll back files while the old process may be live.
+            if operation_id:
+                INSTALL_CACHE.update_operation(
+                    operation_id,
+                    stage="activation_refused",
+                    rollback_performed=0,
+                )
+            return (
+                False,
+                f"Candidate frontend activation was refused because {process_name} could not be stopped safely; rollback was not attempted: {error}",
+            )
         except Exception as error:
             process_was_tracked = process_name in self.process_handler.process_names
             stop_error = _process_stop_error(
@@ -3770,8 +3824,15 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    raise RuntimeError(
-                        f"Could not stop {process_name} before runtime activation: {stop_error}"
+                    if operation_id:
+                        INSTALL_CACHE.update_operation(
+                            operation_id,
+                            stage="activation_refused",
+                            rollback_performed=0,
+                        )
+                    return (
+                        False,
+                        f"Candidate runtime activation was refused because {process_name} could not be stopped safely; rollback was not attempted: {stop_error}",
                     )
                 self._mark_update_downtime_started(process_name)
             transaction.activate()
@@ -3795,9 +3856,19 @@ class Update:
                 True,
                 f"Updated {process_name} transactionally ({artifact_identity}).",
             )
-        except StopRefused:
-            # No activation took place. Never try to roll back over a live process.
-            raise
+        except StopRefused as error:
+            # A refusal before activation is terminal for this attempt. Do not
+            # retry stop or roll back files while the old process may be live.
+            if operation_id:
+                INSTALL_CACHE.update_operation(
+                    operation_id,
+                    stage="activation_refused",
+                    rollback_performed=0,
+                )
+            return (
+                False,
+                f"Candidate runtime activation was refused because {process_name} could not be stopped safely; rollback was not attempted: {error}",
+            )
         except Exception as error:
             process_was_tracked = process_name in self.process_handler.process_names
             stop_error = _process_stop_error(
@@ -4033,7 +4104,7 @@ class Update:
         self.update_schedule(process_name, config, key, instance_name)
         return True, "Auto-update rescheduled"
 
-    def _cancel_symlink_backup_job(self, process_name):
+    def _cancel_symlink_backup_job(self, process_name, *, preserve_next_at=False):
         existing_job = Update._symlink_backup_jobs.get(process_name)
         if existing_job:
             try:
@@ -4041,15 +4112,84 @@ class Update:
             except Exception:
                 pass
             Update._symlink_backup_jobs.pop(process_name, None)
-        Update._symlink_backup_next_at.pop(process_name, None)
+        if not preserve_next_at:
+            Update._symlink_backup_next_at.pop(process_name, None)
 
     def cancel_service_schedules(self, process_name):
-        """Cancel background schedules before a service config is reset/removed."""
-        self._cancel_auto_update_job(process_name)
-        self._cancel_symlink_backup_job(process_name)
+        """Cancel schedules and return their exact jobs for failure recovery."""
+        with Update._scheduler_lock:
+            with Update._scheduled_work_lock:
+                symlink_backup_in_flight = (
+                    "symlink_backup",
+                    process_name,
+                ) in Update._active_scheduled_work
+            snapshot = {
+                "auto_update_job": Update._jobs.get(process_name),
+                "auto_update_next_at": Update._next_check_at.get(process_name),
+                "symlink_backup_job": Update._symlink_backup_jobs.get(process_name),
+                "symlink_backup_next_at": Update._symlink_backup_next_at.get(
+                    process_name
+                ),
+                "symlink_backup_in_flight": symlink_backup_in_flight,
+            }
+            self._cancel_auto_update_job(process_name)
+            self._cancel_symlink_backup_job(
+                process_name, preserve_next_at=symlink_backup_in_flight
+            )
+        return snapshot
 
-    def reschedule_service_schedules(self, process_name):
-        """Rebuild schedules from current config after a failed service reset."""
+    def reschedule_service_schedules(self, process_name, snapshot=None):
+        """Restore cancelled schedule jobs after a failed service reset."""
+        if isinstance(snapshot, dict):
+            refresh_symlink_schedule = bool(snapshot.get("symlink_backup_in_flight"))
+            with Update._scheduler_lock:
+                for job_key, due_key, jobs, due_times in (
+                    (
+                        "auto_update_job",
+                        "auto_update_next_at",
+                        Update._jobs,
+                        Update._next_check_at,
+                    ),
+                    (
+                        "symlink_backup_job",
+                        "symlink_backup_next_at",
+                        Update._symlink_backup_jobs,
+                        Update._symlink_backup_next_at,
+                    ),
+                ):
+                    job = snapshot.get(job_key)
+                    if job is None:
+                        continue
+                    current = jobs.get(process_name)
+                    if current is not None and current is not job:
+                        self._cancel_scheduler_job(current)
+                    if job not in self.scheduler.jobs:
+                        self.scheduler.jobs.append(job)
+                    jobs[process_name] = job
+                    if job_key == "symlink_backup_job" and refresh_symlink_schedule:
+                        # Keep the live deadline: the worker may not have
+                        # consumed it yet, or may already have advanced it.
+                        # Reset recovery must not replace either state with the
+                        # stale snapshot deadline.
+                        continue
+                    due_at = snapshot.get(due_key)
+                    if due_at is None:
+                        due_times.pop(process_name, None)
+                    else:
+                        due_times[process_name] = due_at
+            if refresh_symlink_schedule:
+                try:
+                    self.reschedule_symlink_backup(process_name, preserve_next_at=True)
+                except Exception as error:
+                    self.logger.error(
+                        "Failed to refresh the symlink backup schedule for %s "
+                        "after a service reset: %s",
+                        process_name,
+                        error,
+                    )
+            return
+
+        # Compatibility for callers without a captured snapshot.
         for schedule_name, reschedule in (
             ("auto-update", self.reschedule_auto_update),
             ("symlink backup", self.reschedule_symlink_backup),
@@ -4064,15 +4204,23 @@ class Update:
                     error,
                 )
 
-    def schedule_symlink_backup(self, process_name, config, key, instance_name):
+    def schedule_symlink_backup(
+        self, process_name, config, key, instance_name, *, preserve_next_at=False
+    ):
         if not self.supports_symlink_backup(key):
             return
-        self._cancel_symlink_backup_job(process_name)
+        self._cancel_symlink_backup_job(process_name, preserve_next_at=preserve_next_at)
         interval_hours = self.symlink_backup_interval(process_name, config)
         start_time = self.symlink_backup_start_time(process_name, config)
         retention_count = self.symlink_backup_retention_count(process_name, config)
-        next_backup_at = self._calculate_next_run_at(interval_hours, start_time)
-        Update._symlink_backup_next_at[process_name] = next_backup_at
+        next_backup_at = (
+            Update._symlink_backup_next_at.get(process_name)
+            if preserve_next_at
+            else None
+        )
+        if next_backup_at is None:
+            next_backup_at = self._calculate_next_run_at(interval_hours, start_time)
+            Update._symlink_backup_next_at[process_name] = next_backup_at
         with Update._scheduler_lock:
             job = self.scheduler.every(1).minutes.do(
                 self._dispatch_scheduled_symlink_backup_if_due,
@@ -4249,7 +4397,7 @@ class Update:
                 },
             )
 
-    def reschedule_symlink_backup(self, process_name):
+    def reschedule_symlink_backup(self, process_name, *, preserve_next_at=False):
         key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
         config = CONFIG_MANAGER.get_instance(instance_name, key)
         if not config:
@@ -4296,7 +4444,13 @@ class Update:
             )
             return True, "Symlink backup schedule disabled"
 
-        self.schedule_symlink_backup(process_name, config, key, instance_name)
+        self.schedule_symlink_backup(
+            process_name,
+            config,
+            key,
+            instance_name,
+            preserve_next_at=preserve_next_at,
+        )
         return True, "Symlink backup schedule rescheduled"
 
     def auto_update_interval(self, process_name, config):
@@ -4407,9 +4561,22 @@ class Update:
                 return True
             runtime = config.get("runtime_dir") or "/opt/kavita"
             data_dir = config.get("data_dir") or "/data/kavita"
+            service_uid = CONFIG_MANAGER.get("puid")
+            service_gid = CONFIG_MANAGER.get("pgid")
             return not (
-                kavita_runtime_ready(runtime, data_dir)
-                and kavita_runtime_matches_selection(runtime, selector, data_dir)
+                kavita_runtime_ready(
+                    runtime,
+                    data_dir,
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                )
+                and kavita_runtime_matches_selection(
+                    runtime,
+                    selector,
+                    data_dir,
+                    service_uid=service_uid,
+                    service_gid=service_gid,
+                )
             )
         if key == "chaptarr":
             try:
@@ -5301,6 +5468,20 @@ class Update:
     def auto_update(
         self, process_name, enable_update, force_update_check: bool = False
     ):
+        """Admit every direct updater caller against service reset/removal."""
+        try:
+            with service_start_admission(
+                getattr(self, "process_handler", None), process_name
+            ):
+                return self._auto_update_with_admission(
+                    process_name, enable_update, force_update_check
+                )
+        except ServiceLifecycleBusy as error:
+            return None, str(error)
+
+    def _auto_update_with_admission(
+        self, process_name, enable_update, force_update_check: bool = False
+    ):
         """Run boot/update setup atomically with migration admission."""
 
         from utils.infinidysk_migration_admission import (
@@ -5892,13 +6073,14 @@ class Update:
             return self.update_check_aiostreams(
                 process_name, config, key, instance_name
             )
-        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+        if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
             return self.update_check_arr_latest(
                 process_name, config, key, instance_name
             )
         if key in [
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -6302,6 +6484,7 @@ class Update:
         if install_dir and key in (
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -6868,6 +7051,12 @@ class Update:
             except SABnzbdConfigurationError:
                 return None
             return os.path.realpath(runtime) if sabnzbd_runtime_ready(runtime) else None
+        if key == "navidrome":
+            try:
+                runtime = navidrome_paths(config)["runtime_dir"]
+            except Exception:
+                return None
+            return os.path.realpath(runtime) if os.path.isdir(runtime) else None
         if key == "audiobookshelf":
             try:
                 runtime = audiobookshelf_paths(config)["runtime_dir"]
@@ -7197,13 +7386,15 @@ class Update:
         except Exception:
             stop_error = "Service shutdown failed; inspect backend logs."
         if stop_error:
-            snapshot = self._rollback_snapshots.pop(process_name, None)
-            if snapshot is not None:
-                snapshot.commit()
+            if not existing:
+                snapshot = self._rollback_snapshots.pop(process_name, None)
+                if snapshot is not None:
+                    snapshot.commit()
             active = getattr(
                 self.process_handler, "transactional_update_snapshots", set()
             )
-            active.discard(process_name)
+            if not existing:
+                active.discard(process_name)
             self.process_handler.transactional_update_snapshots = active
             self.logger.warning(
                 "Runtime update for %s stopped before activation because shutdown was refused: %s",
@@ -7218,7 +7409,10 @@ class Update:
         if process_name not in self.process_handler.process_names:
             return None
         if self.stop_process(process_name) is False:
-            return f"Could not stop {process_name} safely; runtime update was refused."
+            return (
+                f"Could not stop {process_name} safely; runtime update failed "
+                "because shutdown was refused."
+            )
         return None
 
     def start_process(self, process_name, config, key, instance_name):
@@ -7343,7 +7537,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -7368,7 +7562,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,
@@ -7384,6 +7578,7 @@ class Update:
             "prowlarr",
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "readarr",
             "whisparr",
@@ -7422,7 +7617,7 @@ class Update:
                     self.process_handler.stop_process(process_name)
                 )
                 if stop_error:
-                    return None, f"Could not restart {process_name}: {stop_error}"
+                    return None, f"Failed to restart {process_name}: {stop_error}"
                 self.process_handler.start_process(
                     process_name,
                     config_dir,

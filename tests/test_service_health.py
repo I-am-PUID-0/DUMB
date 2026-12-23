@@ -413,13 +413,20 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
     @patch("utils.service_health.requests.request")
     def test_navidrome_ping_endpoint_is_healthy(self, request):
-        request.return_value = FakeResponse(body="pong")
+        request.return_value = FakeResponse(body=".")
 
         result = self.monitor.check("navidrome", "Navidrome", {"port": 4533})
 
         self.assertEqual(result["status"], "healthy")
         self.assertEqual(result["details"]["endpoint"], "/ping")
         self.assertEqual(request.call_args.args[1], "http://127.0.0.1:4533/ping")
+        request.return_value = FakeResponse(body="pong")
+        self.assertEqual(
+            self.monitor.check(
+                "navidrome", "Navidrome", {"port": 4533}, process_identity=2
+            )["status"],
+            "healthy",
+        )
 
     @patch("utils.service_health.requests.request")
     def test_rclone_uses_local_rc_endpoint_and_post(self, request):

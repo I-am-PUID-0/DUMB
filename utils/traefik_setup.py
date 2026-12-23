@@ -43,6 +43,7 @@ UI_SERVICE_DEFS = [
         "path_prefix": "/web",
     },
     {"name": "silo", "config_key": "silo"},
+    {"name": "sportarr", "config_key": "sportarr"},
     {"name": "lidarr", "config_key": "lidarr"},
     {"name": "plex", "config_key": "plex", "path": "/web/index.html"},
     {"name": "tautulli", "config_key": "tautulli"},

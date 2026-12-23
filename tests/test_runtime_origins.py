@@ -59,7 +59,7 @@ class RuntimeOriginTests(unittest.TestCase):
         records = self.stamp()
         self.assertEqual(
             records["dumb_frontend"]["identity"]["repository"],
-            "divicioso/dmbdb",
+            "nicocapalbo/dmbdb",
         )
         for service, record in records.items():
             with self.subTest(service=service):

@@ -258,6 +258,50 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
                     create_owner=controller_owner,
                 )
             fields = ("data_dir", "cache_dir", "mount_dir", "mount_path")
+        key = resource["service_key"]
+        if key in {"kavita", "navidrome", "kometa"}:
+            # The controller installs programs. Only private application state
+            # needs service write access; a library can be mounted read-only.
+            runtime = (
+                cfg.get("config_dir") if key == "kometa" else cfg.get("runtime_dir")
+            )
+            candidate(
+                runtime,
+                True,
+                resource["id"],
+                owner=controller_owner,
+                label="Application installation",
+                read_owner=(uid, gid),
+            )
+            if key == "kometa":
+                if cfg.get("config_file"):
+                    candidate(
+                        str(Path(cfg["config_file"]).parent),
+                        True,
+                        resource["id"],
+                        create_owner=controller_owner,
+                    )
+            else:
+                candidate(
+                    cfg.get("data_dir"),
+                    True,
+                    resource["id"],
+                    create_owner=controller_owner,
+                )
+            if key == "navidrome":
+                candidate(
+                    cfg.get("config_dir"),
+                    True,
+                    resource["id"],
+                    create_owner=controller_owner,
+                )
+                candidate(
+                    cfg.get("music_folder"),
+                    False,
+                    resource["id"],
+                    label="Music library",
+                )
+            fields = ()
         if resource["service_key"] == "bazarr":
             # config_dir is Bazarr's root-owned Python application, not its
             # writable state. setup_bazarr prepares the separate --config root.
@@ -398,4 +442,14 @@ def storage_checks(plan, payload, current, defaults, *, mounts=None, timeout=3.0
         record.update(
             detail="Storage metadata check timed out. The path remains unverified; no remote directory was enumerated."
         )
+    for record in checks:
+        if record["resource_id"] == "navidrome" and record["path"] == proposed[
+            "navidrome"
+        ].get("music_folder"):
+            if record.get("present") is False or record.get("accessible") is False:
+                record.update(
+                    ok=False,
+                    critical=True,
+                    detail="Mount a readable music folder or change the Navidrome music folder in Service Options.",
+                )
     return checks

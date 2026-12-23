@@ -1,3 +1,4 @@
+import ast
 import copy
 import json
 import os
@@ -234,6 +235,29 @@ class SetupStateTests(unittest.TestCase):
         self.manager.run_pending(run["run_id"])
         self.assertEqual(len(self.started), 1)
 
+    def test_not_applicable_action_with_stale_verification_is_incomplete(self):
+        record = {
+            "actions": [
+                {
+                    "id": "decypharr::indexers",
+                    "required": True,
+                    "execution": "not_applicable",
+                    "verification": "stale",
+                }
+            ]
+        }
+
+        self.manager._finish(record)
+
+        self.assertEqual(record["status"], "partial")
+        self.assertFalse(record["verification_complete"])
+
+        current = copy.deepcopy(record)
+        current["actions"][0]["verification"] = "passed"
+        self.manager._finish(current)
+        self.assertEqual(current["status"], "complete")
+        self.assertTrue(current["verification_complete"])
+
     def test_changed_plan_cannot_reuse_idempotency_identifier(self):
         run = self._run()
         other = self.manager.plan(
@@ -283,6 +307,60 @@ class SetupStateTests(unittest.TestCase):
             private["payload"]["core_services"][0]["debrid_key"],
             "example-private-secret",
         )
+
+
+class WizardCatalogTests(unittest.TestCase):
+    def test_every_advertised_choice_reaches_guided_review(self):
+        from utils.arrangement_catalog import service_roles
+
+        # Read the published literals without booting the controller or relying
+        # on process-wide router mocks installed by other test modules.
+        source = Path(__file__).resolve().parents[1] / "api/routers/process.py"
+        catalogs = {
+            node.targets[0].id: set(ast.literal_eval(node.value))
+            for node in ast.parse(source.read_text()).body
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id
+            in {"ONBOARDING_CORE_SERVICE_KEYS", "OPTIONAL_SERVICES"}
+        }
+        cores = catalogs["ONBOARDING_CORE_SERVICE_KEYS"]
+        for key in sorted(cores | catalogs["OPTIONAL_SERVICES"]):
+            with self.subTest(service=key):
+                payload = (
+                    {"core_services": [{"name": key}]}
+                    if key in cores
+                    else {"optional_services": [key]}
+                )
+                plan = build_plan(payload, DEFAULTS, DEFAULTS, plan_id="a" * 32)
+                self.assertIn(key, {r["service_key"] for r in plan["services"]})
+                self.assertTrue(service_roles(key))
+
+    def test_manual_media_companions_are_not_marked_complete_on_install(self):
+        from utils.arrangement_plan import project_configuration
+
+        keys = ["navidrome", "kavita", "kometa"]
+        payload = {
+            "core_services": [{"name": "plex"}],
+            "optional_services": keys,
+            "optional_service_options": {
+                "navidrome": {"music_folder": "/music"},
+                "kavita": {"port": 5010},
+            },
+        }
+        proposed, _ = project_configuration(payload, DEFAULTS, DEFAULTS)
+        self.assertEqual(proposed["navidrome"]["music_folder"], "/music")
+        self.assertEqual(proposed["kavita"]["port"], 5010)
+        plan = build_plan(payload, DEFAULTS, DEFAULTS, plan_id="a" * 32)
+        for key in keys:
+            self.assertTrue(
+                any(
+                    a["service_key"] == key
+                    and a["automation"] == "manual"
+                    and a["required"]
+                    for a in plan["actions"]
+                )
+            )
 
 
 if __name__ == "__main__":

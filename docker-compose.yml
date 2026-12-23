@@ -15,8 +15,9 @@ services:
       - TZ=
       - PUID=
       - PGID=
-      # Keep the running frontend aligned with the version baked into this image.
-      - DUMB_FRONTEND_SYNC_SOURCE=1
+      # Optional: let this image replace the saved frontend repository/ref/commit.
+      # Leave disabled to preserve operator-selected frontend versions on upgrades.
+      # - DUMB_FRONTEND_SYNC_SOURCE=1
     ports:
       - "3005:3005"
     devices:

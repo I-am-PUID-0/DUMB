@@ -112,7 +112,14 @@ def _native(config, source):
     raw = _read_file(settings.get("config_file"))
     if raw:
         try:
-            if family in {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}:
+            if family in {
+                "radarr",
+                "sonarr",
+                "lidarr",
+                "sportarr",
+                "whisparr",
+                "prowlarr",
+            }:
                 root = ET.fromstring(raw)
                 key = (root.findtext(".//ApiKey") or "").strip()
                 base = (root.findtext(".//UrlBase") or "").strip()
@@ -736,7 +743,7 @@ def _consumer_connections(
     source, family, _ = _scope(action)
     values = _values(payload)
     selected = _value(values, source, "arr_instances")
-    if not isinstance(selected, list) or not selected:
+    if not isinstance(selected, list):
         raise InputNeeded(
             "Select the exact Arr instances to connect.", [f"{source}::arr_instances"]
         )
@@ -744,6 +751,20 @@ def _consumer_connections(
         not isinstance(identifier, str) for identifier in selected
     ):
         raise InputNeeded("Choose a bounded list of Arr instance identities.")
+    if not selected:
+        evidence = {"level": "accepted_routing_choice", "targets": []}
+        if operation in {"start", "apply", "retry", "verify", "recheck"}:
+            return _outcome(
+                "applied" if operation == "apply" else "already_present",
+                "The explicit Arr assignment selects no connections; existing native connections are preserved.",
+                verification="passed",
+                evidence=evidence,
+            )
+        return _outcome(
+            "waiting_input",
+            "The empty Arr assignment is recorded. Apply or recheck it to finish this setup task; existing native connections are preserved.",
+            evidence=evidence,
+        )
     client, _ = _client(config, source, values, factory)
     path = _ledger_path(ownership_directory, source)
     ownership = read_ownership(path)
@@ -1219,11 +1240,18 @@ def _bazarr(
         )
     return _outcome(
         "applied" if form else "already_present",
-        "Bazarr connection fields were read back. Target authentication was checked from DUMB; configure subtitle providers separately.",
-        evidence=[
-            {"method": "configuration_readback", "result": "passed"},
-            {"method": "target_authenticated_from_controller", "result": "passed"},
-        ],
+        (
+            "Bazarr connection fields were read back. Target authentication was checked from DUMB; configure subtitle providers separately."
+            if targets
+            else "Bazarr connection fields were read back; no Arr integrations are selected. Configure subtitle providers separately."
+        ),
+        verification="passed",
+        evidence=[{"method": "configuration_readback", "result": "passed"}]
+        + (
+            [{"method": "target_authenticated_from_controller", "result": "passed"}]
+            if targets
+            else []
+        ),
     )
 
 

@@ -11,6 +11,8 @@ from utils.private_files import atomic_write_private_text
 from utils.config_loader import CONFIG_MANAGER
 from utils.url_security import safe_request, safe_urlopen
 from typing import Optional
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
+import calendar
 import copy
 import json
 import os
@@ -22,6 +24,7 @@ import urllib.error
 
 _SYNC_STATE_FILE = "/config/seerr_sync_state.json"
 _SYNC_THREAD = None
+_CYCLE_LOCK = threading.Lock()
 _SYNC_STATE_LOCK = threading.RLock()
 _STATE_LOCK = _SYNC_STATE_LOCK
 
@@ -43,9 +46,14 @@ def _load_sync_state_unlocked(default_state: Optional[dict] = None) -> dict:
                 state = json.load(f)
                 if isinstance(state, dict):
                     return state
-                logger.warning("Invalid Seerr sync state format; using empty state")
+                raise ValueError("Seerr sync state must contain a JSON object.")
         except Exception as e:
-            logger.warning("Failed to load seerr sync state: %s", e)
+            logger.error(
+                "Seerr sync state could not be loaded; refusing to replace it."
+            )
+            raise ValueError(
+                "Seerr sync state is unreadable; refusing to replace it."
+            ) from e
     return copy.deepcopy(fallback)
 
 
@@ -103,6 +111,57 @@ def _save_sync_state(state: dict, baseline_state: Optional[dict] = None) -> None
         _write_sync_state_unlocked(state_to_save)
 
 
+def configured_subordinate_labels() -> set[str]:
+    """Offline or temporarily disabled connections are still configured."""
+    instances = (CONFIG_MANAGER.get("seerr") or {}).get("instances", {})
+    external = (CONFIG_MANAGER.get("seerr_sync") or {}).get("external_subordinates", [])
+    labels = {
+        f"internal:{name}"
+        for name, instance in instances.items()
+        if instance.get("sync_role") == "subordinate"
+    }
+    labels.update(str(entry.get("url") or "").rstrip("/") for entry in external)
+    return labels
+
+
+def forget_subordinate(label: str) -> int:
+    """Drop only local tracking for an unconfigured target. Never contact Seerr."""
+    if not _CYCLE_LOCK.acquire(blocking=False):
+        raise RuntimeError(
+            "A Seerr sync cycle is in progress. Try again when it finishes."
+        )
+    try:
+        with CONFIGURATION_WRITE_LOCK, _SYNC_STATE_LOCK:
+            if (
+                not label.strip()
+                or label.rstrip("/") in configured_subordinate_labels()
+            ):
+                raise RuntimeError(
+                    "Remove the configured subordinate before forgetting its history."
+                )
+            state = _load_sync_state_unlocked()
+            removed = 0
+            requests = state.get("requests", {})
+            for fingerprint, record in list(requests.items()):
+                targets = record.get("subordinates", {})
+                if label not in targets:
+                    continue
+                del targets[label]
+                removed += 1
+                if not targets:
+                    del requests[fingerprint]
+            failed = state.get("failed", {})
+            for key in list(failed):
+                if key.partition("||")[2] == label:
+                    del failed[key]
+                    removed += 1
+            if removed:
+                _write_sync_state_unlocked(state)
+            return removed
+    finally:
+        _CYCLE_LOCK.release()
+
+
 def clear_failed_sync_requests(fingerprint: Optional[str] = None) -> int:
     """Remove failed entries atomically so a running cycle cannot lose the edit."""
     with _SYNC_STATE_LOCK:
@@ -150,14 +209,11 @@ def _seerr_req(
                 return None
             return json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as e:
-        try:
-            error_body = e.read().decode("utf-8")
-        except Exception:
-            error_body = ""
-        logger.debug("Seerr API error %s from %s: %s", e.code, url, error_body)
+        # Leave the response body for the caller, never log its contents.
+        logger.debug("Seerr API returned HTTP %s", e.code)
         raise
     except Exception as e:
-        logger.debug("Seerr request failed to %s: %s", url, e)
+        logger.debug("Seerr request failed: %s", type(e).__name__)
         raise
 
 
@@ -229,7 +285,7 @@ def _wait_for_seerr(url: str, api_key: str, timeout_s: int = 30) -> bool:
     return False
 
 
-def _poll_requests(url: str, api_key: str, options: dict) -> list[dict]:
+def _poll_requests(url: str, api_key: str, options: dict) -> Optional[list[dict]]:
     """Poll all requests from a Seerr instance."""
     requests = []
     take = 100
@@ -241,12 +297,18 @@ def _poll_requests(url: str, api_key: str, options: dict) -> list[dict]:
                 url, f"/api/v1/request?take={take}&skip={skip}&sort=modified"
             )
             response = _seerr_req(endpoint, api_key)
-            if not response:
-                break
-
-            results = response.get("results", [])
+            if not isinstance(response, dict) or not isinstance(
+                response.get("results"), list
+            ):
+                return None
+            results = response["results"]
+            total_results = response.get("pageInfo", {}).get("results")
+            if not isinstance(total_results, int) or total_results < skip + len(
+                results
+            ):
+                return None
             if not results:
-                break
+                return requests if skip == total_results else None
 
             for req in results:
                 # Filter by status based on options
@@ -267,15 +329,16 @@ def _poll_requests(url: str, api_key: str, options: dict) -> list[dict]:
                 requests.append(req)
 
             # Check if there are more pages
-            page_info = response.get("pageInfo", {})
-            total_results = page_info.get("results", 0)
             if skip + len(results) >= total_results:
                 break
-            skip += take
+            skip += len(results)
 
         except Exception as e:
-            logger.warning("Failed to poll requests from %s: %s", url, e)
-            break
+            logger.warning(
+                "Incomplete Seerr request poll; skipping synchronization: %s",
+                type(e).__name__,
+            )
+            return None
 
     return requests
 
@@ -326,8 +389,15 @@ def _create_request(
             req_id = response.get("id")
             if req_id:
                 return req_id, None
-            # Response exists but no id - might indicate partial success or unexpected response
-            return None, f"response missing id: {json.dumps(response)[:200]}"
+            # Seerr can return 202 after filtering out every requested TV season.
+            # Recheck later without taking ownership of an existing request.
+            if (
+                media_type == "tv"
+                and payload.get("seasons")
+                and response.get("message") == "No seasons available to request"
+            ):
+                return None, "already_exists"
+            return None, "response missing id"
         return None, "empty response"
     except urllib.error.HTTPError as e:
         try:
@@ -337,10 +407,10 @@ def _create_request(
         except Exception:
             error_msg = f"HTTP {e.code}"
 
-        if e.code == 409:
+        if e.code == 409 and "already exists" in str(error_msg).lower():
             # Conflict - request already exists, not really an error
             return None, "already_exists"
-        return None, error_msg
+        return None, f"HTTP {e.code}"
     except Exception as e:
         return None, str(e)
 
@@ -527,7 +597,8 @@ def run_sync_cycle() -> None:
         if not admitted:
             logger.debug("Seerr sync paused while installation persistence is held.")
             return
-        _run_sync_cycle()
+        with _CYCLE_LOCK:
+            _run_sync_cycle()
 
 
 def _run_sync_cycle() -> None:
@@ -569,6 +640,10 @@ def _run_sync_cycle() -> None:
 
     # Poll requests from primary
     primary_requests = _poll_requests(primary_url, primary_api_key, options)
+
+    # A failed or partial read is not evidence of a primary deletion.
+    if primary_requests is None:
+        return
 
     # Build fingerprint map of current primary requests
     primary_fingerprints = {}
@@ -612,6 +687,24 @@ def _run_sync_cycle() -> None:
             existing_id = sub_state.get("id")
             existing_status = sub_state.get("status")
             current_status = req.get("status")
+
+            # A 409 is not a grant to approve or delete somebody else's request.
+            # Recheck daily or when the source request/season selection changes.
+            conflict_source = [
+                req.get("id"),
+                req.get("updatedAt"),
+                [
+                    item.get("seasonNumber") if isinstance(item, dict) else item
+                    for item in (req.get("seasons") or [])
+                ],
+            ]
+            if (
+                not existing_id
+                and sub_state.get("conflict_source") == conflict_source
+                and 0 <= time.time() - sub_state.get("conflict_at", 0) < 86400
+            ):
+                stats["already_synced"] += 1
+                continue
 
             if existing_id:
                 # Request was already synced, check for status changes
@@ -665,7 +758,7 @@ def _run_sync_cycle() -> None:
                     # Check if we should retry
                     if failed_at and retry_failed_after_hours > 0:
                         try:
-                            failed_time = time.mktime(
+                            failed_time = calendar.timegm(
                                 time.strptime(failed_at, "%Y-%m-%dT%H:%M:%SZ")
                             )
                             hours_since_failure = (time.time() - failed_time) / 3600
@@ -711,7 +804,14 @@ def _run_sync_cycle() -> None:
                         )
 
                 elif error_msg == "already_exists":
-                    # Not really a failure, just already there
+                    record = state.setdefault("requests", {}).setdefault(
+                        fp, {"primary_id": req.get("id")}
+                    )
+                    record.setdefault("subordinates", {})[sub_label] = {
+                        "conflict_source": conflict_source,
+                        "conflict_at": time.time(),
+                    }
+                    state.get("failed", {}).pop(failed_key, None)
                     stats["already_synced"] += 1
                 else:
                     # Track failure

@@ -334,8 +334,56 @@ class MediaProtectionTests(unittest.TestCase):
         state = incident["media_servers"][0]
         self.assertFalse(state["stopped_by_dumb"])
         self.assertEqual("process group remained active", state["stop_error"])
+        self.assertEqual("waiting_for_recovery", incident["status"])
+        self.assertEqual([], self.handler.started)
+        self.assertEqual(0, self.adapter.restored)
+
+        # Recovery is owned by the monitor after the request has returned.
+        with patch.object(
+            media_protection,
+            "infinidysk_namespace_migration_active",
+            return_value=False,
+        ):
+            self.manager._recover(incident["id"])
         self.assertEqual("recovered", incident["status"])
         self.assertEqual(1, self.adapter.restored)
+
+    def test_planned_stop_failure_never_restarts_media_server_in_request(self):
+        self.config.config["jellyfin"] = {
+            "enabled": True,
+            "process_name": "Jellyfin",
+        }
+        self.handler.processes[12] = {
+            "name": "Jellyfin",
+            "process_obj": FakeProcess(),
+        }
+        original_stop = self.handler.stop_process
+
+        def stop(process_name):
+            if process_name == "Jellyfin":
+                return False, "process group remained active"
+            return original_stop(process_name)
+
+        with patch.object(self.handler, "stop_process", side_effect=stop):
+            result = self.manager.begin_planned("CLI Debrid", "restart", "safe")
+
+        self.assertEqual("deferred", result["status"])
+        self.assertEqual(["Plex Media Server"], self.handler.stopped)
+        self.assertEqual([], self.handler.started)
+        incident = next(iter(self.manager.incidents.values()))
+        self.assertEqual("waiting_for_recovery", incident["status"])
+        self.assertTrue(incident["media_servers"][0]["stopped_by_dumb"])
+        self.assertFalse(incident["media_servers"][1]["stopped_by_dumb"])
+
+        with patch.object(
+            media_protection,
+            "infinidysk_namespace_migration_active",
+            return_value=False,
+        ):
+            self.manager._recover(incident["id"])
+
+        self.assertEqual(["Plex Media Server"], self.handler.started)
+        self.assertNotIn("Jellyfin", self.handler.started)
 
     def test_planned_update_cannot_recover_while_target_is_still_running(self):
         result = self.manager.begin_planned("CLI Debrid", "update", "safe")

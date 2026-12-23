@@ -1,6 +1,7 @@
 """Real bidirectional admission between Seerr's daemon and cold installation work."""
 
 import json
+import copy
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -88,6 +89,56 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
             stamp.st_mtime_ns,
             stamp.st_ctime_ns,
         )
+
+    def test_forget_only_stale_local_history(self):
+        active = "http://subordinate.example.invalid"
+        stale = "internal:old"
+        self.state_file.write_text(
+            json.dumps(
+                {
+                    "requests": {
+                        "movie": {"subordinates": {active: {"id": 3}, stale: {"id": 4}}}
+                    },
+                    "failed": {"movie||" + stale: {}, "movie||" + active: {}},
+                }
+            )
+        )
+        with patch.object(sync, "_seerr_req") as network:
+            with self.assertRaises(RuntimeError):
+                sync.forget_subordinate(active)
+            with sync._CYCLE_LOCK, self.assertRaises(RuntimeError):
+                sync.forget_subordinate(stale)
+            self.assertEqual(sync.forget_subordinate(stale), 2)
+            self.assertEqual(sync.forget_subordinate(stale), 0)
+            network.assert_not_called()
+        state = json.loads(self.state_file.read_text())
+        self.assertEqual(
+            state["requests"]["movie"]["subordinates"], {active: {"id": 3}}
+        )
+        self.assertEqual(state["failed"], {"movie||" + active: {}})
+
+    def test_conflict_rechecks_changed_source_without_owning_remote_request(self):
+        request = {"id": 42, "status": 2, "media": {"mediaType": "movie", "tmdbId": 42}}
+        self.poll.return_value = [request]
+        with (
+            patch.object(
+                sync, "_create_request", return_value=(None, "already_exists")
+            ) as create,
+            patch.object(sync, "_delete_request") as delete,
+        ):
+            sync.run_sync_cycle()
+            sync.run_sync_cycle()
+            create.assert_called_once()
+            request["id"] = 44
+            sync.run_sync_cycle()
+            self.assertEqual(create.call_count, 2)
+            self.poll.return_value = None
+            before = self.state_identity()
+            sync.run_sync_cycle()
+            self.assertEqual(before, self.state_identity())
+            self.poll.return_value = []
+            sync.run_sync_cycle()
+            delete.assert_not_called()
 
     def test_admitted_backup_defers_all_sync_io_then_next_cycle_writes(self):
         entered, release = threading.Event(), threading.Event()
@@ -187,13 +238,13 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
                 original = {"one||a": {}, "one||b": {}, "two||a": {}}
                 self.state_file.write_text(json.dumps({"failed": original}))
                 cycle = sync._load_sync_state()
-                baseline = cycle["failed"].copy()
-                sync.clear_sync_failures(fingerprint)
-                cycle["failed"]["one||b"] = {}
+                baseline = copy.deepcopy(cycle)
+                sync.clear_failed_sync_requests(fingerprint)
+                cycle["failed"]["one||b"] = {"attempt": 2}
                 cycle["failed"]["new||a"] = {}
                 cycle["requests"] = {"updated": {}}
                 sync._save_sync_state(cycle, baseline)
-                saved = sync.read_sync_state()
+                saved = json.loads(self.state_file.read_text())
                 expected = {"one||b", "new||a"}
                 if fingerprint:
                     expected.add("two||a")
@@ -203,7 +254,8 @@ class SeerrBackupAdmissionTests(unittest.TestCase):
     def test_failed_atomic_replace_preserves_previous_checkpoint(self):
         before = self.state_file.read_bytes()
         with patch("utils.private_files.os.replace", side_effect=OSError("busy")):
-            sync._save_sync_state({"failed": {}}, {})
+            with self.assertRaisesRegex(OSError, "busy"):
+                sync._save_sync_state({"failed": {}}, {})
         self.assertEqual(self.state_file.read_bytes(), before)
 
     def test_unreadable_checkpoint_is_not_overwritten_as_empty(self):

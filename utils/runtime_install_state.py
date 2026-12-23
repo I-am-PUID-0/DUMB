@@ -44,6 +44,7 @@ RELEASE_SERVICES = frozenset(
         "bazarr",
         "sonarr",
         "radarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "readarr",

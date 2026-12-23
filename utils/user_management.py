@@ -35,6 +35,8 @@ NETWORK_FILESYSTEM_TYPES = {
     "sshfs",
 }
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
+MANAGED_CONFIG_MAX_ENTRIES = 100000
+MANAGED_CONFIG_MAX_DEPTH = 64
 PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
     {
         ".dumb-setup",
@@ -416,7 +418,7 @@ def chown_single(path, user_id, group_id):
     except Exception as error:
         message = f"Error changing ownership of '{path}': {error}"
         logger.error(message)
-        return False, message
+        raise RuntimeError(message) from error
 
 
 def _decode_mountinfo_path(value):
@@ -491,7 +493,10 @@ def _chown_discovered_entry(path, user_id, group_id):
         raise
 
 
-def chown_recursive(directory, user_id, group_id):
+def chown_recursive(
+    directory, user_id, group_id, *, allow_mounted_root_descendants=False
+):
+    """Repair descendants, optionally beneath a root mount checked by the caller."""
     try:
         try:
             root_stat = os.lstat(directory)
@@ -504,7 +509,7 @@ def chown_recursive(directory, user_id, group_id):
         mounted_paths = {
             os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
         }
-        if root_path in mounted_paths:
+        if root_path in mounted_paths and not allow_mounted_root_descendants:
             if (root_stat.st_uid, root_stat.st_gid) == (user_id, group_id):
                 return True, None
             return False, (
@@ -547,7 +552,9 @@ def chown_recursive(directory, user_id, group_id):
                 directory, followlinks=False, onerror=record_walk_error
             ):
                 root_abs = os.path.normpath(os.path.abspath(root))
-                if root_abs in mounted_paths:
+                if root_abs in mounted_paths and not (
+                    allow_mounted_root_descendants and root_abs == root_path
+                ):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -566,6 +573,8 @@ def chown_recursive(directory, user_id, group_id):
                         )
                     )
                     submitted += 1
+                    if len(pending) >= max_workers * 4:
+                        finish_pending()
                 dirs[:] = safe_dirs
                 for name in files:
                     entry_path = os.path.join(root, name)
@@ -580,8 +589,8 @@ def chown_recursive(directory, user_id, group_id):
                         )
                     )
                     submitted += 1
-                if len(pending) >= max_workers * 4:
-                    finish_pending()
+                    if len(pending) >= max_workers * 4:
+                        finish_pending()
 
             pending.append(
                 (directory, executor.submit(chown_single, directory, user_id, group_id))
@@ -645,6 +654,8 @@ def _chown_config_entry_at(directory_fd, name, user_id, group_id, config_mount_i
         return
     if info.st_uid == user_id and info.st_gid == group_id:
         return
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Refusing to change shared file ownership: {name}")
     os.chown(
         name,
         user_id,
@@ -712,14 +723,8 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
 
         checked = 0
         repaired = 0
-
-        def record_checked():
-            nonlocal checked
-            checked += 1
-            if checked > 100000:
-                raise ValueError(
-                    "Managed config tree exceeds the 100000-entry startup repair limit."
-                )
+        depth_skipped = 0
+        entry_limit_reached = False
 
         for current_root, directories, files, directory_fd in os.fwalk(
             directory, topdown=True, follow_symlinks=False
@@ -728,12 +733,19 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                 raise ValueError("Config mount changed during ownership repair.")
             relative_root = os.path.relpath(current_root, directory)
             depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
-            if depth > 64:
-                raise ValueError(
-                    "Managed config tree exceeds the 64-level depth limit."
-                )
+            if depth > MANAGED_CONFIG_MAX_DEPTH:
+                # Bound one startup's work without making a large but otherwise
+                # usable installation fail to start. fwalk will not descend
+                # further into this branch; other siblings remain checkable.
+                directories[:] = []
+                depth_skipped += 1
+                continue
+            if relative_root == ".":
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
             info = os.fstat(directory_fd)
-            record_checked()
             if info.st_uid != user_id or info.st_gid != group_id:
                 os.fchown(directory_fd, user_id, group_id)
                 updated = os.fstat(directory_fd)
@@ -743,7 +755,20 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                     )
                 repaired += 1
 
+            # The installer owns this cache, including shared pnpm store inodes.
+            # Leave sibling application caches under normal ownership checks.
+            if (
+                relative_root == "."
+                and Path(directory).name == ".cache"
+                and "dumb" in directories
+            ):
+                directories.remove("dumb")
+
             for name in tuple(directories):
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
                 child_info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
                 if stat.S_ISLNK(child_info.st_mode) or not stat.S_ISDIR(
                     child_info.st_mode
@@ -752,7 +777,6 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                     _chown_config_entry_at(
                         directory_fd, name, user_id, group_id, config_mount_id
                     )
-                    record_checked()
                     continue
 
                 child_fd = os.open(name, flags, dir_fd=directory_fd)
@@ -774,13 +798,37 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
                         "its ownership is managed by the host.",
                         os.path.join(current_root, name),
                     )
-                    record_checked()
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
 
             for name in files:
+                if checked >= MANAGED_CONFIG_MAX_ENTRIES:
+                    entry_limit_reached = True
+                    break
+                checked += 1
                 _chown_config_entry_at(
                     directory_fd, name, user_id, group_id, config_mount_id
                 )
-                record_checked()
+
+            if entry_limit_reached:
+                directories[:] = []
+                break
+
+        if depth_skipped:
+            logger.warning(
+                "Config ownership check for %s skipped %s branch(es) deeper than %s levels.",
+                directory,
+                depth_skipped,
+                MANAGED_CONFIG_MAX_DEPTH,
+            )
+        if entry_limit_reached:
+            logger.warning(
+                "Config ownership check for %s stopped after %s entries; remaining entries were left unchanged.",
+                directory,
+                checked,
+            )
 
         logger.debug(
             "Config ownership check for %s checked %s entries and repaired %s.",
@@ -1059,7 +1107,7 @@ def migrate_and_symlink(
         if not os.path.exists(data_path):
             os.makedirs(data_path, exist_ok=True)
             logger.debug(f"Created data path: {data_path}")
-            chown_recursive(data_path, user_id, group_id)
+            _require_ownership(chown_recursive(data_path, user_id, group_id), data_path)
 
         def empty_dir(path):
             return not os.path.exists(path) or (
@@ -1077,7 +1125,9 @@ def migrate_and_symlink(
                     shutil.copytree(
                         original_path, data_path, dirs_exist_ok=True, symlinks=True
                     )
-                    chown_recursive(data_path, user_id, group_id)
+                    _require_ownership(
+                        chown_recursive(data_path, user_id, group_id), data_path
+                    )
                     original_size = sum(
                         os.path.getsize(os.path.join(root, file))
                         for root, _, files in os.walk(original_path)
@@ -1197,6 +1247,7 @@ def migrate_symlinks():
                 ("/emby", os.path.join(data_root, "emby")),
                 ("/sonarr", os.path.join(data_root, "sonarr")),
                 ("/radarr", os.path.join(data_root, "radarr")),
+                ("/sportarr", os.path.join(data_root, "sportarr")),
                 ("/lidarr", os.path.join(data_root, "lidarr")),
                 ("/prowlarr", os.path.join(data_root, "prowlarr")),
                 ("/readarr", os.path.join(data_root, "readarr")),
@@ -1341,22 +1392,6 @@ def create_system_user(username="DUMB"):
             f"Group check/creation took {group_check_end - group_check_start:.2f} seconds"
         )
 
-        if existing_user is not None:
-            ensure_gpu_group_membership(username)
-            ok, error = chown_startup_directory(
-                "/config",
-                user_id,
-                group_id,
-                controller_owned_entries=CONTROLLER_OWNED_CONFIG_ENTRIES,
-            )
-            if not ok:
-                raise RuntimeError(
-                    error or "Could not repair managed config ownership."
-                )
-            _prepare_managed_cli_runtime()
-            migrate_symlinks()
-            return
-
         home_dir = f"/home/{username}"
         os.makedirs(home_dir, exist_ok=True)
         if existing_user is not None:
@@ -1396,13 +1431,35 @@ def create_system_user(username="DUMB"):
         rclone_instances = config.get("rclone", {}).get("instances", {})
 
         chown_start = time.time()
-        _require_ownership(chown_single(zurg_dir, user_id, group_id), zurg_dir)
+        # Create the managed fallback directory before checking its ownership.
+        # Otherwise chown_single() treats the missing path as a no-op and the
+        # directory is then created with root ownership below.
         os.makedirs(debrid_mount_base_dir, exist_ok=True)
+        mounted_paths = {
+            os.path.normpath(os.path.abspath(path)) for path in _mounted_paths()
+        }
+        for path in (zurg_dir, debrid_mount_base_dir):
+            normalized = os.path.normpath(os.path.abspath(path))
+            ownership = (
+                chown_recursive(path, user_id, group_id)
+                if normalized in mounted_paths
+                else chown_single(path, user_id, group_id)
+            )
+            _require_ownership(ownership, path)
+        normalized_log_dir = os.path.normpath(os.path.abspath(log_dir))
+        if normalized_log_dir in mounted_paths:
+            # Repair the exact managed log mount root before recursive ownership
+            # traversal skips mounted roots. Nested mounts remain untouched.
+            _require_ownership(chown_single(log_dir, user_id, group_id), log_dir)
         _require_ownership(
-            chown_single(debrid_mount_base_dir, user_id, group_id),
-            debrid_mount_base_dir,
+            chown_recursive(
+                log_dir,
+                user_id,
+                group_id,
+                allow_mounted_root_descendants=normalized_log_dir in mounted_paths,
+            ),
+            log_dir,
         )
-        _require_ownership(chown_recursive(log_dir, user_id, group_id), log_dir)
         config_ownership_ok, config_ownership_error = chown_startup_directory(
             config_dir,
             user_id,

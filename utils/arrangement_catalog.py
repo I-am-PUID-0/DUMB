@@ -59,6 +59,7 @@ ROLES = {
         (
             "radarr",
             "sonarr",
+            "sportarr",
             "lidarr",
             "chaptarr",
             "whisparr",
@@ -67,6 +68,7 @@ ROLES = {
             "profilarr",
             "bazarr",
             "maintainerr",
+            "kometa",
         ),
     ),
     "media-playback": (
@@ -77,6 +79,8 @@ ROLES = {
             "emby",
             "silo",
             "audiobookshelf",
+            "navidrome",
+            "kavita",
             "mediastorm",
             "aiostreams",
         ),
@@ -104,6 +108,7 @@ CORE_KEYS = frozenset(
         "riven_backend",
         "radarr",
         "sonarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "whisparr",
@@ -123,6 +128,9 @@ OPTIONAL_KEYS = frozenset(
         "bazarr",
         "pulsarr",
         "maintainerr",
+        "kometa",
+        "navidrome",
+        "kavita",
         "aiostreams",
         "audiobookshelf",
         "chaptarr",
@@ -137,6 +145,9 @@ ARR_KEYS = frozenset(("radarr", "sonarr", "lidarr", "whisparr"))
 MEDIA_KEYS = frozenset(("plex", "jellyfin", "emby", "audiobookshelf", "silo"))
 PROVIDER_KEYS = frozenset(("decypharr", "infinidysk", "altmount"))
 SERVICE_NAMES = {
+    "navidrome": "Navidrome",
+    "kavita": "Kavita",
+    "kometa": "Kometa",
     "aiostreams": "AIOStreams",
     "altmount": "AltMount",
     "audiobookshelf": "Audiobookshelf",
@@ -144,13 +155,14 @@ SERVICE_NAMES = {
     "authelia": "Authelia",
     "bazarr": "Bazarr",
     "cli_battery": "CLI Battery",
-    "cli_debrid": "CLI Debrid",
+    "cli_debrid": "Clyde",
     "cloudflared": "Cloudflared",
     "decypharr": "Decypharr",
     "emby": "Emby",
     "infinidysk": "InfiniDysk",
     "jellyfin": "Jellyfin",
     "silo": "Silo Server",
+    "sportarr": "Sportarr",
     "lidarr": "Lidarr",
     "chaptarr": "Chaptarr",
     "maintainerr": "Maintainerr",
@@ -181,6 +193,20 @@ SERVICE_NAMES = {
 # These are actual user tasks. A process becoming ready never completes them.
 # (id, label, actionable instructions, required)
 MANUAL_TASKS = {
+    "sportarr": (
+        (
+            "account",
+            "Set up Sportarr authentication",
+            "Open Sportarr and secure the native account. DUMB sign-in does not protect a directly exposed port.",
+            True,
+        ),
+        (
+            "sports_library",
+            "Test one sports replay",
+            "Verify the indexers, choose a league and a sports root, then check one authorized import, its link target and playback in the media server.",
+            True,
+        ),
+    ),
     "chaptarr": (
         (
             "account",
@@ -330,8 +356,8 @@ MANUAL_TASKS = {
     "cli_debrid": (
         (
             "native_setup",
-            "Complete CLI Debrid setup",
-            "Open CLI Debrid and select content sources, collection mode, mount/library paths and scraper choices. Current sources integrate metadata Battery; older pinned sources may need its standalone companion. Existing settings are preserved.",
+            "Complete Clyde setup",
+            "Open Clyde (formerly CLI Debrid) and select content sources, collection mode, mount/library paths and scraper choices. Current sources integrate metadata Battery; older pinned sources may need its standalone companion. Existing settings are preserved.",
             True,
         ),
     ),
@@ -424,6 +450,30 @@ MANUAL_TASKS = {
             "watchlists",
             "Review and activate Pulsarr watchlists",
             "Choose friend visibility, profile/root/default routing and notifications, then explicitly start the workflow or enable autostart.",
+            True,
+        ),
+    ),
+    "navidrome": (
+        (
+            "music_setup",
+            "Set up Navidrome",
+            "Create or sign in as the administrator, check the mounted music folder and verify that an album scans and plays.",
+            True,
+        ),
+    ),
+    "kavita": (
+        (
+            "reader_setup",
+            "Set up Kavita",
+            "Sign in as administrator, create a library using the mounted books or comics folder, and open a title. The application data directory is not the library.",
+            True,
+        ),
+    ),
+    "kometa": (
+        (
+            "metadata_setup",
+            "Configure Kometa before its scheduled run",
+            "In Service Config, review the YAML, configure Plex and TMDb credentials and scope rules to a test library. Check the logs and verify the result in Plex. Kometa has no web UI.",
             True,
         ),
     ),
@@ -545,6 +595,8 @@ def service_roles(key: str) -> list[dict]:
 
 
 def docs_url(key: str) -> str:
+    if key in {"navidrome", "kavita", "kometa"}:
+        return f"https://dumbarr.com/services/optional/#{key}"
     if key == "plex":
         return "https://dumbarr.com/services/core/plex-media-server/"
     if key == "postgres":

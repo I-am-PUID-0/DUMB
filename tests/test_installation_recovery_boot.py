@@ -63,6 +63,9 @@ class RecoveryBootTests(unittest.TestCase):
             },
         ).start()
         handler = SimpleNamespace(
+            _service_lifecycle_lock=threading.RLock(),
+            _service_reset_in_progress=False,
+            _service_start_inflight=0,
             start_auto_restart_monitor=Mock(
                 side_effect=lambda: events.append("auto_restart")
             ),
@@ -121,6 +124,7 @@ class RecoveryBootTests(unittest.TestCase):
                     )
                 ),
                 "frontend_entrypoint_exists": Mock(return_value=True),
+                "sync_frontend_source_from_image": Mock(),
                 "start_fastapi_process": Mock(),
             },
         )
@@ -206,6 +210,34 @@ class RecoveryBootTests(unittest.TestCase):
                 "wait",
             ],
         )
+        ns["sync_frontend_source_from_image"].assert_not_called()
+
+    def test_frontend_image_sync_runs_after_recovery_gate_before_normal_workers(self):
+        ns, _, handler, _, _, events, _ = self.namespace()
+        ns["sync_frontend_source_from_image"].side_effect = (
+            lambda *_args, **_kwargs: events.append("frontend_sync")
+        )
+
+        def stop_after_auto_restart():
+            events.append("auto_restart")
+            raise StopBoot()
+
+        handler.start_auto_restart_monitor.side_effect = stop_after_auto_restart
+        with self.assertRaises(StopBoot):
+            ns["main"]()
+
+        self.assertLess(
+            events.index("initialize_controller"), events.index("frontend_sync")
+        )
+        self.assertLess(
+            events.index("frontend_sync"), events.index("dependencies_normal")
+        )
+        self.assertLess(
+            events.index("dependencies_normal"), events.index("auto_restart")
+        )
+        ns["sync_frontend_source_from_image"].assert_called_once_with(
+            ns["config"], logger=ns["logger"]
+        )
 
     def test_unreadable_major_recovery_state_holds_normal_startup_without_secrets(self):
         ns, _, handler, _, users, _, _ = self.namespace()
@@ -258,6 +290,12 @@ class RecoveryBootTests(unittest.TestCase):
             for node in handler_class.body
             if isinstance(node, ast.FunctionDef) and node.name == "start_process"
         )
+        start_with_admission = next(
+            node
+            for node in handler_class.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_start_process_with_admission"
+        )
         keys = {
             "Customized dashboard": "dumb_frontend",
             "Example Arr": "radarr",
@@ -273,9 +311,14 @@ class RecoveryBootTests(unittest.TestCase):
         }
         exec(  # noqa: S102
             compile(
-                ast.Module(body=[start], type_ignores=[]), str(process_source), "exec"
+                ast.Module(body=[start_with_admission, start], type_ignores=[]),
+                str(process_source),
+                "exec",
             ),
             method_namespace,
+        )
+        handler._start_process_with_admission = MethodType(
+            method_namespace["_start_process_with_admission"], handler
         )
         handler.start_process = MethodType(method_namespace["start_process"], handler)
         handler._start_process_admitted = Mock(return_value=(True, None))

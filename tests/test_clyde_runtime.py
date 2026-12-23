@@ -427,7 +427,9 @@ class ClydeRuntimeTests(unittest.TestCase):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             listener.bind(str(path))
             listener.listen(1)
-            with self.assertRaisesRegex(ValueError, "already running"):
+            with self.assertRaisesRegex(
+                ValueError, "active but its saved process does not match"
+            ):
                 self.prepare()
             self.assertTrue(path.exists())
         self.prepare()

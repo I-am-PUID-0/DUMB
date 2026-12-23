@@ -415,7 +415,11 @@ def apply_external_link(
                 else (
                     "External connection fields were read back. Review and enable the native synchronization or search policy when ready."
                     if not active
-                    else "The external companion connection was read back and tested."
+                    else (
+                        "The NeutArr connection was read back and enabled; this adapter did not run a live connection test."
+                        if family == "neutarr"
+                        else "The external companion connection was read back and tested."
+                    )
                 )
             ),
             "evidence": {

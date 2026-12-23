@@ -14,6 +14,7 @@ import defusedxml.ElementTree as ET
 from utils.arrangement_http import ApiClient, ApiError
 from utils.arrangement_inputs import resolve_provider_inputs
 from utils.arrangement_plan import resource_config
+from utils.service_lifecycle import service_start_admission
 
 
 def _result(execution, verification="not_checked", reason="", **extra):
@@ -76,6 +77,11 @@ class ArrangementRuntime:
             return json.load(handle)
 
     def start(self, payload):
+        handler = self.process_handler or getattr(self.updater, "process_handler", None)
+        with service_start_admission(handler, "DUMB arrangement"):
+            return self._start_admitted(payload)
+
+    def _start_admitted(self, payload):
         from api.routers.process import UnifiedStartRequest, _run_startup
         from utils.arrangement_plan import project_configuration
         from utils.arrangement_providers import validate_connection_budgets
@@ -130,6 +136,20 @@ class ArrangementRuntime:
                 key for key in requested.get("optional_services", []) if key in allowed
             ]
             resources = list(allowed_resources.values())
+            selected = {
+                r["instance_key"] for r in resources if r["service_key"] == "kometa"
+            }
+            if selected:
+                requested["optional_services"].append("kometa")
+                options = (requested.get("optional_service_options") or {}).get(
+                    "kometa", {}
+                )
+                if "instances" in options:
+                    options["instances"] = [
+                        row
+                        for row in options["instances"]
+                        if row["instance_name"] in selected
+                    ]
         for resource in resources:
             rid, key = resource["id"], resource["service_key"]
             choices = {
@@ -198,7 +218,8 @@ class ArrangementRuntime:
             {
                 r["id"]
                 for r in resources
-                if r["service_key"] in {"radarr", "sonarr", "lidarr", "whisparr"}
+                if r["service_key"]
+                in {"radarr", "sonarr", "lidarr", "sportarr", "whisparr"}
             }
         ):
             result = _run_startup(
@@ -309,6 +330,17 @@ class ArrangementRuntime:
         )
 
     def apply(self, action, payload, operation="apply"):
+        handler = self.process_handler or getattr(self.updater, "process_handler", None)
+        process_name = (
+            action.get("process_name")
+            or action.get("service_key")
+            or action.get("source")
+            or "DUMB arrangement action"
+        )
+        with service_start_admission(handler, process_name):
+            return self._apply_admitted(action, payload, operation)
+
+    def _apply_admitted(self, action, payload, operation="apply"):
         if operation == "start":
             operation = "apply"
         return self._normalise_outcome(
@@ -962,7 +994,9 @@ class ArrangementRuntime:
             )
         version = "v1" if action["service_key"] == "lidarr" else "v3"
         try:
-            response = client.get(f"/api/{version}/downloadclient")
+            sports = action["service_key"] == "sportarr"
+            prefix = "/api" if sports else f"/api/{version}"
+            response = client.get(f"{prefix}/downloadclient")
             if response.status_code in {401, 403}:
                 return _result(
                     "waiting_input",
@@ -984,7 +1018,7 @@ class ArrangementRuntime:
                 for item in clients
                 if isinstance(item, dict)
                 and str(item.get("name", "")).lower() in names.get(provider, {provider})
-                and item.get("enable", True)
+                and item.get("enabled" if sports else "enable", True)
             ]
             if not matches:
                 return _result(
@@ -1014,6 +1048,21 @@ class ArrangementRuntime:
                     for f in item.get("fields", [])
                     if isinstance(f, dict)
                 }
+                if sports:
+                    from utils.sportarr_settings import CLIENT_TYPES, SYMLINK
+
+                    if (
+                        item.get("type") != CLIENT_TYPES.get(item["name"].lower())
+                        or item.get("postImportMode") != SYMLINK
+                        or item.get("useSsl")
+                    ):
+                        return _result(
+                            "waiting_input",
+                            "failed",
+                            "Review the Sportarr client type and symlink import policy.",
+                            retryable=False,
+                        )
+                    fields = item
                 categories = [
                     value
                     for key, value in fields.items()
@@ -1040,7 +1089,7 @@ class ArrangementRuntime:
                         "The existing client endpoint or per-instance category differs from the selected arrangement. Review the existing connection before adopting it.",
                         retryable=False,
                     )
-                result = client.post(f"/api/{version}/downloadclient/test", json=item)
+                result = client.post(f"{prefix}/downloadclient/test", json=item)
                 if result.status_code not in {200, 201, 204}:
                     return _result(
                         "waiting_dependency",
@@ -1050,6 +1099,16 @@ class ArrangementRuntime:
                     )
                 if result.content:
                     findings = result.json()
+                    if sports and (
+                        not isinstance(findings, dict)
+                        or findings.get("success") is not True
+                    ):
+                        return _result(
+                            "waiting_dependency",
+                            "failed",
+                            "Sportarr could not verify this client.",
+                            retryable=True,
+                        )
                     if isinstance(findings, list) and findings:
                         return _result(
                             "waiting_input",
@@ -1071,7 +1130,7 @@ class ArrangementRuntime:
                     action["service_key"],
                     action.get("instance_key"),
                 )
-                roots_response = client.get(f"/api/{version}/rootfolder")
+                roots_response = client.get(f"{prefix}/rootfolder")
                 roots_response.raise_for_status()
                 roots = roots_response.json()
                 if not isinstance(roots, list) or not any(
@@ -1085,6 +1144,13 @@ class ArrangementRuntime:
                         "failed",
                         "The expected per-instance import root was not read back from the Arr.",
                         retryable=True,
+                    )
+                if sports:
+                    return _result(
+                        "already_present",
+                        "passed",
+                        "Sportarr's client test passed and the sports root and symlink policy were read back. Import and playback remain separate checks.",
+                        evidence={**evidence, "root_path": expected},
                     )
                 permissions_response = client.get(
                     f"/api/{version}/config/mediamanagement"

@@ -329,7 +329,10 @@ class ServiceUiMetadataTests(unittest.TestCase):
 
 class ServiceUiToggleTests(unittest.TestCase):
     def setUp(self):
-        from starlette.concurrency import run_in_threadpool
+        from utils.lifecycle_guard import StopRefused, require_stopped
+
+        async def run_in_threadpool(function, *args, **kwargs):
+            return await asyncio.to_thread(function, *args, **kwargs)
 
         class HTTPException(Exception):
             def __init__(self, status_code=500, detail=None):
@@ -340,8 +343,8 @@ class ServiceUiToggleTests(unittest.TestCase):
         path = Path(__file__).parents[1] / "api" / "routers" / "config.py"
         source = ast.parse(path.read_text())
         names = {
-            "_normalize_direct_url_for_host",
-            "_toggle_service_ui_sync",
+            "_worker",
+            "_serialized_ui_write",
             "toggle_service_ui",
         }
         nodes = [
@@ -351,7 +354,19 @@ class ServiceUiToggleTests(unittest.TestCase):
             and node.name in names
         ]
         for node in nodes:
-            node.decorator_list = []
+            if node.name == "toggle_service_ui":
+                # Keep the real serialized worker wrapper while omitting only
+                # FastAPI's route registration from this isolated fixture.
+                node.decorator_list = [
+                    decorator
+                    for decorator in node.decorator_list
+                    if not (
+                        isinstance(decorator, ast.Call)
+                        and isinstance(decorator.func, ast.Attribute)
+                        and isinstance(decorator.func.value, ast.Name)
+                        and decorator.func.value.id == "config_router"
+                    )
+                ]
 
         self.logger = Mock()
         self.process_handler = Mock()
@@ -377,7 +392,10 @@ class ServiceUiToggleTests(unittest.TestCase):
             "Depends": lambda dependency: None,
             "HTTPException": HTTPException,
             "run_in_threadpool": run_in_threadpool,
-            "_service_ui_toggle_lock": threading.Lock(),
+            "wraps": wraps,
+            "CONFIGURATION_WRITE_LOCK": threading.RLock(),
+            "StopRefused": StopRefused,
+            "require_stopped": require_stopped,
             "get_process_handler": lambda: self.process_handler,
             "get_logger": lambda: self.logger,
             "get_optional_current_user": lambda: None,
@@ -388,7 +406,10 @@ class ServiceUiToggleTests(unittest.TestCase):
             "get_traefik_dynamic_config_dir": lambda: Path("/example/dynamic"),
             "ensure_ui_services_config": self.ensure,
             "setup_traefik": self.setup,
-            "_normalize_direct_url": lambda service, request: service,
+            "_normalize_direct_url": lambda service, request: {
+                **service,
+                "direct_url": "https://dumb.example:8080/",
+            },
             "logger": self.logger,
         }
         code = compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec")
@@ -450,7 +471,7 @@ class ServiceUiToggleTests(unittest.TestCase):
 
         self.assertTrue(responsive_before_release.is_set())
         self.assertTrue(self.config["traefik"]["enabled"])
-        self.save_config.assert_called_once_with()
+        self.save_config.assert_called_once_with(process_name="Traefik")
         self.ensure.assert_called_once_with("/example/config")
         self.setup.assert_called_once_with(self.process_handler)
         self.process_handler.stop_process.assert_called_once_with("Traefik")
@@ -464,7 +485,7 @@ class ServiceUiToggleTests(unittest.TestCase):
         result = self.toggle(False)
 
         self.assertFalse(self.config["traefik"]["enabled"])
-        self.save_config.assert_called_once_with()
+        self.save_config.assert_called_once_with(process_name="Traefik")
         self.ensure.assert_called_once_with("/example/config")
         self.setup.assert_not_called()
         self.process_handler.stop_process.assert_called_once_with("Traefik")
@@ -481,8 +502,8 @@ class ServiceUiToggleTests(unittest.TestCase):
             self.toggle(True)
 
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertIn("Traefik", raised.exception.detail)
-        self.assertIn("process group remains active", raised.exception.detail)
+        self.assertIn("Check Traefik", raised.exception.detail)
+        self.logger.error.assert_called_once()
         self.assertFalse(self.config["traefik"]["enabled"])
         self.save_config.assert_not_called()
         self.ensure.assert_not_called()
@@ -496,7 +517,7 @@ class ServiceUiToggleTests(unittest.TestCase):
             self.toggle(False)
 
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertIn("Traefik", raised.exception.detail)
+        self.assertIn("Check Traefik", raised.exception.detail)
         self.assertFalse(self.config["traefik"]["enabled"])
         self.save_config.assert_not_called()
         self.ensure.assert_not_called()
@@ -527,7 +548,7 @@ class ServiceUiToggleTests(unittest.TestCase):
                 self._lock.release()
 
         toggle_lock = AttemptTrackingLock()
-        self.namespace["_service_ui_toggle_lock"] = toggle_lock
+        self.namespace["CONFIGURATION_WRITE_LOCK"] = toggle_lock
 
         def blocking_setup(_process_handler):
             actions.append("setup-start")

@@ -6,8 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
-
 from api.routers import metrics as metrics_router
 
 
@@ -18,6 +16,14 @@ class PrometheusMetricsRouterTests(unittest.TestCase):
                 authorization=authorization, collector=collector
             )
         )
+
+    def assert_endpoint_error(self, expected_status, authorization, collector):
+        try:
+            self.run_endpoint(authorization, collector)
+        except Exception as error:
+            self.assertEqual(getattr(error, "status_code", None), expected_status)
+            return error
+        self.fail(f"Expected HTTP {expected_status} from the Prometheus endpoint")
 
     def test_endpoint_is_disabled_without_a_scrape_token(self):
         collector = type("Collector", (), {})()
@@ -30,10 +36,9 @@ class PrometheusMetricsRouterTests(unittest.TestCase):
                 ),
                 patch.dict(os.environ, {"DUMB_PROMETHEUS_TOKEN": "  "}),
             ):
-                with self.assertRaises(HTTPException) as error:
-                    self.run_endpoint("Bearer any-token", collector)
+                error = self.assert_endpoint_error(404, "Bearer any-token", collector)
 
-        self.assertEqual(error.exception.status_code, 404)
+        self.assertEqual(error.status_code, 404)
 
     def test_endpoint_rejects_missing_or_incorrect_bearer_tokens(self):
         collector = type("Collector", (), {})()
@@ -53,12 +58,10 @@ class PrometheusMetricsRouterTests(unittest.TestCase):
                     "Bearer inválido",
                 ):
                     with self.subTest(authorization=authorization):
-                        with self.assertRaises(HTTPException) as error:
-                            self.run_endpoint(authorization, collector)
-                        self.assertEqual(error.exception.status_code, 401)
-                        self.assertEqual(
-                            error.exception.headers["WWW-Authenticate"], "Bearer"
+                        error = self.assert_endpoint_error(
+                            401, authorization, collector
                         )
+                        self.assertEqual(error.headers["WWW-Authenticate"], "Bearer")
 
     def test_valid_bearer_returns_only_system_metrics(self):
         system = {
@@ -102,9 +105,7 @@ class PrometheusMetricsRouterTests(unittest.TestCase):
                 ),
                 patch.dict(os.environ, {"DUMB_PROMETHEUS_TOKEN": "env-secret"}),
             ):
-                with self.assertRaises(HTTPException) as error:
-                    self.run_endpoint("Bearer env-secret", collector)
-                self.assertEqual(error.exception.status_code, 401)
+                self.assert_endpoint_error(401, "Bearer env-secret", collector)
                 response = self.run_endpoint("Bearer docker-secret", collector)
 
         self.assertIn("text/plain", response.headers["content-type"])

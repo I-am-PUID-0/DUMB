@@ -120,7 +120,9 @@ def ensure_private_kavita_data_dir(config: dict) -> Path:
 
 
 def kavita_appsettings_path(data_dir: str | Path) -> Path:
-    return Path(data_dir) / "config" / "appsettings.json"
+    # runtime/config is a symlink to data_dir, so Kavita's
+    # runtime/config/appsettings.json lives directly under persistent data.
+    return Path(data_dir) / "appsettings.json"
 
 
 def _read_appsettings(path: Path) -> dict:
@@ -153,32 +155,71 @@ def _atomic_write_appsettings(path: Path, value: dict) -> None:
         raise KavitaConfigurationError(
             "Kavita appsettings.json cannot be a symbolic link."
         )
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=".appsettings-", suffix=".tmp", dir=path.parent
-    )
     try:
+        existing = path.lstat()
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and not stat.S_ISREG(existing.st_mode):
+        raise KavitaConfigurationError(
+            "Kavita appsettings.json must be a regular file."
+        )
+
+    descriptor = -1
+    temporary = None
+    handle = None
+    try:
+        descriptor, temporary = tempfile.mkstemp(
+            prefix=".appsettings-", suffix=".tmp", dir=path.parent
+        )
+        if existing is not None and os.name != "nt":
+            # Atomic replacement creates a new inode. Keep the service user's
+            # ownership so root-run setup does not strand Kavita after restart.
+            os.fchown(descriptor, existing.st_uid, existing.st_gid)
         os.fchmod(descriptor, 0o600)
-        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        # fdopen takes ownership only after it succeeds. Keep the descriptor
+        # tracked until then, and never close it directly after the file object
+        # has become its owner.
+        handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        descriptor = -1
+        try:
             json.dump(value, handle, indent=2, ensure_ascii=False)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
+        finally:
+            # fdopen owns the descriptor now. Close only through its file
+            # object, exactly once, even when serialization or fsync fails.
+            handle.close()
         os.replace(temporary, path)
         path.chmod(0o600)
-    except Exception:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-        raise
+    finally:
+        if descriptor >= 0:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
-def sync_kavita_appsettings(data_dir: str | Path, port: int) -> bool:
+def sync_kavita_appsettings(
+    data_dir: str | Path, port: int, runtime: str | Path | None = None
+) -> bool:
     """Keep the DUMB-managed listener and proxy prefix while preserving other settings."""
     path = kavita_appsettings_path(data_dir)
     if not path.exists() and not path.is_symlink():
-        return False
-    settings = _read_appsettings(path)
+        if runtime is None:
+            return False
+        # Kavita would move this file out of the controller-owned runtime.
+        # Seed private data instead; never grant the service runtime write access.
+        settings = _read_appsettings(Path(runtime) / "appsettings-init.json")
+        if not isinstance(settings.get("TokenKey"), str):
+            raise KavitaConfigurationError("Invalid Kavita first-run template.")
+    else:
+        settings = _read_appsettings(path)
     settings["Port"] = int(port)
     settings["BaseUrl"] = KAVITA_BASE_URL
     _atomic_write_appsettings(path, settings)

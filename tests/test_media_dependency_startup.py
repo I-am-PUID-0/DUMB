@@ -2,6 +2,7 @@
 
 import ast
 import copy
+import importlib
 from contextlib import contextmanager
 from pathlib import Path
 import threading
@@ -51,8 +52,10 @@ class MediaDependencyStartupTests(unittest.TestCase):
     def test_profilarr_only_waits_after_incomplete_sync(self):
         scope = main_functions()
         scope["time"] = Mock()
-        with patch(
-            "utils.profilarr_settings.patch_profilarr_config",
+        profilarr_settings = importlib.import_module("utils.profilarr_settings")
+        with patch.object(
+            profilarr_settings,
+            "patch_profilarr_config",
             side_effect=[(True, None), (False, "waiting"), (True, None)],
         ) as sync:
             scope["_run_profilarr_sync_retries"]("profilarr")
@@ -91,6 +94,9 @@ class MediaDependencyStartupTests(unittest.TestCase):
         self.handler = object.__new__(ProcessHandler)
         self.handler.logger = Mock()
         self.handler.startup_lock = threading.RLock()
+        self.handler._service_lifecycle_lock = threading.Lock()
+        self.handler._service_start_inflight = 0
+        self.handler._service_reset_in_progress = False
         self.handler.startup_failures = {
             "Silo Server": "private fixture failure detail"
         }

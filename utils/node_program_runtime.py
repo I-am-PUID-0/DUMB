@@ -573,7 +573,7 @@ def _build(service, root, env):
             "--package-import-method=copy",
         ]
         _run(command, root, env)
-        if service == "phalanx_db":
+        if service == "phalanx_db" and _phalanx_uses_corestore(package):
             _pin_phalanx_storage_compatibility(root, env, "pnpm")
             _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
@@ -589,7 +589,7 @@ def _build(service, root, env):
             )
     elif (root / "package-lock.json").is_file():
         _run(["npm", "ci", "--include=dev", "--no-audit", "--no-fund"], root, env)
-        if service == "phalanx_db":
+        if service == "phalanx_db" and _phalanx_uses_corestore(package):
             _pin_phalanx_storage_compatibility(root, env, "npm")
             _patch_phalanx_corestore_storage_api(root)
         if (package.get("scripts") or {}).get("build"):
@@ -599,6 +599,14 @@ def _build(service, root, env):
             "A committed npm or pnpm lockfile is required for reusable Node programs."
         )
     _entry(service, root)
+
+
+def _phalanx_uses_corestore(package):
+    """Return whether authored runtime dependencies select Corestore."""
+    return any(
+        isinstance(package.get(section), dict) and "corestore" in package[section]
+        for section in ("dependencies", "optionalDependencies")
+    )
 
 
 def _pin_phalanx_storage_compatibility(root, env, package_manager):
@@ -680,8 +688,16 @@ def _patch_phalanx_corestore_storage_api(root):
     path = Path(root) / "node_modules/corestore/index.js"
     try:
         info = path.lstat()
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
-            raise NodeProgramError("Phalanx Corestore source is unsafe or oversized.")
+    except FileNotFoundError:
+        # Some locked Phalanx revisions do not depend on Corestore. The
+        # compatibility patch is only relevant when the installed artifact
+        # actually contains the package entry point.
+        return False
+    except OSError as error:
+        raise NodeProgramError("Phalanx Corestore source is unavailable.") from error
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+        raise NodeProgramError("Phalanx Corestore source is unsafe or oversized.")
+    try:
         source = path.read_text(encoding="utf-8")
     except OSError as error:
         raise NodeProgramError("Phalanx Corestore source is unavailable.") from error

@@ -26,6 +26,9 @@ class InstallCacheTests(unittest.TestCase):
             nested.mkdir(parents=True)
             cached_file = nested / "release.bin"
             cached_file.write_bytes(b"cached")
+            shared = nested / "pnpm-exec"
+            shared.write_bytes(b"runtime")
+            os.link(shared, Path(temp_dir, "installed"))
             real_lstat = Path.lstat
 
             def changed_root_owner(path):
@@ -55,6 +58,7 @@ class InstallCacheTests(unittest.TestCase):
             self.assertIn(root / "downloads", secured_paths)
             self.assertIn(nested, secured_paths)
             self.assertIn(cached_file, secured_paths)
+            self.assertNotIn(shared, secured_paths)
 
     def test_cache_mode_repair_preserves_executable_files(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -212,6 +216,34 @@ class InstallCacheTests(unittest.TestCase):
             self.assertFalse(restored)
             self.assertIn("manifest", error)
             self.assertFalse((cache.artifacts / "example" / ("a" * 64)).exists())
+
+    def test_artifact_restore_preserves_guarded_riven_python_symlinks(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            python_bin = source / "venv/bin"
+            python_bin.mkdir(parents=True)
+            python_link = python_bin / "python3.13"
+            python_link.symlink_to("/opt/python3.13/bin/python3.13")
+            cache = InstallCache(root / "cache")
+
+            with patch.object(
+                install_cache_module,
+                "is_protected_riven_python_link",
+                return_value=True,
+            ):
+                cache.store_artifact("riven_backend", "9" * 64, source)
+                destination = root / "restored-riven"
+                restored, error = cache.restore_artifact(
+                    "riven_backend", "9" * 64, destination
+                )
+
+            self.assertTrue(restored, error)
+            restored_link = destination / "venv/bin/python3.13"
+            self.assertTrue(restored_link.is_symlink())
+            self.assertEqual(
+                os.readlink(restored_link), "/opt/python3.13/bin/python3.13"
+            )
 
     def test_artifact_cache_rejects_symlink_escaping_the_tree(self):
         with tempfile.TemporaryDirectory() as temp_dir:

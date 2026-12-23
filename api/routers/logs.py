@@ -86,6 +86,18 @@ def find_log_file(process_name: str, logger):
 
     if "log_file" in service_config:
         configured_log = resolve_path(service_config["log_file"])
+        if key == "sportarr":
+            # Serilog rolls daily and adds a sequence suffix at the size limit.
+            candidates = (
+                path
+                for path in configured_log.parent.glob("sportarr*.txt")
+                if re.fullmatch(r"sportarr_?[0-9]{8}(?:_[0-9]+)?\.txt", path.name)
+                and not path.is_symlink()
+                and path.is_file()
+            )
+            latest = max(candidates, key=os.path.getmtime, default=None)
+            if latest:
+                return latest
         if str(key).lower() == "jellyfin":
             jellyfin_log_dir = configured_log.parent
             if jellyfin_log_dir.exists():

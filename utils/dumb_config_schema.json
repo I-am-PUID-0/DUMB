@@ -1985,6 +1985,122 @@
         "env"
       ]
     },
+    "sportarr": {
+      "type": "object",
+      "properties": {
+        "instances": {
+          "type": "object",
+          "patternProperties": {
+            ".*": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "core_service": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "process_name": {
+                  "type": "string"
+                },
+                "repo_owner": {
+                  "type": "string"
+                },
+                "repo_name": {
+                  "type": "string"
+                },
+                "release_version_enabled": {
+                  "type": "boolean"
+                },
+                "release_version": {
+                  "type": "string"
+                },
+                "suppress_logging": {
+                  "type": "boolean"
+                },
+                "auto_update": {
+                  "type": "boolean"
+                },
+                "auto_update_mode": {
+                  "type": "string",
+                  "enum": [
+                    "install",
+                    "check_only"
+                  ]
+                },
+                "auto_update_interval": {
+                  "type": "number"
+                },
+                "auto_update_start_time": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "clear_on_update": {
+                  "type": "boolean"
+                },
+                "exclude_dirs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "platforms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "port": {
+                  "type": "integer"
+                },
+                "config_dir": {
+                  "type": "string"
+                },
+                "config_file": {
+                  "type": "string"
+                },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "env": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "enabled",
+                "core_service",
+                "process_name",
+                "suppress_logging",
+                "auto_update",
+                "auto_update_interval",
+                "auto_update_start_time",
+                "port",
+                "config_dir",
+                "config_file",
+                "command",
+                "env"
+              ]
+            }
+          }
+        }
+      },
+      "required": [
+        "instances"
+      ]
+    },
     "lidarr": {
       "type": "object",
       "properties": {
@@ -5013,115 +5129,132 @@
     },
     "kometa": {
       "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "process_name": {
-          "type": "string"
-        },
-        "repo_owner": {
-          "type": "string"
-        },
-        "repo_name": {
-          "type": "string"
-        },
-        "release_version_enabled": {
-          "type": "boolean"
-        },
-        "release_version": {
-          "type": "string"
-        },
-        "commit_sha": {
-          "type": "string",
-          "pattern": "^$|^[0-9a-fA-F]{40}$"
-        },
-        "branch_enabled": {
-          "type": "boolean"
-        },
-        "branch": {
-          "type": "string"
-        },
-        "suppress_logging": {
-          "type": "boolean"
-        },
-        "log_level": {
-          "type": "string"
-        },
-        "auto_update": {
-          "type": "boolean"
-        },
-        "auto_update_mode": {
-          "type": "string",
-          "enum": [ "install", "check_only" ]
-        },
-        "auto_update_interval": {
-          "type": "number"
-        },
-        "auto_update_start_time": {
-          "type": "string",
-          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
-        },
-        "clear_on_update": {
-          "type": "boolean"
-        },
-        "exclude_dirs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "platforms": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Kometa uses a service-scoped Python 3.12 virtual environment."
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "config_dir": {
-          "type": "string"
-        },
-        "config_file": {
-          "type": "string"
-        },
-        "log_file": {
-          "type": "string"
-        },
-        "env": {
-          "type": "object"
-        }
-      },
       "required": [
-        "enabled",
-        "process_name",
-        "repo_owner",
-        "repo_name",
-        "release_version_enabled",
-        "release_version",
-        "commit_sha",
-        "branch_enabled",
-        "branch",
-        "suppress_logging",
-        "log_level",
-        "auto_update",
-        "auto_update_mode",
-        "auto_update_interval",
-        "auto_update_start_time",
-        "clear_on_update",
-        "exclude_dirs",
-        "platforms",
-        "command",
-        "config_dir",
-        "config_file",
-        "log_file",
-        "env"
-      ]
+        "instances"
+      ],
+      "properties": {
+        "instances": {
+          "type": "object",
+          "minProperties": 1,
+          "patternProperties": {
+            ".*": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "process_name": {
+                  "type": "string"
+                },
+                "repo_owner": {
+                  "type": "string"
+                },
+                "repo_name": {
+                  "type": "string"
+                },
+                "release_version_enabled": {
+                  "type": "boolean"
+                },
+                "release_version": {
+                  "type": "string"
+                },
+                "commit_sha": {
+                  "type": "string",
+                  "pattern": "^$|^[0-9a-fA-F]{40}$"
+                },
+                "branch_enabled": {
+                  "type": "boolean"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "suppress_logging": {
+                  "type": "boolean"
+                },
+                "log_level": {
+                  "type": "string"
+                },
+                "auto_update": {
+                  "type": "boolean"
+                },
+                "auto_update_mode": {
+                  "type": "string",
+                  "enum": [
+                    "install",
+                    "check_only"
+                  ]
+                },
+                "auto_update_interval": {
+                  "type": "number"
+                },
+                "auto_update_start_time": {
+                  "type": "string",
+                  "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                },
+                "clear_on_update": {
+                  "type": "boolean"
+                },
+                "exclude_dirs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "platforms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Kometa uses a service-scoped Python 3.12 virtual environment."
+                },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "config_dir": {
+                  "type": "string"
+                },
+                "config_file": {
+                  "type": "string"
+                },
+                "log_file": {
+                  "type": "string"
+                },
+                "env": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "enabled",
+                "process_name",
+                "repo_owner",
+                "repo_name",
+                "release_version_enabled",
+                "release_version",
+                "commit_sha",
+                "branch_enabled",
+                "branch",
+                "suppress_logging",
+                "log_level",
+                "auto_update",
+                "auto_update_mode",
+                "auto_update_interval",
+                "auto_update_start_time",
+                "clear_on_update",
+                "exclude_dirs",
+                "platforms",
+                "command",
+                "config_dir",
+                "config_file",
+                "log_file",
+                "env"
+              ]
+            }
+          }
+        }
+      }
     },
     "aiostreams": {
       "type": "object",
@@ -6813,6 +6946,7 @@
     "infinidysk",
     "emby",
     "jellyfin",
+    "sportarr",
     "lidarr",
     "phalanx_db",
     "plex",

@@ -1,4 +1,3 @@
-import threading
 from functools import wraps
 from starlette.concurrency import run_in_threadpool
 from utils.lifecycle_guard import require_stopped, StopRefused
@@ -13,6 +12,7 @@ from utils.dependencies import (
     get_optional_current_user,
 )
 from utils.config_loader import CONFIG_MANAGER, find_service_config
+from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.infinidysk_v2_support import generation, validate_candidate
 from utils.infinidysk_migration_admission import (
     INFINIDYSK_MIGRATION_ADMISSION_LOCK,
@@ -31,8 +31,6 @@ from jsonschema import validate, ValidationError
 from ruamel.yaml import YAML
 import os, json, configparser, xmltodict, ast, re, stat, tempfile
 
-_config_write_lock = threading.RLock()
-
 
 def _worker(function):
     @wraps(function)
@@ -42,10 +40,21 @@ def _worker(function):
     return dispatch
 
 
+def _serialized_ui_write(function):
+    # This route controls Traefik and never enters migration admission.
+    @wraps(function)
+    def write(*args, **kwargs):
+        with CONFIGURATION_WRITE_LOCK:
+            return function(*args, **kwargs)
+
+    return _worker(write)
+
+
 def _serialized_write(function):
     @wraps(function)
     def write(*args, **kwargs):
-        with _config_write_lock:
+        # Match reset/lifecycle lock order; nested migration guards are reentrant.
+        with INFINIDYSK_MIGRATION_ADMISSION_LOCK, CONFIGURATION_WRITE_LOCK:
             return function(*args, **kwargs)
 
     return _worker(write)
@@ -1018,6 +1027,18 @@ def update_config(
         try:
             merged = {**service_config, **updates}
             validate(instance=merged, schema=instance_schema)
+            if path_parts[:2] == ["kometa", "instances"]:
+                from utils.kometa_settings import validate_kometa_instances
+
+                try:
+                    validate_kometa_instances(
+                        {
+                            **CONFIG_MANAGER.config["kometa"]["instances"],
+                            path_parts[2]: merged,
+                        }
+                    )
+                except ValueError as exc:
+                    raise HTTPException(400, detail=str(exc)) from None
         except ValidationError as e:
             loc = " -> ".join(map(str, e.absolute_path)) or "root"
             raise HTTPException(
@@ -1134,7 +1155,7 @@ def update_config(
             )
             try:
                 config_key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
-                if config_key in ("sonarr", "radarr", "lidarr", "whisparr"):
+                if config_key in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
                     from utils.nzbdav_settings import patch_nzbdav_config
 
                     patched, err = patch_nzbdav_config()
@@ -1277,7 +1298,7 @@ def update_config(
     try:
         touched_keys = set(updates.keys())
         if not isinstance(infinidysk_updates, dict) and touched_keys.intersection(
-            {"sonarr", "radarr", "lidarr", "whisparr"}
+            {"sonarr", "radarr", "lidarr", "sportarr", "whisparr"}
         ):
             from utils.nzbdav_settings import patch_nzbdav_config
 
@@ -1545,7 +1566,7 @@ async def get_service_ui_links(
 
 
 @config_router.post("/service-ui")
-@_serialized_write
+@_serialized_ui_write
 def toggle_service_ui(
     request: Request,
     body: ServiceUiToggleRequest,

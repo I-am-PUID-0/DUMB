@@ -70,11 +70,17 @@ class BazarrRuntimeTests(unittest.TestCase):
     def archive(self, version):
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as archive:
-            archive.writestr("bazarr.py", "qualified official program:" + version)
-            archive.writestr("VERSION", version)
-            archive.writestr("requirements.txt", "fixture dependencies")
-            archive.writestr("bazarr/app/get_args.py", "fixture arguments")
-            archive.writestr("bin/upstream-helper-seed", "not cache authority")
+            entries = {
+                "bazarr.py": "qualified official program:" + version,
+                "VERSION": version,
+                "requirements.txt": "fixture dependencies",
+                "bazarr/app/get_args.py": "fixture arguments",
+                "bin/upstream-helper-seed": "not cache authority",
+            }
+            for name, contents in entries.items():
+                info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_STORED
+                archive.writestr(info, contents)
         return output.getvalue()
 
     def release(self, owner, repository, tag):

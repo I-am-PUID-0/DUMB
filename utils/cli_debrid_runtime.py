@@ -1,6 +1,7 @@
 """Installed CLI Debrid topology and narrowly owned writable runtime paths."""
 
 import ast
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -64,15 +65,26 @@ def cli_battery_topology(cli_config):
     """Classify installed files without importing or trusting version labels."""
     root = Path(cli_config.get("config_dir") or "/cli_debrid")
     legacy_entry = (root / "cli_battery" / "main.py").is_file()
+    package_dir = root / "cli_battery" / "app"
     try:
-        package = ast.parse(
-            (root / "cli_battery" / "app" / "__init__.py").read_text(encoding="utf-8")
+        package = (package_dir / "__init__.py").read_text(encoding="utf-8")
+        direct = (package_dir / "direct_api.py").read_text(encoding="utf-8")
+        # Keep unusual large source trees out of the process-wide cache.
+        classify = (
+            _cached_battery_contract
+            if len(package) + len(direct) <= 256 * 1024
+            else _battery_contract
         )
-        direct = ast.parse(
-            (root / "cli_battery" / "app" / "direct_api.py").read_text(encoding="utf-8")
-        )
+        if classify(package, direct):
+            return "embedded"
     except (OSError, SyntaxError, UnicodeError):
-        return "standalone" if legacy_entry else "unknown"
+        pass
+    return "standalone" if legacy_entry else "unknown"
+
+
+def _battery_contract(package_source, direct_source):
+    package = ast.parse(package_source)
+    direct = ast.parse(direct_source)
     exports_direct = any(
         isinstance(node, ast.ImportFrom)
         and node.level == 1
@@ -85,16 +97,18 @@ def cli_battery_topology(cli_config):
         and node.name == "create_app"
         for node in package.body
     )
-    if (
+    return (
         exports_direct
         and not legacy_app
         and any(
             isinstance(node, ast.ClassDef) and node.name == "DirectAPI"
             for node in direct.body
         )
-    ):
-        return "embedded"
-    return "standalone" if legacy_entry else "unknown"
+    )
+
+
+# Cache only the boolean result by exact source, never ASTs, paths or service state.
+_cached_battery_contract = lru_cache(maxsize=2)(_battery_contract)
 
 
 def cli_battery_is_embedded(cli_config, battery_config):
