@@ -169,6 +169,8 @@ stacks, including:
 - Music, audiobooks, podcasts, comics and ebooks with Navidrome, Audiobookshelf and Kavita
 - Service installation, configuration, lifecycle management, logs, health checks,
   updates, and recovery automation
+- Status monitoring for externally managed Sonarr, Radarr, and Whisparr instances,
+  without adding them to DUMB's local process controls
 - Service logs retain native severity across common text, JSON, and logfmt formats;
   Jellyfin rotation and DUMB startup logs show the current records
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
