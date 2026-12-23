@@ -24,7 +24,6 @@ export function readyIssues(log) {
 export function transition(mode, issue, readyAt) {
   if (issue.state !== 'OPEN') return;
   const status = issue.status?.name;
-  if (mode === 'intake') return !status || status === 'Draft' ? 'Backlog' : undefined;
   const reopened = issue.timelineItems.nodes[0]?.createdAt;
   if (!readyAt || Date.parse(issue.createdAt) > readyAt || Date.parse(reopened) >= readyAt) return;
   if (mode === 'dev' && status === 'In progress') return 'In review';
@@ -47,50 +46,36 @@ function publishedIssues(branch, version) {
     '--format=%ct %(trailers:key=Issue-ready,valueonly,separator=%x2C)', base + '..HEAD'));
 }
 
-// GitHub can asynchronously move Backlog to Todo on assignment. Only
-// reconcile a fresh automatic assignment, never a replay or accepted issue.
-export function intakeStatus(before, after, freshAssignment) {
-  const initial = before.status?.name;
-  if (freshAssignment && before.state === 'OPEN' && after.state === 'OPEN' &&
-      (!initial || initial === 'Draft' || initial === 'Backlog') &&
-      after.status?.name === 'Todo') return 'Backlog';
-  return transition('intake', after);
-}
-
-function update(mode, number, readyAt) {
+export function update(mode, number, readyAt, request = api) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
   const query = `query($owner:String!,$repo:String!,$number:Int!){
     repository(owner:$owner,name:$repo){
       planningStatuses(first:50){nodes{id name}}
       issue(number:$number){
-        id state createdAt status{name} assignees(first:1){totalCount} labels(first:100){nodes{name}}
+        id state createdAt status{name} labels(first:100){nodes{name}}
         timelineItems(last:1,itemTypes:[REOPENED_EVENT]){nodes{... on ReopenedEvent{createdAt}}}
       }
     }
   }`;
-  const read = () => JSON.parse(api('graphql', '-f', 'query=' + query,
+  const { issue, planningStatuses } = JSON.parse(request('graphql', '-f', 'query=' + query,
     '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', 'number=' + number)).data.repository;
-  const { issue, planningStatuses } = read();
   if (!issue) throw Error('Not an issue: #' + number);
-  if (issue.state !== 'OPEN') return;
-  let target;
   if (mode === 'intake') {
-    const fresh = process.env.GITHUB_EVENT_NAME === 'issues' &&
-      process.env.GITHUB_RUN_ATTEMPT === '1' && issue.assignees.totalCount === 0;
-    api(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
-    // Give the assignment event time to settle, then check current state.
-    if (fresh) run('sleep', '10');
-    target = intakeStatus(issue, read().issue, fresh);
-  } else {
-    target = transition(mode, issue, readyAt);
+    // GitHub may promote Backlog to Todo on assignment. There is no
+    // conditional status write, so never reset a newer triage decision.
+    if (issue.state === 'OPEN') {
+      request(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
+    }
+    return;
   }
+  const target = transition(mode, issue, readyAt);
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);
-  if (target === 'In review') api(endpoint + '/labels', '-f', 'labels[]=' + available);
-  api('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
+  if (target === 'In review') request(endpoint + '/labels', '-f', 'labels[]=' + available);
+  request('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
     '-f', 'i=' + issue.id, '-f', 's=' + status.id);
-  if (target === 'Done') api(endpoint + '/labels/' + encodeURIComponent(available), '-X', 'DELETE');
+  if (target === 'Done') request(endpoint + '/labels/' + encodeURIComponent(available), '-X', 'DELETE');
   console.log('#' + number + ' → ' + target);
 }
 
