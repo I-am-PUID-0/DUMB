@@ -896,4 +896,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.setup.outputs.VERSION }}
+          DEV_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
         run: node scripts/issue-lifecycle.mjs publish
