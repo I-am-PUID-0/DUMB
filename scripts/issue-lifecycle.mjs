@@ -24,7 +24,6 @@ export function readyIssues(log) {
 export function transition(mode, issue, readyAt) {
   if (issue.state !== 'OPEN') return;
   const status = issue.status?.name;
-  if (mode === 'intake') return !status || status === 'Draft' ? 'Backlog' : undefined;
   const reopened = issue.timelineItems.nodes[0]?.createdAt;
   if (!readyAt || Date.parse(issue.createdAt) > readyAt || Date.parse(reopened) >= readyAt) return;
   if (mode === 'dev' && status === 'In progress') return 'In review';
@@ -47,11 +46,8 @@ function publishedIssues(branch, version) {
     '--format=%ct %(trailers:key=Issue-ready,valueonly,separator=%x2C)', base + '..HEAD'));
 }
 
-function update(mode, number, readyAt) {
+export function update(mode, number, readyAt, request = api) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
-  if (mode === 'intake') {
-    api(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
-  }
   const query = `query($owner:String!,$repo:String!,$number:Int!){
     repository(owner:$owner,name:$repo){
       planningStatuses(first:50){nodes{id name}}
@@ -61,17 +57,25 @@ function update(mode, number, readyAt) {
       }
     }
   }`;
-  const { issue, planningStatuses } = JSON.parse(api('graphql', '-f', 'query=' + query,
+  const { issue, planningStatuses } = JSON.parse(request('graphql', '-f', 'query=' + query,
     '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', 'number=' + number)).data.repository;
   if (!issue) throw Error('Not an issue: #' + number);
+  if (mode === 'intake') {
+    // GitHub may promote Backlog to Todo on assignment. There is no
+    // conditional status write, so never reset a newer triage decision.
+    if (issue.state === 'OPEN') {
+      request(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
+    }
+    return;
+  }
   const target = transition(mode, issue, readyAt);
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);
-  if (target === 'In review') api(endpoint + '/labels', '-f', 'labels[]=' + available);
-  api('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
+  if (target === 'In review') request(endpoint + '/labels', '-f', 'labels[]=' + available);
+  request('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
     '-f', 'i=' + issue.id, '-f', 's=' + status.id);
-  if (target === 'Done') api(endpoint + '/labels/' + encodeURIComponent(available), '-X', 'DELETE');
+  if (target === 'Done') request(endpoint + '/labels/' + encodeURIComponent(available), '-X', 'DELETE');
   console.log('#' + number + ' → ' + target);
 }
 

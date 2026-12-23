@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readyIssues, transition } from './issue-lifecycle.mjs';
+import { readyIssues, transition, update } from './issue-lifecycle.mjs';
 
 const issue = (name, labels = []) => ({
   state: 'OPEN', status: name && { name }, createdAt: '2026-01-01T00:00:00Z',
@@ -13,11 +13,55 @@ test('only local issue numbers in explicit trailers, newest wins', () => {
     [[12, 30000], [13, 30000]]);
 });
 
-test('intake does not overwrite ongoing work or reopen closed issues', () => {
-  assert.equal(transition('intake', issue(null)), 'Backlog');
-  assert.equal(transition('intake', issue('Draft')), 'Backlog');
-  assert.equal(transition('intake', issue('In progress')), undefined);
-  assert.equal(transition('intake', { ...issue(null), state: 'CLOSED' }), undefined);
+test('intake only adds the owner, even if triage races assignment or a replay', t => {
+  const env = { ...process.env, GITHUB_REPOSITORY_OWNER: 'owner' };
+  t.mock.property(process, 'env', env);
+  for (const status of [null, 'Draft', 'Backlog', 'Todo', 'In progress', 'In review']) {
+    const current = issue(status);
+    const calls = [];
+    const request = (endpoint, ...args) => {
+      if (endpoint === 'graphql' && args[1].startsWith('query=query(')) {
+        return JSON.stringify({ data: { repository: { issue: current } } });
+      }
+      calls.push([endpoint, ...args]);
+      current.status = { name: 'In progress' };
+    };
+    const add = ['repos/{owner}/{repo}/issues/12/assignees', '-f', 'assignees[]=owner'];
+    update('intake', 12, undefined, request);
+    update('intake', 12, undefined, request);
+    assert.deepEqual(calls, [add, add]);
+  }
+});
+
+test('intake rejects missing issues before assignment', () => {
+  const request = endpoint => {
+    assert.equal(endpoint, 'graphql');
+    return JSON.stringify({ data: { repository: { issue: null } } });
+  };
+  assert.throws(() => update('intake', 12, undefined, request), /Not an issue: #12/);
+});
+
+test('intake propagates an assignment failure', () => {
+  const failure = new Error('Assignment rejected');
+  const request = endpoint => {
+    if (endpoint === 'graphql') {
+      return JSON.stringify({ data: { repository: { issue: issue('Backlog') } } });
+    }
+    assert.equal(endpoint, 'repos/{owner}/{repo}/issues/12/assignees');
+    throw failure;
+  };
+  assert.throws(() => update('intake', 12, undefined, request), error => error === failure);
+});
+
+test('intake skips a closed issue', () => {
+  const closed = { ...issue('Todo'), state: 'CLOSED' };
+  const calls = [];
+  update('intake', 12, undefined, (endpoint, ...args) => {
+    calls.push(endpoint);
+    assert.ok(args[1].startsWith('query=query('));
+    return JSON.stringify({ data: { repository: { issue: closed } } });
+  });
+  assert.deepEqual(calls, ['graphql']);
 });
 
 test('only active work moves to review and only tested-channel work can close', () => {
