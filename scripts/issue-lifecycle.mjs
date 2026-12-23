@@ -46,6 +46,38 @@ function publishedIssues(branch, version) {
     '--format=%ct %(trailers:key=Issue-ready,valueonly,separator=%x2C)', base + '..HEAD'));
 }
 
+function notifyPublication(endpoint, mode, readyAt, request) {
+  const { GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, DEV_VERSION, RELEASE_VERSION } = process.env;
+  const repo = GITHUB_SERVER_URL + '/' + GITHUB_REPOSITORY;
+  let key, message;
+  if (mode === 'dev') {
+    if (!/^\d+\.\d+\.\d+-dev\.\d+$/.test(DEV_VERSION) || !/^\d+$/.test(GITHUB_RUN_ID)) {
+      throw Error('Expected a development image version and workflow run');
+    }
+    // A later image can contain the same ready commit. Notify once per fix.
+    key = 'dev:' + readyAt;
+    message = '🧪 This change is ready to test in the [DUMB ' + DEV_VERSION +
+      ' development image](' + repo + '/actions/runs/' + GITHUB_RUN_ID +
+      '). Please try `ghcr.io/' + GITHUB_REPOSITORY.toLowerCase() +
+      ':dev` and share your feedback here before the stable release.';
+  } else {
+    // publishedIssues already verified the tag, commit and published release.
+    key = 'stable:' + RELEASE_VERSION;
+    message = '✅ This change is included in [DUMB v' + RELEASE_VERSION +
+      '](' + repo + '/releases/tag/' + RELEASE_VERSION + '). Thank you for your contribution!';
+  }
+
+  // Image workflows are serialized. Check all pages on retry, including if
+  // GitHub accepted a comment but the following status mutation failed.
+  const marker = '<!-- dumb:publication:' + key + ' -->';
+  const comments = endpoint + '/comments';
+  const filter = '.[] | select(.user.login == "github-actions[bot]" and ' +
+    '(.body | endswith(' + JSON.stringify(marker) + '))) | .id';
+  if (!request(comments + '?per_page=100', '--paginate', '--jq', filter)) {
+    request(comments, '-f', 'body=' + message + '\n\n' + marker);
+  }
+}
+
 export function update(mode, number, readyAt, request = api) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
   const query = `query($owner:String!,$repo:String!,$number:Int!){
@@ -57,8 +89,9 @@ export function update(mode, number, readyAt, request = api) {
       }
     }
   }`;
-  const { issue, planningStatuses } = JSON.parse(request('graphql', '-f', 'query=' + query,
+  const read = () => JSON.parse(request('graphql', '-f', 'query=' + query,
     '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', 'number=' + number)).data.repository;
+  const { issue, planningStatuses } = read();
   if (!issue) throw Error('Not an issue: #' + number);
   if (mode === 'intake') {
     // GitHub may promote Backlog to Todo on assignment. There is no
@@ -72,6 +105,9 @@ export function update(mode, number, readyAt, request = api) {
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);
+  // Notify before advancing, so a failed post stays eligible for a retry.
+  notifyPublication(endpoint, mode, readyAt, request);
+  if (transition(mode, read().issue, readyAt) !== target) return;
   if (target === 'In review') request(endpoint + '/labels', '-f', 'labels[]=' + available);
   request('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
     '-f', 'i=' + issue.id, '-f', 's=' + status.id);
