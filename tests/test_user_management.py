@@ -1178,6 +1178,34 @@ class UserManagementSecurityTests(unittest.TestCase):
                 setup_directory(root / "workflows" / "outside", create=True)
             self.assertFalse((Path(temp) / "outside").exists())
 
+    def test_backup_registry_repairs_only_protected_directories_after_preflight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "backup-storage"
+            root.mkdir(mode=0o700)
+            profiles = root / "profiles"
+            profiles.mkdir()
+            profiles.chmod(0o777)
+            record = profiles / "nas.json"
+            record.write_bytes(b"retained")
+            uid, gid = os.geteuid(), os.getegid()
+
+            def repair():
+                return user_management._repair_private_controller_tree(
+                    str(root), uid, gid, uid, gid
+                )
+
+            record.chmod(0o666)
+            self.assertFalse(repair()[0])
+            self.assertEqual(stat.S_IMODE(profiles.stat().st_mode), 0o777)
+            record.chmod(0o600)
+            root.chmod(0o777)
+            self.assertFalse(repair()[0])
+            root.chmod(0o700)
+            ok, error = repair()
+            self.assertTrue(ok, error)
+            self.assertEqual(stat.S_IMODE(profiles.stat().st_mode), 0o700)
+            self.assertEqual(record.read_bytes(), b"retained")
+
     def test_private_controller_state_names_are_preserved(self):
         self.assertTrue(
             {".dumb-setup", "installation-backups", "backup-storage"}

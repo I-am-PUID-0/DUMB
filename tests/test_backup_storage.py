@@ -86,6 +86,90 @@ class BackupStorageTests(unittest.TestCase):
             "allow_shared_permissions": allowed,
         }
 
+    def test_private_registry_preview_and_registration_repair_empty_profiles(self):
+        root = self.storage.state_root
+        self.assertTrue(self.storage.preview(self.shared_request(False))["ready"])
+        self.assertFalse(root.exists())
+        root.mkdir(mode=0o700)
+        profiles = root / "profiles"
+        profiles.mkdir()
+        profiles.chmod(0o777)
+        self.destination.chmod(0o755)
+        preview = self.storage.preview(self.shared_request(False))
+        self.assertTrue(preview["ready"])
+        self.assertRegex(str(preview["warnings"]), "profiles.*0777.*0700")
+        self.assertEqual(stat.S_IMODE(profiles.stat().st_mode), 0o777)
+        self.assertFalse((root / "pending").exists())
+        self.register()
+        self.assertEqual(stat.S_IMODE(profiles.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(self.destination.stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((profiles / "nas.json").stat().st_mode), 0o600)
+
+    def test_inherited_registry_modes_are_verified_before_writing(self):
+        mkdir, open_file = os.mkdir, os.open
+
+        def shared_directory(name, mode=0o777, **kwargs):
+            mkdir(name, mode, **kwargs)
+            if name in ("control", "profiles", "pending"):
+                os.chmod(name, 0o777, dir_fd=kwargs["dir_fd"])
+
+        def shared_file(name, flags, *args, **kwargs):
+            fd = open_file(name, flags, *args, **kwargs)
+            if flags & os.O_CREAT and str(name).endswith(".tmp"):
+                os.fchmod(fd, 0o666)
+            return fd
+
+        with patch("os.mkdir", shared_directory), patch("os.open", shared_file):
+            self.register()
+        for item in self.storage.state_root.rglob("*"):
+            self.assertEqual(
+                stat.S_IMODE(item.stat().st_mode), 0o700 if item.is_dir() else 0o600
+            )
+
+    def test_rejected_or_ignored_registry_chmod_stops_before_marker(self):
+        root = self.storage.state_root
+        root.mkdir(mode=0o700)
+        profiles = root / "profiles"
+        profiles.mkdir()
+        profiles.chmod(0o777)
+        for failure in (None, PermissionError(errno.EPERM, "refused")):
+            with self.subTest(failure=failure), patch("os.fchmod", side_effect=failure):
+                with self.assertRaisesRegex(BackupStorageError, "profiles.*0777.*0700"):
+                    self.storage.save_profile(self.shared_request())
+                self.assertFalse(list(self.destination.iterdir()))
+                self.assertFalse(list(profiles.iterdir()))
+
+    def test_shared_nonempty_registry_or_link_is_not_adopted(self):
+        root = self.storage.state_root
+        root.mkdir(mode=0o700)
+        pending = root / "pending"
+        pending.mkdir()
+        pending.chmod(0o777)
+        (pending / "retained").touch()
+        self.assertFalse(self.storage.preview(self.shared_request())["ready"])
+        with self.assertRaisesRegex(BackupStorageError, "pending.*0777.*0700"):
+            self.storage._state("pending", "nas.json")
+        self.assertEqual(stat.S_IMODE(pending.stat().st_mode), 0o777)
+        (root / "profiles").symlink_to(self.destination)
+        with patch("os.fchmod") as chmod:
+            with self.assertRaises(OSError):
+                self.register()
+            chmod.assert_not_called()
+
+    def test_ineffective_file_chmod_never_publishes_receipt(self):
+        path = self.storage._binding_path("nas")
+        real_chmod = os.fchmod
+
+        def fixed_mode(fd, mode):
+            real_chmod(fd, 0o666 if mode == 0o600 else mode)
+
+        with (
+            patch("os.fchmod", fixed_mode),
+            self.assertRaisesRegex(BackupStorageError, "nas.json.*0666.*0600"),
+        ):
+            self.storage._write(path, {"receipt": True})
+        self.assertFalse(list(path.parent.iterdir()))
+
     def test_fixed_shared_directory_failure_can_retry_same_root_without_deletion(self):
         with self.fixed_external_modes(directories=0o777, files=0o666):
             with self.assertRaisesRegex(BackupStorageError, "0777.*explicitly trusted"):

@@ -18,6 +18,8 @@ from utils.backup_storage import (
     BackupStorageError,
     _directory,
     _private_file,
+    _prepare_receipt,
+    _enforce_private_mode,
     get_backup_storage,
     mount_records,
     paths_overlap,
@@ -315,7 +317,7 @@ def _owned_child(parent, name):
             # Its held descriptor must enforce the requested private contract.
             if value.st_gid != os.getegid():
                 os.fchown(descriptor, os.geteuid(), os.getegid())
-            os.fchmod(descriptor, 0o700)
+            _enforce_private_mode(descriptor, name, 0o700, InstallationBackupError)
             os.fsync(descriptor)
             os.fsync(parent)
             bound = os.open(
@@ -484,6 +486,7 @@ class InstallationBackupManager:
             )
             try:
                 with os.fdopen(descriptor, "wb") as handle:
+                    _prepare_receipt(handle.fileno(), path, InstallationBackupError)
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())

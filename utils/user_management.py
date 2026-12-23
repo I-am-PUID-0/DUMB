@@ -182,6 +182,7 @@ def _repair_private_controller_tree(
     allowed_uids = {owner_uid, managed_uid}
     allowed_gids = {owner_gid, managed_gid}
 
+    registry = Path(directory).name == "backup-storage"
     setup = Path(directory).name == ".dumb-setup"
     legacy_parents = set()
 
@@ -198,10 +199,16 @@ def _repair_private_controller_tree(
             )
         mode = stat.S_IMODE(info.st_mode)
         # Path.mkdir(parents=True) previously used 0777 for these implicit
-        # parents. Only a private controller root shields them from other users.
+        # parents. NAS ACLs can similarly broaden the registry directories.
+        # Only a private controller root shields them from other users.
         if (
-            setup
-            and relative in {("connections",), ("transitions",)}
+            (
+                (setup and relative in {("connections",), ("transitions",)})
+                or (
+                    registry
+                    and relative in {("profiles",), ("pending",), ("artifacts",)}
+                )
+            )
             and stat.S_ISDIR(info.st_mode)
             and mode & 0o022
             and mode & 0o700 == 0o700
@@ -213,14 +220,19 @@ def _repair_private_controller_tree(
             owner_uid,
             owner_gid,
         ):
-            raise ValueError("Legacy setup storage must be controller-owned.")
+            raise ValueError(
+                "Legacy setup storage must be controller-owned."
+                if setup
+                else "Backup registry repair requires controller-owned state."
+            )
         if (
             relative not in legacy_parents
             and mode & 0o077
             and (not stat.S_ISDIR(info.st_mode) or mode & 0o022)
         ):
             raise ValueError(
-                f"{kind} mode {mode:04o} grants group or other access; private controller state must remain private."
+                f"{kind} mode {mode:04o} grants group or other access; private controller state must remain private. "
+                f"{Path(directory).joinpath(*relative)} requires {'0700' if stat.S_ISDIR(info.st_mode) else '0600'}."
             )
         special = mode & 0o7000
         if special and not (stat.S_ISDIR(info.st_mode) and special == stat.S_ISGID):
