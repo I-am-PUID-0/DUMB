@@ -293,7 +293,9 @@ class ExternalStatusTests(unittest.TestCase):
         self.wait_for_status(monitor, "connected")
         self.assertEqual(len(calls), 2)
         self.assertEqual(
-            monitor._safe_label(external_entry(label=FIXTURE_VALUE + "-suffix"), "films"),
+            monitor._safe_label(
+                external_entry(label=FIXTURE_VALUE + "-suffix"), "films"
+            ),
             "films",
         )
         self.assertEqual(
@@ -340,7 +342,9 @@ class ExternalStatusTests(unittest.TestCase):
                 pass
 
             def request(self, method, path):
-                return FakeResponse({"appName": "Radarr", "version": f"5.3.1.{FIXTURE_VALUE}"})
+                return FakeResponse(
+                    {"appName": "Radarr", "version": f"5.3.1.{FIXTURE_VALUE}"}
+                )
 
         manager.external_arr_status.client_factory = BadVersionClient
         bad_version = manager.external_arr_status._probe(
