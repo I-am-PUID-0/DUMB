@@ -36,7 +36,7 @@ master release commit that has not yet been merged into dev. Squash or rewritten
 promotion histories can retain old feature commits outside the shared history;
 synchronize the branches before relying on their next-version calculation.
 
-Release Please 17.12.0 supplies the conventional-commit parser and default
+Release Please 17.13.1 supplies the conventional-commit parser and default
 versioning strategy. It handles breaking markers, features, nested/squash
 messages, Release-As footers and associated PR body overrides. Empty,
 unrecognized, documentation-only or chore-only changes produce the next patch.

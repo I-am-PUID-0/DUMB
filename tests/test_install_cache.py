@@ -103,6 +103,44 @@ class InstallCacheTests(unittest.TestCase):
             self.assertEqual(sentinel.read_text(encoding="utf-8"), "keep")
             self.assertTrue(cache.telemetry_db.is_file())
 
+    def test_disappearing_sqlite_sidecars_do_not_force_fallback(self):
+        for suffix in ("-wal", "-shm"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as temp_dir:
+                configured = Path(temp_dir, "cache")
+                cache = InstallCache(configured)
+                real_initialize = cache._initialize_database
+                real_secure = install_cache_module._secure_cache_entry
+                sidecar = cache.telemetry_db.with_name(
+                    f"{cache.telemetry_db.name}{suffix}"
+                )
+
+                def initialize_with_sidecar():
+                    real_initialize()
+                    sidecar.write_bytes(b"transient SQLite sidecar")
+
+                def disappear_before_secure(path, user_id, group_id):
+                    if Path(path) == sidecar:
+                        sidecar.unlink(missing_ok=True)
+                    return real_secure(Path(path), user_id, group_id)
+
+                with (
+                    patch.object(
+                        cache,
+                        "_initialize_database",
+                        side_effect=initialize_with_sidecar,
+                    ),
+                    patch.object(
+                        install_cache_module,
+                        "_secure_cache_entry",
+                        side_effect=disappear_before_secure,
+                    ),
+                ):
+                    cache.ensure()
+
+                self.assertEqual(cache.root, configured)
+                self.assertIsNone(cache.fallback_reason)
+                self.assertTrue(cache.telemetry_db.is_file())
+
     def test_permission_failure_uses_isolated_fallback(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

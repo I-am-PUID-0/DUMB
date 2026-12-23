@@ -148,24 +148,25 @@ class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_logs_are_not_queued_without_active_websockets(self):
         manager = ConnectionManager()
+        self.assertFalse(manager.schedule_broadcast("ignored"))
+
         websocket = _FakeWebSocket()
         await manager.connect(websocket)
         await manager.disconnect(websocket)
 
-        scheduled = manager.schedule_broadcast("ignored")
+        self.assertFalse(manager.schedule_broadcast("ignored"))
 
-        self.assertTrue(scheduled)
-        self.assertFalse(manager._broadcast_worker_running)
-        self.assertEqual(len(manager._pending_broadcasts), 0)
-
-    async def test_shutdown_ignores_a_delayed_broadcast_worker_start(self):
+    async def test_shutdown_drops_queued_broadcast_and_rejects_late_schedule(self):
         manager = ConnectionManager()
-        await manager.connect(_FakeWebSocket())
+        websocket = _FakeWebSocket(send_gate=asyncio.Event())
+        await manager.connect(websocket)
+        self.assertTrue(manager.schedule_broadcast("blocked"))
+        await asyncio.wait_for(websocket.send_started.wait(), timeout=1)
+
         await manager.shutdown()
 
-        manager._start_broadcast_worker()
-
-        self.assertEqual(len(manager._broadcast_tasks), 0)
+        self.assertNotIn("blocked", websocket.messages)
+        self.assertFalse(manager.schedule_broadcast("late"))
 
     async def test_broadcast_prunes_disconnected_websocket(self):
         manager = ConnectionManager()

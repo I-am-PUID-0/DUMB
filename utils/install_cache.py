@@ -46,8 +46,20 @@ def _cache_path_mode(path: Path, *, directory: bool) -> int:
     return (current & 0o155) | 0o600
 
 
+def _is_sqlite_sidecar(path: Path) -> bool:
+    if not path.name.endswith(("-wal", "-shm")):
+        return False
+    return Path(path.name[:-4]).suffix.lower() in {".db", ".sqlite", ".sqlite3"}
+
+
 def _secure_cache_entry(path: Path, user_id: int, group_id: int) -> None:
-    info = path.lstat()
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        # SQLite can unlink a WAL/SHM sidecar after its last checkpoint.
+        if _is_sqlite_sidecar(path):
+            return
+        raise
     if stat.S_ISLNK(info.st_mode):
         os.chown(path, user_id, group_id, follow_symlinks=False)
         return
@@ -79,7 +91,12 @@ def _validate_cache_tree(root: Path) -> None:
                 )
         for name in filenames:
             candidate = current / name
-            mode = candidate.lstat().st_mode
+            try:
+                mode = candidate.lstat().st_mode
+            except FileNotFoundError:
+                if _is_sqlite_sidecar(candidate):
+                    continue
+                raise
             if not stat.S_ISREG(mode) and not stat.S_ISLNK(mode):
                 raise OSError(f"cache contains an unsupported file type: {candidate}")
 

@@ -277,6 +277,7 @@ STACKTRACE_MARKERS = (
     "line ",
 )
 DEPENDENCY_INSTANCE_SCOPED_KEYS = {"rclone", "zurg"}
+MAX_DEPENDENCY_GRAPH_PROCESS_COUNT = 256
 DEPENDENCY_TRUTH_TABLE = [
     {
         "signal": "core_service_map",
@@ -1322,16 +1323,15 @@ def fetch_processes(
         raise
 
 
-@process_router.get("/dependency-graph")
-def dependency_graph(
-    process_name: str = Query(..., description="The process name to analyze"),
-    scope: str = Query(
-        "runtime",
-        description="Graph detail scope: runtime (hard runtime + hard configured) or all (includes soft linkage).",
-    ),
-    api_state=Depends(get_api_state),
-    logger=Depends(get_logger),
-    current_user: str = Depends(get_optional_current_user),
+def _dependency_graph_for_inventory(
+    process_name: str,
+    scope: str,
+    api_state,
+    *,
+    process_entries: list[dict] | None = None,
+    conditional_deps: dict[str, set[str]] | None = None,
+    statuses: dict[str, str] | None = None,
+    include_process_configs: bool = True,
 ):
     try:
         target_name = str(process_name or "").strip()
@@ -1343,15 +1343,23 @@ def dependency_graph(
                 status_code=400, detail="scope must be 'runtime' or 'all'"
             )
 
-        processes = _collect_process_entries(include_versions=False)
-        conditional_deps = build_conditional_dependency_map(
-            lambda key: CONFIG_MANAGER.config.get(key, {})
+        processes = (
+            _collect_process_entries(include_versions=False)
+            if process_entries is None
+            else process_entries
+        )
+        conditional_deps = (
+            build_conditional_dependency_map(
+                lambda key: CONFIG_MANAGER.config.get(key, {})
+            )
+            if conditional_deps is None
+            else conditional_deps
         )
         by_process_name: dict[str, dict] = {}
         by_config_key: dict[str, list[dict]] = {}
         port_to_entries: dict[int, list[dict]] = {}
         mount_to_entries: dict[str, list[dict]] = {}
-        status_by_process: dict[str, str] = {}
+        status_by_process: dict[str, str] = dict(statuses or {})
 
         for entry in processes:
             proc_name = str(entry.get("process_name") or "").strip()
@@ -1365,9 +1373,10 @@ def dependency_graph(
             if config_key:
                 by_config_key.setdefault(config_key, []).append(entry)
 
-            status_by_process[proc_name] = str(
-                api_state.get_status(proc_name) if api_state else "unknown"
-            ).lower()
+            if proc_name not in status_by_process:
+                status_by_process[proc_name] = str(
+                    api_state.get_status(proc_name) if api_state else "unknown"
+                ).lower()
             for port in _dep_process_ports(entry):
                 port_to_entries.setdefault(port, []).append(entry)
             for mount_path in _dep_process_mount_points(entry):
@@ -2359,7 +2368,7 @@ def dependency_graph(
                     }
                     for key in CORE_SERVICE_DEPENDENCIES.keys()
                 ],
-                "processes": processes,
+                "processes": processes if include_process_configs else [],
                 "statuses": status_by_process,
                 "startup_order": startup_order,
                 "dependency_rows": dependency_rows,
@@ -2377,6 +2386,144 @@ def dependency_graph(
         )
     except HTTPException:
         raise
+
+
+@process_router.get("/dependency-graph")
+def dependency_graph(
+    process_name: str = Query(..., description="The process name to analyze"),
+    scope: str = Query(
+        "runtime",
+        description="Graph detail scope: runtime (hard runtime + hard configured) or all (includes soft linkage).",
+    ),
+    api_state=Depends(get_api_state),
+    logger=Depends(get_logger),
+    current_user: str = Depends(get_optional_current_user),
+):
+    return _dependency_graph_for_inventory(process_name, scope, api_state)
+
+
+@process_router.get("/dependency-graph/all")
+def all_dependency_graph(
+    scope: str = Query(
+        "runtime",
+        description="Graph detail scope: runtime (hard runtime + hard configured) or all (includes soft linkage).",
+    ),
+    api_state=Depends(get_api_state),
+    logger=Depends(get_logger),
+    current_user: str = Depends(get_optional_current_user),
+):
+    scope_mode = str(scope or "runtime").strip().lower()
+    if scope_mode not in {"runtime", "all"}:
+        raise HTTPException(status_code=400, detail="scope must be 'runtime' or 'all'")
+
+    # Each target graph scans the configured inventory. The cap bounds the
+    # target/inventory pairs to 256 * 256 (65,536) and rejects oversized custom
+    # inventories before any pairwise graph work begins.
+    processes = _collect_process_entries(include_versions=False)
+    if len(processes) > MAX_DEPENDENCY_GRAPH_PROCESS_COUNT:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                "Dependency graph inventory exceeds the limit of "
+                f"{MAX_DEPENDENCY_GRAPH_PROCESS_COUNT} processes."
+            ),
+        )
+
+    conditional_deps = build_conditional_dependency_map(
+        lambda key: CONFIG_MANAGER.config.get(key, {})
+    )
+    statuses = {
+        str(entry.get("process_name") or "")
+        .strip(): str(
+            api_state.get_status(str(entry.get("process_name") or "").strip())
+            if api_state
+            else "unknown"
+        )
+        .lower()
+        for entry in processes
+        if str(entry.get("process_name") or "").strip()
+    }
+
+    nodes_by_id: dict[str, dict] = {}
+    for entry in processes:
+        process_name = str(entry.get("process_name") or "").strip()
+        if not process_name:
+            continue
+        key = _normalize_dep_token(entry.get("config_key") or "")
+        nodes_by_id[process_name] = {
+            "id": process_name,
+            "process_name": process_name,
+            "key": key,
+            "label": entry.get("name") or CORE_SERVICE_NAMES.get(key) or process_name,
+            "enabled": bool(entry.get("enabled")),
+            "state": _dep_state_for_entries([entry], statuses),
+        }
+
+    edge_signals: dict[tuple[str, str], set[str]] = {}
+    for process_name in nodes_by_id:
+        graph = _dependency_graph_for_inventory(
+            process_name,
+            scope_mode,
+            api_state,
+            process_entries=processes,
+            conditional_deps=conditional_deps,
+            statuses=statuses,
+            include_process_configs=False,
+        )
+        for edge in graph.get("edges", []):
+            source = str(edge.get("source") or "").strip()
+            target = str(edge.get("target") or "").strip()
+            if source not in nodes_by_id or target not in nodes_by_id:
+                continue
+            edge_signals.setdefault((source, target), set()).update(
+                str(signal).strip()
+                for signal in edge.get("signals", [])
+                if str(signal).strip()
+            )
+
+    edges = []
+    for (source, target), signals in sorted(edge_signals.items()):
+        strengths = {
+            DEPENDENCY_SIGNAL_STRENGTH.get(signal, "hard_configured")
+            for signal in signals
+        }
+        strength = (
+            "hard_runtime"
+            if "hard_runtime" in strengths
+            else (
+                "hard_configured" if "hard_configured" in strengths else "soft_linkage"
+            )
+        )
+        if scope_mode == "runtime" and strength == "soft_linkage":
+            continue
+        edges.append(
+            {
+                "source": source,
+                "target": target,
+                "signals": sorted(signals),
+                "strength": strength,
+                "classification": (
+                    "hard"
+                    if strength in {"hard_runtime", "hard_configured"}
+                    else "linkage"
+                ),
+            }
+        )
+
+    return _safe_api_response(
+        {
+            "scope": scope_mode,
+            "nodes": sorted(
+                nodes_by_id.values(),
+                key=lambda node: (str(node.get("label") or "").casefold(), node["id"]),
+            ),
+            "edges": edges,
+            "statuses": statuses,
+            "process_count": len(nodes_by_id),
+            "edge_count": len(edges),
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+    )
 
 
 def _run_migration_lifecycle_admitted(
