@@ -47,24 +47,43 @@ function publishedIssues(branch, version) {
     '--format=%ct %(trailers:key=Issue-ready,valueonly,separator=%x2C)', base + '..HEAD'));
 }
 
+// GitHub can asynchronously move Backlog to Todo on assignment. Only
+// reconcile a fresh automatic assignment, never a replay or accepted issue.
+export function intakeStatus(before, after, freshAssignment) {
+  const initial = before.status?.name;
+  if (freshAssignment && before.state === 'OPEN' && after.state === 'OPEN' &&
+      (!initial || initial === 'Draft' || initial === 'Backlog') &&
+      after.status?.name === 'Todo') return 'Backlog';
+  return transition('intake', after);
+}
+
 function update(mode, number, readyAt) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
-  if (mode === 'intake') {
-    api(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
-  }
   const query = `query($owner:String!,$repo:String!,$number:Int!){
     repository(owner:$owner,name:$repo){
       planningStatuses(first:50){nodes{id name}}
       issue(number:$number){
-        id state createdAt status{name} labels(first:100){nodes{name}}
+        id state createdAt status{name} assignees(first:1){totalCount} labels(first:100){nodes{name}}
         timelineItems(last:1,itemTypes:[REOPENED_EVENT]){nodes{... on ReopenedEvent{createdAt}}}
       }
     }
   }`;
-  const { issue, planningStatuses } = JSON.parse(api('graphql', '-f', 'query=' + query,
+  const read = () => JSON.parse(api('graphql', '-f', 'query=' + query,
     '-F', 'owner={owner}', '-F', 'repo={repo}', '-F', 'number=' + number)).data.repository;
+  const { issue, planningStatuses } = read();
   if (!issue) throw Error('Not an issue: #' + number);
-  const target = transition(mode, issue, readyAt);
+  if (issue.state !== 'OPEN') return;
+  let target;
+  if (mode === 'intake') {
+    const fresh = process.env.GITHUB_EVENT_NAME === 'issues' &&
+      process.env.GITHUB_RUN_ATTEMPT === '1' && issue.assignees.totalCount === 0;
+    api(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
+    // Give the assignment event time to settle, then check current state.
+    if (fresh) run('sleep', '10');
+    target = intakeStatus(issue, read().issue, fresh);
+  } else {
+    target = transition(mode, issue, readyAt);
+  }
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);

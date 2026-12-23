@@ -320,17 +320,20 @@ class DevVersionWorkflowTests(unittest.TestCase):
                         )
 
     def test_ci_checks_pinned_node_calculator_and_metadata_only_changes(self):
-        for event in ("pull_request", "push"):
-            paths = workflow_events(self.ci)[event]["paths"]
-            self.assertIn(".github/.release-please-manifest.json", paths)
-            self.assertIn(".github/release-please-config.json", paths)
-            self.assertIn("scripts/**", paths)
+        events = workflow_events(self.ci)
+        # Required PR checks must report even on documentation-only changes.
+        self.assertEqual(events["pull_request"], {"branches": ["dev", "master"]})
+        paths = events["push"]["paths"]
+        self.assertIn(".github/.release-please-manifest.json", paths)
+        self.assertIn(".github/release-please-config.json", paths)
+        self.assertIn("scripts/**", paths)
         job = self.ci["jobs"]["dev-version-checks"]
         self.assertEqual(
             str(action_step(job, "actions/setup-node")["with"]["node-version"]), "24"
         )
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertIn("npm ci --prefix scripts/dev-version --ignore-scripts", runs)
+        self.assertIn("node --test scripts/issue-lifecycle.test.mjs", runs)
         self.assertIn("npm test --prefix scripts/dev-version", runs)
         self.assertIn(
             "npm audit --prefix scripts/dev-version --audit-level=moderate", runs

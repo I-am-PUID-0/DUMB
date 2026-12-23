@@ -29,7 +29,7 @@ Describe what you tested and how.
 
 ## Related Issues
 
-Link related issues, discussions, or follow-up work.
+Use `Refs #123` for related issues, not auto-closing keywords. For a completed fix, see CONTRIBUTING.md for the final squash trailer.
 
 ## Checklist
 

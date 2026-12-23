@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readyIssues, transition } from './issue-lifecycle.mjs';
+import { intakeStatus, readyIssues, transition } from './issue-lifecycle.mjs';
 
 const issue = (name, labels = []) => ({
   state: 'OPEN', status: name && { name }, createdAt: '2026-01-01T00:00:00Z',
@@ -35,4 +35,13 @@ test('old builds do not act on later or reopened issues', () => {
   active.timelineItems.nodes.push({ createdAt: '2026-01-03T00:00:00Z' });
   assert.equal(transition('dev', active, ready), undefined);
   assert.equal(transition('dev', active, ready + 172800000), 'In review');
+});
+
+test('fresh assignment does not mean acceptance; replays preserve decisions', () => {
+  assert.equal(intakeStatus(issue('Backlog'), issue('Todo'), true), 'Backlog');
+  assert.equal(intakeStatus(issue(null), issue('Todo'), true), 'Backlog');
+  assert.equal(intakeStatus(issue('Todo'), issue('Todo'), true), undefined);
+  assert.equal(intakeStatus(issue('Backlog'), issue('Todo'), false), undefined);
+  assert.equal(intakeStatus(issue('Backlog'), issue('In progress'), true), undefined);
+  assert.equal(intakeStatus(issue('Backlog'), { ...issue('Todo'), state: 'CLOSED' }, true), undefined);
 });
