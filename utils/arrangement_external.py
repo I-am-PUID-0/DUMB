@@ -6,9 +6,10 @@ identity and family, never endpoints or keys. No installer handles these rows.
 
 from __future__ import annotations
 
-import re
 import hashlib
 import json
+import re
+from urllib.parse import urlsplit
 
 from utils.arrangement_http import ApiClient, ApiError
 
@@ -20,6 +21,42 @@ class ExternalInputError(ValueError):
 
 
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
+
+
+def _endpoint_identity(url):
+    """Return a syntax-only identity matching ApiClient's base URL handling.
+
+    Keep this free of DNS/network access: ApiClient remains responsible for
+    validating and pinning the destination before any credentials are sent.
+    """
+    if (
+        not isinstance(url, str)
+        or len(url) > 2048
+        or any(ord(character) <= 32 or character == "\\" for character in url)
+    ):
+        return None
+    try:
+        parts = urlsplit(url)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if (
+        scheme not in {"http", "https"}
+        or not hostname
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    port = port or (443 if scheme == "https" else 80)
+    if not 1 <= port <= 65535:
+        return None
+    # ApiClient strips trailing slashes from the base path before appending its
+    # API route. Preserve the rest of the path because it may select a proxy.
+    return scheme, hostname.casefold(), port, parts.path.rstrip("/")
 
 
 def global_fields(config, payload):
@@ -91,6 +128,7 @@ def rows(payload):
     if not isinstance(result, list) or len(result) > 32:
         raise ExternalInputError("Provide a bounded list of external Arr servers.")
     identifiers = set()
+    endpoints = set()
     for row in result:
         if not isinstance(row, dict):
             raise ExternalInputError("External Arr entries must be objects.")
@@ -104,6 +142,14 @@ def rows(payload):
         identifiers.add(identifier)
         if row.get("service_key") not in FAMILIES:
             raise ExternalInputError("Choose a supported external Arr application.")
+        endpoint_identity = _endpoint_identity(row.get("url"))
+        if endpoint_identity is not None:
+            endpoint = (row["service_key"], *endpoint_identity)
+            if endpoint in endpoints:
+                raise ExternalInputError(
+                    "External Arr service IDs and endpoints must be unique."
+                )
+            endpoints.add(endpoint)
         for field in ("allow_private", "verify_tls", "authorize_changes"):
             if field in row and not isinstance(row[field], bool):
                 raise ExternalInputError(

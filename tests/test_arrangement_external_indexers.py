@@ -47,6 +47,52 @@ class ExternalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             external.external_resources(payload)
 
+    def test_equivalent_external_endpoint_is_rejected_without_echoing_input(self):
+        payload = self.payload(url="HTTPS://EXAMPLE.INVALID:443/radarr/")
+        payload["arrangement"]["values"]["setup::external_arrs"].append(
+            {
+                "id": "films-secondary",
+                "label": "Another movies server",
+                "service_key": "radarr",
+                "url": "https://example.invalid/radarr",
+                "api_key": "another-private-key",
+            }
+        )
+
+        with self.assertRaisesRegex(
+            external.ExternalInputError, "service IDs and endpoints must be unique"
+        ) as raised:
+            external.rows(payload)
+
+        self.assertNotIn("EXAMPLE.INVALID", str(raised.exception))
+        self.assertNotIn("private-key", str(raised.exception))
+
+    def test_distinct_external_paths_and_families_do_not_collide(self):
+        payload = self.payload(url="https://example.invalid/radarr")
+        payload["arrangement"]["values"]["setup::external_arrs"].extend(
+            [
+                {
+                    "id": "series",
+                    "service_key": "radarr",
+                    "url": "https://example.invalid/sonarr/",
+                    "api_key": "series-private-key",
+                },
+                {
+                    "id": "sonarr",
+                    "service_key": "sonarr",
+                    "url": "HTTPS://EXAMPLE.INVALID:443/radarr/",
+                    "api_key": "sonarr-private-key",
+                },
+            ]
+        )
+
+        self.assertEqual(len(external.rows(payload)), 3)
+
+    def test_incomplete_endpoint_remains_available_for_setup_validation(self):
+        payload = self.payload(url="")
+
+        self.assertEqual(len(external.rows(payload)), 1)
+
     def test_readiness_and_external_write_consent_are_independent(self):
         calls = []
 
