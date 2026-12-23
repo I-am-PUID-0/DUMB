@@ -171,14 +171,23 @@ the default workflow.
 
 - Use Conventional Commit style for PR titles and commits.
 - Include a concise summary and testing notes.
-- Link related issues.
+- Start with an existing issue or open one for the change. Use a short-lived
+  branch and a focused PR against `dev`. Reference issues with `Refs #123`;
+  closing keywords can close them before a stable release.
+- Maintainers: check the latest revision's CI, reviews and cross-project impact
+  before squash merging. For each issue fully addressed by this change, end
+  the squash message with a separate `Issue-ready: #123` line in the final
+  trailer block, after a blank line. Check the actual merge message, not just
+  the branch commits. Do not mark partial fixes or unrelated issues ready.
+  Successful dev image publication moves linked active work to review;
+  stable publication completes eligible review items.
 - Add docs updates when behavior changes.
 
 ## Dependabot and CI Notes
 
 - Dependabot updates are targeted to `dev`.
 - Conventional commit checks run on PRs to `dev` and `master`.
-- Lightweight Python CI runs project metadata checks, Black, Ruff, syntax compilation, and unit tests on PRs and pushes that touch backend code, tests, dependency metadata, or the CI workflow.
+- Lightweight Python CI runs project metadata checks, Black, Ruff, syntax compilation, and unit tests on every PR targeting `dev` or `master` and on pushes touching backend code, tests, dependency metadata, or the CI workflow.
 - Release automation remains pinned to `master`.
 
 ## Full Contributor Guide
