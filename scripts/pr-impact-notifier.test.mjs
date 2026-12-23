@@ -124,6 +124,7 @@ test("workflow stays read-only and checks out only the trusted base revision", a
 
   assert.match(workflow, /pull_request:/);
   assert.match(workflow, /synchronize/);
+  assert.match(workflow, /\n\s*-\s*edited\b/);
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.match(workflow, /pull-requests:\s*read/);
   assert.doesNotMatch(workflow, /pull-requests:\s*write/);
