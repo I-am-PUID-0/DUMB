@@ -33,6 +33,26 @@ test('intake only adds the owner, even if triage races assignment or a replay', 
   }
 });
 
+test('intake rejects missing issues before assignment', () => {
+  const request = endpoint => {
+    assert.equal(endpoint, 'graphql');
+    return JSON.stringify({ data: { repository: { issue: null } } });
+  };
+  assert.throws(() => update('intake', 12, undefined, request), /Not an issue: #12/);
+});
+
+test('intake propagates an assignment failure', () => {
+  const failure = new Error('Assignment rejected');
+  const request = endpoint => {
+    if (endpoint === 'graphql') {
+      return JSON.stringify({ data: { repository: { issue: issue('Backlog') } } });
+    }
+    assert.equal(endpoint, 'repos/{owner}/{repo}/issues/12/assignees');
+    throw failure;
+  };
+  assert.throws(() => update('intake', 12, undefined, request), error => error === failure);
+});
+
 test('intake skips a closed issue', () => {
   const closed = { ...issue('Todo'), state: 'CLOSED' };
   const calls = [];
