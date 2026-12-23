@@ -562,6 +562,33 @@
     "command": [],
     "env": {}
   },
+  "sportarr": {
+    "instances": {
+      "Default": {
+        "enabled": false,
+        "core_service": "",
+        "process_name": "Sportarr",
+        "repo_owner": "Sportarr",
+        "repo_name": "Sportarr",
+        "release_version_enabled": true,
+        "release_version": "latest",
+        "suppress_logging": false,
+        "auto_update": false,
+        "auto_update_mode": "install",
+        "auto_update_interval": 24,
+        "auto_update_start_time": "04:00",
+        "clear_on_update": false,
+        "exclude_dirs": [],
+        "platforms": [],
+        "port": 1867,
+        "config_dir": "/sportarr/default",
+        "config_file": "/sportarr/default/config.xml",
+        "log_file": "/sportarr/default/logs/sportarr.txt",
+        "command": [],
+        "env": {}
+      }
+    }
+  },
   "lidarr": {
     "instances": {
       "Default": {

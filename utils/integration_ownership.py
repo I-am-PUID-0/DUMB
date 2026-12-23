@@ -43,7 +43,7 @@ def write_ownership(path, records):
 
 def arr_ownership_path(host, manager):
     port = urlsplit(host).port
-    for service in ("radarr", "sonarr", "lidarr", "whisparr"):
+    for service in ("radarr", "sonarr", "lidarr", "sportarr", "whisparr"):
         for instance in ((manager.get(service) or {}).get("instances") or {}).values():
             try:
                 matches = (

@@ -163,7 +163,7 @@ def _arr_target_key(host, manager):
 
     target_port = urlsplit(host or "").port
     instance_key = None
-    for service in ("radarr", "sonarr", "lidarr", "whisparr"):
+    for service in ("radarr", "sonarr", "lidarr", "sportarr", "whisparr"):
         for key, instance in (
             (manager.get(service) or {}).get("instances") or {}
         ).items():

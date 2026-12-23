@@ -60,14 +60,14 @@ def _configuration(manager):
     return value
 
 
-def _scopes(configuration, consumers, retained_names):
+def _scopes(configuration, consumers, retained_names, *, families=_FAMILIES):
     config = _configuration(configuration)
     retained = set(retained_names)
     result = []
     for consumer in consumers:
         family, instance = consumer.get("service_key"), consumer.get("instance")
         name = consumer.get("process_name")
-        if family not in _FAMILIES or name not in retained:
+        if family not in families or name not in retained:
             continue
         section = config.get(family) or {}
         instances = section.get("instances")
@@ -106,7 +106,7 @@ def _scopes(configuration, consumers, retained_names):
                 "config_fingerprint": _fingerprint(entry),
                 "category": category,
                 "entry": entry,
-                "api_version": _FAMILIES[family],
+                "api_version": families[family],
             }
         )
     if len({item["process_name"] for item in result}) != len(result):
@@ -187,7 +187,7 @@ def _request(origin, key, api_version, path, method="GET", payload=None):
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload).encode()
     request = safe_request(
-        f"{origin}/api/{api_version}/{path}",
+        f"{origin}/api/{api_version}/{path}" if api_version else f"{origin}/api/{path}",
         data=body,
         method=method,
         headers=headers,

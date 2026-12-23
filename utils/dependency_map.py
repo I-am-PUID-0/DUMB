@@ -183,7 +183,7 @@ def build_conditional_dependency_map(
 
     # -- Prowlarr -> enabled arr services --
     prowlarr_deps: set[str] = set()
-    for arr_key in ("sonarr", "radarr", "lidarr", "whisparr"):
+    for arr_key in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
         if _service_has_enabled_instance(config_getter(arr_key)):
             prowlarr_deps.add(arr_key)
     if prowlarr_deps:

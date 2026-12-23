@@ -776,7 +776,7 @@ def _apply_mount_waits(config_manager, mount_paths: list[str]) -> None:
 
 def _collect_arr_ping_waits(config_manager) -> list[dict]:
     wait_entries = []
-    for service in ("sonarr", "radarr", "lidarr", "whisparr"):
+    for service in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
         instances = config_manager.get(service, {}).get("instances", {}) or {}
         for instance in instances.values():
             if not isinstance(instance, dict) or not instance.get("enabled"):
@@ -1450,6 +1450,7 @@ def main():
             "zurg",
             "radarr",
             "sonarr",
+            "sportarr",
             "lidarr",
             "whisparr",
             "prowlarr",

@@ -323,6 +323,21 @@ class ProwlarrPayloadHelperTests(unittest.TestCase):
             },
         )
 
+    def test_sports_uses_sonarr_schema_without_reusing_sonarr_identity(self):
+        payload = prowlarr_settings._build_application_payload(
+            {**APPLICATION_SCHEMA, "implementation": "Sonarr"},
+            "Sportarr",
+            "http://127.0.0.1:1867",
+            "arr-key",
+            "Sports",
+            "http://127.0.0.1:9696",
+        )
+        fields = {field["name"]: field["value"] for field in payload["fields"]}
+        self.assertEqual(payload["name"], "Sportarr (Sports)")
+        self.assertEqual(payload["implementation"], "Sonarr")
+        self.assertIn(5060, fields["syncCategories"])
+        self.assertEqual(fields["baseUrl"], "http://127.0.0.1:1867")
+
     def test_build_whisparr_application_payload_sets_adult_categories(self):
         payload = prowlarr_settings._build_application_payload(
             APPLICATION_SCHEMA,

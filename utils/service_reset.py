@@ -99,6 +99,7 @@ PERSISTENT_DATA_NAMES = {
     "emby": "emby",
     "sonarr": "sonarr",
     "radarr": "radarr",
+    "sportarr": "sportarr",
     "lidarr": "lidarr",
     "prowlarr": "prowlarr",
     "whisparr": "whisparr",

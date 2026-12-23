@@ -1247,6 +1247,7 @@ def migrate_symlinks():
                 ("/emby", os.path.join(data_root, "emby")),
                 ("/sonarr", os.path.join(data_root, "sonarr")),
                 ("/radarr", os.path.join(data_root, "radarr")),
+                ("/sportarr", os.path.join(data_root, "sportarr")),
                 ("/lidarr", os.path.join(data_root, "lidarr")),
                 ("/prowlarr", os.path.join(data_root, "prowlarr")),
                 ("/readarr", os.path.join(data_root, "readarr")),

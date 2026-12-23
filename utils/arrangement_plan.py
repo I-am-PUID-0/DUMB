@@ -1137,7 +1137,7 @@ def build_plan(
     registry["ui_url"] = ""
     registry["docs_url"] = "https://dumbarr.com/features/setup-checklist/"
     registry["previewable"] = True
-    arrs = [r for r in resources if r["service_key"] in ARR_KEYS]
+    arrs = [r for r in resources if r["service_key"] in ARR_KEYS | {"sportarr"}]
     media = [r for r in resources if r["service_key"] in MEDIA_KEYS]
     media_options = [{"value": r["id"], "label": r["name"]} for r in media]
     for resource in resources:
@@ -1250,7 +1250,7 @@ def build_plan(
                     fields=required_fields,
                 )
             )
-        if key in ARR_KEYS:
+        if key in ARR_KEYS | {"sportarr"}:
             actions.append(
                 action(
                     resource,
@@ -1584,7 +1584,11 @@ def build_plan(
             options = [
                 {"value": r["id"], "label": r["name"]}
                 for r in arrs
-                if key not in {"bazarr", "profilarr", "seerr", "pulsarr"}
+                if (
+                    r["service_key"] != "sportarr"
+                    and key not in {"bazarr", "profilarr", "seerr", "pulsarr"}
+                )
+                or key == "prowlarr"
                 or r["service_key"] in {"radarr", "sonarr"}
             ]
             fields.append(

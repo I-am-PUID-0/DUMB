@@ -112,7 +112,14 @@ def _native(config, source):
     raw = _read_file(settings.get("config_file"))
     if raw:
         try:
-            if family in {"radarr", "sonarr", "lidarr", "whisparr", "prowlarr"}:
+            if family in {
+                "radarr",
+                "sonarr",
+                "lidarr",
+                "sportarr",
+                "whisparr",
+                "prowlarr",
+            }:
                 root = ET.fromstring(raw)
                 key = (root.findtext(".//ApiKey") or "").strip()
                 base = (root.findtext(".//UrlBase") or "").strip()

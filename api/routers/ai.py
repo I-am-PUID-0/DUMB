@@ -330,6 +330,7 @@ SERVICE_DOC_PATHS = {
     "dumb_frontend": "services/dumb/dumb-frontend.md",
     "emby": "services/core/emby.md",
     "jellyfin": "services/core/jellyfin.md",
+    "sportarr": "services/core/sportarr.md",
     "lidarr": "services/core/lidarr.md",
     "neutarr": "services/core/neutarr.md",
     "infinidysk": "services/core/infinidysk.md",

@@ -23,6 +23,23 @@ class LogChunkRedactionTests(unittest.TestCase):
         self.assertTrue(_is_dumb_api_process("dumb_api_service"))
         self.assertFalse(_is_dumb_api_process("DUMB Frontend"))
 
+    def test_sportarr_daily_log_follows_rollover_not_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            old = parent / "sportarr20261222.txt"
+            current = parent / "sportarr20261223_001.txt"
+            old.touch()
+            os.utime(old, (1, 1))
+            current.touch()
+            (parent / "sportarr-settings.txt").touch()
+            (parent / "sportarr20261224.txt").symlink_to(old)
+            with patch("api.routers.logs.CONFIG_MANAGER") as manager:
+                manager.find_key_for_process.return_value = ("sportarr", "Sports")
+                manager.get_instance.return_value = {
+                    "log_file": str(parent / "sportarr.txt")
+                }
+                self.assertEqual(find_log_file("Sportarr Sports", Mock()), current)
+
     def test_dumb_frontend_uses_its_configured_service_log(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             frontend_log = Path(temp_dir) / "dumb_frontend.log"

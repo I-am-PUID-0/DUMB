@@ -317,6 +317,7 @@ class Downloader:
             elif key in [
                 "sonarr",
                 "radarr",
+                "sportarr",
                 "lidarr",
                 "prowlarr",
                 "readarr",
@@ -335,7 +336,7 @@ class Downloader:
                 else:
                     architecture = "linux-musl-x64" if is_musl else "linux-x64"
                 # Arr releases extract to a folder named after the app (e.g., "Sonarr")
-                zip_folder_name = key.capitalize()
+                zip_folder_name = None if key == "sportarr" else key.capitalize()
 
             else:
                 architecture = None
@@ -361,7 +362,7 @@ class Downloader:
 
             # Bazarr's release asset is a flat bazarr.zip, not a GitHub source
             # archive wrapped in an owner-repository directory.
-            if zip_folder_name is None and key != "bazarr":
+            if zip_folder_name is None and key not in {"bazarr", "sportarr"}:
                 zip_folder_name = f"{repo_owner}-{repo_name}*"
 
             selected_asset = None

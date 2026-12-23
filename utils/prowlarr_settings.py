@@ -30,6 +30,7 @@ def _setting(key, default=None):
 ARR_SERVICES = [
     "sonarr",
     "radarr",
+    "sportarr",
     "lidarr",
     "readarr",
     "whisparr",
@@ -39,6 +40,7 @@ ARR_SERVICES = [
 ARR_APP_MAP = {
     "sonarr": "Sonarr",
     "radarr": "Radarr",
+    "sportarr": "Sportarr",
     "lidarr": "Lidarr",
     "readarr": "Readarr",
     "whisparr": "Whisparr",
@@ -850,6 +852,8 @@ def _build_application_payload(
         "syncLevel": "fullSync",
         "prowlarrUrl": prowlarr_host,
     }
+    if app_name.lower() == "sportarr":
+        overrides["syncCategories"] = [5000, 5040, 5045, 5060]
     if app_name.lower() == "whisparr":
         overrides["syncCategories"] = WHISPARR_SYNC_CATEGORIES
     fields = _build_fields_from_schema(schema, overrides)
@@ -1457,6 +1461,8 @@ def _patch_prowlarr_apps(
                 )
                 owned_id = ownership["applications"].get(identity)
                 schema = _find_schema(schemas, app_name)
+                if not schema and entry["service"] == "sportarr":
+                    schema = _find_schema(schemas, "Sonarr")
                 if not schema:
                     report(
                         identity,

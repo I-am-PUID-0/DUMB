@@ -270,6 +270,7 @@ SERVICE_MANAGED_SOURCE_KEYS = frozenset(
         "silo",
         "sonarr",
         "radarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "readarr",
@@ -1866,7 +1867,7 @@ def setup_release_version(process_handler, config, process_name, key):
         return additional_setup(process_handler, process_name, config, key)
     logger.info(f"Using release version {config['release_version']} for {process_name}")
 
-    if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+    if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
         from utils.arr import ArrInstaller
 
         target = config.get("install_dir") or f"/opt/{key}"
@@ -2029,6 +2030,7 @@ def setup_release_version(process_handler, config, process_name, key):
         "bazarr",
         "sonarr",
         "radarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "readarr",
@@ -2421,6 +2423,7 @@ def setup_branch_version(process_handler, config, process_name, key):
         "bazarr",
         "sonarr",
         "radarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "readarr",
@@ -3885,6 +3888,7 @@ def _setup_project_inner(
         if key in [
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -4519,6 +4523,10 @@ def setup_arr_instance(
     port = instance.get("port", 8989)
     loglevel = instance.get("log_level", "INFO").upper()
     ensure_arr_config(process_name, config_file, port, loglevel)
+    if key == "sportarr":
+        from utils.sportarr_settings import prepare_config
+
+        prepare_config(config_file)
     if key in {"whisparr", "whisparr-v3"}:
         try:
             tree = ET.parse(config_file)

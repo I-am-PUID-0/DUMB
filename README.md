@@ -97,6 +97,7 @@ DUMB is designed to reduce the glue work that usually comes with multi-service m
 | [Profilarr](https://github.com/Dictionarry-Hub/profilarr)         | [Dictionarry Hub](https://github.com/Dictionarry-Hub)                | [Docs](https://dictionarry.dev/profilarr-setup/installation) • [Issues](https://github.com/Dictionarry-Hub/profilarr/issues)                   | [Sponsor](https://github.com/sponsors/Dictionarry-Hub)                                            |
 | [Radarr](https://radarr.video/)                                   | [Radarr Team](https://github.com/Radarr/Radarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://radarr.video/discord)                                                                       | [Sponsor](https://github.com/sponsors/Radarr)                                                     |
 | [Sonarr](https://sonarr.tv/)                                      | [Sonarr Team](https://github.com/Sonarr/Sonarr)                      | [Docs](https://wiki.servarr.com/) • [Discord](https://discord.gg/M6BvZn5)                                                                       | [Sponsor](https://opencollective.com/sonarr)                                                     |
+| [Sportarr](https://github.com/Sportarr/Sportarr)                  | [Sportarr Team](https://sportarr.net/)                               | [Docs](https://wiki.sportarr.net/) • [Issues](https://github.com/Sportarr/Sportarr/issues)                                                      | [Donate](https://opencollective.com/sportarr)                                                    |
 | [Tautulli](https://tautulli.com/)                                | [Tautulli](https://github.com/Tautulli)                             | [Docs](https://github.com/Tautulli/Tautulli/wiki) • [Issues](https://github.com/Tautulli/Tautulli/issues)                                       | [Donate](https://tautulli.com/#donate)                                                            |
 | [Whisparr](https://github.com/Whisparr/Whisparr)                  | [Whisparr Team](https://github.com/Whisparr)                         | [Docs](https://wiki.servarr.com/) • [Discord](https://whisparr.com/discord)                                                                       | [Sponsor](https://opencollective.com/whisparr)                                                   |
 
@@ -286,6 +287,7 @@ The included Compose file publishes only **3005**. These are container defaults,
 | Silo Server | `8071` | Jellyfin-compatible clients |
 | Silo Server | `8072` | Audiobookshelf-compatible clients |
 | Sonarr | `8989` | TV library automation |
+| Sportarr | `1867` | Sports event and replay automation |
 | Tautulli | `8181` | Plex activity and playback statistics |
 | Traefik | `18081` | Internal dashboard and API for proxy diagnostics |
 | Traefik | `18080` | Reverse proxy for embedded interfaces and configured routes |

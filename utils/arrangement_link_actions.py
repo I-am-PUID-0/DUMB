@@ -59,6 +59,8 @@ def refresh_link_actions(record, payload, config):
         allowed = (
             ARR_FAMILIES if family in {"prowlarr", "neutarr"} else {"radarr", "sonarr"}
         )
+        if family == "prowlarr":
+            allowed = allowed | {"sportarr"}
         if family == "cleanuparr":
             allowed = ARR_FAMILIES | {"chaptarr", "readarr", "whisparr-v3"}
         candidates = {

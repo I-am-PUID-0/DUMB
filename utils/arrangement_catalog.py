@@ -59,6 +59,7 @@ ROLES = {
         (
             "radarr",
             "sonarr",
+            "sportarr",
             "lidarr",
             "chaptarr",
             "whisparr",
@@ -107,6 +108,7 @@ CORE_KEYS = frozenset(
         "riven_backend",
         "radarr",
         "sonarr",
+        "sportarr",
         "lidarr",
         "prowlarr",
         "whisparr",
@@ -160,6 +162,7 @@ SERVICE_NAMES = {
     "infinidysk": "InfiniDysk",
     "jellyfin": "Jellyfin",
     "silo": "Silo Server",
+    "sportarr": "Sportarr",
     "lidarr": "Lidarr",
     "chaptarr": "Chaptarr",
     "maintainerr": "Maintainerr",
@@ -190,6 +193,20 @@ SERVICE_NAMES = {
 # These are actual user tasks. A process becoming ready never completes them.
 # (id, label, actionable instructions, required)
 MANUAL_TASKS = {
+    "sportarr": (
+        (
+            "account",
+            "Set up Sportarr authentication",
+            "Open Sportarr and secure the native account. DUMB sign-in does not protect a directly exposed port.",
+            True,
+        ),
+        (
+            "sports_library",
+            "Test one sports replay",
+            "Verify the indexers, choose a league and a sports root, then check one authorized import, its link target and playback in the media server.",
+            True,
+        ),
+    ),
     "chaptarr": (
         (
             "account",

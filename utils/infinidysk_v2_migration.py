@@ -875,6 +875,7 @@ class InfiniDyskV2MigrationManager:
         keys = {
             "radarr",
             "sonarr",
+            "sportarr",
             "lidarr",
             "whisparr",
             "readarr",

@@ -495,6 +495,7 @@ class Update:
             "emby",
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -1151,6 +1152,7 @@ class Update:
         if key in [
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -1184,6 +1186,7 @@ class Update:
             official_repos = {
                 "sonarr": ("Sonarr", "Sonarr"),
                 "radarr": ("Radarr", "Radarr"),
+                "sportarr": ("Sportarr", "Sportarr"),
                 "lidarr": ("Lidarr", "Lidarr"),
                 "prowlarr": ("Prowlarr", "Prowlarr"),
                 "readarr": ("Readarr", "Readarr"),
@@ -3399,7 +3402,7 @@ class Update:
             return self._update_whisparr(
                 process_name, config, key, instance_name, force=True
             )
-        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+        if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
             return self.update_check_arr_latest(
                 process_name, config, key, instance_name, force=True
             )
@@ -6070,13 +6073,14 @@ class Update:
             return self.update_check_aiostreams(
                 process_name, config, key, instance_name
             )
-        if key in {"sonarr", "radarr", "lidarr", "prowlarr", "readarr"}:
+        if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
             return self.update_check_arr_latest(
                 process_name, config, key, instance_name
             )
         if key in [
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -6480,6 +6484,7 @@ class Update:
         if install_dir and key in (
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "prowlarr",
             "readarr",
@@ -7573,6 +7578,7 @@ class Update:
             "prowlarr",
             "sonarr",
             "radarr",
+            "sportarr",
             "lidarr",
             "readarr",
             "whisparr",

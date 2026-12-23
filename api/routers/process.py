@@ -386,6 +386,7 @@ DEPENDENCY_SIGNAL_STRENGTH = {
 ZILEAN_OPTIONAL_LINK_KEYS = {
     "sonarr",
     "radarr",
+    "sportarr",
     "lidarr",
     "whisparr",
     "prowlarr",
@@ -418,6 +419,7 @@ STATIC_URLS_BY_KEY = {
     "emby": "https://emby.media",
     "sonarr": "https://sonarr.tv/",
     "radarr": "https://radarr.video",
+    "sportarr": "https://sportarr.net",
     "lidarr": "https://lidarr.audio",
     "bazarr": "https://www.bazarr.media",
     "prowlarr": "https://prowlarr.com",
@@ -471,6 +473,7 @@ SPONSORSHIP_URLS_BY_KEY = {
     "radarr": "https://github.com/sponsors/Radarr",
     "riven_backend": "https://github.com/sponsors/dreulavelle/",
     "riven_frontend": "https://github.com/sponsors/AyushSehrawat",
+    "sportarr": "https://opencollective.com/sportarr",
     "lidarr": "https://github.com/sponsors/Lidarr",
     "bazarr": "https://www.paypal.com/cgi-bin/webscr?cmd=_s-xclick&hosted_button_id=XHHRWXT9YB7WE&source=url",
     "prowlarr": "https://github.com/sponsors/Prowlarr",
@@ -511,6 +514,7 @@ DEFAULT_SERVICE_PORTS = {
     "radarr": 7878,
     "sonarr": 8989,
     "prowlarr": 9696,
+    "sportarr": 1867,
     "lidarr": 8686,
     "whisparr": 6969,
     "bazarr": 6767,
@@ -554,6 +558,7 @@ CORE_SERVICE_DEPENDENCIES = {
     "emby": [],
     "sonarr": [],
     "radarr": [],
+    "sportarr": [],
     "lidarr": [],
     "prowlarr": [],
     "whisparr": [],
@@ -672,6 +677,7 @@ ONBOARDING_CORE_SERVICE_KEYS = {
     "riven_backend",
     "radarr",
     "sonarr",
+    "sportarr",
     "lidarr",
     "prowlarr",
     "whisparr",
@@ -694,6 +700,7 @@ CORE_SERVICE_NAMES = {
     "riven_backend": "Riven",
     "radarr": "Radarr",
     "sonarr": "Sonarr",
+    "sportarr": "Sportarr",
     "lidarr": "Lidarr",
     "prowlarr": "Prowlarr",
     "whisparr": "Whisparr",
@@ -829,6 +836,11 @@ Radarr
 - Supports multiple instances for different user profiles or libraries.
 
 Documentation: https://dumbarr.com/services/core/radarr""",
+    "sportarr": """Sportarr
+- Track leagues, teams and sporting events, search for replays and organize a dedicated sports library.
+- Connect Prowlarr, Decypharr and InfiniDysk. Choose leagues and quality profiles in Sportarr.
+
+Documentation: https://dumbarr.com/services/core/sportarr""",
     "lidarr": """\
 Lidarr
 - Music management and automation tool.
@@ -2499,6 +2511,7 @@ async def start_service(
                 "prowlarr",
                 "sonarr",
                 "radarr",
+                "sportarr",
                 "lidarr",
                 "readarr",
                 "whisparr",
@@ -2771,6 +2784,7 @@ async def restart_service(
                 "prowlarr",
                 "sonarr",
                 "radarr",
+                "sportarr",
                 "lidarr",
                 "readarr",
                 "whisparr",

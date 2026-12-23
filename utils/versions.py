@@ -215,6 +215,31 @@ class Versions:
         return release_version, release_version
 
     def read_arr_version_from_dir(self, key: str, install_dir: str):
+        if key == "sportarr":
+            # Single-file .NET apphost embeds its versioned Sportarr.Data reference.
+            import mmap
+            from pathlib import Path
+
+            for path in (
+                Path(install_dir) / "Sportarr" / "Sportarr",
+                Path(install_dir) / "Sportarr",
+            ):
+                if not path.is_file() or path.is_symlink():
+                    continue
+                try:
+                    with (
+                        path.open("rb") as source,
+                        mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image,
+                    ):
+                        match = re.search(
+                            rb"Sportarr\.Data, Version=(\d+\.\d+\.\d+\.\d+), Culture=",
+                            image,
+                        )
+                        if match:
+                            return match[1].decode("ascii"), None
+                except (OSError, ValueError):
+                    pass
+            return None, "Sportarr apphost version not found"
         dll_path = os.path.join(
             install_dir, key.capitalize(), f"{key.capitalize()}.Core.dll"
         )
@@ -558,6 +583,7 @@ class Versions:
                 "sonarr",
                 "radarr",
                 "prowlarr",
+                "sportarr",
                 "lidarr",
                 "readarr",
                 "whisparr",
@@ -1000,6 +1026,7 @@ class Versions:
                 "sonarr",
                 "radarr",
                 "prowlarr",
+                "sportarr",
                 "lidarr",
                 "readarr",
                 "whisparr",

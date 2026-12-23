@@ -902,6 +902,17 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
         self.assertEqual(candidate["provider"], "postgresql")
         self.assertEqual(specs[0]["name"], "authelia")
 
+    def test_sportarr_only_monitors_its_main_database(self):
+        self.assertEqual(
+            DatabaseHealthCollector()._sqlite_paths(
+                {
+                    "config_key": "sportarr",
+                    "service_config": {"config_dir": "/example/sports"},
+                }
+            ),
+            [("main", "/example/sports/sportarr.db")],
+        )
+
     def test_supported_inventory_includes_every_confirmed_store_service(self):
         self.assertEqual(
             SUPPORTED_SERVICE_KEYS,
@@ -920,6 +931,7 @@ class DatabaseHealthCollectorTests(unittest.TestCase):
                 "jellyfin",
                 "kavita",
                 "silo",
+                "sportarr",
                 "lidarr",
                 "kavita",
                 "maintainerr",

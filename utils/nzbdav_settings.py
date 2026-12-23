@@ -121,63 +121,69 @@ def _collect_arr_entries() -> Tuple[list[dict], list[dict], list[dict], list[dic
         ("lidarr", lidarr_entries),
         ("whisparr", whisparr_entries),
     ):
-        svc_cfg = CONFIG_MANAGER.get(svc_name) or {}
-        instances = (svc_cfg.get("instances") or {}) or {}
-        for inst_key, inst in instances.items():
-            if not inst.get("enabled"):
-                continue
-            if not has_core_service(inst, "infinidysk"):
-                continue
-            port = inst.get("port") or inst.get("host_port")
-            try:
-                port = str(int(port)) if port is not None else None
-            except Exception:
-                port = None
-            if not port:
-                logger.warning(
-                    "Skipping %s instance %s: missing port", svc_name, inst_key
-                )
-                continue
-            cfg_path = (inst.get("config_file") or "").strip()
-            host = _arr_host(port, cfg_path)
-            token = _parse_arr_api_key(cfg_path)
-            if not token:
-                emit_action(
-                    ActionResult(
-                        action_id=f"infinidysk.arr.{svc_name}.{inst_key}.readiness",
-                        service_key="infinidysk",
-                        instance_key=f"{svc_name}.{inst_key}",
-                        action="readiness",
-                        execution="waiting_dependency",
-                        detail="Waiting for the Arr API key.",
-                        retryable=True,
-                    )
-                )
-                _schedule_nzbdav_retry()
-                continue
-            inst_name = (
-                inst.get("instance_name") or inst.get("name") or inst_key or ""
-            ).strip()
-            category = _slugify_category(
-                f"{svc_name}-{inst_name}"
-            ) or _slugify_category(svc_name)
-            bucket.append(
-                {
-                    "Host": host,
-                    "ApiKey": token,
-                    "Instance": inst_name,
-                    "Category": category,
-                }
-            )
+        bucket.extend(_collect_family(svc_name))
     return radarr_entries, sonarr_entries, lidarr_entries, whisparr_entries
+
+
+def _collect_family(svc_name):
+    bucket = []
+    svc_cfg = CONFIG_MANAGER.get(svc_name) or {}
+    instances = (svc_cfg.get("instances") or {}) or {}
+    for inst_key, inst in instances.items():
+        if not inst.get("enabled"):
+            continue
+        if not has_core_service(inst, "infinidysk"):
+            continue
+        port = inst.get("port") or inst.get("host_port")
+        try:
+            port = str(int(port)) if port is not None else None
+        except Exception:
+            port = None
+        if not port:
+            logger.warning("Skipping %s instance %s: missing port", svc_name, inst_key)
+            continue
+        cfg_path = (inst.get("config_file") or "").strip()
+        host = _arr_host(port, cfg_path)
+        token = _parse_arr_api_key(cfg_path)
+        if not token:
+            emit_action(
+                ActionResult(
+                    action_id=f"infinidysk.arr.{svc_name}.{inst_key}.readiness",
+                    service_key="infinidysk",
+                    instance_key=f"{svc_name}.{inst_key}",
+                    action="readiness",
+                    execution="waiting_dependency",
+                    detail="Waiting for the Arr API key.",
+                    retryable=True,
+                )
+            )
+            _schedule_nzbdav_retry()
+            continue
+        inst_name = (
+            inst.get("instance_name") or inst.get("name") or inst_key or ""
+        ).strip()
+        category = _slugify_category(f"{svc_name}-{inst_name}") or _slugify_category(
+            svc_name
+        )
+        bucket.append(
+            {
+                "Host": host,
+                "ApiKey": token,
+                "Instance": inst_name,
+                "Category": category,
+            }
+        )
+    return bucket
 
 
 def get_nzbdav_arr_categories() -> list[dict]:
     """Return non-secret category metadata for DUMB-managed InfiniDysk Arr links."""
-    buckets = _collect_arr_entries()
+    buckets = (*_collect_arr_entries(), _collect_family("sportarr"))
     result = []
     seen = set()
-    for service, entries in zip(("radarr", "sonarr", "lidarr", "whisparr"), buckets):
+    for service, entries in zip(
+        ("radarr", "sonarr", "lidarr", "whisparr", "sportarr"), buckets
+    ):
         for entry in entries:
             if not arr_target_allowed(entry.get("Host"), CONFIG_MANAGER):
                 continue
@@ -1069,6 +1075,7 @@ def _patch_nzbdav_config_admitted():
     radarr_entries, sonarr_entries, lidarr_entries, whisparr_entries = (
         _collect_arr_entries()
     )
+    sports = _collect_family("sportarr")
     retain_hosts = set()
     for service in ("radarr", "sonarr", "lidarr", "whisparr"):
         for instance in (
@@ -1088,12 +1095,11 @@ def _patch_nzbdav_config_admitted():
         not radarr_entries
         and not sonarr_entries
         and not lidarr_entries
+        and not sports
         and not whisparr_entries
         and not ownership
     ):
-        logger.info(
-            "No Radarr/Sonarr/Lidarr/Whisparr instances configured for InfiniDysk."
-        )
+        logger.info("No Arr instances configured for InfiniDysk.")
         return False, None
 
     root_paths = []
@@ -1103,6 +1109,7 @@ def _patch_nzbdav_config_admitted():
         ("sonarr", sonarr_entries),
         ("lidarr", lidarr_entries),
         ("whisparr", whisparr_entries),
+        ("sportarr", sports),
     ):
         for entry in entries:
             category = (entry.get("Category") or "").strip().lower()
@@ -1219,7 +1226,9 @@ def _patch_nzbdav_config_admitted():
         item.strip().lower() for item in current_categories.split(",") if item.strip()
     }
     category_set.update({"movies", "tv", "music", "whisparr"})
-    for entry in radarr_entries + sonarr_entries + lidarr_entries + whisparr_entries:
+    for entry in (
+        radarr_entries + sonarr_entries + lidarr_entries + whisparr_entries + sports
+    ):
         cat = (entry.get("Category") or "").strip().lower()
         if cat:
             category_set.add(cat)
@@ -1491,6 +1500,29 @@ def _patch_nzbdav_config_admitted():
             return updated, None
         nzbdav_api_key = _infinidysk_api_key(config)
 
+    for entry in sports:
+        from utils.sportarr_settings import provision
+
+        host, token = entry["Host"], entry["ApiKey"]
+        if not arr_target_allowed(host, CONFIG_MANAGER) or not _wait_for_arr(
+            host, token
+        ):
+            continue
+        combined = "decypharr" in _instance_core_services("sportarr", entry["Instance"])
+        base = "/mnt/debrid/combined_symlinks" if combined else standalone_symlink_root
+        for options in (
+            {"root": os.path.join(base, entry["Category"])},
+            {
+                "port": backend_port,
+                "category": entry["Category"],
+                "api_key": nzbdav_api_key,
+            },
+        ):
+            outcome = emit_action(
+                provision(CONFIG_MANAGER, host, token, "infinidysk", **options)
+            )
+            if outcome.retryable:
+                _schedule_nzbdav_retry()
     category_map = {
         "radarr": "movies",
         "sonarr": "tv",

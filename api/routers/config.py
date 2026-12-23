@@ -1155,7 +1155,7 @@ def update_config(
             )
             try:
                 config_key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
-                if config_key in ("sonarr", "radarr", "lidarr", "whisparr"):
+                if config_key in ("sonarr", "radarr", "lidarr", "sportarr", "whisparr"):
                     from utils.nzbdav_settings import patch_nzbdav_config
 
                     patched, err = patch_nzbdav_config()
@@ -1298,7 +1298,7 @@ def update_config(
     try:
         touched_keys = set(updates.keys())
         if not isinstance(infinidysk_updates, dict) and touched_keys.intersection(
-            {"sonarr", "radarr", "lidarr", "whisparr"}
+            {"sonarr", "radarr", "lidarr", "sportarr", "whisparr"}
         ):
             from utils.nzbdav_settings import patch_nzbdav_config
 

@@ -42,6 +42,7 @@ def _title_part(part: str) -> str:
         "emby": "Emby",
         "sonarr": "Sonarr",
         "radarr": "Radarr",
+        "sportarr": "Sportarr",
         "lidarr": "Lidarr",
         "whisparr": "Whisparr",
         "prowlarr": "Prowlarr",

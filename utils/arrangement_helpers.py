@@ -31,6 +31,8 @@ def schema_fields(resource, config, payload):
         if family == "profilarr"
         else ("radarr", "sonarr", "lidarr", "whisparr")
     )
+    if family == "prowlarr":
+        allowed += ("sportarr",)
     options = [
         {"value": f"{key}.{name}", "label": f"{key.capitalize()} — {name}"}
         for key in allowed
@@ -245,7 +247,10 @@ def _inspect(action, config, payload, operation, client_factory, target_ids=None
                 entry
                 for entry in rows
                 if isinstance(entry, dict)
-                and str(entry.get("implementation") or "").lower() == arr_family
+                and str(entry.get("implementation") or "").lower()
+                in (
+                    {"sportarr", "sonarr"} if arr_family == "sportarr" else {arr_family}
+                )
                 and any(
                     str(field.get("name") or "").lower() == "baseurl"
                     and str(field.get("value") or "").rstrip("/")

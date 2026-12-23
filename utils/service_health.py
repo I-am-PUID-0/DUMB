@@ -65,7 +65,7 @@ UNHEALTHY_STATES = {
     "unhealthy",
 }
 
-SERVARR_KEYS = {"lidarr", "prowlarr", "radarr", "sonarr", "whisparr"}
+SERVARR_KEYS = {"lidarr", "sportarr", "prowlarr", "radarr", "sonarr", "whisparr"}
 
 
 @dataclass(frozen=True)

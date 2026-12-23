@@ -40,6 +40,7 @@ ARR_DATABASE_FILES = {
     "sonarr": "sonarr.db",
     "radarr": "radarr.db",
     "lidarr": "lidarr.db",
+    "sportarr": "sportarr.db",
     "prowlarr": "prowlarr.db",
     "whisparr": "whisparr.db",
 }
@@ -505,6 +506,9 @@ class DatabaseHealthCollector:
         key = candidate["config_key"]
         service = candidate["service_config"]
         config_dir = str(service.get("config_dir") or "")
+        if key == "sportarr":
+            # Sportarr logs to rolling text files rather than a second SQLite DB.
+            return [("main", os.path.join(config_dir, ARR_DATABASE_FILES[key]))]
         if key in ARR_DATABASE_FILES:
             main_file = (
                 whisparr_database_file(service)

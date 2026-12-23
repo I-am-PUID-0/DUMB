@@ -95,6 +95,18 @@ class VersionsHelperTests(unittest.TestCase):
         self.assertIsNone(Versions._parse_version_tuple("latest"))
         self.assertIsNone(Versions._parse_version_tuple(None))
 
+    def test_sportarr_version_from_flat_and_installed_apphost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp) / "Sportarr"
+            directory.mkdir()
+            binary = directory / "Sportarr"
+            binary.write_bytes(b"Sportarr.Data, Version=4.1.17.1127, Culture=neutral")
+            for root in (directory, Path(tmp)):
+                self.assertEqual(
+                    Versions().read_arr_version_from_dir("sportarr", root),
+                    ("4.1.17.1127", None),
+                )
+
     def test_normalize_arr_version_collapses_non_digit_separators(self):
         self.assertEqual(Versions._normalize_arr_version("v4.0.15.2940"), "4.0.15.2940")
         self.assertEqual(
