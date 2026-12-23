@@ -1,6 +1,6 @@
 """Registered mounted destinations for immutable cold artifacts; no import-time I/O."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import copy
 import errno
 from functools import lru_cache
@@ -291,19 +291,122 @@ def _directory(path, *, create=False, private=False):
         os.close(descriptor)
 
 
+def _mount_id(fd):
+    with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as handle:
+        for line in handle:
+            if line.startswith("mnt_id:"):
+                return int(line.split(":", 1)[1])
+    raise BackupStorageError("Private directory mount identity is unavailable.")
+
+
+def _enforce_private_mode(fd, path, expected, error_type=BackupStorageError):
+    """Only for a newly created file or a preflighted internal directory."""
+    try:
+        os.fchmod(fd, expected)
+    except OSError as exc:
+        raise error_type(
+            f"{path} reports mode {stat.S_IMODE(os.fstat(fd).st_mode):04o}; "
+            f"cannot enforce private mode {expected:04o} ({errno.errorcode.get(exc.errno, 'filesystem error')})."
+        ) from None
+    current = os.fstat(fd)
+    if stat.S_IMODE(current.st_mode) != expected:
+        raise error_type(
+            f"{path} reports mode {stat.S_IMODE(current.st_mode):04o}; "
+            f"expected private mode {expected:04o}."
+        )
+    return current
+
+
+def _prepare_receipt(fd, path, error_type=BackupStorageError):
+    info = os.fstat(fd)
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_nlink != 1
+        or info.st_uid != os.geteuid()
+    ):
+        raise error_type(
+            f"{path} requires a controller-owned, single-link regular file."
+        )
+    current = (
+        info
+        if stat.S_IMODE(info.st_mode) == 0o600
+        else _enforce_private_mode(fd, path, 0o600, error_type)
+    )
+    if current.st_nlink != 1 or current.st_uid != os.geteuid() or current.st_size:
+        raise error_type(f"{path} changed before the private write.")
+
+
+def _registry_permissions(parent, fd, path, *, created, repair, warnings):
+    info = os.fstat(fd)
+    mode = stat.S_IMODE(info.st_mode)
+    mount = _mount_id(parent)
+    message = f"{path} reports mode {mode:04o}; expected private mode 0700."
+    if info.st_uid != os.geteuid() or mode & 0o5000 or _mount_id(fd) != mount:
+        raise BackupStorageError(
+            f"{message} Check controller ownership, special bits and nested mounts."
+        )
+    # Existing owner-only state may deliberately be read-only (e.g. 0500).
+    if not created and not mode & 0o077:
+        return
+    # Never adopt an existing shared root or a nonempty tree at runtime.
+    # Full-tree repair belongs to the startup preflight.
+    if not created and (not repair or mode & 0o700 != 0o700):
+        raise BackupStorageError(message)
+
+    def check_empty():
+        with os.scandir(fd) as entries:
+            if next(entries, None) is not None:
+                raise BackupStorageError(
+                    f"{message} Existing contents require startup review."
+                )
+
+    if mode != 0o700:
+        check_empty()
+    if warnings is not None:
+        warnings.append(
+            f"{message} Registration will try to secure this empty directory."
+        )
+        return
+    current = _enforce_private_mode(fd, path, 0o700)
+    bound = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+    if (
+        not os.path.samestat(info, bound)
+        or current.st_uid != os.geteuid()
+        or _mount_id(fd) != mount
+        or _mount_id(parent) != mount
+    ):
+        raise BackupStorageError(f"{path} changed during permission repair.")
+    if mode != 0o700:
+        check_empty()
+
+
 @contextmanager
-def _child_directory(parent, name, *, create=False, private=True):
+def _child_directory(
+    parent,
+    name,
+    *,
+    create=False,
+    private=True,
+    registry_path=None,
+    repair=False,
+    warnings=None,
+):
+    created = False
     try:
         descriptor = os.open(
             name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
         )
     except FileNotFoundError:
+        if warnings is not None:
+            yield None
+            return
         if not create:
             raise BackupStorageError(
                 "The owned backup directory is missing; no local fallback was created."
             ) from None
         try:
             os.mkdir(name, 0o700, dir_fd=parent)
+            created = True
         except FileExistsError:
             # A raced entry is accepted only as a validated direct directory.
             pass
@@ -311,7 +414,16 @@ def _child_directory(parent, name, *, create=False, private=True):
             name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
         )
     try:
-        if private and stat.S_IMODE(os.fstat(descriptor).st_mode) & 0o077:
+        if registry_path is not None:
+            _registry_permissions(
+                parent,
+                descriptor,
+                registry_path,
+                created=created,
+                repair=repair,
+                warnings=warnings,
+            )
+        elif private and stat.S_IMODE(os.fstat(descriptor).st_mode) & 0o077:
             raise BackupStorageError(
                 "The owned backup directory must enforce private mode 0700."
             )
@@ -521,22 +633,20 @@ class BackupStorage:
             raise BackupStorageError("The local backup receipt identity is invalid.")
         with self._lock:
             self._check_control()
-            with _directory(self.state_root.parent) as parent:
-                with _child_directory(
-                    parent, self.state_root.name, create=True
-                ) as descriptor:
-                    descriptors = []
-                    try:
-                        for name in parts[:-1]:
-                            with _child_directory(
-                                descriptor, name, create=True
-                            ) as current:
-                                child = os.dup(current)
-                            descriptors.append(child)
-                            descriptor = child
-                    finally:
-                        for child in reversed(descriptors):
-                            os.close(child)
+            with ExitStack() as stack:
+                parent = stack.enter_context(_directory(self.state_root.parent))
+                path = self.state_root.parent
+                for index, name in enumerate((self.state_root.name, *parts[:-1])):
+                    path = path / name
+                    parent = stack.enter_context(
+                        _child_directory(
+                            parent,
+                            name,
+                            create=True,
+                            registry_path=path,
+                            repair=index > 0,
+                        )
+                    )
             self._check_control()
         return self.state_root.joinpath(*parts)
 
@@ -561,6 +671,12 @@ class BackupStorage:
                 return json.loads(handle.read(MAX_RECEIPT_BYTES + 1))
 
     def _write(self, path, payload):
+        with self._staged_write(path, payload):
+            pass
+
+    @contextmanager
+    def _staged_write(self, path, payload):
+        """Make the private receipt durable before allowing external publication."""
         self._check_control()
         if path.exists() or path.is_symlink():
             self._read(path)
@@ -577,9 +693,12 @@ class BackupStorage:
             )
             try:
                 with os.fdopen(descriptor, "wb") as handle:
+                    _prepare_receipt(handle.fileno(), path)
                     handle.write(raw)
                     handle.flush()
                     os.fsync(handle.fileno())
+                self._check_control()
+                yield
                 self._check_control()
                 os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
                 os.fsync(parent)
@@ -709,6 +828,29 @@ class BackupStorage:
                 os.close(child)
         return observed, list(dict.fromkeys(blockers))
 
+    def _preview_registry(self, warnings):
+        self._check_control()
+        with (
+            _directory(self.state_root.parent) as parent,
+            _child_directory(
+                parent,
+                self.state_root.name,
+                registry_path=self.state_root,
+                warnings=warnings,
+            ) as root,
+        ):
+            if root is None:
+                return
+            for name in ("profiles", "pending"):
+                with _child_directory(
+                    root,
+                    name,
+                    registry_path=self.state_root / name,
+                    repair=True,
+                    warnings=warnings,
+                ):
+                    pass
+
     def preview(self, request):
         value = self._requested_profile(request)
         blockers = []
@@ -726,6 +868,14 @@ class BackupStorage:
         except (BackupStorageError, OSError):
             blockers.append(
                 "The existing container-mounted destination could not be inspected safely; no directory was created."
+            )
+        try:
+            self._preview_registry(warnings)
+        except BackupStorageError as error:
+            blockers.append(str(error))
+        except OSError:
+            blockers.append(
+                f"Cannot safely inspect {self.state_root} or its registration directories."
             )
         value.update(
             registered=False,
@@ -2164,21 +2314,6 @@ class BackupStorage:
                 check()
                 if before_publish is not None:
                     before_publish()
-                reservation = os.open(
-                    filename,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o600,
-                    dir_fd=directory_fd,
-                )
-                os.close(reservation)
-                os.replace(
-                    temporary,
-                    filename,
-                    src_dir_fd=directory_fd,
-                    dst_dir_fd=directory_fd,
-                )
-                os.fsync(directory_fd)
-                check()
                 receipt = {
                     "artifact_id": artifact,
                     "reference": _reference(resolved, namespace, artifact),
@@ -2194,7 +2329,27 @@ class BackupStorage:
                     "verification": verification,
                     "allow_shared_permissions": allowed,
                 }
-                self._write(self._catalog(resolved, namespace, artifact), receipt)
+                # Check and sync the exact receipt before making the archive final.
+                # Only expose the receipt after the archive itself is durable.
+                with self._staged_write(
+                    self._catalog(resolved, namespace, artifact), receipt
+                ):
+                    check()
+                    reservation = os.open(
+                        filename,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600,
+                        dir_fd=directory_fd,
+                    )
+                    os.close(reservation)
+                    os.replace(
+                        temporary,
+                        filename,
+                        src_dir_fd=directory_fd,
+                        dst_dir_fd=directory_fd,
+                    )
+                    os.fsync(directory_fd)
+                    check()
                 return self._public_receipt(receipt)
             finally:
                 try:

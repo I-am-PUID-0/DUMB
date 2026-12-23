@@ -972,6 +972,73 @@ class ManagerTests(unittest.TestCase):
             },
         }
 
+    def test_rejected_receipt_permissions_leave_preview_retryable_without_lease(self):
+        from utils.installation_backup import _prepare_receipt
+
+        request = self.backup_request()
+        root = self.manager.state_root
+        for target in ("tokens", "active.json", "latest.json", "jobs"):
+            prepared = []
+
+            def refuse_receipt(fd, path, error_type):
+                name = path.parent.name if path.parent != root else path.name
+                prepared.append(name)
+                if name == target:
+                    raise InstallationBackupError("unsafe receipt")
+                return _prepare_receipt(fd, path, error_type)
+
+            with (
+                self.subTest(target=target),
+                patch("utils.installation_backup._prepare_receipt", refuse_receipt),
+                self.assertRaisesRegex(InstallationBackupError, "unsafe receipt"),
+            ):
+                self.manager.start(request)
+            self.assertEqual(prepared[0], "tokens")
+            self.assertFalse(self.manager.has_blocking_job())
+            self.assertFalse((root / "active.json").exists())
+            self.assertFalse((root / "latest.json").exists())
+            self.assertFalse(list((root / "jobs").iterdir()))
+            self.assertFalse(list((root / "tokens").iterdir()))
+            self.assertEqual(self.handler.events, [])
+        first = self.manager.start(request)
+        self.join_worker()
+        self.assertEqual(
+            self.manager.start(request)["job"]["job_id"], first["job"]["job_id"]
+        )
+
+    def test_failed_active_directory_sync_retires_unstarted_job_and_releases_lease(
+        self,
+    ):
+        request = self.backup_request()
+        root = self.manager.state_root
+        original_sync = os.fsync
+        failed = False
+
+        def fail_after_lease(fd):
+            nonlocal failed
+            if (
+                not failed
+                and os.path.samestat(os.fstat(fd), root.stat())
+                and (root / "active.json").exists()
+            ):
+                failed = True
+                raise OSError("lease sync failed")
+            return original_sync(fd)
+
+        with (
+            patch("os.fsync", fail_after_lease),
+            self.assertRaisesRegex(OSError, "lease sync failed"),
+        ):
+            self.manager.start(request)
+        self.assertTrue(failed)
+        self.assertFalse((root / "active.json").exists())
+        self.assertFalse(self.manager.has_blocking_job())
+        self.assertEqual(self.handler.events, [])
+        self.assertEqual(self.manager.status()["job"]["status"], "failed")
+        self.manager.start(request)
+        self.join_worker()
+        self.assertEqual(self.handler.events, [("stop", "App"), ("start", "App")])
+
     def test_consumed_backup_token_replays_one_job_after_completion(self):
         request = self.backup_request()
         first = self.manager.start(request)

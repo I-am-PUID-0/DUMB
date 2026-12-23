@@ -18,6 +18,8 @@ from utils.backup_storage import (
     BackupStorageError,
     _directory,
     _private_file,
+    _prepare_receipt,
+    _enforce_private_mode,
     get_backup_storage,
     mount_records,
     paths_overlap,
@@ -315,7 +317,7 @@ def _owned_child(parent, name):
             # Its held descriptor must enforce the requested private contract.
             if value.st_gid != os.getegid():
                 os.fchown(descriptor, os.geteuid(), os.getegid())
-            os.fchmod(descriptor, 0o700)
+            _enforce_private_mode(descriptor, name, 0o700, InstallationBackupError)
             os.fsync(descriptor)
             os.fsync(parent)
             bound = os.open(
@@ -465,6 +467,11 @@ class InstallationBackupManager:
                     return self.workspace_root / identifier
 
     def _write(self, path, value):
+        with self._staged_write(path, value):
+            pass
+
+    @contextmanager
+    def _staged_write(self, path, value):
         data = canonical(value)
         if len(data) > MAX_STATE:
             raise InstallationBackupError(
@@ -484,9 +491,11 @@ class InstallationBackupManager:
             )
             try:
                 with os.fdopen(descriptor, "wb") as handle:
+                    _prepare_receipt(handle.fileno(), path, InstallationBackupError)
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
+                yield
                 os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
                 os.fsync(parent)
             finally:
@@ -1439,27 +1448,21 @@ class InstallationBackupManager:
                     raise InstallationBackupError(
                         "The reviewed preview was already consumed."
                     )
-                if require_preview:
-                    self._previews.pop(record["token"])
-                self._save(job)
-                self._write(self._state("latest.json"), {"job_id": identifier})
-                self._write(
-                    self._state("active.json"),
-                    {"job_id": identifier, "session": self._session},
-                )
-                self._write(
-                    self._state("tokens", _digest(record["token"]) + ".json"),
-                    {
-                        "kind": kind,
-                        "confirmation": record["confirmation"],
-                        "job_id": identifier,
-                        **(
-                            {"request_binding": record["request_binding"]}
-                            if record.get("request_binding")
-                            else {}
-                        ),
-                    },
-                )
+                job_path = self._state("jobs", identifier + ".json")
+                lease = {"job_id": identifier, "session": self._session}
+                replay = {
+                    "kind": kind,
+                    "confirmation": record["confirmation"],
+                    "job_id": identifier,
+                }
+                if record.get("request_binding"):
+                    replay["request_binding"] = record["request_binding"]
+                receipts = [
+                    (job_path, job),
+                    (self._state("latest.json"), {"job_id": identifier}),
+                    (self._state("active.json"), lease),
+                    (self._state("tokens", _digest(record["token"]) + ".json"), replay),
+                ]
                 if scheduled:
                     runtime = self._schedule_runtime()
                     runtime.update(
@@ -1469,26 +1472,41 @@ class InstallationBackupManager:
                         error=None,
                         next_due_at=self.clock() + 300,
                     )
-                    self._write(self._state("schedule.json"), runtime)
-                self._worker = threading.Thread(
-                    target=self._run,
-                    args=(identifier,),
-                    name="installation-backup",
-                    daemon=True,
-                )
-                self._cancel_job_id = identifier if kind == "backup" else None
-                self._cancel_requested.clear()
-                self._cancel_closed = kind != "backup"
+                    receipts.append((self._state("schedule.json"), runtime))
+                publishing = False
                 try:
+                    # Prepare every receipt first. ExitStack publishes in reverse
+                    # entry order, so the job is durable before its references.
+                    with ExitStack() as staged:
+                        for path, payload in reversed(receipts):
+                            staged.enter_context(self._staged_write(path, payload))
+                        publishing = True
+                    if require_preview:
+                        self._previews.pop(record["token"])
+                    self._worker = threading.Thread(
+                        target=self._run,
+                        args=(identifier,),
+                        name="installation-backup",
+                        daemon=True,
+                    )
+                    self._cancel_job_id = identifier if kind == "backup" else None
+                    self._cancel_requested.clear()
+                    self._cancel_closed = kind != "backup"
                     self._worker.start()
                 except BaseException:
-                    self._progress(
-                        identifier,
-                        "dispatch_failed",
-                        "The worker could not start.",
-                        status="failed",
-                    )
-                    self._state("active.json").unlink()
+                    # A rename can succeed before its directory fsync fails.
+                    # Inspect what actually became visible, not which calls returned.
+                    if publishing and canonical(self._read(job_path)) == canonical(job):
+                        self._progress(
+                            identifier,
+                            "dispatch_failed",
+                            "The worker could not start.",
+                            status="failed",
+                        )
+                        if self._active() == lease:
+                            with _directory(self.state_root, private=True) as parent:
+                                os.unlink("active.json", dir_fd=parent)
+                                os.fsync(parent)
                     raise
             return {"protocol": PROTOCOL, "job": self._public(job)}
 
