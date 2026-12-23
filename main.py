@@ -1307,7 +1307,6 @@ def _start_recovery_control_plane(
 
 def main():
     log_ascii_art()
-    sync_frontend_source_from_image(config, logger=logger)
 
     process_handler = ProcessHandler(logger)
     updater = Update(process_handler)

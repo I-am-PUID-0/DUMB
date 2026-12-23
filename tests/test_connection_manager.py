@@ -148,6 +148,8 @@ class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_logs_are_not_queued_without_active_websockets(self):
         manager = ConnectionManager()
+        self.assertFalse(manager.schedule_broadcast("without active connections"))
+
         websocket = _FakeWebSocket()
         await manager.connect(websocket)
         await manager.disconnect(websocket)
@@ -166,6 +168,18 @@ class ConnectionManagerTests(unittest.IsolatedAsyncioTestCase):
         manager._start_drain()
 
         self.assertEqual(manager._workers, {})
+
+    async def test_shutdown_drops_queued_broadcast_and_rejects_late_schedule(self):
+        manager = ConnectionManager()
+        websocket = _FakeWebSocket(send_gate=asyncio.Event())
+        await manager.connect(websocket)
+        self.assertTrue(manager.schedule_broadcast("blocked"))
+        await asyncio.wait_for(websocket.send_started.wait(), timeout=1)
+
+        await manager.shutdown()
+
+        self.assertNotIn("blocked", websocket.messages)
+        self.assertFalse(manager.schedule_broadcast("late"))
 
     async def test_broadcast_prunes_disconnected_websocket(self):
         manager = ConnectionManager()

@@ -393,8 +393,8 @@ class FrontendImageWorkflowTests(unittest.TestCase):
             "DUMB_FRONTEND_REF",
             "DUMB_FRONTEND_SHA",
             "DUMB_FRONTEND_PACKAGE_VERSION",
+            "DUMB_FRONTEND_REPOSITORY",
         )
-        self.assertNotIn("DUMB_FRONTEND_REPOSITORY", frontend_outputs)
         for name in ("build-amd64-digest", "build-arm64-digest"):
             job = jobs[name]
             checkout = next(
@@ -416,7 +416,6 @@ class FrontendImageWorkflowTests(unittest.TestCase):
                     )
                     expected = f"{key}=${{{{ needs.fetch-latest-tags.outputs.{key} }}}}"
                     self.assertIn(expected, build["build-args"])
-            self.assertNotIn("DUMB_FRONTEND_REPOSITORY=", build["build-args"])
             self.assertNotIn("DUMB_FRONTEND_TAG=", build["build-args"])
         self.assertEqual(jobs["announce-dev"]["if"], "github.ref == 'refs/heads/dev'")
 
@@ -460,42 +459,36 @@ class FrontendImageWorkflowTests(unittest.TestCase):
                     with self.assertRaises(FrontendSourceError):
                         frontend_archive_root(archive_path)
 
-    def test_workflow_defaults_to_latest_release_from_default_frontend_repository(self):
+    def test_default_workflow_build_uses_the_user_frontend_fork_and_pinned_commit(self):
         on = self.workflow.get("on", self.workflow.get(True, {}))
         inputs = on["workflow_dispatch"]["inputs"]
-        self.assertEqual(inputs["frontend_source"]["default"], "Latest release")
+        self.assertEqual(inputs["frontend_source"]["default"], "Exact commit")
+        self.assertEqual(
+            resolver.PINNED_FRONTEND_SHA,
+            "93a7c113be7fe4fbada907cd703e5395ccb1a0fa",
+        )
         frontend_config = json.loads((ROOT / "utils/dumb_config.json").read_text())[
             "dumb"
         ]["frontend"]
-        configured_repository = (
-            f"{frontend_config['repo_owner']}/{frontend_config['repo_name']}"
+        self.assertEqual(
+            (frontend_config["repo_owner"], frontend_config["repo_name"]),
+            ("divicioso", "dmbdb"),
         )
-        self.assertEqual(resolver.DEFAULT_REPOSITORY, configured_repository)
-        dockerfile = (ROOT / "Dockerfile").read_text()
-        self.assertIn(
-            f"ARG DUMB_FRONTEND_REPOSITORY={resolver.DEFAULT_REPOSITORY}", dockerfile
-        )
+        self.assertEqual(frontend_config["commit_sha"], resolver.PINNED_FRONTEND_SHA)
         setup = self.workflow["jobs"]["setup"]["steps"]
         validation = next(
             step
             for step in setup
             if step.get("name") == "Validate frontend source selection"
         )
-        source_input = validation["env"]["FRONTEND_SOURCE_INPUT"]
         self.assertEqual(
-            source_input, "${{ inputs.frontend_source || 'Latest release' }}"
+            validation["env"]["FRONTEND_SOURCE_INPUT"],
+            "${{ inputs.frontend_source || 'Exact commit' }}",
         )
-        self.assertNotIn("DUMB_FRONTEND_REPOSITORY", validation["env"])
-        frontend_step = next(
-            step
-            for step in self.workflow["jobs"]["fetch-latest-tags"]["steps"]
-            if step.get("name") == "Resolve immutable frontend source"
+        self.assertIn(
+            "vars.DUMB_FRONTEND_REPOSITORY",
+            validation["env"]["DUMB_FRONTEND_REPOSITORY"],
         )
-        self.assertEqual(
-            frontend_step["env"]["FRONTEND_SOURCE_INPUT"],
-            "${{ inputs.frontend_source || 'Latest release' }}",
-        )
-        self.assertNotIn("DUMB_FRONTEND_REPOSITORY", frontend_step["env"])
 
     def test_runtime_frontend_config_keeps_its_pinned_default_commit(self):
         frontend_config = json.loads((ROOT / "utils/dumb_config.json").read_text())[
