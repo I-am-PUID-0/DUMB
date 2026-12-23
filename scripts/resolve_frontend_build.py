@@ -19,7 +19,8 @@ DEFAULT_REPOSITORY = "nicocapalbo/dmbdb"
 # Kept as a compatibility alias for callers that inspect the default API root.
 API_ROOT = f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/"
 REPOSITORY_PART_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-PINNED_FRONTEND_SHA = "93a7c113be7fe4fbada907cd703e5395ccb1a0fa"
+PINNED_FRONTEND_REPOSITORY = "divicioso/dmbdb"
+PINNED_FRONTEND_SHA = "5f4683723cfb8dde23c867eced3c9b495cffcfba"
 SOURCE_CHOICES = {
     "Latest release": "release",
     "dmbdb dev": "dev",
@@ -212,7 +213,11 @@ def main():
         "backend_ref": os.environ.get("GITHUB_REF") or "",
         "event": os.environ.get("GITHUB_EVENT_NAME") or "",
     }
-    repository = os.environ.get("DUMB_FRONTEND_REPOSITORY") or DEFAULT_REPOSITORY
+    repository = os.environ.get("DUMB_FRONTEND_REPOSITORY") or (
+        PINNED_FRONTEND_REPOSITORY
+        if selection["commit"].strip().lower() == PINNED_FRONTEND_SHA
+        else DEFAULT_REPOSITORY
+    )
     try:
         checked_repository(repository)
         if args.validate_only:

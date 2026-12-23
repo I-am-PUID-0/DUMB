@@ -303,12 +303,18 @@ class FrontendBuildResolverTests(unittest.TestCase):
             "contents/package.json?ref="
             + resolver.PINNED_FRONTEND_SHA: package_response(),
         }
-        with (
-            mock.patch.dict(os.environ, env, clear=True),
-            mock.patch.object(resolver.sys, "argv", ["resolver"]),
-            mock.patch.object(resolver, "GitHubAPI", return_value=response.__getitem__),
-        ):
-            self.assertEqual(resolver.main(), 0)
+        for override in ("", "example-fork/dmbdb"):
+            env["DUMB_FRONTEND_REPOSITORY"] = override
+            with (
+                self.subTest(repository=override),
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(resolver.sys, "argv", ["resolver"]),
+                mock.patch.object(
+                    resolver, "GitHubAPI", return_value=response.__getitem__
+                ) as client,
+            ):
+                self.assertEqual(resolver.main(), 0)
+                client.assert_called_once_with("", override or "divicioso/dmbdb")
 
     def test_github_redirect_refuses_to_forward_workflow_credentials(self):
         handler = resolver.NoRedirect()
@@ -465,7 +471,7 @@ class FrontendImageWorkflowTests(unittest.TestCase):
         self.assertEqual(inputs["frontend_source"]["default"], "Exact commit")
         self.assertEqual(
             resolver.PINNED_FRONTEND_SHA,
-            "93a7c113be7fe4fbada907cd703e5395ccb1a0fa",
+            "5f4683723cfb8dde23c867eced3c9b495cffcfba",
         )
         frontend_config = json.loads((ROOT / "utils/dumb_config.json").read_text())[
             "dumb"
