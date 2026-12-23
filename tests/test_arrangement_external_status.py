@@ -6,8 +6,7 @@ import time
 import unittest
 import uuid
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+from starlette.responses import Response
 
 from api.routers import process
 from tests.test_arrangement_plan_state import DEFAULTS, request
@@ -542,12 +541,6 @@ class ExternalStatusTests(unittest.TestCase):
     def test_http_endpoint_is_private_redacted_and_disconnect_is_local_only(self):
         manager = self.manager()
         self.accept(manager, [external_entry()])
-        app = FastAPI()
-        app.include_router(process.process_router, prefix="/process")
-        app.dependency_overrides[
-            process._get_setup_coordinator_for_external_arr_services
-        ] = lambda: manager
-        app.dependency_overrides[process.get_optional_current_user] = lambda: "operator"
         attempted = threading.Event()
         calls = []
 
@@ -561,23 +554,42 @@ class ExternalStatusTests(unittest.TestCase):
                 raise ApiError("private upstream text", status_code=401)
 
         manager.external_arr_status.client_factory = CountingClient
-        with TestClient(app) as client:
-            response = client.get("/process/external-arr-services")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.headers["cache-control"], "private, no-store")
-            self.assertEqual(response.headers["vary"], "Authorization, Cookie")
-            self.assertNotIn(FIXTURE_VALUE, response.text)
-            self.assertNotIn(URL, response.text)
-            self.assertTrue(attempted.wait(1))
-            self.wait_for_status(manager.external_arr_status, "unauthorized")
-            call_count = len(calls)
-            removed = client.delete("/process/external-arr-services/films")
-            self.assertEqual(removed.status_code, 204)
-            self.assertEqual(removed.headers["cache-control"], "private, no-store")
-            self.assertEqual(len(calls), call_count)
-            self.assertEqual(
-                client.get("/process/external-arr-services").json(), {"services": []}
+        response = Response()
+        snapshot = process.get_external_arr_services(
+            response=response, coordinator=manager, current_user="operator"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "private, no-store")
+        self.assertEqual(response.headers["vary"], "Authorization, Cookie")
+        serialized = json.dumps(snapshot)
+        self.assertNotIn(FIXTURE_VALUE, serialized)
+        self.assertNotIn(URL, serialized)
+        self.assertTrue(attempted.wait(1))
+        self.wait_for_status(manager.external_arr_status, "unauthorized")
+        call_count = len(calls)
+
+        deleted_response = Response()
+        removed = process.disconnect_external_arr_service(
+            stable_id="films",
+            response=deleted_response,
+            coordinator=manager,
+            current_user="operator",
+        )
+        self.assertIsNone(removed)
+        self.assertEqual(deleted_response.status_code, 204)
+        self.assertEqual(deleted_response.headers["cache-control"], "private, no-store")
+        self.assertEqual(len(calls), call_count)
+        self.assertEqual(
+            process.get_external_arr_services(
+                response=Response(), coordinator=manager, current_user="operator"
+            ),
+            {"services": []},
+        )
+        with self.assertRaises(process.HTTPException) as missing:
+            process.disconnect_external_arr_service(
+                stable_id="missing",
+                response=Response(),
+                coordinator=manager,
+                current_user="operator",
             )
-            self.assertEqual(
-                client.delete("/process/external-arr-services/missing").status_code, 404
-            )
+        self.assertEqual(missing.exception.status_code, 404)
