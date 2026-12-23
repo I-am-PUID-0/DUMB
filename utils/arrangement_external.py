@@ -258,6 +258,7 @@ def resolve_target(
     return {
         "id": identifier,
         "family": family,
+        "version": status["version"],
         "url": url.rstrip("/"),
         "key": key,
         "client": client,

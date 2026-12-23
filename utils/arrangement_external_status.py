@@ -1,0 +1,167 @@
+"""Bounded, read-only status polling for registered external Arr services."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import re
+import threading
+import time
+
+from utils.arrangement_external import FAMILIES, ExternalInputError, resolve_target
+from utils.arrangement_http import ApiClient, ApiError
+
+STATUS_CACHE_TTL_SECONDS = 60.0
+STATUS_WORKERS = 4
+SAFE_VERSION = re.compile(r"\A\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.-]+)?\Z")
+
+
+class ExternalArrStatusMonitor:
+    """Return cached snapshots and probe stale registrations off the request path."""
+
+    def __init__(self, coordinator, *, client_factory=ApiClient, clock=time.time):
+        self.coordinator = coordinator
+        self.client_factory = client_factory
+        self.clock = clock
+        self.lock = threading.RLock()
+        self.cache = {}
+        self.inflight = set()
+        self.closed = False
+        self.pool = ThreadPoolExecutor(
+            max_workers=STATUS_WORKERS, thread_name_prefix="external-arr-status"
+        )
+
+    def invalidate(self, stable_id):
+        with self.lock:
+            self.cache.pop(stable_id, None)
+
+    def snapshot(self):
+        now = self.clock()
+        records = self.coordinator._external_arr_probe_records()
+        services = []
+        for record in records:
+            stable_id = record["id"]
+            plan_id = record["plan_id"]
+            entry = record.get("entry")
+            with self.lock:
+                cached = self.cache.get(stable_id)
+                if cached and cached.get("plan_id") != plan_id:
+                    cached = None
+                    self.cache.pop(stable_id, None)
+                age = now - cached["checked_at_epoch"] if cached else None
+                if age is None:
+                    freshness = "unknown"
+                    status = "unknown"
+                    version = None
+                    checked_at = None
+                else:
+                    freshness = (
+                        "fresh" if 0 <= age < STATUS_CACHE_TTL_SECONDS else "stale"
+                    )
+                    status = cached["status"]
+                    version = cached["version"]
+                    checked_at = cached["checked_at"]
+            if entry is not None and freshness != "fresh":
+                self._schedule(stable_id, plan_id, entry)
+            services.append(
+                {
+                    "id": f"external_arr.{stable_id}",
+                    "label": self._safe_label(entry, stable_id),
+                    "service_key": (
+                        entry.get("service_key")
+                        if entry and entry.get("service_key") in FAMILIES
+                        else "unknown"
+                    ),
+                    "external": True,
+                    "status": status,
+                    "version": version,
+                    "checked_at": checked_at,
+                    "freshness": freshness,
+                }
+            )
+        return {"services": services}
+
+    @staticmethod
+    def _safe_label(entry, stable_id):
+        label = (entry or {}).get("label")
+        if not isinstance(label, str) or not label.strip():
+            return stable_id
+        label = label.strip()
+        key = entry.get("api_key")
+        url = entry.get("url")
+        if (isinstance(key, str) and key and key in label) or (
+            isinstance(url, str) and url and url in label
+        ):
+            return stable_id
+        if re.search(r"https?://", label, re.IGNORECASE):
+            return stable_id
+        return re.sub(r"[\x00-\x1f\x7f]", " ", label)[:120].strip() or stable_id
+
+    def _schedule(self, stable_id, plan_id, entry):
+        key = (stable_id, plan_id)
+        with self.lock:
+            if self.closed or key in self.inflight:
+                return
+            self.inflight.add(key)
+            try:
+                future = self.pool.submit(self._probe, stable_id, plan_id, dict(entry))
+            except RuntimeError:
+                self.inflight.discard(key)
+                return
+        future.add_done_callback(lambda completed: self._complete(key, completed))
+
+    def _probe(self, stable_id, plan_id, entry):
+        payload = {"arrangement": {"values": {"setup::external_arrs": [entry]}}}
+        try:
+            target = resolve_target(
+                payload,
+                f"external_arr.{stable_id}",
+                client_factory=self.client_factory,
+            )
+            version = target["version"]
+            if not isinstance(version, str) or not SAFE_VERSION.fullmatch(version):
+                version = None
+            status = "connected"
+        except ApiError as error:
+            status = (
+                "unauthorized" if error.status_code in {401, 403} else "unreachable"
+            )
+            version = None
+        except ExternalInputError as error:
+            message = str(error)
+            status = (
+                "identity_mismatch"
+                if "identity" in message.lower() or "different arr" in message.lower()
+                else "unauthorized" if "api key" in message.lower() else "unreachable"
+            )
+            version = None
+        except (OSError, TypeError, ValueError):
+            status, version = "unreachable", None
+        return {
+            "plan_id": plan_id,
+            "status": status,
+            "version": version,
+            "checked_at": datetime.fromtimestamp(
+                self.clock(), timezone.utc
+            ).isoformat(),
+            "checked_at_epoch": self.clock(),
+        }
+
+    def _complete(self, key, future):
+        stable_id, plan_id = key
+        try:
+            result = future.result()
+            current = self.coordinator._external_arr_reference_is_current(
+                stable_id, plan_id
+            )
+        except Exception:
+            result, current = None, False
+        with self.lock:
+            self.inflight.discard(key)
+            if current and result is not None and not self.closed:
+                self.cache[stable_id] = result
+
+    def shutdown(self):
+        with self.lock:
+            self.closed = True
+        self.pool.shutdown(wait=False, cancel_futures=True)

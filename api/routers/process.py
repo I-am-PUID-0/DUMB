@@ -1,7 +1,7 @@
 from utils.lifecycle_guard import reserve_action, refused
 from functools import wraps
 import json
-from fastapi import APIRouter, HTTPException, Depends, Query, Request
+from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import JSONResponse
@@ -271,6 +271,15 @@ class UnifiedStartRequest(BaseModel):
 
 
 process_router = APIRouter()
+
+
+def _get_setup_coordinator_for_external_arr_services():
+    # Keep setup coordinator initialization lazy; it owns the private registry.
+    from api.routers.setup import get_setup_coordinator
+
+    return get_setup_coordinator()
+
+
 SERVICE_RESET_LOCK = threading.Lock()
 ONBOARDING_CONFIGURATION_LOCK = threading.Lock()
 versions = Versions()
@@ -1354,6 +1363,45 @@ def fetch_processes(
         return _safe_api_response({"processes": processes})
     except HTTPException:
         raise
+
+
+@process_router.get("/external-arr-services")
+def get_external_arr_services(
+    response: Response,
+    coordinator=Depends(_get_setup_coordinator_for_external_arr_services),
+    current_user: str = Depends(get_optional_current_user),
+):
+    """Return a redacted cached snapshot; remote checks run in bounded workers."""
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization, Cookie"
+    try:
+        return coordinator.external_arr_status.snapshot()
+    except (OSError, PermissionError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=503, detail="External Arr status is unavailable."
+        ) from None
+
+
+@process_router.delete("/external-arr-services/{stable_id}", status_code=204)
+def disconnect_external_arr_service(
+    stable_id: str,
+    response: Response,
+    coordinator=Depends(_get_setup_coordinator_for_external_arr_services),
+    current_user: str = Depends(get_optional_current_user),
+):
+    """Remove only DUMB's local connection reference; never call the remote app."""
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization, Cookie"
+    try:
+        removed = coordinator.remove_external_arr_service(stable_id)
+    except (OSError, PermissionError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=503, detail="External Arr status is unavailable."
+        ) from None
+    if not removed:
+        raise HTTPException(status_code=404, detail="External Arr service not found.")
+    response.status_code = 204
+    return response
 
 
 def _dependency_graph_for_inventory(

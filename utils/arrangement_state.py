@@ -269,9 +269,13 @@ class SetupStore:
         self.closed = False
 
     def _name(self, kind, identifier):
-        if kind not in {"plan", "inputs", "run"} or not IDENTIFIER.fullmatch(
-            str(identifier)
-        ):
+        identifier = str(identifier)
+        valid_identifier = (
+            re.fullmatch(r"[a-z][a-z0-9-]{0,31}", identifier)
+            if kind == "registry"
+            else IDENTIFIER.fullmatch(identifier)
+        )
+        if kind not in {"plan", "inputs", "run", "registry"} or not valid_identifier:
             raise ValueError("Invalid setup record identifier.")
         return f"{kind}-{identifier}.json"
 
@@ -361,10 +365,13 @@ class SetupStore:
 
     def records(self, kind):
         result = []
+        identifier_pattern = (
+            re.compile(r"[a-z][a-z0-9-]{0,31}") if kind == "registry" else IDENTIFIER
+        )
         for name in os.listdir(self.fd):
             if name.startswith(f"{kind}-") and name.endswith(".json"):
                 identifier = name[len(kind) + 1 : -5]
-                if IDENTIFIER.fullmatch(identifier):
+                if identifier_pattern.fullmatch(identifier):
                     result.append(identifier)
         return result
 
@@ -474,6 +481,9 @@ class SetupCoordinator:
         self.transient_inputs = {}
         self.storage_issues = []
         self.retry_worker = None
+        from utils.arrangement_external_status import ExternalArrStatusMonitor
+
+        self.external_arr_status = ExternalArrStatusMonitor(self)
         try:
             descriptor = self.store.execution_lock()
         except SetupConflict:
@@ -562,7 +572,7 @@ class SetupCoordinator:
             key=lambda item: item.get("updated_at", ""),
             reverse=True,
         )
-        retained_plans = set()
+        retained_plans = self._external_arr_registry_plan_ids()
         terminal = 0
         cutoff = datetime.fromtimestamp(self.clock(), timezone.utc) - timedelta(
             days=self.retention_days
@@ -622,6 +632,125 @@ class SetupCoordinator:
             self.store.write("inputs", identifier, {"payload": copy.deepcopy(payload)})
             self.store.write("plan", identifier, record)
         return copy.deepcopy(record)
+
+    def _read_external_arr_registry(self):
+        try:
+            record = self.store.read("registry", "external-arrs")
+        except FileNotFoundError:
+            return {"version": 1, "services": {}}
+        services = record.get("services")
+        if (
+            set(record) != {"version", "services"}
+            or type(record.get("version")) is not int
+            or record.get("version") != 1
+            or not isinstance(services, dict)
+            or len(services) > 32
+            or any(
+                not isinstance(stable_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", stable_id)
+                or not isinstance(reference, dict)
+                or set(reference) != {"plan_id"}
+                or not isinstance(reference.get("plan_id"), str)
+                or not re.fullmatch(r"[a-f0-9]{32}", reference["plan_id"])
+                for stable_id, reference in services.items()
+            )
+        ):
+            raise ValueError("The external service registry is invalid.")
+        return record
+
+    def _external_arr_registry_plan_ids(self):
+        return {
+            reference["plan_id"]
+            for reference in self._read_external_arr_registry()["services"].values()
+        }
+
+    def _external_arr_registry_after_payload(self, payload, plan_id):
+        """Prepare private plan references for accepted, non-empty Arr entries."""
+        from utils.arrangement_external import rows as external_arr_rows
+
+        entries = external_arr_rows(payload)
+        if not entries:
+            return None
+        registry = self._read_external_arr_registry()
+        services = dict(registry["services"])
+        for entry in entries:
+            services[entry["id"]] = {"plan_id": plan_id}
+        if len(services) > 32:
+            raise ValueError(
+                "Disconnect a registered external Arr service before adding more than 32."
+            )
+        return {"version": 1, "services": services}
+
+    def _external_arr_probe_records(self):
+        """Read private probe inputs under the state lock; callers must not serialize them."""
+        with self._transaction():
+            registry = self._read_external_arr_registry()
+            private_by_plan = {}
+            records = []
+            for stable_id, reference in sorted(registry["services"].items()):
+                plan_id = reference["plan_id"]
+                if plan_id not in private_by_plan:
+                    try:
+                        private_by_plan[plan_id] = self.store.read("inputs", plan_id)
+                    except FileNotFoundError:
+                        private_by_plan[plan_id] = None
+                private = private_by_plan[plan_id]
+                rows = []
+                if isinstance(private, dict):
+                    payload = private.get("payload")
+                    arrangement = (
+                        payload.get("arrangement")
+                        if isinstance(payload, dict)
+                        else None
+                    )
+                    values = (
+                        arrangement.get("values")
+                        if isinstance(arrangement, dict)
+                        else None
+                    )
+                    saved_rows = (
+                        values.get("setup::external_arrs")
+                        if isinstance(values, dict)
+                        else None
+                    )
+                    rows = saved_rows if isinstance(saved_rows, list) else []
+                entry = next(
+                    (
+                        row
+                        for row in rows or []
+                        if isinstance(row, dict) and row.get("id") == stable_id
+                    ),
+                    None,
+                )
+                records.append(
+                    {"id": stable_id, "plan_id": plan_id, "entry": copy.deepcopy(entry)}
+                )
+            return records
+
+    def _external_arr_reference_is_current(self, stable_id, plan_id):
+        with self._transaction():
+            reference = self._read_external_arr_registry()["services"].get(stable_id)
+            return bool(reference and reference.get("plan_id") == plan_id)
+
+    def remove_external_arr_service(self, stable_id):
+        if not isinstance(stable_id, str) or not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", stable_id
+        ):
+            return False
+        with self._transaction():
+            registry = self._read_external_arr_registry()
+            services = dict(registry["services"])
+            if stable_id not in services:
+                return False
+            del services[stable_id]
+            if services:
+                self.store.write(
+                    "registry", "external-arrs", {"version": 1, "services": services}
+                )
+            else:
+                self.store.remove("registry", "external-arrs")
+        self.external_arr_status.invalidate(stable_id)
+        return True
 
     def get_plan(self, identifier):
         record = self.store.read("plan", identifier)
@@ -726,7 +855,17 @@ class SetupCoordinator:
                         "cancel_requested": False,
                         "revision": 1,
                     }
+                    private = self.store.read("inputs", plan_id)
+                    registry = self._external_arr_registry_after_payload(
+                        private["payload"], plan_id
+                    )
                     self.store.write("run", identifier, record)
+                    if registry is not None:
+                        try:
+                            self.store.write("registry", "external-arrs", registry)
+                        except Exception:
+                            self.store.remove("run", identifier)
+                            raise
                 self._launch(identifier, descriptor, "start")
                 descriptor = None
                 return self.get_run(identifier)
@@ -890,6 +1029,7 @@ class SetupCoordinator:
                         self.store.write("run", identifier, record)
                         return record
                     private = self.store.read("inputs", record["plan_id"])
+                    previous_private = copy.deepcopy(private)
                 if values:
                     saved_values = (private["payload"].get("arrangement") or {}).get(
                         "values"
@@ -975,7 +1115,24 @@ class SetupCoordinator:
                             refresh_link_actions(
                                 record, private["payload"], self.configuration()
                             )
+                            registry = (
+                                self._external_arr_registry_after_payload(
+                                    private["payload"], record["plan_id"]
+                                )
+                                if "setup::external_arrs" in changed_input_keys
+                                else None
+                            )
                             self.store.write("inputs", record["plan_id"], private)
+                            if registry is not None:
+                                try:
+                                    self.store.write(
+                                        "registry", "external-arrs", registry
+                                    )
+                                except Exception:
+                                    self.store.write(
+                                        "inputs", record["plan_id"], previous_private
+                                    )
+                                    raise
                             record["values"] = public_values(saved, schema)
                             record["revision"] = record.get("revision", 1) + 1
                             refresh_requirements(record, private["payload"])
@@ -1702,6 +1859,7 @@ class SetupCoordinator:
 
     def shutdown(self):
         self.stop.set()
+        self.external_arr_status.shutdown()
         if self.retry_worker and self.retry_worker is not threading.current_thread():
             self.retry_worker.join(timeout=1)
         for identifier, worker in list(self.workers.items()):
