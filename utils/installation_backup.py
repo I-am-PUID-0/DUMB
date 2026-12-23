@@ -1448,42 +1448,41 @@ class InstallationBackupManager:
                     raise InstallationBackupError(
                         "The reviewed preview was already consumed."
                     )
-                lease_written = False
+                job_path = self._state("jobs", identifier + ".json")
+                lease = {"job_id": identifier, "session": self._session}
+                replay = {
+                    "kind": kind,
+                    "confirmation": record["confirmation"],
+                    "job_id": identifier,
+                }
+                if record.get("request_binding"):
+                    replay["request_binding"] = record["request_binding"]
+                receipts = [
+                    (job_path, job),
+                    (self._state("latest.json"), {"job_id": identifier}),
+                    (self._state("active.json"), lease),
+                    (self._state("tokens", _digest(record["token"]) + ".json"), replay),
+                ]
+                if scheduled:
+                    runtime = self._schedule_runtime()
+                    runtime.update(
+                        status="running",
+                        job_id=identifier,
+                        blocker=None,
+                        error=None,
+                        next_due_at=self.clock() + 300,
+                    )
+                    receipts.append((self._state("schedule.json"), runtime))
+                publishing = False
                 try:
-                    # A rejected token receipt must not consume the preview or leave
-                    # an active lease without a worker. Stage it before admission.
-                    with self._staged_write(
-                        self._state("tokens", _digest(record["token"]) + ".json"),
-                        {
-                            "kind": kind,
-                            "confirmation": record["confirmation"],
-                            "job_id": identifier,
-                            **(
-                                {"request_binding": record["request_binding"]}
-                                if record.get("request_binding")
-                                else {}
-                            ),
-                        },
-                    ):
-                        if require_preview:
-                            self._previews.pop(record["token"])
-                        self._save(job)
-                        self._write(self._state("latest.json"), {"job_id": identifier})
-                        self._write(
-                            self._state("active.json"),
-                            {"job_id": identifier, "session": self._session},
-                        )
-                        lease_written = True
-                    if scheduled:
-                        runtime = self._schedule_runtime()
-                        runtime.update(
-                            status="running",
-                            job_id=identifier,
-                            blocker=None,
-                            error=None,
-                            next_due_at=self.clock() + 300,
-                        )
-                        self._write(self._state("schedule.json"), runtime)
+                    # Prepare every receipt first. ExitStack publishes in reverse
+                    # entry order, so the job is durable before its references.
+                    with ExitStack() as staged:
+                        for path, payload in reversed(receipts):
+                            staged.enter_context(self._staged_write(path, payload))
+                        publishing = True
+                    if require_preview:
+                        self._previews.pop(record["token"])
                     self._worker = threading.Thread(
                         target=self._run,
                         args=(identifier,),
@@ -1495,15 +1494,19 @@ class InstallationBackupManager:
                     self._cancel_closed = kind != "backup"
                     self._worker.start()
                 except BaseException:
-                    if not lease_written:
-                        raise
-                    self._progress(
-                        identifier,
-                        "dispatch_failed",
-                        "The worker could not start.",
-                        status="failed",
-                    )
-                    self._state("active.json").unlink()
+                    # A rename can succeed before its directory fsync fails.
+                    # Inspect what actually became visible, not which calls returned.
+                    if publishing and canonical(self._read(job_path)) == canonical(job):
+                        self._progress(
+                            identifier,
+                            "dispatch_failed",
+                            "The worker could not start.",
+                            status="failed",
+                        )
+                        if self._active() == lease:
+                            with _directory(self.state_root, private=True) as parent:
+                                os.unlink("active.json", dir_fd=parent)
+                                os.fsync(parent)
                     raise
             return {"protocol": PROTOCOL, "job": self._public(job)}
 
