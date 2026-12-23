@@ -183,6 +183,23 @@ the default workflow.
   stable publication completes eligible review items.
 - Add docs updates when behavior changes.
 
+### Cross-project impact snapshot (10-PR trial)
+
+The **PR impact snapshot** workflow provides an informational, non-blocking review
+aid for non-draft pull requests opened from branches in this repository. On open,
+reopen, ready-for-review, and synchronize events, it reads the current changed-file
+list and summarizes possible frontend/API, documentation, migration, installer,
+and release impacts in that workflow run's summary. It uses read-only repository
+permissions, checks out the pull request's base revision, and does not add comments
+or change labels, issue status, reviews, or merge permissions. A newer event for the
+same PR cancels any older run still in progress and computes a fresh snapshot;
+completed run summaries remain in Actions history.
+
+This is a trial for the first ten pull requests. Maintainers should record missed
+impacts and false positives, then decide whether the path rules are useful before
+expanding or removing the workflow. Reviewers remain responsible for coordinating
+any matching dmbdb or documentation changes.
+
 ## Dependabot and CI Notes
 
 - Dependabot updates are targeted to `dev`.

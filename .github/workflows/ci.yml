@@ -125,5 +125,8 @@ jobs:
       - name: Dev release calculation regressions
         run: npm test --prefix scripts/dev-version
 
+      - name: PR impact notifier regressions
+        run: node --test scripts/pr-impact-notifier.test.mjs
+
       - name: Release calculator dependency audit
         run: npm audit --prefix scripts/dev-version --audit-level=moderate
