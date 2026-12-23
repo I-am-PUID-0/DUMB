@@ -41,6 +41,7 @@ records, so it does not duplicate API keys.
 The external Arr status endpoint performs read-only system-status requests to
 the previously registered endpoint through DUMB's bounded API client. It does
 not accept a URL from the browser and does not return the endpoint, API key,
-response body, or raw connection error. Disconnecting an external service
-removes DUMB's local registry reference only; it does not contact or change the
-remote installation.
+response body, or raw connection error. Stable IDs that contain their API key
+are rejected because the ID is included in the dashboard response. Disconnecting
+an external service removes DUMB's local registry reference only; it does not
+contact or change the remote installation.

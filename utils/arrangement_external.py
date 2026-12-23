@@ -137,6 +137,11 @@ def rows(payload):
             raise ExternalInputError(
                 "Use a stable external Arr ID containing letters, numbers, underscores or hyphens."
             )
+        api_key = row.get("api_key")
+        if isinstance(api_key, str) and api_key and api_key in identifier:
+            raise ExternalInputError(
+                "Choose a stable external Arr ID that does not contain its API key."
+            )
         if identifier in identifiers:
             raise ExternalInputError("External Arr IDs must be unique.")
         identifiers.add(identifier)

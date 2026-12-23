@@ -1103,12 +1103,80 @@ class SetupCoordinator:
                             if key not in transient
                         }
                         merged = _merge_inputs(retained, edits, schema)
+                        external_arr_key = "setup::external_arrs"
+                        registry_services = (
+                            self._read_external_arr_registry()["services"]
+                            if external_arr_key in edits
+                            else {}
+                        )
+                        if (
+                            external_arr_key in edits
+                            and isinstance(merged.get(external_arr_key), list)
+                            and isinstance(saved.get(external_arr_key), list)
+                        ):
+                            # External services are disconnected explicitly through
+                            # the registry endpoint. Keep omitted rows in this plan's
+                            # private inputs so a partial or empty edit cannot orphan
+                            # the registry reference or discard its credentials.
+                            rows = merged[external_arr_key]
+                            retained_ids = {
+                                row.get("id") for row in rows if isinstance(row, dict)
+                            }
+                            rows.extend(
+                                copy.deepcopy(row)
+                                for row in saved[external_arr_key]
+                                if isinstance(row, dict)
+                                and registry_services.get(row.get("id"), {}).get(
+                                    "plan_id"
+                                )
+                                == record["plan_id"]
+                                and row.get("id") not in retained_ids
+                            )
                         if merged != saved:
                             changed_input_keys = {
                                 key
                                 for key in edits
                                 if saved.get(key) != merged.get(key)
                             }
+                            changed_external_ids = set()
+                            if external_arr_key in changed_input_keys:
+                                previous_values = (
+                                    previous_private.get("payload", {})
+                                    .get("arrangement", {})
+                                    .get("values", {})
+                                )
+                                old_rows = previous_values.get(external_arr_key, [])
+                                new_rows = merged.get(external_arr_key, [])
+                                old_by_id = {
+                                    row["id"]: row
+                                    for row in old_rows
+                                    if isinstance(row, dict)
+                                    and isinstance(row.get("id"), str)
+                                }
+                                new_by_id = {
+                                    row["id"]: row
+                                    for row in new_rows
+                                    if isinstance(row, dict)
+                                    and isinstance(row.get("id"), str)
+                                }
+                                probe_fields = (
+                                    "service_key",
+                                    "url",
+                                    "api_key",
+                                    "allow_private",
+                                    "verify_tls",
+                                )
+                                changed_external_ids = {
+                                    stable_id
+                                    for stable_id in old_by_id.keys() | new_by_id.keys()
+                                    if old_by_id.get(stable_id) is None
+                                    or new_by_id.get(stable_id) is None
+                                    or any(
+                                        old_by_id[stable_id].get(field)
+                                        != new_by_id[stable_id].get(field)
+                                        for field in probe_fields
+                                    )
+                                }
                             saved.clear()
                             saved.update(merged)
                             refresh_external_resources(record, private["payload"])
@@ -1133,6 +1201,8 @@ class SetupCoordinator:
                                         "inputs", record["plan_id"], previous_private
                                     )
                                     raise
+                                for stable_id in changed_external_ids:
+                                    self.external_arr_status.invalidate(stable_id)
                             record["values"] = public_values(saved, schema)
                             record["revision"] = record.get("revision", 1) + 1
                             refresh_requirements(record, private["payload"])

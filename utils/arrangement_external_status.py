@@ -25,6 +25,7 @@ class ExternalArrStatusMonitor:
         self.clock = clock
         self.lock = threading.RLock()
         self.cache = {}
+        self.generations = {}
         self.inflight = set()
         self.closed = False
         self.pool = ThreadPoolExecutor(
@@ -32,8 +33,11 @@ class ExternalArrStatusMonitor:
         )
 
     def invalidate(self, stable_id):
+        if not isinstance(stable_id, str):
+            return
         with self.lock:
             self.cache.pop(stable_id, None)
+            self.generations[stable_id] = self.generations.get(stable_id, 0) + 1
 
     def snapshot(self):
         now = self.clock()
@@ -44,8 +48,12 @@ class ExternalArrStatusMonitor:
             plan_id = record["plan_id"]
             entry = record.get("entry")
             with self.lock:
+                generation = self.generations.get(stable_id, 0)
                 cached = self.cache.get(stable_id)
-                if cached and cached.get("plan_id") != plan_id:
+                if cached and (
+                    cached.get("plan_id") != plan_id
+                    or cached.get("generation") != generation
+                ):
                     cached = None
                     self.cache.pop(stable_id, None)
                 age = now - cached["checked_at_epoch"] if cached else None
@@ -62,7 +70,7 @@ class ExternalArrStatusMonitor:
                     version = cached["version"]
                     checked_at = cached["checked_at"]
             if entry is not None and freshness != "fresh":
-                self._schedule(stable_id, plan_id, entry)
+                self._schedule(stable_id, plan_id, generation, entry)
             services.append(
                 {
                     "id": f"external_arr.{stable_id}",
@@ -97,20 +105,22 @@ class ExternalArrStatusMonitor:
             return stable_id
         return re.sub(r"[\x00-\x1f\x7f]", " ", label)[:120].strip() or stable_id
 
-    def _schedule(self, stable_id, plan_id, entry):
-        key = (stable_id, plan_id)
+    def _schedule(self, stable_id, plan_id, generation, entry):
+        key = (stable_id, plan_id, generation)
         with self.lock:
             if self.closed or key in self.inflight:
                 return
             self.inflight.add(key)
             try:
-                future = self.pool.submit(self._probe, stable_id, plan_id, dict(entry))
+                future = self.pool.submit(
+                    self._probe, stable_id, plan_id, dict(entry), generation
+                )
             except RuntimeError:
                 self.inflight.discard(key)
                 return
         future.add_done_callback(lambda completed: self._complete(key, completed))
 
-    def _probe(self, stable_id, plan_id, entry):
+    def _probe(self, stable_id, plan_id, entry, generation=0):
         payload = {"arrangement": {"values": {"setup::external_arrs": [entry]}}}
         try:
             target = resolve_target(
@@ -139,6 +149,7 @@ class ExternalArrStatusMonitor:
             status, version = "unreachable", None
         return {
             "plan_id": plan_id,
+            "generation": generation,
             "status": status,
             "version": version,
             "checked_at": datetime.fromtimestamp(
@@ -148,7 +159,7 @@ class ExternalArrStatusMonitor:
         }
 
     def _complete(self, key, future):
-        stable_id, plan_id = key
+        stable_id, plan_id, generation = key
         try:
             result = future.result()
             current = self.coordinator._external_arr_reference_is_current(
@@ -158,7 +169,12 @@ class ExternalArrStatusMonitor:
             result, current = None, False
         with self.lock:
             self.inflight.discard(key)
-            if current and result is not None and not self.closed:
+            if (
+                current
+                and result is not None
+                and not self.closed
+                and self.generations.get(stable_id, 0) == generation
+            ):
                 self.cache[stable_id] = result
 
     def shutdown(self):

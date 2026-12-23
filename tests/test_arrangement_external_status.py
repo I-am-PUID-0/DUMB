@@ -11,8 +11,10 @@ from fastapi.testclient import TestClient
 
 from api.routers import process
 from tests.test_arrangement_plan_state import DEFAULTS, request
-from utils.arrangement_plan import build_plan
+from utils.arrangement_external import ExternalInputError
+from utils.arrangement_external import rows as external_arr_rows
 from utils.arrangement_http import ApiError
+from utils.arrangement_plan import build_plan
 from utils.arrangement_state import SetupCoordinator
 
 FIXTURE_VALUE = "arr-test-fixture-value"
@@ -89,6 +91,11 @@ class ExternalStatusTests(unittest.TestCase):
         run = manager.start(plan["plan_id"], request_id)
         manager.run_pending(run["run_id"])
         return plan, run
+
+    def test_external_id_cannot_publish_the_configured_api_key(self):
+        entry = external_entry(stable_id=FIXTURE_VALUE)
+        with self.assertRaisesRegex(ExternalInputError, "does not contain its API key"):
+            external_arr_rows(setup_payload([entry]))
 
     def wait_for_status(self, monitor, expected, stable_id="films", timeout=2):
         deadline = time.monotonic() + timeout
@@ -238,20 +245,97 @@ class ExternalStatusTests(unittest.TestCase):
         self,
     ):
         manager = self.manager()
-        plan, run = self.accept(manager, [])
         added = external_entry(stable_id="series", service_key="sonarr")
+        plan, run = self.accept(manager, [added])
+        calls = []
+        first_started = threading.Event()
+        release_first = threading.Event()
+        first_finished = threading.Event()
+        self.addCleanup(release_first.set)
+
+        class Client:
+            def __init__(self, url, *, headers, **kwargs):
+                self.api_key = headers["X-Api-Key"]
+                calls.append(self.api_key)
+
+            def request(self, method, path):
+                if self.api_key == FIXTURE_VALUE:
+                    first_started.set()
+                    release_first.wait(2)
+                    first_finished.set()
+                    version = "4.0.0"
+                else:
+                    version = "4.1.0"
+                return FakeResponse({"appName": "Sonarr", "version": version})
+
+        monitor = manager.external_arr_status
+        monitor.client_factory = Client
+        self.assertEqual(monitor.snapshot()["services"][0]["status"], "unknown")
+        self.assertTrue(first_started.wait(1))
+        self.assertEqual(calls, [FIXTURE_VALUE])
+
+        updated = {
+            **added,
+            "label": "Series library",
+            "api_key": FIXTURE_VALUE + "-updated",
+        }
         manager.operate(
             run["run_id"],
             "recheck",
-            values={"setup::external_arrs": [added]},
+            values={"setup::external_arrs": [updated]},
         )
         manager.run_pending(run["run_id"])
         registry = manager.store.read("registry", "external-arrs")
         self.assertEqual(registry["services"]["series"]["plan_id"], plan["plan_id"])
+        record = manager._external_arr_probe_records()[0]
+        self.assertEqual(record["entry"]["label"], "Series library")
+        self.assertEqual(record["entry"]["api_key"], FIXTURE_VALUE + "-updated")
+        self.assertEqual(monitor.snapshot()["services"][0]["status"], "unknown")
+        connected = self.wait_for_status(monitor, "connected", stable_id="series")
+        self.assertEqual(connected["version"], "4.1.0")
+        self.assertEqual(calls[-1], FIXTURE_VALUE + "-updated")
+        release_first.set()
+        self.assertTrue(first_finished.wait(1))
+        old_key = ("series", plan["plan_id"], 0)
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            with monitor.lock:
+                if old_key not in monitor.inflight:
+                    break
+            time.sleep(0.01)
+        with monitor.lock:
+            self.assertEqual(monitor.cache["series"]["version"], "4.1.0")
+
         manager.operate(run["run_id"], "recheck", values={"setup::external_arrs": []})
         manager.run_pending(run["run_id"])
         registry = manager.store.read("registry", "external-arrs")
         self.assertIn("series", registry["services"])
+        record = manager._external_arr_probe_records()[0]
+        self.assertEqual(record["entry"]["api_key"], FIXTURE_VALUE + "-updated")
+        self.assertTrue(manager.remove_external_arr_service("series"))
+        manager.operate(run["run_id"], "recheck", values={"setup::external_arrs": []})
+        manager.run_pending(run["run_id"])
+        self.assertEqual(manager._external_arr_probe_records(), [])
+
+    def test_partial_external_arr_edit_keeps_other_registered_rows(self):
+        manager = self.manager()
+        films = external_entry(stable_id="films", service_key="radarr")
+        series = external_entry(stable_id="series", service_key="sonarr")
+        _, run = self.accept(manager, [films, series])
+        manager.operate(
+            run["run_id"],
+            "recheck",
+            values={"setup::external_arrs": [{**films, "label": "Movies"}]},
+        )
+        manager.run_pending(run["run_id"])
+        records = manager._external_arr_probe_records()
+        self.assertEqual({record["id"] for record in records}, {"films", "series"})
+        self.assertEqual(
+            next(record for record in records if record["id"] == "series")["entry"][
+                "service_key"
+            ],
+            "sonarr",
+        )
 
     def test_background_status_is_redacted_cached_and_uses_validated_version(self):
         manager = self.manager()
