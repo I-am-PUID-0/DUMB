@@ -143,6 +143,48 @@ class DirectBackupTests(unittest.TestCase):
                 release.set()
                 self.join_worker()
 
+    def test_scheduled_receipt_rejection_leaves_no_job_and_preserves_schedule(self):
+        from utils.installation_backup import _prepare_receipt
+
+        self.manager.update_schedule(
+            {"enabled": True, "destination_id": "fixture", "interval_hours": 1}
+        )
+        root = self.manager.state_root
+        schedule = root / "schedule.json"
+        self.manager._write(self.manager._state("schedule.json"), {"next_due_at": 0})
+        previous = schedule.read_bytes()
+        request = self.request()
+        for target in ("schedule.json", "tokens", "active.json", "latest.json", "jobs"):
+
+            def refuse_receipt(fd, path, error_type):
+                name = path.parent.name if path.parent != root else path.name
+                if name == target:
+                    raise InstallationBackupError("unsafe scheduled receipt")
+                return _prepare_receipt(fd, path, error_type)
+
+            with (
+                self.subTest(target=target),
+                patch("utils.installation_backup._prepare_receipt", refuse_receipt),
+                self.assertRaisesRegex(
+                    InstallationBackupError, "unsafe scheduled receipt"
+                ),
+            ):
+                self.manager._start_direct_backup(request, scheduled=True)
+            self.assertEqual(schedule.read_bytes(), previous)
+            self.assertFalse(self.manager.has_blocking_job())
+            self.assertFalse((root / "active.json").exists())
+            self.assertFalse((root / "latest.json").exists())
+            self.assertFalse(list((root / "jobs").iterdir()))
+            self.assertFalse(list((root / "tokens").iterdir()))
+            self.assertFalse(list(root.rglob(".write-*")))
+            self.assertEqual(self.handler.events, [])
+
+        first = self.manager._start_direct_backup(request, scheduled=True)
+        self.join_worker()
+        replay = self.manager._start_direct_backup(request, scheduled=True)
+        self.assertEqual(replay["job"]["job_id"], first["job"]["job_id"])
+        self.assertEqual(replay["job"]["status"], "completed")
+
     def test_admitted_scheduled_capacity_failure_waits_normal_interval(self):
         self.manager.update_schedule(
             {"enabled": True, "destination_id": "fixture", "interval_hours": 1}
