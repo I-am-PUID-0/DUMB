@@ -355,6 +355,9 @@
         <loc>https://dumbarr.com/dev/services/core/sonarr/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/dev/services/core/sportarr/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/dev/services/core/whisparr/</loc>
       </url>
       <url>

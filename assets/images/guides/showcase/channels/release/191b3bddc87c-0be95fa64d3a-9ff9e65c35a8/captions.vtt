@@ -1,0 +1,32 @@
+WEBVTT
+
+dashboard
+00:00:00.000 --> 00:00:04.000
+Check the health of your stack
+Find your running services and their controls on the dashboard.
+
+connections
+00:00:04.000 --> 00:00:09.500
+See what Sonarr depends on
+Switch from startup order to Flow to see the link from InfiniDysk to Sonarr.
+
+embedded
+00:00:09.500 --> 00:00:14.500
+Open Sonarr inside DUMB
+Select Embedded UI to open Sonarr in the same tab. This example uses an empty library.
+
+logs
+00:00:14.500 --> 00:00:19.500
+Find the connection warning
+Filter the series log by Warning to find the message about the download client.
+
+updates
+00:00:19.500 --> 00:00:24.500
+Compare versions before updating
+Check for an available Sonarr update and compare versions without installing it.
+
+policies
+00:00:24.500 --> 00:00:30.000
+Review automatic recovery
+Open Auto-restart to inspect recovery settings without changing them.
+

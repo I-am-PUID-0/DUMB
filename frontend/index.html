@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.52">
+    <meta name="dumb-docs-package-version" content="1.27.0">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
-    <meta name="dumb-docs-release-tag" content="1.26.52">
+    <meta name="dumb-docs-build-commit" content="9559775a24738ecb50e9802e85e11cab45515fe7">
+    <meta name="dumb-docs-release-tag" content="1.27.0">
   
 
     
@@ -64,7 +64,7 @@
       
     
     
-      <link rel="stylesheet" href="../assets/css/main.20e061f2820e.css">
+      <link rel="stylesheet" href="../assets/css/main.7f9bef5e2552.css">
     
     <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
@@ -6086,7 +6086,7 @@
 <h1 id="dashboard-guide">Use DUMB<a class="headerlink" href="#dashboard-guide" title="Permanent link">&para;</a></h1>
 <p>The dashboard is where you set up and manage DUMB. Open <code>http://&lt;host&gt;:3005</code> in your browser, replacing <code>&lt;host&gt;</code> with the machine running DUMB. Sign in if authentication is enabled.</p>
 <p>You can follow the tasks below without editing files or running API commands.</p>
-<p><a href="#ui-examples">Browse the actual interface</a> or choose a task below.</p>
+<p><a href="#ui-examples">Explore the interface</a> · <a href="#watch-a-task">Watch a task</a></p>
 <h2 id="choose-a-task">Choose a task<a class="headerlink" href="#choose-a-task" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -6148,50 +6148,23 @@
 </table>
 <p>Each task guide explains the controls to use, what to save, and how to check the result. Service-specific account and library setup is covered in the <a href="../services/">service guides</a>.</p>
 <h2 id="watch-a-task">Watch a task<a class="headerlink" href="#watch-a-task" title="Permanent link">&para;</a></h2>
-<p>The guides below include short recordings with time to read the menus and controls. Choose Play when you are ready; these task videos do not start automatically. Each caption identifies the reviewed frontend version and example data. Your installed version and enabled services can change which tools appear.</p>
-<table>
-<thead>
-<tr>
-<th>See how to…</th>
-<th>Open the illustrated guide</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Review the right configuration editor</td>
-<td><a href="../features/configuration/">Configuration</a></td>
-</tr>
-<tr>
-<td>Filter logs and pause their refresh</td>
-<td><a href="service-pages/#logs">Service logs</a></td>
-</tr>
-<tr>
-<td>Open Tools, check an update and review its version</td>
-<td><a href="../features/auto-update/#check-and-install-one-update">Check one service for updates</a></td>
-</tr>
-<tr>
-<td>Inspect a service's dependencies</td>
-<td><a href="service-pages/#dependency-graph-view">Dependency graph</a></td>
-</tr>
-<tr>
-<td>Review an automatic restart policy</td>
-<td><a href="../features/auto-restart/">Auto-restart</a></td>
-</tr>
-<tr>
-<td>Choose a dashboard appearance</td>
-<td><a href="settings/">Settings</a></td>
-</tr>
-<tr>
-<td>Find CPU, memory and disk information</td>
-<td><a href="metrics/">Metrics</a></td>
-</tr>
-</tbody>
-</table>
+<p>Jump to a recording, then press <strong>Play</strong> when you're ready. Use <strong>View full-size screenshot</strong> to study the controls or <strong>Read the guide</strong> for step-by-step instructions.</p>
+<nav class="ui-recordings" aria-label="Jump to a recording">
+    <a href="#ui-service-logs"><span aria-hidden="true">▶</span> Filter and pause service logs</a>
+    <a href="#ui-updates"><span aria-hidden="true">▶</span> Check for updates</a>
+    <a href="#ui-dependencies"><span aria-hidden="true">▶</span> Review service dependencies</a>
+    <a href="#ui-auto-restart"><span aria-hidden="true">▶</span> Automatic recovery settings</a>
+    <a href="#ui-configuration"><span aria-hidden="true">▶</span> DUMB and application configuration</a>
+    <a href="#ui-settings-appearance"><span aria-hidden="true">▶</span> Appearance</a>
+    <a href="#ui-onboarding-review"><span aria-hidden="true">▶</span> Review your setup</a>
+    <a href="#ui-embedded-sonarr"><span aria-hidden="true">▶</span> Sonarr inside DUMB</a>
+</nav>
+
 <div class="docs-ui-examples" data-ui-gallery>
   <div class="ui-gallery-intro">
     <p class="ui-gallery-eyebrow">Inside DUMB</p>
     <h2 id="ui-examples">Explore the interface</h2>
-    <p>Find the screen for your task. Images match the site's light or dark theme. Open any image for a closer look.</p>
+    <p>Choose a topic, then play a recording or open a screenshot at full size. Switching the site theme also changes the examples.</p>
     <p class="ui-gallery-provenance">Frontend 1.93.0 · DUMB 2.26.0 · Example data, including setup status</p>
 
   </div>
@@ -6232,50 +6205,60 @@
 
 
       <section class="ui-example-group" id="ui-group-dashboard">
-        <div class="ui-example-group-heading"><h2>The dashboard</h2><p>Find your services and inspect the installation at a glance.</p></div>
-        <section class="ui-example-panel" id="ui-dashboard">
+        <div class="ui-example-group-heading"><h2>The dashboard</h2><p>Find your services and check how the stack is running.</p></div>
+
+<section class="ui-example-panel" id="ui-dashboard">
   <div class="ui-example-heading">
     <h3>Service Dashboard</h3>
     <a href="dashboard/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>See which services are running and open the app you need.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/dashboard.webp" aria-label="Open full-size image: Service Dashboard">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dashboard.webp" aria-label="Open full-size image: Service Dashboard">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/dashboard.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/dashboard.webp" alt="Service Dashboard in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/dashboard.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dashboard.webp" alt="Service Dashboard in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-disabled-services">
+
+</section>
+<section class="ui-example-panel" id="ui-disabled-services">
   <div class="ui-example-heading">
     <h3>Find disabled services</h3>
     <a href="dashboard/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Use the sidebar filters to find services that are turned off.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/disabled-services.webp" aria-label="Open full-size image: Find disabled services">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/disabled-services.webp" aria-label="Open full-size image: Find disabled services">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/disabled-services.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/disabled-services.webp" alt="Find disabled services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/disabled-services.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/disabled-services.webp" alt="Find disabled services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-metrics">
+
+</section>
+<section class="ui-example-panel" id="ui-metrics">
   <div class="ui-example-heading">
     <h3>Container metrics</h3>
     <a href="metrics/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>See CPU, memory, storage and network activity.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/metrics.webp" aria-label="Open full-size image: Container metrics">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/metrics.webp" aria-label="Open full-size image: Container metrics">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/metrics.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/metrics.webp" alt="Container metrics in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/metrics.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/metrics.webp" alt="Container metrics in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
+
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6285,91 +6268,138 @@
 
       <section class="ui-example-group" id="ui-group-applications">
         <div class="ui-example-group-heading"><h2>Inside a service</h2><p>Work with the selected app&#39;s controls, settings and connections.</p></div>
-        <section class="ui-example-panel" id="ui-service-controls">
+
+<section class="ui-example-panel" id="ui-service-controls">
   <div class="ui-example-heading">
     <h3>Service controls</h3>
     <a href="service-pages/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check a service&#39;s status and find its start, stop and restart controls.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/service-controls.webp" aria-label="Open full-size image: Service controls">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-controls.webp" aria-label="Open full-size image: Service controls">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/service-controls.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/service-controls.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-configuration">
+
+</section>
+<section class="ui-example-panel" id="ui-configuration">
   <div class="ui-example-heading">
-    <h3>DUMB and application configuration</h3>
+    <h3>DUMB and application configuration <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="../features/configuration/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Find the settings managed by DUMB and the app&#39;s own configuration.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/configuration.webp" aria-label="Open full-size image: DUMB and application configuration">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/configuration.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/configuration.webp" alt="DUMB and application configuration in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-api-configuration">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/configuration.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-api-configuration">
   <div class="ui-example-heading">
     <h3>DUMB API configuration</h3>
     <a href="../features/configuration/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the DUMB API&#39;s settings and find its temporary debug logging controls.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/api-configuration.webp" aria-label="Open full-size image: DUMB API configuration">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/api-configuration.webp" aria-label="Open full-size image: DUMB API configuration">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/api-configuration.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/api-configuration.webp" alt="DUMB API configuration in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/api-configuration.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/api-configuration.webp" alt="DUMB API configuration in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-embedded-sonarr">
+
+</section>
+<section class="ui-example-panel" id="ui-embedded-sonarr">
   <div class="ui-example-heading">
-    <h3>Sonarr inside DUMB</h3>
+    <h3>Sonarr inside DUMB <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="../features/embedded-ui/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Use Sonarr inside DUMB without changing browser tabs.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/embedded-sonarr.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-dependencies">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/embedded-sonarr.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/embedded-sonarr.webp" aria-label="Use Sonarr inside DUMB without changing browser tabs.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webm">Open the recording: Sonarr inside DUMB</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/embedded-sonarr.webp" data-showcase-zoom aria-label="View full-size screenshot: Sonarr inside DUMB">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-dependencies">
   <div class="ui-example-heading">
-    <h3>Review service dependencies</h3>
+    <h3>Review service dependencies <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="service-pages/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>See which services an app needs before it can start.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/dependencies.webp" aria-label="Open full-size image: Review service dependencies">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/dependencies.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/dependencies.webp" alt="Review service dependencies in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-auto-restart">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/dependencies.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/dependencies.webp" aria-label="See which services an app needs before it can start.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webm">Open the recording: Review service dependencies</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/dependencies.webp" data-showcase-zoom aria-label="View full-size screenshot: Review service dependencies">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-auto-restart">
   <div class="ui-example-heading">
-    <h3>Automatic recovery settings</h3>
+    <h3>Automatic recovery settings <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="../features/auto-restart/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose when DUMB should try to recover a service that stops responding.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/auto-restart.webp" aria-label="Open full-size image: Automatic recovery settings">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/auto-restart.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/auto-restart.webp" alt="Automatic recovery settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
+
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/auto-restart.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/auto-restart.webp" aria-label="Choose when DUMB should try to recover a service that stops responding.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webm">Open the recording: Automatic recovery settings</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/auto-restart.webp" data-showcase-zoom aria-label="View full-size screenshot: Automatic recovery settings">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
 
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6379,49 +6409,73 @@
 
       <section class="ui-example-group" id="ui-group-maintenance">
         <div class="ui-example-group-heading"><h2>Logs and updates</h2><p>Find the relevant messages and review a version before making a change.</p></div>
-        <section class="ui-example-panel" id="ui-service-logs">
+
+<section class="ui-example-panel" id="ui-service-logs">
   <div class="ui-example-heading">
-    <h3>Filter and pause service logs</h3>
+    <h3>Filter and pause service logs <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="service-pages/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Filter a service&#39;s messages and pause refresh to read them at your own pace.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/service-logs.webp" aria-label="Open full-size image: Filter and pause service logs">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/service-logs.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/service-logs.webp" alt="Filter and pause service logs in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-realtime-logs">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/service-logs.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/service-logs.webp" aria-label="Filter a service&#39;s messages and pause refresh to read them at your own pace.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webm">Open the recording: Filter and pause service logs</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/service-logs.webp" data-showcase-zoom aria-label="View full-size screenshot: Filter and pause service logs">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-realtime-logs">
   <div class="ui-example-heading">
     <h3>Real-Time Logs</h3>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Follow messages from across your DUMB installation in one place.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/realtime-logs.webp" aria-label="Open full-size image: Real-Time Logs">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/realtime-logs.webp" aria-label="Open full-size image: Real-Time Logs">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/realtime-logs.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/realtime-logs.webp" alt="Real-Time Logs in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/realtime-logs.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/realtime-logs.webp" alt="Real-Time Logs in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-updates">
+
+</section>
+<section class="ui-example-panel" id="ui-updates">
   <div class="ui-example-heading">
-    <h3>Check for updates</h3>
+    <h3>Check for updates <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="../features/auto-update/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>See installed versions and check which updates are available.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/updates.webp" aria-label="Open full-size image: Check for updates">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/updates.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/updates.webp" alt="Check for updates in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
+
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/updates.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/updates.webp" aria-label="See installed versions and check which updates are available.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webm">Open the recording: Check for updates</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/updates.webp" data-showcase-zoom aria-label="View full-size screenshot: Check for updates">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
 
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6431,105 +6485,127 @@
 
       <section class="ui-example-group" id="ui-group-library-tools">
         <div class="ui-example-group-heading"><h2>Library and database tools</h2><p>Inspect the available controls, then follow the guide for the change you intend to make.</p></div>
-        <section class="ui-example-panel" id="ui-database-health">
+
+<section class="ui-example-panel" id="ui-database-health">
   <div class="ui-example-heading">
     <h3>Database health</h3>
     <a href="../features/metrics/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Find monitoring options for a service&#39;s database.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/database-health.webp" aria-label="Open full-size image: Database health">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/database-health.webp" aria-label="Open full-size image: Database health">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/database-health.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/database-health.webp" alt="Database health in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/database-health.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/database-health.webp" alt="Database health in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-library-protection">
+
+</section>
+<section class="ui-example-panel" id="ui-library-protection">
   <div class="ui-example-heading">
     <h3>Media library protection</h3>
     <a href="../features/media-library-protection/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose how DUMB protects your Plex library during storage outages.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/library-protection.webp" aria-label="Open full-size image: Media library protection">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/library-protection.webp" aria-label="Open full-size image: Media library protection">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/library-protection.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/library-protection.webp" alt="Media library protection in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/library-protection.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/library-protection.webp" alt="Media library protection in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-symlink-tools">
+
+</section>
+<section class="ui-example-panel" id="ui-symlink-tools">
   <div class="ui-example-heading">
     <h3>Symlink repair and snapshots</h3>
     <a href="../features/symlinks/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Repair library links, take snapshots and set backup schedules.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/symlink-tools.webp" aria-label="Open full-size image: Symlink repair and snapshots">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/symlink-tools.webp" aria-label="Open full-size image: Symlink repair and snapshots">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/symlink-tools.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/symlink-tools.webp" alt="Symlink repair and snapshots in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/symlink-tools.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/symlink-tools.webp" alt="Symlink repair and snapshots in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-rclone-optimizer">
+
+</section>
+<section class="ui-example-panel" id="ui-rclone-optimizer">
   <div class="ui-example-heading">
     <h3>Rclone streaming optimizer</h3>
     <a href="../features/rclone-optimizer/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review safety limits and test settings for InfiniDysk streaming.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/rclone-optimizer.webp" aria-label="Open full-size image: Rclone streaming optimizer">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/rclone-optimizer.webp" aria-label="Open full-size image: Rclone streaming optimizer">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/rclone-optimizer.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/rclone-optimizer.webp" alt="Rclone streaming optimizer in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/rclone-optimizer.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/rclone-optimizer.webp" alt="Rclone streaming optimizer in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-infinidysk-v2-install">
+
+</section>
+<section class="ui-example-panel" id="ui-infinidysk-v2-install">
   <div class="ui-example-heading">
     <h3>Install InfiniDysk 2</h3>
     <a href="../services/core/infinidysk-installation/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose the mount and backup options for a new InfiniDysk 2 installation.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/infinidysk-v2-install.webp" aria-label="Open full-size image: Install InfiniDysk 2">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/infinidysk-v2-install.webp" aria-label="Open full-size image: Install InfiniDysk 2">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/infinidysk-v2-install.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/infinidysk-v2-install.webp" alt="Install InfiniDysk 2 in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/infinidysk-v2-install.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/infinidysk-v2-install.webp" alt="Install InfiniDysk 2 in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-infinidysk-namespace-migration">
+
+</section>
+<section class="ui-example-panel" id="ui-infinidysk-namespace-migration">
   <div class="ui-example-heading">
     <h3>Move from NzbDAV to InfiniDysk</h3>
     <a href="../services/core/infinidysk-migration/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the choices for moving an older NzbDAV setup to InfiniDysk.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/infinidysk-namespace-migration.webp" aria-label="Open full-size image: Move from NzbDAV to InfiniDysk">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/infinidysk-namespace-migration.webp" aria-label="Open full-size image: Move from NzbDAV to InfiniDysk">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/infinidysk-namespace-migration.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/infinidysk-namespace-migration.webp" alt="Move from NzbDAV to InfiniDysk in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/infinidysk-namespace-migration.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/infinidysk-namespace-migration.webp" alt="Move from NzbDAV to InfiniDysk in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-postgres-migration">
+
+</section>
+<section class="ui-example-panel" id="ui-postgres-migration">
   <div class="ui-example-heading">
     <h3>Move from SQLite to PostgreSQL</h3>
     <a href="../features/arr-postgres-migration/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the checks, backup requirements and migration choices for PostgreSQL.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/postgres-migration.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/postgres-migration.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
+
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6539,133 +6615,168 @@
 
       <section class="ui-example-group" id="ui-group-preferences">
         <div class="ui-example-group-heading"><h2>Your dashboard view</h2><p>Choose how information and application pages are displayed.</p></div>
-        <section class="ui-example-panel" id="ui-settings-overview">
+
+<section class="ui-example-panel" id="ui-settings-overview">
   <div class="ui-example-heading">
     <h3>Settings</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Find settings for appearance, connections, access and alerts.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-overview.webp" aria-label="Open full-size image: Settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-overview.webp" aria-label="Open full-size image: Settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-overview.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-overview.webp" alt="Settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-overview.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-overview.webp" alt="Settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-appearance">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-appearance">
   <div class="ui-example-heading">
-    <h3>Appearance</h3>
+    <h3>Appearance <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose a light or dark theme, or follow your device&#39;s appearance.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-appearance.webp" aria-label="Open full-size image: Appearance">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-appearance.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-appearance.webp" alt="Appearance in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-settings-log-timestamps">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-appearance.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-appearance.webp" aria-label="Choose a light or dark theme, or follow your device&#39;s appearance.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webm">Open the recording: Appearance</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-appearance.webp" data-showcase-zoom aria-label="View full-size screenshot: Appearance">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-settings-log-timestamps">
   <div class="ui-example-heading">
     <h3>Log timestamp format</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose the date and time format used in logs.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-log-timestamps.webp" aria-label="Open full-size image: Log timestamp format">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-log-timestamps.webp" aria-label="Open full-size image: Log timestamp format">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-log-timestamps.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-log-timestamps.webp" alt="Log timestamp format in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-log-timestamps.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-log-timestamps.webp" alt="Log timestamp format in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-embedded-uis">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-embedded-uis">
   <div class="ui-example-heading">
     <h3>Embedded UI settings</h3>
     <a href="../features/embedded-ui/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose whether supported apps open inside DUMB.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-embedded-uis.webp" aria-label="Open full-size image: Embedded UI settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-embedded-uis.webp" aria-label="Open full-size image: Embedded UI settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-embedded-uis.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-embedded-uis.webp" alt="Embedded UI settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-embedded-uis.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-embedded-uis.webp" alt="Embedded UI settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-onboarding">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-onboarding">
   <div class="ui-example-heading">
     <h3>Run guided setup again</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Open guided setup again to review or change your service choices.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-onboarding.webp" aria-label="Open full-size image: Run guided setup again">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-onboarding.webp" aria-label="Open full-size image: Run guided setup again">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-onboarding.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-onboarding.webp" alt="Run guided setup again in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-onboarding.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-onboarding.webp" alt="Run guided setup again in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-advanced">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-advanced">
   <div class="ui-example-heading">
     <h3>Advanced settings</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Enable Geek Mode to show additional service information and diagnostics.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-advanced.webp" aria-label="Open full-size image: Advanced settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-advanced.webp" aria-label="Open full-size image: Advanced settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-advanced.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-advanced.webp" alt="Advanced settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-advanced.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-advanced.webp" alt="Advanced settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-about">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-about">
   <div class="ui-example-heading">
     <h3>Application versions</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check the installed DUMB, frontend and service versions.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-about.webp" aria-label="Open full-size image: Application versions">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-about.webp" aria-label="Open full-size image: Application versions">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-about.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-about.webp" alt="Application versions in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-about.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-about.webp" alt="Application versions in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-support">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-support">
   <div class="ui-example-heading">
     <h3>Support the projects</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Find help, project links and ways to support the maintainers.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-support.webp" aria-label="Open full-size image: Support the projects">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-support.webp" aria-label="Open full-size image: Support the projects">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-support.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-support.webp" alt="Support the projects in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-support.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-support.webp" alt="Support the projects in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-contributors">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-contributors">
   <div class="ui-example-heading">
     <h3>Project contributors</h3>
     <a href="settings/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Meet the people who contribute to DUMB and its frontend.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-contributors.webp" aria-label="Open full-size image: Project contributors">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-contributors.webp" aria-label="Open full-size image: Project contributors">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-contributors.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-contributors.webp" alt="Project contributors in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-contributors.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-contributors.webp" alt="Project contributors in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
+
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6675,161 +6786,195 @@
 
       <section class="ui-example-group" id="ui-group-accounts">
         <div class="ui-example-group-heading"><h2>Accounts, integrations and alerts</h2><p>Review the connections and access used by your installation.</p></div>
-        <section class="ui-example-panel" id="ui-login">
+
+<section class="ui-example-panel" id="ui-login">
   <div class="ui-example-heading">
     <h3>Sign in to DUMB</h3>
     <a href="../features/authentication/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Sign in with your DUMB account.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/login.webp" aria-label="Open full-size image: Sign in to DUMB">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/login.webp" aria-label="Open full-size image: Sign in to DUMB">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/login.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/login.webp" alt="Sign in to DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/login.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/login.webp" alt="Sign in to DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-account-setup">
+
+</section>
+<section class="ui-example-panel" id="ui-account-setup">
   <div class="ui-example-heading">
     <h3>Create your first account</h3>
     <a href="../features/authentication/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Create the first account for your DUMB installation.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/account-setup.webp" aria-label="Open full-size image: Create your first account">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/account-setup.webp" aria-label="Open full-size image: Create your first account">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/account-setup.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/account-setup.webp" alt="Create your first account in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/account-setup.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/account-setup.webp" alt="Create your first account in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-tokens">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-tokens">
   <div class="ui-example-heading">
     <h3>Integration tokens</h3>
     <a href="../features/configuration/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Add the Plex and GitHub credentials used by your installation.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-tokens.webp" aria-label="Open full-size image: Integration tokens">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-tokens.webp" aria-label="Open full-size image: Integration tokens">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-tokens.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-tokens.webp" alt="Integration tokens in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-tokens.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-tokens.webp" alt="Integration tokens in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-authentication">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-authentication">
   <div class="ui-example-heading">
     <h3>Authentication and local accounts</h3>
     <a href="../features/authentication/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Manage sign-in and local accounts for your installation.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-authentication.webp" aria-label="Open full-size image: Authentication and local accounts">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-authentication.webp" aria-label="Open full-size image: Authentication and local accounts">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-authentication.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-authentication.webp" alt="Authentication and local accounts in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-authentication.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-authentication.webp" alt="Authentication and local accounts in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-auth-provider">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-auth-provider">
   <div class="ui-example-heading">
     <h3>Sign-in provider</h3>
     <a href="../features/authentication/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose local sign-in, an identity provider, or both.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-auth-provider.webp" aria-label="Open full-size image: Sign-in provider">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-auth-provider.webp" aria-label="Open full-size image: Sign-in provider">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-auth-provider.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-auth-provider.webp" alt="Sign-in provider in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-auth-provider.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-auth-provider.webp" alt="Sign-in provider in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-notifications">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-notifications">
   <div class="ui-example-heading">
     <h3>Notifications</h3>
     <a href="../features/notifications/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
-  <p>Choose where alerts go and which events you want to receive.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-notifications.webp" aria-label="Open full-size image: Notifications">
+  <p>Manage the notices and alerts you receive from DUMB.</p>
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-notifications.webp" aria-label="Open full-size image: Notifications">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-notifications.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-notifications.webp" alt="Notifications in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-notifications.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-notifications.webp" alt="Notifications in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-settings-backups">
+
+</section>
+<section class="ui-example-panel" id="ui-settings-backups">
   <div class="ui-example-heading">
     <h3>Backups and restore</h3>
     <a href="../features/installation-backups/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review your backup and restore options.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-backups.webp" aria-label="Open full-size image: Backups and restore">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-backups.webp" aria-label="Open full-size image: Backups and restore">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/settings-backups.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/settings-backups.webp" alt="Backups and restore in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/settings-backups.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/settings-backups.webp" alt="Backups and restore in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-ai-overview">
+
+</section>
+<section class="ui-example-panel" id="ui-ai-overview">
   <div class="ui-example-heading">
     <h3>Stack AI Assist</h3>
     <a href="../features/ai-assistant/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose the services, time period and question for AI Assist to investigate.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-overview.webp" aria-label="Open full-size image: Stack AI Assist">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-overview.webp" aria-label="Open full-size image: Stack AI Assist">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/ai-overview.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-overview.webp" alt="Stack AI Assist in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/ai-overview.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-overview.webp" alt="Stack AI Assist in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-ai-provider">
+
+</section>
+<section class="ui-example-panel" id="ui-ai-provider">
   <div class="ui-example-heading">
     <h3>Local AI provider settings</h3>
     <a href="../features/ai-assistant/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose a local model and its server address for AI Assist.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider.webp" aria-label="Open full-size image: Local AI provider settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider.webp" aria-label="Open full-size image: Local AI provider settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/ai-provider.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider.webp" alt="Local AI provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/ai-provider.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider.webp" alt="Local AI provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-ai-provider-openai">
+
+</section>
+<section class="ui-example-panel" id="ui-ai-provider-openai">
   <div class="ui-example-heading">
     <h3>OpenAI provider settings</h3>
     <a href="../features/ai-assistant/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose an OpenAI model and add its API key for AI Assist.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider-openai.webp" aria-label="Open full-size image: OpenAI provider settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider-openai.webp" aria-label="Open full-size image: OpenAI provider settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/ai-provider-openai.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider-openai.webp" alt="OpenAI provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/ai-provider-openai.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider-openai.webp" alt="OpenAI provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-ai-provider-gemini">
+
+</section>
+<section class="ui-example-panel" id="ui-ai-provider-gemini">
   <div class="ui-example-heading">
     <h3>Gemini provider settings</h3>
     <a href="../features/ai-assistant/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose a Gemini model and add its API key for AI Assist.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider-gemini.webp" aria-label="Open full-size image: Gemini provider settings">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider-gemini.webp" aria-label="Open full-size image: Gemini provider settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/ai-provider-gemini.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/ai-provider-gemini.webp" alt="Gemini provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/ai-provider-gemini.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/ai-provider-gemini.webp" alt="Gemini provider settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
+
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -6839,175 +6984,219 @@
 
       <section class="ui-example-group" id="ui-group-first-run">
         <div class="ui-example-group-heading"><h2>First-run setup</h2><p>Choose services and review their options before completing the initial setup.</p></div>
-        <section class="ui-example-panel" id="ui-onboarding-services">
+
+<section class="ui-example-panel" id="ui-onboarding-services">
   <div class="ui-example-heading">
     <h3>Choose services</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose the apps you want DUMB to set up.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-services.webp" aria-label="Open full-size image: Choose services">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-services.webp" aria-label="Open full-size image: Choose services">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-services.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-services.webp" alt="Choose services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-services.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-services.webp" alt="Choose services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-preflight">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-preflight">
   <div class="ui-example-heading">
     <h3>Readiness checks</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check that DUMB is ready before continuing with setup.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-preflight.webp" aria-label="Open full-size image: Readiness checks">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-preflight.webp" aria-label="Open full-size image: Readiness checks">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-preflight.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-preflight.webp" alt="Readiness checks in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-preflight.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-preflight.webp" alt="Readiness checks in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-provider">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-provider">
   <div class="ui-example-heading">
     <h3>Provider credentials</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Enter the credentials for your chosen provider.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-provider.webp" aria-label="Open full-size image: Provider credentials">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-provider.webp" aria-label="Open full-size image: Provider credentials">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-provider.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-provider.webp" alt="Provider credentials in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-provider.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-provider.webp" alt="Provider credentials in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-companions">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-companions">
   <div class="ui-example-heading">
     <h3>Companion services</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose optional apps to use alongside your main services.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-companions.webp" aria-label="Open full-size image: Companion services">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-companions.webp" aria-label="Open full-size image: Companion services">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-companions.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-companions.webp" alt="Companion services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-companions.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-companions.webp" alt="Companion services in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-options">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-options">
   <div class="ui-example-heading">
     <h3>Service options</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the options for your selected services.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-options.webp" aria-label="Open full-size image: Service options">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-options.webp" aria-label="Open full-size image: Service options">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-options.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-options.webp" alt="Service options in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-options.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-options.webp" alt="Service options in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-embedded-uis">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-embedded-uis">
   <div class="ui-example-heading">
     <h3>Embedded service access</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Choose whether supported service pages open inside DUMB.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-embedded-uis.webp" aria-label="Open full-size image: Embedded service access">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-embedded-uis.webp" aria-label="Open full-size image: Embedded service access">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-embedded-uis.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-embedded-uis.webp" alt="Embedded service access in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-embedded-uis.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-embedded-uis.webp" alt="Embedded service access in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-installation">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-installation">
   <div class="ui-example-heading">
     <h3>Installation choices</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the installation choices before starting your services.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-installation.webp" aria-label="Open full-size image: Installation choices">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-installation.webp" aria-label="Open full-size image: Installation choices">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-installation.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-installation.webp" alt="Installation choices in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-installation.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-installation.webp" alt="Installation choices in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-review">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-review">
   <div class="ui-example-heading">
-    <h3>Review your setup</h3>
+    <h3>Review your setup <span class="ui-recording-label"><span aria-hidden="true">▶</span> Video</span></h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check your selected services and settings before starting setup.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-review.webp" aria-label="Open full-size image: Review your setup">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-review.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-review.webp" alt="Review your setup in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-progress">
+
+
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webp" data-ui-video data-light-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webm" data-dark-video="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-review.webm"
+         data-light-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webp" data-dark-poster="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-review.webp" aria-label="Check your selected services and settings before starting setup.">
+    <source src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webm" type="video/webm">
+    <p><a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webm">Open the recording: Review your setup</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+
+    <a href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-review.webp" data-showcase-zoom aria-label="View full-size screenshot: Review your setup">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
+
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-progress">
   <div class="ui-example-heading">
     <h3>Setup progress</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Follow the progress messages while your selected services start.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-progress.webp" aria-label="Open full-size image: Setup progress">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-progress.webp" aria-label="Open full-size image: Setup progress">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-progress.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-progress.webp" alt="Setup progress in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-progress.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-progress.webp" alt="Setup progress in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-result">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-result">
   <div class="ui-example-heading">
-    <h3>Setup complete</h3>
+    <h3>After startup</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
-  <p>See the confirmation shown when guided setup finishes.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-result.webp" aria-label="Open full-size image: Setup complete">
+  <p>Check whether any connections still need your input after startup.</p>
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-result.webp" aria-label="Open full-size image: After startup">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-result.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-result.webp" alt="Setup complete in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-result.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-result.webp" alt="After startup in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-onboarding-error">
+
+</section>
+<section class="ui-example-panel" id="ui-onboarding-error">
   <div class="ui-example-heading">
     <h3>Setup needs attention</h3>
     <a href="onboarding/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Read the problem reported during setup before reviewing your settings.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-error.webp" aria-label="Open full-size image: Setup needs attention">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-error.webp" aria-label="Open full-size image: Setup needs attention">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/onboarding-error.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/onboarding-error.webp" alt="Setup needs attention in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/onboarding-error.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/onboarding-error.webp" alt="Setup needs attention in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
-</section><section class="ui-example-panel" id="ui-setup-connections">
+
+</section>
+<section class="ui-example-panel" id="ui-setup-connections">
   <div class="ui-example-heading">
     <h3>Finish setup connections</h3>
     <a href="../features/setup-checklist/">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Complete the remaining connections between your apps.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/setup-connections.webp" aria-label="Open full-size image: Finish setup connections">
+
+  <a class="ui-example-image" data-showcase-zoom href="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/setup-connections.webp" aria-label="Open full-size image: Finish setup connections">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/dark/setup-connections.webp">
-      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-676755e0b51a/light/setup-connections.webp" alt="Finish setup connections in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/dark/setup-connections.webp">
+      <img src="../assets/images/guides/frontend/channels/release/191b3bddc87c-0be95fa64d3a-9ff9e65c35a8/light/setup-connections.webp" alt="Finish setup connections in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
 
+
 </section>
+        <a class="ui-example-back" href="#ui-examples">Back to topics <span aria-hidden="true">↑</span></a>
       </section>
 
 
@@ -7020,7 +7209,7 @@
     <section class="ui-example-availability" aria-label="Version availability">
       <h2>Not available in these versions</h2>
       <p>These screens need another DUMB or frontend version. Follow each guide for its requirements.</p>
-      <ul><li><strong>Live service map.</strong> <a href="dashboard/">Read the guide</a>.</li><li><strong>Service artwork and licenses.</strong> <a href="settings/">Read the guide</a>.</li><li><strong>Dashboard.</strong> <a href="settings/">Read the guide</a>.</li><li><strong>Service policies.</strong> <a href="settings/">Read the guide</a>.</li></ul>
+      <ul><li><strong>Expanded service cards.</strong> <a href="dashboard/">Read the guide</a>.</li><li><strong>Live service map.</strong> <a href="dashboard/">Read the guide</a>.</li><li><strong>Service artwork and licenses.</strong> <a href="settings/">Read the guide</a>.</li><li><strong>Dashboard.</strong> <a href="settings/">Read the guide</a>.</li><li><strong>Service policies.</strong> <a href="settings/">Read the guide</a>.</li></ul>
     </section>
 
 </div>
@@ -7152,11 +7341,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.52</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
+              <span>Documentation release 1.27.0</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.0">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9559775a24738ecb50e9802e85e11cab45515fe7" title="Documentation source commit 9559775a24738ecb50e9802e85e11cab45515fe7">Source 9559775a</a>
             
             
           </div>
@@ -7231,7 +7420,7 @@
       
         <script src="../assets/js/docs.5b838e9f6ae0.js"></script>
       
-        <script src="../assets/js/showcase.772a17319ff8.js"></script>
+        <script src="../assets/js/showcase.8b3a646bfc8c.js"></script>
       
     
   </body>

@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.27.0",
-  "source": "d1f72f89b54db03fdf8959d835eada789af8cbad",
-  "frontend_source": "8158d3a7bb26e271e0aec606eb3352a3cc760d2a",
+  "source": "53fd5c42ab046ac877bc64737664733d56012e9c",
+  "frontend_source": "81c3bb957984d4d2d241ae83d589354ae7317590",
   "prose": {
     "version": "2.27.0",
-    "source": "d1f72f89b54db03fdf8959d835eada789af8cbad",
-    "frontend_source": "8158d3a7bb26e271e0aec606eb3352a3cc760d2a",
-    "docs_ref": "7fc3770a3430d5a1b395b80569bfdb094161af19"
+    "source": "53fd5c42ab046ac877bc64737664733d56012e9c",
+    "frontend_source": "81c3bb957984d4d2d241ae83d589354ae7317590",
+    "docs_ref": "08af1eaeab6ccb7311b75b3e2f8cd3059ba82cad"
   },
   "documentation": {
-    "version": "1.26.52",
+    "version": "1.27.0",
     "kind": "release",
-    "commit": "6f933e6e62f5306de4e5fdf78154b2ee084e340d",
-    "tag": "1.26.52",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.52",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/6f933e6e62f5306de4e5fdf78154b2ee084e340d",
+    "commit": "9559775a24738ecb50e9802e85e11cab45515fe7",
+    "tag": "1.27.0",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.0",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/9559775a24738ecb50e9802e85e11cab45515fe7",
     "dirty": false
   },
   "pages": [
@@ -136,6 +136,7 @@
     "services/core/seerr/",
     "services/core/silo/",
     "services/core/sonarr/",
+    "services/core/sportarr/",
     "services/core/whisparr/",
     "services/dependent/cli-battery/",
     "services/dependent/",
@@ -285,6 +286,7 @@
     "services/core/seerr/",
     "services/core/silo/",
     "services/core/sonarr/",
+    "services/core/sportarr/",
     "services/core/whisparr/",
     "services/dependent/cli-battery/",
     "services/dependent/",

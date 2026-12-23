@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.52">
+    <meta name="dumb-docs-package-version" content="1.27.0">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
-    <meta name="dumb-docs-release-tag" content="1.26.52">
+    <meta name="dumb-docs-build-commit" content="9559775a24738ecb50e9802e85e11cab45515fe7">
+    <meta name="dumb-docs-release-tag" content="1.27.0">
   
 
     
@@ -64,7 +64,7 @@
       
     
     
-      <link rel="stylesheet" href="../../assets/css/main.20e061f2820e.css">
+      <link rel="stylesheet" href="../../assets/css/main.7f9bef5e2552.css">
     
     <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
     
@@ -2595,6 +2595,8 @@
       
         
       
+        
+      
     
     
     
@@ -3232,6 +3234,35 @@
     
   
   Lidarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/core/sportarr/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-trophy" viewBox="0 0 24 24"><path d="M10 14.66V17a1 1 0 0 1-1 1 2 2 0 0 0-2 2v2M14 14.66V17a1 1 0 0 0 1 1 2 2 0 0 1 2 2v2M17.916 10H19.5A2.5 2.5 0 0 0 22 7.5V5a1 1 0 0 0-1-1h-3M4 22h16"/><path d="M6 9a6 6 0 0 0 12 0V3a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z"/><path d="M6.084 10H4.5A2.5 2.5 0 0 1 2 7.5V5a1 1 0 0 1 1-1h3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Sportarr
 
     
   </span>
@@ -6668,13 +6699,15 @@
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Check a service&#39;s status and find its start, stop and restart controls.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-controls.webp" aria-label="Open full-size image: Service controls">
+
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-controls.webp" aria-label="Open full-size image: Service controls">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/service-controls.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/service-controls.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-controls.webp" alt="Service controls in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
+
   <p class="ui-example-provenance">Frontend 1.94.0 · DUMB 2.27.0 · Example data.</p>
 </section>
 
@@ -6749,7 +6782,18 @@
 </tbody>
 </table>
 <p>Instance links are scoped to the current workflow. An unrelated rclone or Zurg instance is not treated as a valid dependency when the intended mapping is missing. Conditional startup dependencies apply only when the relevant services are enabled. Signals distinguish runtime waits, configured <code>core_service</code> links, and optional integrations.</p>
-<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/dependencies.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/dependencies.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/dependencies.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/dependencies.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/dependencies.webp" aria-label="See which services an app needs before it can start."><source src="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/dependencies.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/dependencies.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">See which services an app needs before it can start. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</figcaption></figure>
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/dependencies.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/dependencies.webp" aria-label="See which services an app needs before it can start.">
+    <source src="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webm">Open the recording: Review service dependencies</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+    <span>See which services an app needs before it can start. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
+    <a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/dependencies.webp" data-showcase-zoom aria-label="View full-size screenshot: Review service dependencies">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
 
 <p>With <a href="../settings/#geek-mode">Geek Mode</a>, the panel also exposes API latency, <strong>Copy JSON</strong>, and raw Mermaid source. Use Details if the browser cannot render Flow.</p>
 <h2 id="process-metrics-panel">Process Metrics panel<a class="headerlink" href="#process-metrics-panel" title="Permanent link">&para;</a></h2>
@@ -6838,27 +6882,35 @@ message. Use <strong>INFO</strong>, <strong>WARNING</strong>, <strong>ERROR</str
 filters as usual: native <code>WARN</code> appears as <strong>WARNING</strong>, and <code>TRACE</code> appears
 under <strong>DEBUG</strong>.</p>
 <p>DUMB applies its sensitive-data redactor to logs viewed or downloaded here. Review a download before sharing it; arbitrary application output can contain values the redactor does not recognize.</p>
-<figure class="docs-frontend-demo"><video class="docs-frontend-video" controls playsinline preload="none" poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-logs.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-logs.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/service-logs.webm" data-light-poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-logs.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/service-logs.webp" aria-label="Filter a service&#x27;s messages and pause refresh to read them at your own pace."><source src="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-logs.webm" type="video/webm"><p><a href="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/service-logs.webm">Open the demonstration</a>.</p></video><figcaption class="docs-visual-caption">Filter a service&#x27;s messages and pause refresh to read them at your own pace. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</figcaption></figure>
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/service-logs.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/service-logs.webp" aria-label="Filter a service&#39;s messages and pause refresh to read them at your own pace.">
+    <source src="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webm">Open the recording: Filter and pause service logs</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+    <span>Filter a service&#39;s messages and pause refresh to read them at your own pace. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
+    <a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/service-logs.webp" data-showcase-zoom aria-label="View full-size screenshot: Filter and pause service logs">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
 
 <h2 id="embedded-ui">Embedded UI<a class="headerlink" href="#embedded-ui" title="Permanent link">&para;</a></h2>
 <p>Enable service UIs in Settings, then open the service's <strong>Embedded UI</strong> tab. Choose its supported base path, use split/full-window view, or open the direct link. A matching enabled TPA HTTPS route can supply a public link; otherwise use the local/private link.</p>
 <p>DUMB login does not replace the application's own login. Root-relative APIs, assets, and WebSockets use the frontend's service context. Authelia login and TPA admin SSO open at their public HTTPS origins in a top-level tab.</p>
 <p>InfiniDysk 2 currently opens at its own root URL. Use the direct local/public address until a validated embedded adapter is advertised; do not substitute a subpath URL into signed playback links.</p>
-<section class="ui-example-panel" id="ui-embedded-sonarr">
-  <div class="ui-example-heading">
-    <h3>Sonarr inside DUMB</h3>
-    <a href="../../features/embedded-ui/">Read the guide <span aria-hidden="true">↗</span></a>
-  </div>
-  <p>Use Sonarr inside DUMB without changing browser tabs.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
-    <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/embedded-sonarr.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
-    </picture>
-    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
-  </a>
-  <p class="ui-example-provenance">Frontend 1.94.0 · DUMB 2.27.0 · Example data.</p>
-</section>
+<figure class="docs-frontend-demo">
+  <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
+         poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/embedded-sonarr.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/dark/embedded-sonarr.webp" aria-label="Use Sonarr inside DUMB without changing browser tabs.">
+    <source src="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webm">Open the recording: Sonarr inside DUMB</a></p>
+  </video>
+  <figcaption class="docs-visual-caption">
+    <span>Use Sonarr inside DUMB without changing browser tabs. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
+    <a href="../../assets/images/guides/frontend/channels/dev/53fd5c42ab04-81c3bb957984-30b11f553d85/light/embedded-sonarr.webp" data-showcase-zoom aria-label="View full-size screenshot: Sonarr inside DUMB">View full-size screenshot <span aria-hidden="true">↗</span></a>
+  </figcaption>
+</figure>
 
 <h3 id="service-workers-and-browser-notifications">Service workers and browser notifications<a class="headerlink" href="#service-workers-and-browser-notifications" title="Permanent link">&para;</a></h3>
 <p>Embedded workers are scoped to the owning service to preserve background updates and destination routing. This routing does not isolate the applications' cookies, CacheStorage, or other storage on the shared frontend origin. Native OS notification delivery also depends on browser and system permissions. A dedicated application origin keeps its own native worker behavior.</p>
@@ -6954,11 +7006,11 @@ under <strong>DEBUG</strong>.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.52</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
+              <span>Documentation release 1.27.0</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.0">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9559775a24738ecb50e9802e85e11cab45515fe7" title="Documentation source commit 9559775a24738ecb50e9802e85e11cab45515fe7">Source 9559775a</a>
             
             
           </div>
@@ -7033,7 +7085,7 @@ under <strong>DEBUG</strong>.</p>
       
         <script src="../../assets/js/docs.5b838e9f6ae0.js"></script>
       
-        <script src="../../assets/js/showcase.772a17319ff8.js"></script>
+        <script src="../../assets/js/showcase.8b3a646bfc8c.js"></script>
       
     
   </body>

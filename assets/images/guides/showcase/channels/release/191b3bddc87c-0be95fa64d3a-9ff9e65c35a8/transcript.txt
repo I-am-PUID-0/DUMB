@@ -1,0 +1,28 @@
+# Inside DUMB
+
+Real DUMB frontend screens with reserved example data. Feature labels only; no narration.
+
+## 00:00 — Check the health of your stack
+
+Find your running services and their controls on the dashboard.
+
+## 00:04 — See what Sonarr depends on
+
+Switch from startup order to Flow to see the link from InfiniDysk to Sonarr.
+
+## 00:09 — Open Sonarr inside DUMB
+
+Select Embedded UI to open Sonarr in the same tab. This example uses an empty library.
+
+## 00:14 — Find the connection warning
+
+Filter the series log by Warning to find the message about the download client.
+
+## 00:19 — Compare versions before updating
+
+Check for an available Sonarr update and compare versions without installing it.
+
+## 00:24 — Review automatic recovery
+
+Open Auto-restart to inspect recovery settings without changing them.
+

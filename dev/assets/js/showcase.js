@@ -50,6 +50,8 @@
       const poster = localAsset(theme === "dark" ? video.dataset.darkPoster : video.dataset.lightPoster);
       if (!source || !poster) return;
       video.poster = poster;
+      const still = video.closest("figure")?.querySelector("a[data-showcase-zoom]");
+      if (still) still.href = poster;
       const previous = manualVideos.get(video);
       if (previous?.source === source) return;
       const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
@@ -58,19 +60,22 @@
       manualVideos.set(video, selection);
       video.pause();
       video.src = source;
-      video.load();
+      // load() overrides preload="none" in Chromium and Firefox. Untouched
+      // gallery clips need only their poster until the reader presses Play.
+      if (!wasPlaying && !position) return;
       video.addEventListener("loadedmetadata", () => {
         if (manualVideos.get(video) !== selection) return;
         if (position > 0 && Number.isFinite(video.duration)) video.currentTime = Math.min(position, Math.max(0, video.duration - .05));
         if (wasPlaying && document.contains(video) && !document.hidden) void video.play().catch(() => {});
       }, { once: true });
+      video.load();
     });
   }
 
   function enlargeImage(event, link) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const image = link.querySelector("img");
-    const source = localAsset(image?.currentSrc || image?.src);
+    const source = localAsset(image?.currentSrc || link.href);
     if (!source || typeof HTMLDialogElement === "undefined") return;
     event.preventDefault();
     if (!imageDialog) {
@@ -92,7 +97,7 @@
     }
     const enlarged = imageDialog.querySelector("img");
     enlarged.src = source;
-    enlarged.alt = image.alt;
+    enlarged.alt = image?.alt || link.closest("figure")?.querySelector("video")?.getAttribute("aria-label") || "DUMB interface screenshot";
     imageDialog.showModal();
   }
 
@@ -106,6 +111,15 @@
     };
     video.muted = true;
     button.hidden = false;
+    const chapters = Array.from(figure.querySelectorAll("[data-showcase-seek]"));
+
+    function highlightChapter() {
+      const current = chapters.findLast(item => Number(item.dataset.showcaseSeek) <= video.currentTime);
+      for (const item of chapters) {
+        if (item === current) item.setAttribute("aria-current", "step");
+        else item.removeAttribute("aria-current");
+      }
+    }
 
     function updateControl() {
       const playing = !video.paused && !video.ended;
@@ -159,6 +173,24 @@
       updateControl();
     }
 
+    function playManually() {
+      state.userPaused = false;
+      state.manual = true;
+      state.visible = true;
+      savePreference(false);
+      void playIfNeeded();
+    }
+
+    for (const chapter of chapters) {
+      chapter.hidden = false;
+      chapter.addEventListener("click", () => {
+        if (!loadTheme()) return;
+        video.currentTime = Number(chapter.dataset.showcaseSeek);
+        playManually();
+      });
+    }
+    video.addEventListener("timeupdate", highlightChapter);
+    highlightChapter();
     button.addEventListener("click", () => {
       if (!video.paused) {
         state.userPaused = true;
@@ -166,11 +198,7 @@
         savePreference(true);
         stop("manual");
       } else {
-        state.userPaused = false;
-        state.manual = true;
-        state.visible = true;
-        savePreference(false);
-        void playIfNeeded();
+        playManually();
       }
     });
     video.addEventListener("play", updateControl);
@@ -222,6 +250,15 @@
       if (initialized.has(link)) return;
       initialized.add(link);
       link.addEventListener("click", event => enlargeImage(event, link));
+    });
+    document.querySelectorAll("[data-ui-gallery]").forEach(gallery => {
+      if (initialized.has(gallery)) return;
+      initialized.add(gallery);
+      gallery.addEventListener("play", event => {
+        gallery.querySelectorAll("video[data-ui-video]").forEach(video => {
+          if (video !== event.target) video.pause();
+        });
+      }, true);
     });
     syncPictures();
     syncManualVideos();

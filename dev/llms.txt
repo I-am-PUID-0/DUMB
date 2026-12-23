@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: d1f72f89b54db03fdf8959d835eada789af8cbad.
+Guide snapshot: DUMB 2.27.0. Application source: 53fd5c42ab046ac877bc64737664733d56012e9c.
 
-Documentation artifact: release 1.26.52. Source commit: 6f933e6e62f5306de4e5fdf78154b2ee084e340d. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.52.
+Documentation artifact: release 1.27.0. Source commit: 9559775a24738ecb50e9802e85e11cab45515fe7. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.0.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -127,6 +127,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Seerr](https://dumbarr.com/dev/services/core/seerr/)
 - [Silo Server](https://dumbarr.com/dev/services/core/silo/)
 - [Sonarr](https://dumbarr.com/dev/services/core/sonarr/)
+- [Sportarr](https://dumbarr.com/dev/services/core/sportarr/)
 - [Whisparr](https://dumbarr.com/dev/services/core/whisparr/)
 - [CLI Battery](https://dumbarr.com/dev/services/dependent/cli-battery/)
 - [Dependent Services Overview](https://dumbarr.com/dev/services/dependent/)

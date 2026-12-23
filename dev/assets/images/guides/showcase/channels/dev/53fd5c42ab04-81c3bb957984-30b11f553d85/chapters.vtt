@@ -1,0 +1,26 @@
+WEBVTT
+
+dashboard
+00:00:00.000 --> 00:00:04.000
+Check the health of your stack
+
+connections
+00:00:04.000 --> 00:00:09.500
+See what Sonarr depends on
+
+embedded
+00:00:09.500 --> 00:00:14.500
+Open Sonarr inside DUMB
+
+logs
+00:00:14.500 --> 00:00:19.500
+Find the connection warning
+
+updates
+00:00:19.500 --> 00:00:24.500
+Compare versions before updating
+
+policies
+00:00:24.500 --> 00:00:30.000
+Review Sonarr’s restart policy
+
