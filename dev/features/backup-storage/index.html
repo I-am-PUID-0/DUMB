@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.4">
+    <meta name="dumb-docs-package-version" content="1.27.5">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="41eb0d9be7b1532d8b9491145f32764f7036b0fb">
-    <meta name="dumb-docs-release-tag" content="1.27.4">
+    <meta name="dumb-docs-build-commit" content="026381f0b3f4b1cbd15d665c88737b1bbcbef8b1">
+    <meta name="dumb-docs-release-tag" content="1.27.5">
   
 
     
@@ -6521,6 +6521,27 @@ active when the legacy/local choice is selected.
 Saving a symlink schedule applies its selected destination to that schedule;
 changing a draft selection does not save it. Use a new identifier when moving
 an existing registered root to another directory or filesystem.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="private-registry-permissions">Private registry permissions<a class="headerlink" href="#private-registry-permissions" title="Permanent link">&para;</a></h3>
+<p>A successful <strong>Preview destination</strong> does not guarantee that registration will
+succeed. Some NAS filesystems give a directory such as
+<code>/config/backup-storage/profiles</code> mode <code>0777</code> even when DUMB requests <code>0700</code>.
+Older builds inspect the selected destination during preview but can reject
+the local registry only at registration. They request <code>0600</code> for local receipts
+without checking the resulting mode before writing a pending record.</p>
+<p>On builds with the <a href="https://github.com/I-am-PUID-0/DUMB/issues/463">registry permission update</a>,
+preview also checks existing registration directories without changing them.
+If preview identifies a repairable empty directory, registration attempts to
+set and verify <code>0700</code>. Populated directories require startup checks instead.
+These builds also verify <code>0600</code> on new local receipts before writing their contents.</p>
+<p>If registration fails, check the host ACLs and mount options. Verify the affected
+directory is inside the private registry and owned by the controller before
+restricting that directory to <code>0700</code>. Do not recursively change ownership or
+assign the registry to the service PUID. <strong>Allow shared archive permissions</strong>
+does not override registry checks. DUMB does not change permissions on your
+selected destination.</p>
+</div>
 <h2 id="manage-saved-destinations">Manage saved destinations<a class="headerlink" href="#manage-saved-destinations" title="Permanent link">&para;</a></h2>
 <p>Backends supporting destination management show <strong>Registered destinations</strong>
 with each destination's path, default badge, last check and any blockers.
@@ -6728,11 +6749,11 @@ media and application databases through their normal backup plans.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.4</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.4">Release notes</a>
+              <span>Documentation release 1.27.5</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.5">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;41eb0d9be7b1532d8b9491145f32764f7036b0fb" title="Documentation source commit 41eb0d9be7b1532d8b9491145f32764f7036b0fb">Source 41eb0d9b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;026381f0b3f4b1cbd15d665c88737b1bbcbef8b1" title="Documentation source commit 026381f0b3f4b1cbd15d665c88737b1bbcbef8b1">Source 026381f0</a>
             
             
           </div>
