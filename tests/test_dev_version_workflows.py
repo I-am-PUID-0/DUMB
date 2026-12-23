@@ -112,11 +112,14 @@ class DevVersionWorkflowTests(unittest.TestCase):
         events = workflow_events(self.image)
         self.assertEqual(set(events), {"workflow_dispatch", "pull_request"})
         self.assertEqual(events["pull_request"]["types"], ["closed"])
-        for name in ("setup", "fetch-latest-tags", "cleanup-cache"):
+        for name in ("setup", "fetch-latest-tags"):
             condition = self.image["jobs"][name]["if"]
             self.assertIn("github.event_name == 'workflow_dispatch'", condition)
             self.assertIn("github.event.pull_request.merged == true", condition)
             self.assertIn("chore(master): release ", condition)
+        # GitHub-hosted builders discard their BuildKit state when each job
+        # exits, so the former self-hosted cache-pruning job no longer exists.
+        self.assertNotIn("cleanup-cache", self.image["jobs"])
 
     def test_manual_dev_calculates_once_and_exports_one_core_and_display_pair(self):
         calculations = [
