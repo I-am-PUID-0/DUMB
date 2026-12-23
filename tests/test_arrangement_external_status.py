@@ -15,7 +15,7 @@ from utils.arrangement_plan import build_plan
 from utils.arrangement_http import ApiError
 from utils.arrangement_state import SetupCoordinator
 
-SECRET = "external-arr-private-api-key"
+FIXTURE_VALUE = "arr-test-fixture-value"
 URL = "https://radarr.example.invalid/radarr"
 
 
@@ -25,7 +25,7 @@ def external_entry(stable_id="films", service_key="radarr", url=URL, **extra):
         "label": "Existing movies",
         "service_key": service_key,
         "url": url,
-        "api_key": SECRET,
+        "api_key": FIXTURE_VALUE,
         **extra,
     }
 
@@ -119,7 +119,7 @@ class ExternalStatusTests(unittest.TestCase):
             registry,
             {"version": 1, "services": {"films": {"plan_id": plan["plan_id"]}}},
         )
-        self.assertNotIn(SECRET, json.dumps(registry))
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(registry))
         self.assertNotIn(URL, json.dumps(registry))
 
         old = manager.get_run(run["run_id"])
@@ -163,7 +163,7 @@ class ExternalStatusTests(unittest.TestCase):
         # reading the same private credentials through the persisted reference.
         records = restarted._external_arr_probe_records()
         self.assertEqual(records[0]["id"], "films")
-        self.assertEqual(records[0]["entry"]["api_key"], SECRET)
+        self.assertEqual(records[0]["entry"]["api_key"], FIXTURE_VALUE)
         self.assertEqual(
             restarted.external_arr_status.snapshot()["services"][0]["status"], "unknown"
         )
@@ -275,14 +275,14 @@ class ExternalStatusTests(unittest.TestCase):
         initial = monitor.snapshot()
         self.assertEqual(initial["services"][0]["status"], "unknown")
         self.assertEqual(initial["services"][0]["freshness"], "unknown")
-        self.assertNotIn(SECRET, json.dumps(initial))
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(initial))
         self.assertNotIn(URL, json.dumps(initial))
         self.assertTrue(complete.wait(1))
         connected = self.wait_for_status(monitor, "connected")
         self.assertEqual(connected["version"], "5.3.1.9000")
         self.assertIsNotNone(connected["checked_at"])
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][1], {"X-Api-Key": SECRET})
+        self.assertEqual(calls[0][1], {"X-Api-Key": FIXTURE_VALUE})
         cached = monitor.snapshot()["services"][0]
         self.assertEqual(cached["freshness"], "fresh")
         self.assertEqual(len(calls), 1)
@@ -293,7 +293,7 @@ class ExternalStatusTests(unittest.TestCase):
         self.wait_for_status(monitor, "connected")
         self.assertEqual(len(calls), 2)
         self.assertEqual(
-            monitor._safe_label(external_entry(label=SECRET + "-suffix"), "films"),
+            monitor._safe_label(external_entry(label=FIXTURE_VALUE + "-suffix"), "films"),
             "films",
         )
         self.assertEqual(
@@ -317,12 +317,12 @@ class ExternalStatusTests(unittest.TestCase):
                 pass
 
             def request(self, method, path):
-                raise ApiError(f"upstream echoed {SECRET}", status_code=401)
+                raise ApiError(f"upstream echoed {FIXTURE_VALUE}", status_code=401)
 
         manager.external_arr_status.client_factory = UnauthorizedClient
         denied = manager.external_arr_status._probe("films", plan_id, record["entry"])
         self.assertEqual(denied["status"], "unauthorized")
-        self.assertNotIn(SECRET, json.dumps(denied))
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(denied))
 
         class WrongIdentityClient:
             def __init__(self, *args, **kwargs):
@@ -340,7 +340,7 @@ class ExternalStatusTests(unittest.TestCase):
                 pass
 
             def request(self, method, path):
-                return FakeResponse({"appName": "Radarr", "version": f"5.3.1.{SECRET}"})
+                return FakeResponse({"appName": "Radarr", "version": f"5.3.1.{FIXTURE_VALUE}"})
 
         manager.external_arr_status.client_factory = BadVersionClient
         bad_version = manager.external_arr_status._probe(
@@ -348,7 +348,7 @@ class ExternalStatusTests(unittest.TestCase):
         )
         self.assertEqual(bad_version["status"], "connected")
         self.assertIsNone(bad_version["version"])
-        self.assertNotIn(SECRET, json.dumps(bad_version))
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(bad_version))
 
     def test_one_failed_probe_does_not_prevent_other_services_from_connecting(self):
         manager = self.manager()
@@ -478,7 +478,7 @@ class ExternalStatusTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["cache-control"], "private, no-store")
             self.assertEqual(response.headers["vary"], "Authorization, Cookie")
-            self.assertNotIn(SECRET, response.text)
+            self.assertNotIn(FIXTURE_VALUE, response.text)
             self.assertNotIn(URL, response.text)
             self.assertTrue(attempted.wait(1))
             self.wait_for_status(manager.external_arr_status, "unauthorized")
