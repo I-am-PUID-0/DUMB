@@ -972,6 +972,29 @@ class ManagerTests(unittest.TestCase):
             },
         }
 
+    def test_rejected_token_permissions_leave_preview_retryable_without_lease(self):
+        request = self.backup_request()
+        from utils.installation_backup import _prepare_receipt
+
+        def refuse_token(fd, path, error_type):
+            if path.parent.name == "tokens":
+                raise InstallationBackupError("unsafe token permissions")
+            return _prepare_receipt(fd, path, error_type)
+
+        with (
+            patch("utils.installation_backup._prepare_receipt", refuse_token),
+            self.assertRaisesRegex(InstallationBackupError, "unsafe token"),
+        ):
+            self.manager.start(request)
+        self.assertFalse(self.manager.has_blocking_job())
+        self.assertFalse((self.manager.state_root / "active.json").exists())
+        self.assertEqual(self.handler.events, [])
+        first = self.manager.start(request)
+        self.join_worker()
+        self.assertEqual(
+            self.manager.start(request)["job"]["job_id"], first["job"]["job_id"]
+        )
+
     def test_consumed_backup_token_replays_one_job_after_completion(self):
         request = self.backup_request()
         first = self.manager.start(request)

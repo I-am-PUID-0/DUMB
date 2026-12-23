@@ -1182,11 +1182,17 @@ class UserManagementSecurityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "backup-storage"
             root.mkdir(mode=0o700)
-            profiles = root / "profiles"
-            profiles.mkdir()
-            profiles.chmod(0o777)
-            record = profiles / "nas.json"
-            record.write_bytes(b"retained")
+            records = []
+            for name in ("profiles", "pending", "artifacts"):
+                child = root / name
+                child.mkdir()
+                child.chmod(0o777)
+                receipt = child / "nas.json"
+                receipt.write_bytes(b"retained")
+                receipt.chmod(0o600)
+                records.append(receipt)
+            record = records[0]
+            profiles = record.parent
             uid, gid = os.geteuid(), os.getegid()
 
             def repair():
@@ -1203,8 +1209,9 @@ class UserManagementSecurityTests(unittest.TestCase):
             root.chmod(0o700)
             ok, error = repair()
             self.assertTrue(ok, error)
-            self.assertEqual(stat.S_IMODE(profiles.stat().st_mode), 0o700)
-            self.assertEqual(record.read_bytes(), b"retained")
+            for receipt in records:
+                self.assertEqual(stat.S_IMODE(receipt.parent.stat().st_mode), 0o700)
+                self.assertEqual(receipt.read_bytes(), b"retained")
 
     def test_private_controller_state_names_are_preserved(self):
         self.assertTrue(

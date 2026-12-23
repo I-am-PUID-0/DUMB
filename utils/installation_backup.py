@@ -467,6 +467,11 @@ class InstallationBackupManager:
                     return self.workspace_root / identifier
 
     def _write(self, path, value):
+        with self._staged_write(path, value):
+            pass
+
+    @contextmanager
+    def _staged_write(self, path, value):
         data = canonical(value)
         if len(data) > MAX_STATE:
             raise InstallationBackupError(
@@ -490,6 +495,7 @@ class InstallationBackupManager:
                     handle.write(data)
                     handle.flush()
                     os.fsync(handle.fileno())
+                yield
                 os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
                 os.fsync(parent)
             finally:
@@ -1442,49 +1448,55 @@ class InstallationBackupManager:
                     raise InstallationBackupError(
                         "The reviewed preview was already consumed."
                     )
-                if require_preview:
-                    self._previews.pop(record["token"])
-                self._save(job)
-                self._write(self._state("latest.json"), {"job_id": identifier})
-                self._write(
-                    self._state("active.json"),
-                    {"job_id": identifier, "session": self._session},
-                )
-                self._write(
-                    self._state("tokens", _digest(record["token"]) + ".json"),
-                    {
-                        "kind": kind,
-                        "confirmation": record["confirmation"],
-                        "job_id": identifier,
-                        **(
-                            {"request_binding": record["request_binding"]}
-                            if record.get("request_binding")
-                            else {}
-                        ),
-                    },
-                )
-                if scheduled:
-                    runtime = self._schedule_runtime()
-                    runtime.update(
-                        status="running",
-                        job_id=identifier,
-                        blocker=None,
-                        error=None,
-                        next_due_at=self.clock() + 300,
-                    )
-                    self._write(self._state("schedule.json"), runtime)
-                self._worker = threading.Thread(
-                    target=self._run,
-                    args=(identifier,),
-                    name="installation-backup",
-                    daemon=True,
-                )
-                self._cancel_job_id = identifier if kind == "backup" else None
-                self._cancel_requested.clear()
-                self._cancel_closed = kind != "backup"
+                lease_written = False
                 try:
+                    # A rejected token receipt must not consume the preview or leave
+                    # an active lease without a worker. Stage it before admission.
+                    with self._staged_write(
+                        self._state("tokens", _digest(record["token"]) + ".json"),
+                        {
+                            "kind": kind,
+                            "confirmation": record["confirmation"],
+                            "job_id": identifier,
+                            **(
+                                {"request_binding": record["request_binding"]}
+                                if record.get("request_binding")
+                                else {}
+                            ),
+                        },
+                    ):
+                        if require_preview:
+                            self._previews.pop(record["token"])
+                        self._save(job)
+                        self._write(self._state("latest.json"), {"job_id": identifier})
+                        self._write(
+                            self._state("active.json"),
+                            {"job_id": identifier, "session": self._session},
+                        )
+                        lease_written = True
+                    if scheduled:
+                        runtime = self._schedule_runtime()
+                        runtime.update(
+                            status="running",
+                            job_id=identifier,
+                            blocker=None,
+                            error=None,
+                            next_due_at=self.clock() + 300,
+                        )
+                        self._write(self._state("schedule.json"), runtime)
+                    self._worker = threading.Thread(
+                        target=self._run,
+                        args=(identifier,),
+                        name="installation-backup",
+                        daemon=True,
+                    )
+                    self._cancel_job_id = identifier if kind == "backup" else None
+                    self._cancel_requested.clear()
+                    self._cancel_closed = kind != "backup"
                     self._worker.start()
                 except BaseException:
+                    if not lease_written:
+                        raise
                     self._progress(
                         identifier,
                         "dispatch_failed",

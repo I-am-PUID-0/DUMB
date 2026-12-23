@@ -327,7 +327,11 @@ def _prepare_receipt(fd, path, error_type=BackupStorageError):
         raise error_type(
             f"{path} requires a controller-owned, single-link regular file."
         )
-    current = _enforce_private_mode(fd, path, 0o600, error_type)
+    current = (
+        info
+        if stat.S_IMODE(info.st_mode) == 0o600
+        else _enforce_private_mode(fd, path, 0o600, error_type)
+    )
     if current.st_nlink != 1 or current.st_uid != os.geteuid() or current.st_size:
         raise error_type(f"{path} changed before the private write.")
 
@@ -341,11 +345,12 @@ def _registry_permissions(parent, fd, path, *, created, repair, warnings):
         raise BackupStorageError(
             f"{message} Check controller ownership, special bits and nested mounts."
         )
-    if not created and mode == 0o700:
+    # Existing owner-only state may deliberately be read-only (e.g. 0500).
+    if not created and not mode & 0o077:
         return
     # Never adopt an existing shared root or a nonempty tree at runtime.
     # Full-tree repair belongs to the startup preflight.
-    if not created and not repair:
+    if not created and (not repair or mode & 0o700 != 0o700):
         raise BackupStorageError(message)
 
     def check_empty():
@@ -666,6 +671,12 @@ class BackupStorage:
                 return json.loads(handle.read(MAX_RECEIPT_BYTES + 1))
 
     def _write(self, path, payload):
+        with self._staged_write(path, payload):
+            pass
+
+    @contextmanager
+    def _staged_write(self, path, payload):
+        """Make the private receipt durable before allowing external publication."""
         self._check_control()
         if path.exists() or path.is_symlink():
             self._read(path)
@@ -686,6 +697,8 @@ class BackupStorage:
                     handle.write(raw)
                     handle.flush()
                     os.fsync(handle.fileno())
+                self._check_control()
+                yield
                 self._check_control()
                 os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
                 os.fsync(parent)
@@ -2301,21 +2314,6 @@ class BackupStorage:
                 check()
                 if before_publish is not None:
                     before_publish()
-                reservation = os.open(
-                    filename,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                    0o600,
-                    dir_fd=directory_fd,
-                )
-                os.close(reservation)
-                os.replace(
-                    temporary,
-                    filename,
-                    src_dir_fd=directory_fd,
-                    dst_dir_fd=directory_fd,
-                )
-                os.fsync(directory_fd)
-                check()
                 receipt = {
                     "artifact_id": artifact,
                     "reference": _reference(resolved, namespace, artifact),
@@ -2331,7 +2329,27 @@ class BackupStorage:
                     "verification": verification,
                     "allow_shared_permissions": allowed,
                 }
-                self._write(self._catalog(resolved, namespace, artifact), receipt)
+                # Check and sync the exact receipt before making the archive final.
+                # Only expose the receipt after the archive itself is durable.
+                with self._staged_write(
+                    self._catalog(resolved, namespace, artifact), receipt
+                ):
+                    check()
+                    reservation = os.open(
+                        filename,
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                        0o600,
+                        dir_fd=directory_fd,
+                    )
+                    os.close(reservation)
+                    os.replace(
+                        temporary,
+                        filename,
+                        src_dir_fd=directory_fd,
+                        dst_dir_fd=directory_fd,
+                    )
+                    os.fsync(directory_fd)
+                    check()
                 return self._public_receipt(receipt)
             finally:
                 try:

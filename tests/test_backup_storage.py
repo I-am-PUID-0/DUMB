@@ -158,13 +158,18 @@ class BackupStorageTests(unittest.TestCase):
 
     def test_ineffective_file_chmod_never_publishes_receipt(self):
         path = self.storage._binding_path("nas")
+        real_open = os.open
         real_chmod = os.fchmod
 
-        def fixed_mode(fd, mode):
-            real_chmod(fd, 0o666 if mode == 0o600 else mode)
+        def fixed_mode(name, flags, *args, **kwargs):
+            fd = real_open(name, flags, *args, **kwargs)
+            if flags & os.O_CREAT:
+                real_chmod(fd, 0o666)
+            return fd
 
         with (
-            patch("os.fchmod", fixed_mode),
+            patch("os.open", fixed_mode),
+            patch("os.fchmod"),
             self.assertRaisesRegex(BackupStorageError, "nas.json.*0666.*0600"),
         ):
             self.storage._write(path, {"receipt": True})
@@ -562,6 +567,32 @@ class BackupStorageTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(BackupStorageError, "local filesystem"):
                 require_local_path(self.root)
+
+    def test_catalog_permission_failure_precedes_archive_publication(self):
+        self.register()
+        with (
+            patch(
+                "utils.backup_storage._prepare_receipt",
+                side_effect=BackupStorageError("unsafe mode"),
+            ),
+            self.assertRaisesRegex(BackupStorageError, "unsafe mode"),
+        ):
+            self.storage.write_json("nas", "example", {"data": 1})
+        self.assertEqual(
+            list((self.destination / ".dumb-backups" / "nas" / "example").iterdir()), []
+        )
+        self.assertEqual(self.storage.list_artifacts("nas", "example"), [])
+
+    def test_existing_read_only_registry_remains_readable(self):
+        self.register()
+        root = self.storage.state_root
+        profiles = root / "profiles"
+        for path in (root, profiles):
+            self.addCleanup(path.chmod, 0o700)
+            path.chmod(0o500)
+        with patch("os.fchmod") as change:
+            self.assertTrue(self.storage.profiles()["destinations"][0]["registered"])
+            change.assert_not_called()
 
     def test_closed_file_producer_failure_leaves_no_published_artifact(self):
         self.register()
