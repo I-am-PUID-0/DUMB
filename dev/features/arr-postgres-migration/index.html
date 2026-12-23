@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.51">
+    <meta name="dumb-docs-package-version" content="1.26.52">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="44f056bc6b1e74c8406bb23312b67a5f041c88f5">
-    <meta name="dumb-docs-release-tag" content="1.26.51">
+    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
+    <meta name="dumb-docs-release-tag" content="1.26.52">
   
 
     
@@ -3606,6 +3606,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3823,6 +3829,93 @@
     
   
   Chaptarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/navidrome/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"/><circle cx="18" cy="16" r="3"/><circle cx="6" cy="19" r="3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Navidrome
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kavita/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kavita
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kometa/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-calendar-clock" viewBox="0 0 24 24"><path d="M16 14v2.2l1.6 1M16 2v3M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338M3 9h5.859M8 2v3"/><circle cx="16" cy="16" r="6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kometa
 
     
   </span>
@@ -6603,6 +6696,7 @@ guarded rollback job lookup.</p>
 <p>Chaptarr's supported adapter is separate from the Servarr assistance disclaimer. It is offered only when the backend explicitly includes <code>chaptarr</code> in its migration service list and returns the required cache-migration/rehearsal contract. Older generic PostgreSQL capabilities do not opt it in.</p>
 <p>Review <strong>three</strong> native PostgreSQL targets: main, logs, and cache. Main and existing cache data migrate together; cache is not an optional discard. The existing <strong>Migrate the service log database too</strong> checkbox controls only old diagnostic log entries. Without it, the PostgreSQL log target starts fresh. A positively absent cache file is distinct from unknown/unreadable source state; the native PostgreSQL cache target is still initialized.</p>
 <p>The panel also identifies the local SQLite stores retained after cutover. Chaptarr always keeps <code>staging.db</code> local, and its first PostgreSQL startup can move cache state out of that store. The migration therefore preserves its cold state with the configuration backup for guarded rollback; it does not claim that every live SQLite file remains untouched. Keep a verified independent backup of the complete Chaptarr native directory.</p>
+<p>During rehearsal, DUMB reports the current SQLite store and page counts. For databases in WAL mode, the backup reads a consistent snapshot while Chaptarr continues writing. Allow space for WAL growth, the recovery snapshots, and a private temporary import copy on the controller. If backup progress stops for two minutes, DUMB aborts on the next backup callback. Check free space and database activity before retrying; do not start a second rehearsal while the first is running.</p>
 <p>Rehearsal must validate the exact runtime, SQLite schema set, and all three PostgreSQL target names before cutover. Changing those inputs requires a fresh rehearsal, not reuse of an older green result. All three final targets must be absent: Chaptarr refuses existing databases, including empty ones, and creates new owned targets instead of resetting or dropping existing databases. The Chaptarr acknowledgement authorizes creation; the existing typed confirmation and backup acknowledgement remain required. There is no cache-opt-out request flag.</p>
 <p>After cutover, check books, files, profiles, queues/conversions, acquisition connections, and Audiobookshelf handoff. Continue backing up local staging/configuration as well as PostgreSQL. A failure before final PostgreSQL application launch may restore SQLite automatically. Once launch has been attempted, DUMB holds the service stopped with PostgreSQL copies and cold recovery proof for explicit typed rollback or manual review, rather than silently dropping possible new writes through automatic fallback. Guarded rollback restores cold local state but does not merge later PostgreSQL or local queue/staging writes; it does not undo media-file operations.</p>
 <p>See <a href="../../services/optional/chaptarr/#postgresql-and-guarded-sqlite-migration">Chaptarr's provider and migration guide</a> for fresh-install settings and the step-by-step review.</p>
@@ -6684,10 +6778,10 @@ its complete configuration directory before rehearsal or cutover.</p>
     <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
   </div>
   <p>Review the checks, backup requirements and migration choices for PostgreSQL.</p>
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/5b7c0b221c7e-99bc533f6734-bb6e2f9ee855/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/postgres-migration.webp" aria-label="Open full-size image: Move from SQLite to PostgreSQL">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/5b7c0b221c7e-99bc533f6734-bb6e2f9ee855/dark/postgres-migration.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/5b7c0b221c7e-99bc533f6734-bb6e2f9ee855/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/dark/postgres-migration.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/d1f72f89b54d-8158d3a7bb26-8fa662fd27e2/light/postgres-migration.webp" alt="Move from SQLite to PostgreSQL in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6911,11 +7005,11 @@ and other local state are protected alongside the PostgreSQL logical backup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.51</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.51">Release notes</a>
+              <span>Documentation release 1.26.52</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;44f056bc6b1e74c8406bb23312b67a5f041c88f5" title="Documentation source commit 44f056bc6b1e74c8406bb23312b67a5f041c88f5">Source 44f056bc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
             
             
           </div>

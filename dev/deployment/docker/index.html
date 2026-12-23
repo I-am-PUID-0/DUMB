@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.51">
+    <meta name="dumb-docs-package-version" content="1.26.52">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="44f056bc6b1e74c8406bb23312b67a5f041c88f5">
-    <meta name="dumb-docs-release-tag" content="1.26.51">
+    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
+    <meta name="dumb-docs-release-tag" content="1.26.52">
   
 
     
@@ -3615,6 +3615,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3832,6 +3838,93 @@
     
   
   Chaptarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/navidrome/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"/><circle cx="18" cy="16" r="3"/><circle cx="6" cy="19" r="3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Navidrome
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kavita/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kavita
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kometa/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-calendar-clock" viewBox="0 0 24 24"><path d="M16 14v2.2l1.6 1M16 2v3M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338M3 9h5.859M8 2v3"/><circle cx="16" cy="16" r="6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kometa
 
     
   </span>
@@ -6466,6 +6559,16 @@
 </tbody>
 </table>
 <p>DUMB maps internal application paths such as <code>/plex</code> and <code>/postgres_data</code> into <code>/data</code>. Do not add a separate bind mount for every service on a new installation.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="troubleshoot-startup-ownership-errors">Troubleshoot startup ownership errors<a class="headerlink" href="#troubleshoot-startup-ownership-errors" title="Permanent link">&para;</a></h3>
+<p>At startup DUMB checks and repairs ownership of managed paths, including entries under <code>/config</code>. If it cannot verify a required path, startup stops. Check the path in the error before changing permissions:</p>
+<ul>
+<li>On an existing installation, keep <code>PUID</code> and <code>PGID</code> aligned with the DUMB account. Changing IDs requires migrating both the account and persistent files.</li>
+<li>Check the host mount for read-only access, restrictive ACLs or NFS root squashing. DUMB does not follow symbolic links or descend into nested mounts under <code>/config</code>. Manage those mounts on the host.</li>
+<li>If the log reports a scan limit, check the unexamined paths separately. The configuration scan stops at 100,000 entries and skips branches deeper than 64 levels. A warning means some ownership was left unchanged.</li>
+</ul>
+</div>
 <h2 id="3-download-and-edit-the-compose-file">3. Download and edit the Compose file<a class="headerlink" href="#3-download-and-edit-the-compose-file" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>curl<span class="w"> </span>--fail<span class="w"> </span>--show-error<span class="w"> </span>--location<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>https://raw.githubusercontent.com/I-am-PUID-0/DUMB/master/docker-compose.yml<span class="w"> </span><span class="se">\</span>
@@ -6535,6 +6638,11 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
 <p>The first start may take longer while services are installed. Leave the process running and inspect the logs for the actual failure if startup stalls. Press <code>Ctrl+C</code> to leave the log viewer; this does not stop the detached container.</p>
 <h2 id="5-open-the-dashboard">5. Open the dashboard<a class="headerlink" href="#5-open-the-dashboard" title="Permanent link">&para;</a></h2>
 <p>Open <code>http://&lt;host&gt;:3005</code>, then complete <a href="../../frontend/onboarding/">onboarding</a>. The same listener forwards REST requests under <code>/api</code> and WebSockets under <code>/ws</code>.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="keep-or-replace-the-configured-frontend-source">Keep or replace the configured frontend source<a class="headerlink" href="#keep-or-replace-the-configured-frontend-source" title="Permanent link">&para;</a></h3>
+<p>Leave <code>DUMB_FRONTEND_SYNC_SOURCE</code> unset for normal upgrades if you want to keep your selected frontend repository, branch, release or commit. Set it to <code>1</code> only if you want the image to control the frontend source. For an enabled frontend using the image-managed runtime and valid image metadata, synchronization saves the bundled repository and commit to your configuration. Removing the setting later stops future synchronization; it does not restore the previous values. Record your selections before opting in.</p>
+</div>
 <p>The backend-native API binds to <code>127.0.0.1:8000</code> inside DUMB and is not published by the maintained Compose file.</p>
 <p>If the page is unavailable, check:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>ps
@@ -6660,11 +6768,11 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.51</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.51">Release notes</a>
+              <span>Documentation release 1.26.52</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;44f056bc6b1e74c8406bb23312b67a5f041c88f5" title="Documentation source commit 44f056bc6b1e74c8406bb23312b67a5f041c88f5">Source 44f056bc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
             
             
           </div>

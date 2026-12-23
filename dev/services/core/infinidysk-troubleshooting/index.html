@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.51">
+    <meta name="dumb-docs-package-version" content="1.26.52">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="44f056bc6b1e74c8406bb23312b67a5f041c88f5">
-    <meta name="dumb-docs-release-tag" content="1.26.51">
+    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
+    <meta name="dumb-docs-release-tag" content="1.26.52">
   
 
     
@@ -2810,6 +2810,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#infinidysk-2-missing-arr-root-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2: missing Arr root folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#integration-and-update-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3589,6 +3600,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3809,6 +3826,93 @@
     
   
   Chaptarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../optional/navidrome/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"/><circle cx="18" cy="16" r="3"/><circle cx="6" cy="19" r="3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Navidrome
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../optional/kavita/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kavita
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../optional/kometa/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-calendar-clock" viewBox="0 0 24 24"><path d="M16 14v2.2l1.6 1M16 2v3M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338M3 9h5.859M8 2v3"/><circle cx="16" cy="16" r="6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kometa
 
     
   </span>
@@ -6203,6 +6307,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#infinidysk-2-missing-arr-root-folder" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2: missing Arr root folder
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#integration-and-update-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6472,6 +6587,16 @@ kernel settings. Mount readiness and actual playback still need their own checks
 <h2 id="assess-sqlite-pressure">Assess SQLite pressure<a class="headerlink" href="#assess-sqlite-pressure" title="Permanent link">&para;</a></h2>
 <p>By default, InfiniDysk stores its main operational database and local metrics/helper stores in SQLite. A fresh v1.2.0+ installation or successful guarded DUMB cutover can move only the main database to PostgreSQL; the DUMB migration adapter accepts official stable v1.2.0-or-newer runtimes only while the source and staged target exactly match its supported database contract. <code>metrics.sqlite</code>, <code>warden.db</code>, and <code>usenet-migration.db</code> remain local SQLite files. DUMB can monitor the detected database surfaces from <strong>Metrics → Settings → Database Health Monitoring</strong> or the InfiniDysk service page's <strong>Database Health</strong> panel.</p>
 <p>Start with <strong>Standard / passive</strong> mode and collect through normal imports, health checks, and playback. Use <strong>Enhanced / read-only probes</strong> when you also want bounded metadata latency. Repeated lock/busy/timeout errors, sustained WAL growth, slow probes, or network-filesystem placement are stronger signals than database size alone. Moving the main database does not resolve pressure in a separate local helper store, so check which file/provider owns the signal before changing the main database provider. See <a href="../../../features/metrics/#database-health-monitoring">Metrics Collection</a> for the safety boundary and interpretation guidance.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="infinidysk-2-missing-arr-root-folder">InfiniDysk 2: missing Arr root folder<a class="headerlink" href="#infinidysk-2-missing-arr-root-folder" title="Permanent link">&para;</a></h2>
+<p>Check <strong>Settings → Media Management → Root Folders</strong> in the Arr app. DUMB creates the library folder and registers it when the linked services start, before the first download. Keep <code>core_service</code> set to <code>infinidysk</code>. For example, a Radarr instance named <code>Usenet</code> normally uses <code>/mnt/debrid/infinidysk-symlinks/radarr-usenet</code>. Instances linked to both InfiniDysk and Decypharr use <code>/mnt/debrid/combined_symlinks</code> as the base. Existing legacy NzbDAV paths are preserved.</p>
+<ul>
+<li>After updating DUMB, restart the affected Arr service and check the root again. If it is missing, check the Arr API and directory ownership. Lidarr also needs quality and metadata profiles.</li>
+<li>Before creating a download client, DUMB adds the instance category (for example, <code>radarr-usenet</code>) to InfiniDysk's SAB categories without removing existing entries. If an environment override locks that list, add the missing category to the override and restart InfiniDysk.</li>
+<li>A green <strong>Test</strong> under <strong>Download Clients</strong> verifies the connection, not the library folder. A manually configured client with a different category can still need review. DUMB leaves conflicting clients alone and checks the root separately. Do not delete a working client to trigger root setup.</li>
+</ul>
+</div>
 <h2 id="integration-and-update-checks">Integration and update checks<a class="headerlink" href="#integration-and-update-checks" title="Permanent link">&para;</a></h2>
 <div class="admonition warning">
 <p class="admonition-title">Permission changes</p>
@@ -6589,11 +6714,11 @@ If you manage permissions manually, review these settings after integration.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.51</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.51">Release notes</a>
+              <span>Documentation release 1.26.52</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;44f056bc6b1e74c8406bb23312b67a5f041c88f5" title="Documentation source commit 44f056bc6b1e74c8406bb23312b67a5f041c88f5">Source 44f056bc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
             
             
           </div>

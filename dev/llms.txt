@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: 5b7c0b221c7ed31961a63352efcded73f3a4c491.
+Guide snapshot: DUMB 2.27.0. Application source: d1f72f89b54db03fdf8959d835eada789af8cbad.
 
-Documentation artifact: release 1.26.51. Source commit: 44f056bc6b1e74c8406bb23312b67a5f041c88f5. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.51.
+Documentation artifact: release 1.26.52. Source commit: 6f933e6e62f5306de4e5fdf78154b2ee084e340d. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.26.52.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -145,8 +145,11 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Chaptarr](https://dumbarr.com/dev/services/optional/chaptarr/)
 - [Cloudflared](https://dumbarr.com/dev/services/optional/cloudflared/)
 - [Optional Services Overview](https://dumbarr.com/dev/services/optional/)
+- [Kavita](https://dumbarr.com/dev/services/optional/kavita/)
+- [Kometa](https://dumbarr.com/dev/services/optional/kometa/)
 - [Maintainerr](https://dumbarr.com/dev/services/optional/maintainerr/)
 - [mediastorm](https://dumbarr.com/dev/services/optional/mediastorm/)
+- [Navidrome](https://dumbarr.com/dev/services/optional/navidrome/)
 - [pgAdmin 4](https://dumbarr.com/dev/services/optional/pgadmin/)
 - [Pulsarr](https://dumbarr.com/dev/services/optional/pulsarr/)
 - [Riven Frontend](https://dumbarr.com/dev/services/optional/riven-frontend/)

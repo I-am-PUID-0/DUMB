@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.51">
+    <meta name="dumb-docs-package-version" content="1.26.52">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="44f056bc6b1e74c8406bb23312b67a5f041c88f5">
-    <meta name="dumb-docs-release-tag" content="1.26.51">
+    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
+    <meta name="dumb-docs-release-tag" content="1.26.52">
   
 
     
@@ -3437,6 +3437,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3654,6 +3660,93 @@
     
   
   Chaptarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/navidrome/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"/><circle cx="18" cy="16" r="3"/><circle cx="6" cy="19" r="3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Navidrome
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kavita/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kavita
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kometa/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-calendar-clock" viewBox="0 0 24 24"><path d="M16 14v2.2l1.6 1M16 2v3M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338M3 9h5.859M8 2v3"/><circle cx="16" cy="16" r="6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kometa
 
     
   </span>
@@ -6451,6 +6544,10 @@
 </code></pre></div>
 <p>Streams the names of tracked running services. Add <code>health=true</code> to request the
 expanded health and restart-state objects.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>Both payloads can include <code>appearance_theme</code>, the installation-wide theme ID from <code>dumb.ui.appearance_theme</code>. Clients with a local override can ignore this value.</p>
+</div>
 <h3 id="query-parameters">Query parameters<a class="headerlink" href="#query-parameters" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -6652,6 +6749,10 @@ names:</p>
 </tbody>
 </table>
 <p>The metrics publisher is shared between clients and uses the shortest requested active interval. Treat <code>interval</code> as a requested cadence rather than a guarantee of an independent per-client timer.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>When the fastest subscriber disconnects, the publisher returns to the shortest remaining interval and stops after the last subscriber leaves. A slow connection may skip intermediate snapshots; the newest pending sample replaces older ones. Use the history API for recorded samples.</p>
+</div>
 <h3 id="connection-example_1">Connection example<a class="headerlink" href="#connection-example_1" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ws</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">WebSocket</span><span class="p">(</span><span class="s1">'ws://localhost:3005/ws/metrics?interval=2&amp;bootstrap=true&amp;token=...'</span><span class="p">);</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
@@ -6796,6 +6897,10 @@ names:</p>
 </tbody>
 </table>
 <h2 id="logs-websocket">Logs WebSocket<a class="headerlink" href="#logs-websocket" title="Permanent link">&para;</a></h2>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>Live delivery is best effort. When clients fall behind, DUMB queues the newest 128 pending lines per listener and drops older pending lines for that listener. A stalled listener can be disconnected without interrupting other listeners. This does not change log file retention. Use <a href="../logs/">GET /logs</a> to check retained history.</p>
+</div>
 <p>Connect to <code>/ws/logs</code> for text log lines from the shared DUMB stream. Filter
 process names, levels, and search text in the client. The server does not replay
 missed messages after reconnection; recover retained history through <a href="../logs/">GET /logs</a>.</p>
@@ -6977,11 +7082,11 @@ Do not parse every log-stream message as JSON.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.51</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.51">Release notes</a>
+              <span>Documentation release 1.26.52</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;44f056bc6b1e74c8406bb23312b67a5f041c88f5" title="Documentation source commit 44f056bc6b1e74c8406bb23312b67a5f041c88f5">Source 44f056bc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
             
             
           </div>

@@ -406,10 +406,19 @@
         <loc>https://dumbarr.com/dev/services/optional/cloudflared/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/dev/services/optional/kavita/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/dev/services/optional/kometa/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/dev/services/optional/maintainerr/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/dev/services/optional/mediastorm/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/dev/services/optional/navidrome/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/dev/services/optional/pgadmin/</loc>

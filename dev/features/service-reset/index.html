@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.26.51">
+    <meta name="dumb-docs-package-version" content="1.26.52">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="44f056bc6b1e74c8406bb23312b67a5f041c88f5">
-    <meta name="dumb-docs-release-tag" content="1.26.51">
+    <meta name="dumb-docs-build-commit" content="6f933e6e62f5306de4e5fdf78154b2ee084e340d">
+    <meta name="dumb-docs-release-tag" content="1.26.52">
   
 
     
@@ -3562,6 +3562,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -3779,6 +3785,93 @@
     
   
   Chaptarr
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/navidrome/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-music" viewBox="0 0 24 24"><path d="M21 16V3a1 1 0 0 0-1.28-.96l-10 2.917a1 1 0 0 0-.72.96V19"/><circle cx="18" cy="16" r="3"/><circle cx="6" cy="19" r="3"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Navidrome
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kavita/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-book-open" viewBox="0 0 24 24"><path d="M12 5v16M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kavita
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../services/optional/kometa/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-calendar-clock" viewBox="0 0 24 24"><path d="M16 14v2.2l1.6 1M16 2v3M21 7.338V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h2.338M3 9h5.859M8 2v3"/><circle cx="16" cy="16" r="6"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Kometa
 
     
   </span>
@@ -6354,32 +6447,39 @@
 <h2 id="reset-or-remove-one-service">Reset or remove one service<a class="headerlink" href="#reset-or-remove-one-service" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open the service or instance page and choose <strong>Tools → Reset / Remove</strong>.</li>
-<li>Choose <strong>Reset DUMB configuration</strong> to keep application files and data, or <strong>Remove service files</strong> to delete only the managed paths in the preview.</li>
+<li>Choose the operation that matches your goal. <strong>Reset DUMB configuration</strong> keeps files and the entry. <strong>Remove service files</strong> can delete the managed paths in the preview. Where available, <strong>Remove instance, keep files</strong> drops just the custom entry.</li>
 <li>Read <strong>Review warnings</strong>, <strong>Always retained</strong>, and, for removal, <strong>Managed paths to clear</strong>. Cancel if any path or dependency is unexpected. Make an independent application backup before deleting files.</li>
 <li>Type the exact process name shown in the confirmation field.</li>
-<li>Select <strong>Reset DUMB configuration</strong> or <strong>Remove selected service files</strong>. Wait for the result; the selected service is stopped and disabled by this operation.</li>
+<li>Confirm the selected operation and wait for the result. DUMB stops the target and either disables it or removes the custom entry.</li>
 <li>Check the confirmation and service state. To use the service again, review its saved settings and application data before enabling and starting it. If the operation fails, follow <a href="#configuration-backup-and-recovery">recovery guidance</a> before retrying.</li>
 </ol>
 <details class="geek-details">
 <summary>Technical details: reset transaction and scheduled-job cleanup</summary>
-<p>The workflow always:</p>
-<ol>
+<p>For an eligible service, DUMB:</p>
+<ul>
 <li>builds a read-only preview;</li>
 <li>shows the exact configuration action and every managed path eligible for cleanup;</li>
 <li>stops the selected process;</li>
-<li>cancels its automatic-update and scheduled symlink-backup jobs;</li>
-<li>writes a private backup of the complete DUMB configuration; and</li>
-<li>applies the selected reset or removal.</li>
-</ol>
-<p>You must type the exact process name before DUMB accepts either operation.</p>
+<li>writes a private backup of the complete DUMB configuration;</li>
+<li>applies the selected reset or removal; and</li>
+<li>cancels its automatic-update and scheduled symlink-backup jobs.</li>
+</ul>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>DUMB cancels these jobs only after applying the operation. If startup or another cleanup is in progress, wait for it to finish and refresh the preview.</p>
+</div>
+<p>You must type the exact process name before DUMB accepts the operation.</p>
 </details>
 <h2 id="choose-an-operation">Choose an operation<a class="headerlink" href="#choose-an-operation" title="Permanent link">&para;</a></h2>
-<p>Both choices stop and disable the selected service. Removal needs a separate review of the files at risk:</p>
+<p>The selected service stops. Reset keeps the entry disabled; removal can delete a custom entry. Review the files at risk before you confirm:</p>
 <pre class="mermaid"><code>flowchart TD
     accTitle: Choose reset or removal after reviewing the preview
     accDescr: Reset keeps application files; removal deletes only previewed managed paths. Back up and cancel if the target or paths are unexpected.
     Target["Open Reset / Remove for the exact service"] --&gt; Choice{"Keep the application's files?"}
-    Choice --&gt;|Yes| Reset["Reset DUMB configuration"]
+    Choice --&gt;|Yes| Entry{"Keep the DUMB entry?"}
+    Entry --&gt;|Yes| Reset["Reset DUMB configuration"]
+    Entry --&gt;|No| Detach["Remove instance, keep files if offered"]
+    Detach --&gt; Preview
     Choice --&gt;|No| Backup["Keep an independent application backup"]
     Backup --&gt; Remove["Remove service files"]
     Reset --&gt; Preview["Review warnings, retained paths and dependencies"]
@@ -6396,6 +6496,13 @@
 <li>A custom instance keeps its identity, port, and instance-specific paths, but other DUMB settings and generated secrets return to template values.</li>
 </ul>
 <p>Use this when DUMB configuration is wrong but the application's own database, settings, and runtime files should remain available.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="remove-instance-keep-files">Remove instance, keep files<a class="headerlink" href="#remove-instance-keep-files" title="Permanent link">&para;</a></h3>
+<p>Choose this for a retired <strong>custom instance</strong> when you want to remove its DUMB entry without deleting application data. The API calls this <code>detach</code>. The default template cannot be detached. If you remove the last custom entry and no instance remains, DUMB restores a disabled Default.</p>
+<p>Check the exact process name and warnings about other services. Their references are not rewritten. A configuration-only operation does not require stopping every service with the same user ID. If the preview lists files for deletion, DUMB can require other processes sharing that ID to stop. Choose <strong>Remove instance, keep files</strong> instead if deleting files is not your intention.</p>
+<p>For <a href="../../services/optional/kometa/">Kometa</a>, a named reset preserves the daily schedule and paths. Its installation contains user YAML and artwork, so even file removal retains the application directory.</p>
+</div>
 <h3 id="remove-service-files">Remove service files<a class="headerlink" href="#remove-service-files" title="Permanent link">&para;</a></h3>
 <p>This option performs the configuration reset and also clears the previewed DUMB-owned config/runtime/data paths.</p>
 <ul>
@@ -6435,16 +6542,24 @@
 <p>The frontend uses two capability-gated endpoints:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="err">GET /api/process/service-reset/preview?process_name=Sonarr%20Movies&amp;action=remove</span>
 </code></pre></div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="err">POST /api/process/service-reset</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="err">Content-Type: application/json</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="err">{</span>
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="err">  "process_name": "Sonarr Movies",</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="err">  "action": "remove",</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="err">  "confirmation": "Sonarr Movies"</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="err">}</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="err">  "confirmation": "Sonarr Movies",</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="err">  "preview_token": "&lt;token from this removal preview&gt;"</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="err">}</span>
 </code></pre></div>
-<p>Supported actions are <code>reset</code> and <code>remove</code>. Use the preview returned immediately before the POST; DUMB recalculates and validates the plan again when applying it.</p>
+</div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>For <strong>remove</strong> and <strong>detach</strong>, also send <code>preview_token</code> in the JSON body, using the exact value from the latest preview. A missing or outdated token fails the request. Review a fresh preview and confirm again after a controller restart or a target change. DUMB checks targets again after stopping the service and refuses unsafe mount crossings. A refused stop does not authorize deletion.</p>
+</div>
+<p>Use the preview returned immediately before the POST; DUMB recalculates and validates the plan again when applying it.</p>
 <p>The DUMB API and DUMB Frontend control-plane services cannot be reset through this workflow.</p>
 </details>
 <h2 id="related-pages">Related pages<a class="headerlink" href="#related-pages" title="Permanent link">&para;</a></h2>
@@ -6535,11 +6650,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.26.51</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.51">Release notes</a>
+              <span>Documentation release 1.26.52</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.26.52">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;44f056bc6b1e74c8406bb23312b67a5f041c88f5" title="Documentation source commit 44f056bc6b1e74c8406bb23312b67a5f041c88f5">Source 44f056bc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6f933e6e62f5306de4e5fdf78154b2ee084e340d" title="Documentation source commit 6f933e6e62f5306de4e5fdf78154b2ee084e340d">Source 6f933e6e</a>
             
             
           </div>
