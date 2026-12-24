@@ -122,7 +122,7 @@
     "frontend": {
       "enabled": true,
       "process_name": "DUMB Frontend",
-      "repo_owner": "nicocapalbo",
+      "repo_owner": "I-am-PUID-0",
       "repo_name": "dmbdb",
       "release_version_enabled": false,
       "release_version": "v1.94.0",

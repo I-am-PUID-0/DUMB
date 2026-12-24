@@ -23,7 +23,7 @@ class FrontendSourceFixture:
         self.chunk = self.runtime / "server" / "chunks" / "app.mjs"
         self.chunk.write_text("export const value = 'first';")
         self.info = {
-            "repository": "nicocapalbo/dmbdb",
+            "repository": "I-am-PUID-0/dmbdb",
             "source_kind": "branch",
             "requested_ref": "dev",
             "commit_sha": "0123456789abcdef0123456789abcdef01234567",

@@ -196,7 +196,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
 ####################################################################################################################################################
 FROM base AS dumb-frontend-builder
 ARG DUMB_FRONTEND_SOURCE_KIND
-ARG DUMB_FRONTEND_REPOSITORY=nicocapalbo/dmbdb
+ARG DUMB_FRONTEND_REPOSITORY=I-am-PUID-0/dmbdb
 ARG DUMB_FRONTEND_REF
 ARG DUMB_FRONTEND_SHA
 ARG DUMB_FRONTEND_PACKAGE_VERSION
@@ -339,7 +339,7 @@ ARG ZURG_REF=main
 ARG CLI_DEBRID_TAG
 ARG ZILEAN_TAG
 ARG DUMB_FRONTEND_SOURCE_KIND
-ARG DUMB_FRONTEND_REPOSITORY=nicocapalbo/dmbdb
+ARG DUMB_FRONTEND_REPOSITORY=I-am-PUID-0/dmbdb
 ARG DUMB_FRONTEND_REF
 ARG DUMB_FRONTEND_SHA
 ARG DUMB_FRONTEND_PACKAGE_VERSION

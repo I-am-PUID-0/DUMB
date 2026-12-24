@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.node_program_runtime import _PrivateBuildHandler, _env, _run
@@ -65,7 +66,7 @@ def _selector(service, config):
     owner = str(
         config.get("repo_owner")
         or {
-            "dumb_frontend": "nicocapalbo",
+            "dumb_frontend": "I-am-PUID-0",
             "cli_debrid": "godver3",
             "zilean": "iPromKnight",
         }[service]
@@ -83,6 +84,10 @@ def _selector(service, config):
         for item in (owner, repository)
     ):
         raise ImageRuntimeOverrideError("Invalid image-runtime repository selection.")
+    if service == "dumb_frontend":
+        owner, repository = canonical_frontend_repository(
+            f"{owner}/{repository}"
+        ).split("/", 1)
     commit = str(config.get("commit_sha") or "").strip().lower()
     if commit:
         if not _SHA.fullmatch(commit):
@@ -161,7 +166,7 @@ def _baked_satisfies(selector, origin):
     selected, baked = json.loads(selector), origin["identity"]
     if (
         f"{selected['owner']}/{selected['repository']}".casefold()
-        != baked["repository"].casefold()
+        != canonical_frontend_repository(baked["repository"]).casefold()
     ):
         return False
     kind, ref = selected["kind"], selected["ref"]

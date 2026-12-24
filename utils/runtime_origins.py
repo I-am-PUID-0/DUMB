@@ -667,7 +667,7 @@ def write_runtime_origins(
             "repository": str(
                 source.get("repository")
                 or {
-                    "dumb_frontend": "nicocapalbo/dmbdb",
+                    "dumb_frontend": "I-am-PUID-0/dmbdb",
                     "cli_debrid": "godver3/clyde",
                     "zilean": "iPromKnight/zilean",
                 }[service]
@@ -765,7 +765,7 @@ def main():
     source = {
         "dumb_frontend": {
             "repository": os.environ.get(
-                "DUMB_FRONTEND_REPOSITORY", "nicocapalbo/dmbdb"
+                "DUMB_FRONTEND_REPOSITORY", "I-am-PUID-0/dmbdb"
             ),
             "source_kind": os.environ.get("DUMB_FRONTEND_SOURCE_KIND", "release"),
             "requested_ref": os.environ.get("DUMB_FRONTEND_REF", "image-built"),

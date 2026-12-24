@@ -530,7 +530,7 @@ jobs:
           echo "**Git Branch:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
           echo "**Docker Tags:**" >> $GITHUB_STEP_SUMMARY
           echo "\`${DOCKER_TAGS_ALL}\`" >> $GITHUB_STEP_SUMMARY
-          printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`nicocapalbo/dmbdb\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
+          printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`I-am-PUID-0/dmbdb\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
             "$BACKEND_SHA" "$FRONTEND_SOURCE" "$FRONTEND_REF" "$FRONTEND_SHA" "$FRONTEND_PACKAGE_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   cleanup-cache:

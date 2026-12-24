@@ -60,7 +60,7 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
             runtime = Path(self.paths[service])
             self.baked(service, "A")
             owner, repository = {
-                "dumb_frontend": ("nicocapalbo", "dmbdb"),
+                "dumb_frontend": ("I-am-PUID-0", "dmbdb"),
                 "cli_debrid": ("godver3", "clyde"),
                 "zilean": ("iPromKnight", "zilean"),
             }[service]
@@ -116,7 +116,7 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
             "recipe_sha256": digest("recipe"),
             "abi_sha256": digest("abi" + stamp),
             "repository": {
-                "dumb_frontend": "nicocapalbo/dmbdb",
+                "dumb_frontend": "I-am-PUID-0/dmbdb",
                 "cli_debrid": "godver3/clyde",
                 "zilean": "iPromKnight/zilean",
             }[service],
