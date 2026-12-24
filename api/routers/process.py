@@ -1371,7 +1371,13 @@ def get_external_arr_services(
     coordinator=Depends(_get_setup_coordinator_for_external_arr_services),
     current_user: str = Depends(get_optional_current_user),
 ):
-    """Return a redacted cached snapshot; remote checks run in bounded workers."""
+    """Return a private snapshot of registered external Arr services.
+
+    Each service includes cached connection status, version, freshness, and a
+    health summary with status, check time, and counts by severity. Raw health
+    messages, source labels, connection URLs, and API keys are never returned.
+    Stale remote checks run in bounded workers.
+    """
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Vary"] = "Authorization, Cookie"
     try:
