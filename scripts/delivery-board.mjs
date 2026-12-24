@@ -88,7 +88,9 @@ function target(item, options, report) {
   const previous = options.find(o => o.id === item.fieldValueByName?.optionId);
   if (!['In progress', 'In review', ...stages.map(s => s.name)].includes(previous?.name)) return;
   const labels = issue.labels;
-  const matching = stages.filter(s => labels?.nodes.some(label => label.name === s.name));
+  const names = new Set(labels?.nodes.map(label => label.name));
+  if (names.has('Pushed to Dev Branch')) names.add('Available in dev image');
+  const matching = stages.filter(s => names.has(s.name));
   if (labels?.pageInfo.hasNextPage !== false || matching.length > 1) {
     report('Warning: skipping incomplete or conflicting labels on #' + issue.number);
     return;

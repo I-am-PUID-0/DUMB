@@ -196,6 +196,10 @@ the default workflow.
   the Status options, setup adds missing delivery stages, sync refreshes
   columns from issue labels, and backfill recovers merges since dev-build.
   None of these actions posts a testing announcement.
+  Non-owner dispatches never receive the project token; their board changes
+  can lag until the next six-hour sync. Before promoting a stable release,
+  confirm it includes the current issue updater. Avoid manual board edits
+  during setup; GitHub cannot atomically compare and replace options.
 - Add docs updates when behavior changes.
 
 ## Dependabot and CI Notes

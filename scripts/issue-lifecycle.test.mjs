@@ -108,6 +108,14 @@ function publication(t, current) {
       comments.push({ id: comments.length + 1, user: { login: 'github-actions[bot]' }, body: args[1].slice(5) });
     } else {
       writes.push([endpoint, args.at(-1)]);
+      if (endpoint === 'graphql') {
+        current.status = { name: args.at(-1).slice(2) };
+        if (current.status.name === 'Done') current.state = 'CLOSED';
+      } else if (endpoint === path + '/labels') {
+        current.labels.nodes.push({ name: args.at(-1).slice('labels[]='.length) });
+      } else if (args.at(-1) === 'DELETE') {
+        current.labels.nodes = current.labels.nodes.filter(l => !endpoint.endsWith('/' + encodeURIComponent(l.name)));
+      }
     }
   };
   return { comments, writes, request };
@@ -127,6 +135,7 @@ test('dev notifies once per ready change, not once per build or retry', t => {
   process.env.DEV_VERSION = '1.2.3-dev.8';
   update('dev', 12, ready, request);
   assert.equal(comments.length, 2);
+  assert.equal(writes.length, 2);
   update('dev', 12, ready + 1000, request);
   assert.equal(comments.length, 3);
 });
@@ -201,7 +210,7 @@ test('merge into dev is distinct from testing and cannot close an issue', t => {
   const { comments, writes, request } = publication(t, current);
   update('merge', 12, ready, request);
   assert.deepEqual(writes, [['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Merged to dev']]);
-  current.labels.nodes.push({ name: 'Merged to dev' });
+  assert.deepEqual(current.labels.nodes, [{ name: 'Merged to dev' }]);
   update('merge', 12, ready, request);
   update('master', 12, ready, request);
   assert.equal(writes.length, 1);
@@ -234,8 +243,37 @@ test('stable publication removes current and legacy labels and retry cleans up w
   assert.deepEqual(writes.map(row => row[1]), ['s=Done', 'DELETE', 'DELETE']);
   current.state = 'CLOSED';
   current.status = { name: 'Done' };
-  current.labels.nodes.pop();
+  current.labels.nodes = [{ name: 'Available in dev image' }];
   update('master', 12, ready, request);
   assert.equal(comments.length, 1);
   assert.deepEqual(writes[3], ['repos/{owner}/{repo}/issues/12/labels/Available%20in%20dev%20image', 'DELETE']);
+});
+
+test('backfill and push replay cannot demote a published fix if Discord did not advance dev-build', t => {
+  const current = issue('In review', ['Merged to dev']);
+  const { comments, writes, request } = publication(t, current);
+  update('dev', 12, ready, request);
+  assert.deepEqual(current.labels.nodes, [{ name: 'Available in dev image' }]);
+  writes.length = 0;
+  update('merge', 12, ready, request);
+  assert.deepEqual(writes, []);
+  assert.equal(transition('master', current, ready), 'Done');
+  update('merge', 12, ready + 5000, request);
+  assert.deepEqual(current.labels.nodes, [{ name: 'Merged to dev' }]);
+  assert.equal(comments.length, 1);
+});
+
+test('a reopen before a cleanup retry preserves the new issue state', t => {
+  const current = { ...issue('Done', ['Available in dev image']), state: 'CLOSED' };
+  const { writes, request } = publication(t, current);
+  let reads = 0;
+  update('master', 12, ready, (endpoint, ...args) => {
+    if (++reads === 2) {
+      current.state = 'OPEN';
+      current.status.name = 'In progress';
+      current.timelineItems.nodes.push({ createdAt: new Date(ready + 5000).toISOString() });
+    }
+    return request(endpoint, ...args);
+  });
+  assert.deepEqual(writes, []);
 });

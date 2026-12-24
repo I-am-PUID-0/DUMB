@@ -159,3 +159,11 @@ test('retire only the exact old publication hint, even on an already provisioned
   await run({ setup: true, apply: true });
   assert.equal(mutations.length, 1);
 });
+
+test('legacy or overlapping old and new publication labels count as one available stage', async () => {
+  const old = 'Pushed to Dev Branch';
+  const { run, mutations } = fixture({ items: [item(1, [old]), item(2, [image, old]), item(3, [merged, old])] });
+  await run({ apply: true });
+  assert.deepEqual(mutations.map(m => m.itemId), ['item:1', 'item:2']);
+  assert.ok(mutations.every(m => m.value.singleSelectOptionId === option(image).id));
+});

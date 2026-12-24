@@ -107,12 +107,15 @@ function notifyPublication(endpoint, mode, readyAt, request) {
   // Image workflows are serialized. Check all pages on retry, including if
   // GitHub accepted a comment but the following status mutation failed.
   const marker = '<!-- dumb:publication:' + key + ' -->';
-  const comments = endpoint + '/comments';
+  if (!published(endpoint, marker, request)) {
+    request(endpoint + '/comments', '-f', 'body=' + message + '\n\n' + marker);
+  }
+}
+
+function published(endpoint, marker, request) {
   const filter = '.[] | select(.user.login == "github-actions[bot]" and ' +
     '(.body | endswith(' + JSON.stringify(marker) + '))) | .id';
-  if (!request(comments + '?per_page=100', '--paginate', '--jq', filter)) {
-    request(comments, '-f', 'body=' + message + '\n\n' + marker);
-  }
+  return Boolean(request(endpoint + '/comments?per_page=100', '--paginate', '--jq', filter));
 }
 
 export function update(mode, number, readyAt, request = api) {
@@ -152,15 +155,23 @@ export function update(mode, number, readyAt, request = api) {
     return;
   }
   const remove = label => request(endpoint + '/labels/' + encodeURIComponent(label), '-X', 'DELETE');
-  if (mode === 'master' && issue.state === 'CLOSED' && issue.status?.name === 'Done' &&
-      Date.parse(issue.createdAt) <= readyAt && !(Date.parse(issue.timelineItems.nodes[0]?.createdAt) >= readyAt)) {
-    for (const label of [merged, available, legacy]) if (has(issue, label)) remove(label);
-    return;
-  }
+  const cleanClosed = () => {
+    for (const label of [merged, available, legacy]) {
+      const fresh = read().issue;
+      if (fresh?.state !== 'CLOSED' || fresh.status?.name !== 'Done' ||
+          !(Date.parse(fresh.createdAt) <= readyAt) || Date.parse(fresh.timelineItems.nodes[0]?.createdAt) >= readyAt) return;
+      if (has(fresh, label)) remove(label);
+    }
+  };
+  if (mode === 'master' && issue.state === 'CLOSED') return cleanClosed();
   const target = transition(mode, issue, readyAt);
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);
+  // The dev-build tag belongs to Discord, which can fail independently of
+  // image publication. An authenticated testing notice for this exact fix
+  // supersedes a stale tag. A later ready commit has its own marker.
+  if (mode === 'merge' && published(endpoint, '<!-- dumb:publication:dev:' + readyAt + ' -->', request)) return;
   // Notify before advancing, so a failed post stays eligible for a retry.
   if (mode === 'dev' || mode === 'master') notifyPublication(endpoint, mode, readyAt, request);
   const current = read().issue;
@@ -171,6 +182,7 @@ export function update(mode, number, readyAt, request = api) {
     request('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',
       '-f', 'i=' + issue.id, '-f', 's=' + status.id);
   }
+  if (target === 'Done') return cleanClosed();
   if (mode !== 'review') {
     for (const previous of [merged, available, legacy]) {
       if (previous !== label && has(current, previous)) remove(previous);
