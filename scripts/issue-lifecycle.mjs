@@ -25,7 +25,7 @@ export function readyIssues(log) {
   return ready;
 }
 
-export function transition(mode, issue, readyAt) {
+export function transition(mode, issue, readyAt, confirmed = false) {
   if (issue.state !== 'OPEN') return;
   const status = issue.status?.name;
   const reopened = issue.timelineItems.nodes[0]?.createdAt;
@@ -34,7 +34,7 @@ export function transition(mode, issue, readyAt) {
   if (mode === 'review' && status === 'In progress') return 'In review';
   if (mode === 'merge' || mode === 'dev') return 'In review';
   if (mode === 'master' && status === 'In review' &&
-      (has(issue, available) || has(issue, legacy)) && !has(issue, merged)) return 'Done';
+      (has(issue, available) || has(issue, legacy)) && (!has(issue, merged) || confirmed)) return 'Done';
 }
 
 function rangeIssues(range) {
@@ -66,7 +66,8 @@ function mergeIssues() {
   const candidates = rangeIssues(before + '..HEAD');
   // Replays must not demote work already included in a newer published image.
   const undelivered = rangeIssues('refs/tags/dev-build..HEAD');
-  return new Map([...candidates].filter(([n]) => undelivered.has(n)));
+  const pending = new Map([...candidates].filter(([n]) => undelivered.has(n)));
+  return withoutFollowups(pending, rangeIssues('HEAD..refs/remotes/origin/dev'));
 }
 
 function publishedIssues(branch, version) {
@@ -118,6 +119,15 @@ function published(endpoint, marker, request) {
   return Boolean(request(endpoint + '/comments?per_page=100', '--paginate', '--jq', filter));
 }
 
+function alreadyTestable(endpoint, readyAt, request) {
+  // Check every page, including a later commit's receipt when replaying
+  // an old push. Only the trusted publisher can establish this state.
+  const filter = '.[] | select(.user.login == "github-actions[bot]") | ' +
+    '(.body // "") | capture("<!-- dumb:publication:dev:(?<time>[0-9]+) -->$") | .time';
+  const times = request(endpoint + '/comments?per_page=100', '--paginate', '--jq', filter);
+  return times.split('\n').some(time => Number(time) >= readyAt);
+}
+
 export function update(mode, number, readyAt, request = api) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
   const query = `query($owner:String!,$repo:String!,$number:Int!){
@@ -164,18 +174,23 @@ export function update(mode, number, readyAt, request = api) {
     }
   };
   if (mode === 'master' && issue.state === 'CLOSED') return cleanClosed();
-  const target = transition(mode, issue, readyAt);
+  // A previous dev publication may have been interrupted after adding its
+  // label. Only an exact receipt can settle a conflicting pair on release.
+  const confirmed = mode === 'master' && has(issue, merged) &&
+    (has(issue, available) || has(issue, legacy)) &&
+    published(endpoint, '<!-- dumb:publication:dev:' + readyAt + ' -->', request);
+  const target = transition(mode, issue, readyAt, confirmed);
   if (!target) return;
   const status = planningStatuses.nodes.find(item => item.name === target);
   if (!status) throw Error('Missing issue status: ' + target);
   // The dev-build tag belongs to Discord, which can fail independently of
   // image publication. An authenticated testing notice for this exact fix
   // supersedes a stale tag. A later ready commit has its own marker.
-  if (mode === 'merge' && published(endpoint, '<!-- dumb:publication:dev:' + readyAt + ' -->', request)) return;
+  if (mode === 'merge' && alreadyTestable(endpoint, readyAt, request)) return;
   // Notify before advancing, so a failed post stays eligible for a retry.
   if (mode === 'dev' || mode === 'master') notifyPublication(endpoint, mode, readyAt, request);
   const current = read().issue;
-  if (current.status?.name !== issue.status?.name || transition(mode, current, readyAt) !== target) return;
+  if (current.status?.name !== issue.status?.name || transition(mode, current, readyAt, confirmed) !== target) return;
   const label = mode === 'merge' ? merged : mode === 'dev' ? available : null;
   if (label && !has(current, label)) request(endpoint + '/labels', '-f', 'labels[]=' + label);
   if (current.status.name !== target) {

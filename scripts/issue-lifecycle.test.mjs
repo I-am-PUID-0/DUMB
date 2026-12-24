@@ -277,3 +277,31 @@ test('a reopen before a cleanup retry preserves the new issue state', t => {
   });
   assert.deepEqual(writes, []);
 });
+
+test('replaying an earlier merge after a later dev notice cannot regress published work', t => {
+  const current = issue('In review', ['Merged to dev']);
+  const { comments, writes, request } = publication(t, current);
+  update('dev', 12, ready + 5000, request);
+  writes.length = 0;
+  update('merge', 12, ready, request);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(current.labels.nodes, [{ name: 'Available in dev image' }]);
+  assert.equal(comments.length, 1);
+});
+
+test('stable can recover an interrupted label swap only with an exact bot testing receipt', t => {
+  const current = issue('In review', ['Merged to dev']);
+  const { comments, writes, request } = publication(t, current);
+  assert.throws(() => update('dev', 12, ready, (endpoint, ...args) => {
+    if (args.at(-1) === 'DELETE') throw Error('interrupted');
+    return request(endpoint, ...args);
+  }), /interrupted/);
+  writes.length = 0;
+  comments.push({ id: 99, user: { login: 'someone' }, body: '<!-- dumb:publication:dev:' + (ready + 5000) + ' -->' });
+  update('master', 12, ready + 5000, request);
+  assert.deepEqual(writes, []);
+  update('master', 12, ready, request);
+  assert.equal(current.state, 'CLOSED');
+  assert.deepEqual(current.labels.nodes, []);
+  assert.deepEqual(writes.map(w => w[1]), ['s=Done', 'DELETE', 'DELETE']);
+});
