@@ -1130,7 +1130,7 @@ def build_plan(
         "external_registry",
         "Manage external Arr connections",
         automation="after_input",
-        required=bool(external_resources(payload)),
+        required=False,  # Current selection is reconciled by refresh_requirements().
         fields=["setup::external_arrs"],
         reason="Keep external credentials protected and choose write authorization separately from discovery.",
     )

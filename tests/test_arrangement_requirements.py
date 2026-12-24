@@ -165,6 +165,118 @@ class ArrangementRequirementTests(unittest.TestCase):
         self.assertEqual(coverage(record["actions"])["denominator"], 4)
         self.assertEqual([item["id"] for item in record["actions"]], identifiers)
 
+    def test_saved_external_registry_stale_baseline_can_be_deselected_and_reselected(
+        self,
+    ):
+        registry = {
+            "id": "setup::external_registry",
+            "source": "setup",
+            "service_key": "setup",
+            "action": "external_registry",
+            "required": True,
+            "base_required": True,
+            "automation": "after_input",
+            "execution": "waiting_input",
+            "verification": "unavailable",
+            "input_keys": ["setup::external_arrs", "setup::extra"],
+            "missing_inputs": ["setup::external_arrs"],
+        }
+        record = {"actions": [registry]}
+        payload = {"arrangement": {"values": {"setup::external_arrs": []}}}
+        refresh_requirements(record, payload)
+        self.assertFalse(registry["base_required"])
+        self.assertFalse(registry["required"])
+        self.assertEqual(registry["execution"], "not_applicable")
+        self.assertEqual(registry["missing_inputs"], [])
+        self.assertEqual(coverage(record["actions"])["denominator"], 0)
+        payload["arrangement"]["values"]["setup::external_arrs"] = [
+            {"name": "external"}
+        ]
+        refresh_requirements(record, payload)
+        self.assertTrue(registry["required"])
+        self.assertEqual(registry["execution"], "planned")
+        self.assertEqual(registry["missing_inputs"], ["setup::extra"])
+        self.assertNotIn("selection_not_applicable", registry)
+        self.assertEqual(coverage(record["actions"])["denominator"], 1)
+
+    def test_deselection_preserves_terminal_and_stale_adapter_evidence(self):
+        for execution, verification, evidence in (
+            ("applied", "passed", {"level": "adapter"}),
+            ("planned", "stale", {"level": "adapter"}),
+            ("waiting_input", "stale", None),
+        ):
+            with self.subTest(execution=execution, verification=verification):
+                action = {
+                    "id": "setup::external_registry",
+                    "action": "external_registry",
+                    "required": True,
+                    "base_required": True,
+                    "execution": execution,
+                    "verification": verification,
+                    "evidence": evidence,
+                }
+                refresh_requirements(
+                    {"actions": [action]},
+                    {"arrangement": {"values": {"setup::external_arrs": []}}},
+                )
+                self.assertFalse(action["required"])
+                self.assertEqual(action["execution"], execution)
+                self.assertEqual(action["verification"], verification)
+                self.assertEqual(action["evidence"], evidence)
+                self.assertNotIn("selection_not_applicable", action)
+
+    def test_recheck_repairs_saved_external_registry_without_running_unselected_adapter(
+        self,
+    ):
+        calls = []
+        with tempfile.TemporaryDirectory() as directory:
+
+            def inspect(action, payload, operation):
+                calls.append(action["action"])
+                return {"execution": "already_present", "verification": "passed"}
+
+            manager = SetupCoordinator(
+                directory,
+                configuration=lambda: copy.deepcopy(DEFAULTS),
+                defaults=lambda: DEFAULTS,
+                start_services=lambda payload: None,
+                inspect_action=inspect,
+                discover_fields=lambda resource, config, payload: [],
+                autostart=False,
+            )
+            try:
+                plan = manager.plan({"core_services": [], "optional_services": []})
+                run = manager.start(plan["plan_id"], "saved-registry-baseline")
+                manager.run_pending(run["run_id"])
+                saved = manager.get_run(run["run_id"])
+                registry = next(
+                    a for a in saved["actions"] if a["action"] == "external_registry"
+                )
+                registry.update(
+                    required=True,
+                    base_required=True,
+                    execution="waiting_input",
+                    verification="unavailable",
+                    missing_inputs=["setup::external_arrs"],
+                )
+                registry.pop("selection_not_applicable", None)
+                registry["evidence"] = None
+                manager.store.write("run", run["run_id"], saved)
+                calls.clear()
+                manager.operate(run["run_id"], "recheck")
+                manager.run_pending(run["run_id"])
+                updated = manager.get_run(run["run_id"])
+                registry = next(
+                    a for a in updated["actions"] if a["action"] == "external_registry"
+                )
+                self.assertFalse(registry["required"])
+                self.assertFalse(registry["base_required"])
+                self.assertEqual(registry["execution"], "not_applicable")
+                self.assertEqual(registry["missing_inputs"], [])
+                self.assertNotIn("external_registry", calls)
+            finally:
+                manager.shutdown()
+
     def test_accounts_or_workflow_intent_require_decypharr_nntp(self):
         for arrangement in (
             {"values": {"decypharr::nntp": [{"host": "news.example.com"}]}},
