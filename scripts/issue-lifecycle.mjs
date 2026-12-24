@@ -36,7 +36,7 @@ export function transition(mode, issue, readyAt, confirmed = false) {
   if (mode === 'review' && status === 'In progress') return 'In review';
   if (mode === 'merge' || mode === 'dev') return 'In review';
   if (mode === 'master' && status === 'In review' &&
-      (has(issue, available) || has(issue, legacy)) && (!has(issue, merged) || confirmed)) return 'Done';
+      (confirmed || ((has(issue, available) || has(issue, legacy)) && !has(issue, merged)))) return 'Done';
 }
 
 function rangeIssues(range) {
@@ -195,8 +195,8 @@ export function update(mode, number, readyAt, request = api, sha) {
   if (mode === 'master' && issue.state === 'CLOSED') return cleanClosed();
   // A previous dev publication may have been interrupted after adding its
   // label. Only an exact receipt can settle a conflicting pair on release.
-  const confirmed = mode === 'master' && has(issue, merged) &&
-    (has(issue, available) || has(issue, legacy)) &&
+  const confirmed = mode === 'master' && issue.status?.name === 'In review' &&
+    (has(issue, merged) || !(has(issue, available) || has(issue, legacy))) &&
     alreadyTestable(endpoint, readyAt, request, sha);
   const target = transition(mode, issue, readyAt, confirmed);
   if (!target) return;
@@ -205,12 +205,15 @@ export function update(mode, number, readyAt, request = api, sha) {
   // The dev-build tag belongs to Discord, which can fail independently of
   // image publication. An authenticated testing notice for this exact fix
   // supersedes a stale tag. A later ready commit has its own marker.
-  if (mode === 'merge' && alreadyTestable(endpoint, readyAt, request, sha)) return;
+  // A confirmed notice is durable even when the subsequent label request
+  // failed. Reconcile the desired labels without posting a second notice.
+  const repair = mode === 'merge' && alreadyTestable(endpoint, readyAt, request, sha);
+  const stage = repair ? 'dev' : mode;
   // Notify before advancing, so a failed post stays eligible for a retry.
   if (mode === 'dev' || mode === 'master') notifyPublication(endpoint, mode, readyAt, request, sha);
   const current = read().issue;
-  if (current.status?.name !== issue.status?.name || transition(mode, current, readyAt, confirmed) !== target) return;
-  const label = mode === 'merge' ? merged : mode === 'dev' ? available : null;
+  if (current.status?.name !== issue.status?.name || transition(stage, current, readyAt, confirmed) !== target) return;
+  const label = stage === 'merge' ? merged : stage === 'dev' ? available : null;
   if (label && !has(current, label)) request(endpoint + '/labels', '-f', 'labels[]=' + label);
   if (current.status.name !== target) {
     request('graphql', '-f', 'query=mutation($i:ID!,$s:ID!){setIssueStatus(input:{issueId:$i,statusId:$s}){clientMutationId}}',

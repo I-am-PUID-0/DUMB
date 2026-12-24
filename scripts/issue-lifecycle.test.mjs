@@ -320,3 +320,28 @@ test('stable can recover an interrupted label swap only with an exact bot testin
   assert.deepEqual(current.labels.nodes, []);
   assert.deepEqual(writes.map(w => w[1]), ['s=Done', 'DELETE', 'DELETE']);
 });
+
+test('a testing notice followed by failed label writes converges on replay or release', t => {
+  const sha = 'd'.repeat(40);
+  const current = issue('In review', ['Merged to dev']);
+  const { comments, writes, request } = publication(t, current);
+  assert.throws(() => update('dev', 12, ready, (endpoint, ...args) => {
+    if (endpoint.endsWith('/labels')) throw Error('label failed');
+    return request(endpoint, ...args);
+  }, sha), /label failed/);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(writes, []);
+  update('merge', 12, ready, request, sha);
+  assert.deepEqual(current.labels.nodes, [{ name: 'Available in dev image' }]);
+  assert.equal(comments.length, 1);
+  writes.length = 0;
+  update('merge', 12, ready, request, sha);
+  assert.deepEqual(writes, []);
+  // Even when no replay ran before release, a confirmed testing receipt
+  // remains sufficient evidence for the otherwise eligible issue.
+  current.labels.nodes = [{ name: 'Merged to dev' }];
+  update('master', 12, ready, request, sha);
+  assert.equal(current.state, 'CLOSED');
+  assert.deepEqual(current.labels.nodes, []);
+  assert.equal(comments.length, 2);
+});
