@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readyIssues, transition, update, reviewIssues, withoutFollowups } from './issue-lifecycle.mjs';
+import { coveredBy, readyIssues, transition, update, reviewIssues, withoutFollowups } from './issue-lifecycle.mjs';
 
 const issue = (name, labels = []) => ({
   state: 'OPEN', status: name && { name }, createdAt: '2026-01-01T00:00:00Z',
@@ -11,7 +11,7 @@ const ready = Date.parse('2026-01-02T00:00:00Z');
 
 test('only local issue numbers in explicit trailers, newest wins', () => {
   assert.deepEqual([...readyIssues('30 #12,#13\n20 #12\n10 org/repo#9\n9 Refs #10\n8 #5 bad\n7 ')],
-    [[12, 30000], [13, 30000]]);
+    [[12, { at: 30000, sha: undefined }], [13, { at: 30000, sha: undefined }]]);
 });
 
 test('intake only adds the owner, even if triage races assignment or a replay', t => {
@@ -232,7 +232,7 @@ test('a subsequent fix returns to merged; an older build or tag cannot claim it'
     ['repos/{owner}/{repo}/issues/12/labels/Available%20in%20dev%20image', 'DELETE'],
   ]);
   assert.equal(comments.length, 0);
-  assert.deepEqual([...withoutFollowups(readyIssues('30 #12,#14'), readyIssues('20 #12'))], [[14, 30000]]);
+  assert.deepEqual([...withoutFollowups(readyIssues('30 #12,#14'), readyIssues('20 #12'))], [[14, { at: 30000, sha: undefined }]]);
 });
 
 test('stable publication removes current and legacy labels and retry cleans up without renotifying', t => {
@@ -278,14 +278,29 @@ test('a reopen before a cleanup retry preserves the new issue state', t => {
   assert.deepEqual(writes, []);
 });
 
-test('replaying an earlier merge after a later dev notice cannot regress published work', t => {
+test('coverage follows ancestry despite clock skew; old receipts cannot cover new fixes', () => {
+  const first = 'a'.repeat(40), second = 'b'.repeat(40);
+  const contains = (fix, announced) => fix === first && announced === second;
+  const legacy = commit => commit === first;
+  const log = second + ' 20 #12\n' + first + ' 30 #12';
+  assert.deepEqual(readyIssues(log).get(12), { sha: second, at: 20000 });
+  assert.equal(coveredBy(['sha:' + first], 20000, second, contains, legacy), false);
+  assert.equal(coveredBy(['sha:' + second], 30000, first, contains, legacy), true);
+  assert.equal(coveredBy(['30000'], 30000, first, contains, legacy), true);
+  assert.equal(coveredBy(['30000'], 30000, second, contains, legacy), false);
+  assert.equal(coveredBy(['30000'], 20000, second, contains, legacy), false);
+});
+
+test('the exact SHA deduplicates dev messages and prevents merge replay', t => {
+  const sha = 'c'.repeat(40);
   const current = issue('In review', ['Merged to dev']);
   const { comments, writes, request } = publication(t, current);
-  update('dev', 12, ready + 5000, request);
+  update('dev', 12, ready, request, sha);
+  assert.ok(comments[0].body.endsWith('<!-- dumb:publication:dev:sha:' + sha + ' -->'));
   writes.length = 0;
-  update('merge', 12, ready, request);
+  update('merge', 12, ready, request, sha);
+  update('dev', 12, ready, request, sha);
   assert.deepEqual(writes, []);
-  assert.deepEqual(current.labels.nodes, [{ name: 'Available in dev image' }]);
   assert.equal(comments.length, 1);
 });
 
