@@ -152,13 +152,12 @@ class ProcessUpdateNoticeHelperTests(unittest.TestCase):
         )
         self.assertNotIn("preference_key", unknown)
 
-
-class TemplateConfigReadOffloadTests(unittest.TestCase):
     def test_service_catalog_endpoints_dispatch_template_reads(self):
         template_path = str(
             Path(__file__).resolve().parents[1] / "utils" / "dumb_config.json"
         )
         manager = types.SimpleNamespace(default_config_path=template_path, config={})
+        manager.get = lambda key, default=None: manager.config.get(key, default)
         logger = Mock()
         dispatched = []
 
@@ -195,11 +194,12 @@ class TemplateConfigReadOffloadTests(unittest.TestCase):
             all(call[1] == (template_path, logger) for call in template_reads)
         )
 
-    def test_slow_template_read_does_not_block_another_request(self):
+    def test_slow_template_read_does_not_block_event_loop(self):
         template_path = str(
             Path(__file__).resolve().parents[1] / "utils" / "dumb_config.json"
         )
         manager = types.SimpleNamespace(default_config_path=template_path, config={})
+        manager.get = lambda key, default=None: manager.config.get(key, default)
         logger = Mock()
         started = threading.Event()
         release = threading.Event()
