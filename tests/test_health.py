@@ -81,6 +81,65 @@ class HealthRouterTests(unittest.TestCase):
         run.assert_called_once()
         self.assertNotIn("\n", response["details"])
 
+    def test_health_coalesces_concurrent_subprocesses(self):
+        started = threading.Event()
+        release_subprocess = threading.Event()
+        result = types.SimpleNamespace(returncode=0, stderr="")
+
+        def wait_for_release(*_args, **_kwargs):
+            started.set()
+            release_subprocess.wait()
+            return result
+
+        async def run_concurrent_checks():
+            first = asyncio.create_task(health_router.health_check())
+            await asyncio.to_thread(started.wait)
+            remaining = [
+                asyncio.create_task(health_router.health_check()) for _ in range(7)
+            ]
+            await asyncio.sleep(0)
+            release_subprocess.set()
+            return await asyncio.gather(first, *remaining)
+
+        with patch.object(
+            health_router.subprocess, "run", side_effect=wait_for_release
+        ) as run:
+            responses = asyncio.run(run_concurrent_checks())
+
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(responses, [{"status": "healthy"}] * 8)
+
+    def test_health_failure_allows_a_subsequent_retry(self):
+        result = types.SimpleNamespace(returncode=0, stderr="")
+
+        async def run_failed_checks():
+            checks = [
+                asyncio.create_task(health_router.health_check()) for _ in range(8)
+            ]
+            return await asyncio.gather(*checks, return_exceptions=True)
+
+        with patch.object(
+            health_router.subprocess,
+            "run",
+            side_effect=RuntimeError("fixture failure"),
+        ) as run:
+            failures = asyncio.run(run_failed_checks())
+            self.assertEqual(run.call_count, 1)
+            self.assertTrue(
+                all(
+                    isinstance(error, health_router.HTTPException)
+                    and error.status_code == 500
+                    for error in failures
+                )
+            )
+
+            run.side_effect = None
+            run.return_value = result
+            self.assertEqual(
+                asyncio.run(health_router.health_check()), {"status": "healthy"}
+            )
+            self.assertEqual(run.call_count, 2)
+
     def test_health_maps_timeout_to_504(self):
         with patch.object(
             health_router.subprocess,
