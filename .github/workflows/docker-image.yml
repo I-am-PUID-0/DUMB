@@ -874,6 +874,9 @@ jobs:
           fi
 
   published-issues:
+    concurrency:
+      group: dumb-delivery-issues
+      queue: max
     needs: [setup, build-and-push, release]
     if: >-
       !cancelled() && needs.build-and-push.result == 'success' &&
@@ -895,3 +898,29 @@ jobs:
           RELEASE_VERSION: ${{ needs.setup.outputs.VERSION }}
           DEV_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
         run: node scripts/issue-lifecycle.mjs publish
+
+  delivery-board:
+    needs: published-issues
+    if: >-
+      !cancelled() && needs.published-issues.result == 'success' &&
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: dumb-delivery-board
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Move published changes to the testing column
+        env:
+          PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
+        run: node scripts/delivery-board.mjs --apply

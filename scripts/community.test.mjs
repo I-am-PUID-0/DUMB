@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { featureVotes, syncVotes, incidentPlan, monitors, reconcile } from './community.mjs';
+import { readVoteReport, featureVotes, syncVotes, incidentPlan, monitors, reconcile } from './community.mjs';
 
 const repo = 'I-am-PUID-0/DUMB';
 const dashboard = 'I-am-PUID-0/dmbdb';
@@ -136,5 +136,30 @@ test('an incomplete second page cannot apply already queued vote edits', async (
     };
     await assert.rejects(syncVotes(new Map([[key, 2]]), graphql, true), fail ? /unavailable/ : /cursor/);
     assert.deepEqual(calls, ['query','query']);
+  }
+});
+
+test('a rejected token restarts the preview anonymously without partial data or credential output', async () => {
+  for (const status of [401, 403]) {
+    const calls = [], warnings = [];
+    const votes = await readVoteReport('fixture', false, async (path, options) => {
+      calls.push([path.includes(dashboard), options?.token]);
+      if (!options) return [{ number: 31, reactions: { '+1': 1 } }];
+      if (path.includes(dashboard)) throw Object.assign(Error('fixture'), { status });
+      return [{ number: 32, reactions: { '+1': 2 } }];
+    }, line => warnings.push(line));
+    assert.deepEqual([...votes], [[repo + '#31', 1], [dashboard + '#31', 1]]);
+    assert.deepEqual(calls, [[false, 'fixture'], [true, 'fixture'], [false, undefined], [true, undefined]]);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].includes(String(status)) && !warnings[0].includes('fixture'));
+  }
+});
+
+test('no fallback on apply, missing credentials or unrelated service errors', async () => {
+  for (const [token, apply, status] of [['fixture', true, 401], [undefined, false, 403], ['fixture', false, 503]]) {
+    const error = Object.assign(Error('response'), { status });
+    let attempts = 0;
+    await assert.rejects(readVoteReport(token, apply, async () => { attempts++; throw error; }), error);
+    assert.equal(attempts, 1);
   }
 });
