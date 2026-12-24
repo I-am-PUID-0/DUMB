@@ -184,22 +184,23 @@ def post(path, message):
     raise RuntimeError("Unconfirmed Discord delivery")
 
 
-def read_note(ref, commit):
-    # Reading the notes tree avoids treating a failed notes-show as "not sent".
-    notes = {
-        line.split()[1]: line.split()[0]
-        for line in git("notes", "--ref=" + ref, "list").splitlines()
-    }
-    if commit not in notes:
-        return None
-    note = json.loads(git("cat-file", "blob", notes[commit]))
-    if (
-        not SHA.fullmatch(note["frontend"])
-        or note["state"] not in {"pending", "sent"}
-        or not note["run"].isdigit()
-    ):
-        raise ValueError("Unexpected announcement receipt")
-    return note
+def read_note(ref, head):
+    # Each channel has one ledger, anchored to its first publication. Read the
+    # confirmed baseline independently of later, unannounced tags or attempts.
+    listing = git("notes", "--ref=" + ref, "list")
+    if not listing:
+        return head, None
+    blob, anchor = listing.split()
+    ledger = json.loads(git("cat-file", "blob", blob))
+    if ledger["pending"] is not None:
+        raise ValueError("Inspect pending receipt before any further delivery")
+    previous = ledger["sent"]
+    if previous is not None:
+        image = previous["image"]
+        if not SHA.fullmatch(image["backend"]) or not SHA.fullmatch(image["frontend"]):
+            raise ValueError("Unexpected announcement receipt")
+        git("merge-base", "--is-ancestor", image["backend"], head)
+    return anchor, previous
 
 
 def announce(env, webhook):
@@ -227,18 +228,22 @@ def announce(env, webhook):
     if branch == "dev" and git("tag", "--list", "dev-build"):
         old_tag = git("rev-parse", dev_tag)
         git("merge-base", "--is-ancestor", old_tag, head)
-    existing = read_note(ref, head)
-    if existing:
-        if existing["state"] == "pending":
-            raise ValueError("Inspect pending receipt")
-        # A new build of the same code can refresh bundled dependencies.
-        if branch == "master" or existing["run"] == run:
-            print("This publication was already announced.")
-            return
-        if int(existing["run"]) > int(run):
-            raise ValueError("A newer build was already announced")
-
-    if old_tag:
+    anchor, previous = read_note(ref, head)
+    digests = [env["AMD64_DIGEST"], env["ARM64_DIGEST"]]
+    if not all(re.fullmatch(r"sha256:[a-f0-9]{64}", item) for item in digests):
+        raise ValueError("Expected published platform digests")
+    identity = {"backend": head, "frontend": frontend, "digests": digests}
+    lease = f"--force-with-lease={dev_tag}:{old_tag}"
+    if previous and previous["image"] == identity:
+        # An operator may have reconciled the receipt after Discord confirmed
+        # all parts but the atomic Git update failed. Repair only this tag.
+        if branch == "dev" and old_tag != head:
+            git("push", lease, "origin", f"{head}:{dev_tag}")
+        print("This publication was already announced.")
+        return
+    if previous:
+        base = previous["image"]["backend"]
+    elif old_tag:
         base = git("rev-parse", dev_tag + "^{commit}")
     else:
         tag = git(
@@ -252,20 +257,25 @@ def announce(env, webhook):
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", tag):
             raise ValueError("Unexpected release baseline")
         base = git("rev-parse", f"refs/tags/{tag}^{{commit}}")
-    previous = read_note(ref, base)
-    before = previous["frontend"] if previous and previous["state"] == "sent" else None
+    before = previous["image"]["frontend"] if previous else None
     batch = messages(lines(env, base, before), env["DISCORD_ROLE"])
 
     # A single serialized publisher owns this ref. Claim before the first POST
     # and never force-push a receipt: duplicate delivery is worse than a pause.
     def record(state):
-        note = json.dumps({"state": state, "frontend": frontend, "run": run})
-        git("notes", "--ref=" + ref, "add", "-f", "-m", note, head)
+        receipt = {"image": identity, "run": run}
+        note = json.dumps(
+            {
+                "sent": receipt if state == "sent" else previous,
+                "pending": receipt if state == "pending" else None,
+            }
+        )
+        git("notes", "--ref=" + ref, "add", "-f", "-m", note, anchor)
         if branch == "dev" and state == "sent":
             git(
                 "push",
                 "--atomic",
-                f"--force-with-lease={dev_tag}:{old_tag}",
+                lease,
                 "origin",
                 ref,
                 f"{head}:{dev_tag}",

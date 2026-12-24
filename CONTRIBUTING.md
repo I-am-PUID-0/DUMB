@@ -200,13 +200,20 @@ commits, not the current branch tip. The message links the build summary for
 dependency-only rebuilds.
 
 Delivery receipts live in `refs/notes/dumb-discord-dev` and
-`refs/notes/dumb-discord-master`, keyed by backend commit. The workflow records
-`pending` before posting and `sent` after Discord confirms all parts. Only
+`refs/notes/dumb-discord-master`. Each has one note anchored to the first
+publication, with the last confirmed `sent` receipt retained while a new batch
+is `pending`. A receipt identifies the backend, dashboard and both platform
+digests. An identical artifact is not replayed. A rebuild with changed
+artifacts is a new announcement, even in the same workflow run. Only
 explicit rate-limit refusals retry automatically. For uncertain delivery,
 check the run's confirmed part count and the actual channel **before** any
 retry. Reconcile missing parts manually and correct the receipt only after
-verification. Never reset a pending receipt just to force another post.
-Development advances `dev-build` with the final receipt, not on a partial send.
+verification. A pending receipt blocks the entire channel, not just that
+commit. For confirmed delivery, copy `pending` to `sent` and set `pending` to
+`null` in that note. Never clear pending just to force another post.
+Development advances `dev-build` with the final receipt. Rerunning the
+announcement job with identical artifacts can repair a stale tag without
+replaying messages; the publisher refuses to move it backwards.
 
 For a temporary troubleshooting image, the repository owner can manually run
 **Build diagnostic image** from `dev` and choose the published `dev` or `latest`

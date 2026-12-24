@@ -23,6 +23,8 @@ def environment(branch="dev"):
         "GITHUB_REPOSITORY": publish.BACKEND,
         "GITHUB_SHA": HEAD,
         "GITHUB_RUN_ID": "15",
+        "AMD64_DIGEST": "sha256:" + "1" * 64,
+        "ARM64_DIGEST": "sha256:" + "2" * 64,
         "GITHUB_REF_NAME": branch,
         "GITHUB_REF": "refs/heads/" + branch,
         "VERSION": "2.1.0",
@@ -162,15 +164,106 @@ class Announcements(unittest.TestCase):
             publish.announce(environment(), URL)
         self.assertEqual(len(records), 1)
         post.reset_mock()
-        for state in ("pending", "sent"):
-            receipt = {"state": state, "frontend": FRONT, "run": "15"}
-            with patch.object(publish, "read_note", return_value=receipt):
-                if state == "pending":
-                    with self.assertRaises(ValueError):
-                        publish.announce(environment(), URL)
-                else:
-                    publish.announce(environment(), URL)
-        post.assert_not_called()
+        ledger = json.loads(
+            next(c.args[-2] for c in git.call_args_list if "add" in c.args)
+        )
+        self.assertIsNotNone(ledger["pending"])
+        self.assertIsNone(ledger["sent"])
+
+    def test_pending_blocks_later_builds_and_preserves_confirmed_baseline(self):
+        env = environment()
+        previous = {
+            "run": "14",
+            "image": {
+                "backend": BASE,
+                "frontend": FRONT,
+                "digests": [env["AMD64_DIGEST"], env["ARM64_DIGEST"]],
+            },
+        }
+        ledger = {"sent": previous, "pending": None}
+        writes = []
+
+        def execute(*args):
+            if args[0] == "rev-parse":
+                return HEAD
+            if args[0] == "notes":
+                if args[-1] == "list":
+                    return BASE + " " + BASE
+                writes.append(json.loads(args[-2]))
+                self.assertEqual(args[-1], BASE)
+            if args[0] == "cat-file":
+                return json.dumps(ledger)
+            return ""
+
+        with (
+            patch.object(publish, "git", side_effect=execute),
+            patch.object(publish, "post", side_effect=TimeoutError) as post,
+            patch.object(publish, "lines", return_value=["announcement"]) as lines,
+        ):
+            with self.assertRaises(TimeoutError):
+                publish.announce(env, URL)
+            lines.assert_called_once_with(env, BASE, FRONT)
+            self.assertEqual(writes[0]["sent"], previous)
+            ledger.update(writes[0])
+            ledger["pending"]["image"]["backend"] = "d" * 40
+            with self.assertRaisesRegex(ValueError, "pending"):
+                publish.announce(env, URL)
+            self.assertEqual(post.call_count, 1)
+            self.assertEqual(len(writes), 1)
+
+    def test_artifact_identity_not_run_id_controls_replay_and_tag_recovery(self):
+        env = environment()
+        previous = {
+            "run": "15",
+            "image": {
+                "backend": HEAD,
+                "frontend": FRONT,
+                "digests": [env["AMD64_DIGEST"], env["ARM64_DIGEST"]],
+            },
+        }
+
+        def execute(*args):
+            if args[0] == "rev-parse":
+                return HEAD if args[1] == "HEAD" else BASE
+            if args[0] == "tag":
+                return "dev-build"
+            return ""
+
+        with (
+            patch.object(publish, "git", side_effect=execute) as git,
+            patch.object(publish, "read_note", return_value=(HEAD, previous)),
+            patch.object(publish, "post") as post,
+            patch.object(publish, "lines", return_value=["announcement"]) as lines,
+        ):
+            publish.announce(dict(env, GITHUB_RUN_ID="16"), URL)
+            post.assert_not_called()
+            git.assert_any_call("merge-base", "--is-ancestor", BASE, HEAD)
+            git.assert_any_call(
+                "push",
+                "--force-with-lease=refs/tags/dev-build:" + BASE,
+                "origin",
+                HEAD + ":refs/tags/dev-build",
+            )
+            publish.announce(dict(env, FRONTEND_SHA=BASE), URL)
+            publish.announce(dict(env, ARM64_DIGEST="sha256:" + "3" * 64), URL)
+            self.assertEqual(post.call_count, 2)
+            self.assertEqual(lines.call_args.args[1:], (HEAD, FRONT))
+
+    def test_stable_uses_last_confirmed_receipt_not_intervening_tag(self):
+        env = environment("master")
+        sent = {
+            "run": "12",
+            "image": {"backend": BASE, "frontend": FRONT, "digests": []},
+        }
+        with (
+            patch.object(publish, "git", return_value=HEAD) as git,
+            patch.object(publish, "read_note", return_value=(BASE, sent)),
+            patch.object(publish, "post"),
+            patch.object(publish, "lines", return_value=["announcement"]) as lines,
+        ):
+            publish.announce(env, URL)
+            lines.assert_called_once_with(env, BASE, FRONT)
+            self.assertNotIn("describe", [c.args[0] for c in git.call_args_list])
 
     def test_publication_jobs_only_use_trusted_sources(self):
         jobs = yaml.safe_load(
@@ -185,6 +278,12 @@ class Announcements(unittest.TestCase):
             self.assertFalse(jobs[job]["steps"][0]["with"]["persist-credentials"])
             self.assertIn("build-and-push", jobs[job]["needs"])
             self.assertIn("fetch-latest-tags", jobs[job]["needs"])
+            for arch in ("amd64", "arm64"):
+                self.assertIn("build-" + arch + "-digest", jobs[job]["needs"])
+                self.assertEqual(
+                    jobs[job]["steps"][-1]["env"][arch.upper() + "_DIGEST"],
+                    "${{ needs.build-" + arch + "-digest.outputs.digest }}",
+                )
             self.assertIn(
                 "python3 scripts/announce_image.py", jobs[job]["steps"][-1]["run"]
             )

@@ -764,7 +764,7 @@ jobs:
           fi
 
   announce:
-    needs: [release, build-and-push, setup, fetch-latest-tags]
+    needs: [release, build-and-push, setup, fetch-latest-tags, build-amd64-digest, build-arm64-digest]
     if: >-
       github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/master' &&
       needs.release.outputs.release_exists == 'false' &&
@@ -793,6 +793,8 @@ jobs:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: credential.https://github.com.helper
           GIT_CONFIG_VALUE_0: '!gh auth git-credential'
+          AMD64_DIGEST: ${{ needs.build-amd64-digest.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.build-arm64-digest.outputs.digest }}
           FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
@@ -804,7 +806,7 @@ jobs:
 
   # Also permit GitHub Actions (the scheduled dependency refresh dispatch).
   announce-dev:
-    needs: [build-and-push, setup, fetch-latest-tags]
+    needs: [build-and-push, setup, fetch-latest-tags, build-amd64-digest, build-arm64-digest]
     if: >-
       github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
       github.event_name == 'workflow_dispatch' &&
@@ -831,6 +833,8 @@ jobs:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: credential.https://github.com.helper
           GIT_CONFIG_VALUE_0: '!gh auth git-credential'
+          AMD64_DIGEST: ${{ needs.build-amd64-digest.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.build-arm64-digest.outputs.digest }}
           FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
