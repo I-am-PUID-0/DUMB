@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.12">
+    <meta name="dumb-docs-package-version" content="1.27.14">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="84692d91a99e6d79661d190503ba2e6c82bb3643">
-    <meta name="dumb-docs-release-tag" content="1.27.12">
+    <meta name="dumb-docs-build-commit" content="30011cd43d25abd06af13124b0d87f28f4219bb8">
+    <meta name="dumb-docs-release-tag" content="1.27.14">
   
 
     
@@ -6396,6 +6396,31 @@ exact image; selecting a frontend commit alone does not pin the backend.</p>
 <li>If it persists, check DUMB API logs for errors</li>
 </ul>
 <h2 id="services">Services<a class="headerlink" href="#services" title="Permanent link">&para;</a></h2>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h3 id="how-do-i-collect-a-startup-or-memory-sample-without-sharing-my-logs">How do I collect a startup or memory sample without sharing my logs?<a class="headerlink" href="#how-do-i-collect-a-startup-or-memory-sample-without-sharing-my-logs" title="Permanent link">&para;</a></h3>
+<p>If a maintainer asks for a diagnostic run, use the exact <code>dumb-diagnostics</code> image
+and digest they provide in a <strong>separate test stack</strong>. Use the <a href="../../deployment/docker/">Docker setup
+guide</a> with separate test volumes, no production
+credentials or live databases, and a different container name. Never start two
+containers against the same configuration or data directories. The diagnostic
+image uses a snapshot of an already published DUMB image and adds a local
+command, not a new port, dashboard or remote telemetry service.</p>
+<p>The sampler needs no published ports. Omit the normal stack’s port mappings,
+or choose an unused host port if you need the test dashboard (for example,
+<code>127.0.0.1:13005:3005</code> instead of <code>3005:3005</code>).</p>
+<p>With the test container named <code>dumb-test</code>, run the following. Omit <code>sudo</code> if
+your account can already run Docker commands directly.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>dumb-test<span class="w"> </span>dumb-snapshot<span class="w"> </span>--samples<span class="w"> </span><span class="m">6</span><span class="w"> </span>--interval<span class="w"> </span><span class="m">5</span>
+</code></pre></div>
+<p>Each line shows startup phase, expected service and startup failure counts,
+process and thread counts and summed resident memory in MiB. Shared memory can
+be counted more than once; compare trends, not the total against a hard limit.
+An unknown phase means no recognised startup state was available. Review the
+output before sharing just those lines and the diagnostic image digest. Do not
+attach environment dumps, complete logs or configuration files. Stop the test
+stack afterwards; keep your usual image for normal use.</p>
+</div>
 <h3 id="how-do-i-access-service-uis">How do I access service UIs?<a class="headerlink" href="#how-do-i-access-service-uis" title="Permanent link">&para;</a></h3>
 <p>Open the service page's <strong>Embedded UI</strong> tab. The dashboard selects the route for that exact service instance. Direct native-port access requires an explicitly published Docker port; a configured listener alone is not reachable from the host.</p>
 <p>See <a href="../../features/embedded-ui/">Embedded service UIs</a> for routing and access protection.</p>
@@ -6405,8 +6430,8 @@ until the container reaches its PID limit. New process and thread creation then
 fails, affecting unrelated services and health checks.</p>
 <p>Inspect the PID usage and exited processes while the container still accepts
 commands:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>&lt;container&gt;<span class="w"> </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s1">'cat /sys/fs/cgroup/pids.current /sys/fs/cgroup/pids.max'</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>&lt;container&gt;<span class="w"> </span>ps<span class="w"> </span>-eo<span class="w"> </span>pid,ppid,stat,comm
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>&lt;container&gt;<span class="w"> </span>sh<span class="w"> </span>-c<span class="w"> </span><span class="s1">'cat /sys/fs/cgroup/pids.current /sys/fs/cgroup/pids.max'</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>&lt;container&gt;<span class="w"> </span>ps<span class="w"> </span>-eo<span class="w"> </span>pid,ppid,stat,comm
 </code></pre></div>
 <p>Repeated <code>Z</code> process states with parent PID <code>1</code> and increasing PID usage are
 consistent with this failure. Update to a DUMB image containing the container
@@ -6506,11 +6531,11 @@ service configuration and databases when recreating the container.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.12</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.12">Release notes</a>
+              <span>Documentation release 1.27.14</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.14">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;84692d91a99e6d79661d190503ba2e6c82bb3643" title="Documentation source commit 84692d91a99e6d79661d190503ba2e6c82bb3643">Source 84692d91</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;30011cd43d25abd06af13124b0d87f28f4219bb8" title="Documentation source commit 30011cd43d25abd06af13124b0d87f28f4219bb8">Source 30011cd4</a>
             
             
           </div>
