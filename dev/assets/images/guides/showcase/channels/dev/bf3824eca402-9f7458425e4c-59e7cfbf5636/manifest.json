@@ -1,0 +1,537 @@
+{
+  "schema_version": 2,
+  "complete": true,
+  "kind": "product-showcase",
+  "channel": "dev",
+  "frontend": {
+    "commit": "9f7458425e4c6e64856032e05688ade4840e0787",
+    "ref": "dev",
+    "repository": "https://github.com/I-am-PUID-0/dmbdb",
+    "tag": null,
+    "version": "1.94.0"
+  },
+  "backend": {
+    "commit": "bf3824eca4022b56fab35ae564180fcd09afff0a",
+    "ref": "dev",
+    "repository": "https://github.com/I-am-PUID-0/DUMB",
+    "tag": null,
+    "version": "2.27.0"
+  },
+  "captured_at": "2026-12-24T12:00:00.451Z",
+  "scope": "Actual source-pinned frontend with example API data and an isolated Sonarr. Recorded actions play at their captured speed. No reconstructed UI, narration or implied live operation.",
+  "viewport": {
+    "width": 1920,
+    "height": 1280
+  },
+  "duration_seconds": 30,
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "input_package_manifest_sha256": "842db2204d9b8ebcfe14bd0fe4bada297e79588e558aa60cc550aa4aacccff1e",
+  "plan_sha256": "a83cce4560b47a33a1ff54f71cb76a9fafcc3b9a14089cbcdb5eb343c6b1765e",
+  "showcase_plan_sha256": "76b9d3e16620af06b3f7184b3b0094ca8d2943eb4f308ffbb099cabfe74faeea",
+  "catalog_sha256": "5291ed23519645f646c7b6c67cfa5ddaac4550049e3940cd29f241d7eb497b2a",
+  "dataset_sha256": "7f52c30bd48e7c312401013a1c3d4a6388da3272df454f971c013aed7265010c",
+  "tooling_sha256": "b7aa9a336207c6ba66dde95b6d21dd63f359b79a2fd88a4e4d12af8a666f2308",
+  "renderer_sha256": "ae7f76142d9f75a5c7656a827c26b36af0cc6fc679135bbde65fed47e916fd9e",
+  "scenes": [
+    {
+      "id": "dashboard",
+      "duration_seconds": 4,
+      "scenario": "dashboard-expanded",
+      "kind": "video",
+      "chapter": "Expand service cards",
+      "chapter_offset_seconds": 0,
+      "label": "Check the health of your stack",
+      "description": "Expand the service cards to see versions, ports and restart settings."
+    },
+    {
+      "id": "connections",
+      "duration_seconds": 5.5,
+      "scenario": "live-service-map",
+      "kind": "video",
+      "chapter": "Inspect dependency paths",
+      "chapter_offset_seconds": 0,
+      "label": "See what Sonarr depends on",
+      "description": "Switch from the live map to Dependency paths to trace the connection from InfiniDysk to Sonarr."
+    },
+    {
+      "id": "embedded",
+      "duration_seconds": 5,
+      "scenario": "embedded-sonarr",
+      "kind": "video",
+      "chapter": "Open Sonarr inside DUMB",
+      "chapter_offset_seconds": 0,
+      "label": "Open Sonarr inside DUMB",
+      "description": "Select Embedded UI to open Sonarr in the same tab. This example uses an empty library."
+    },
+    {
+      "id": "logs",
+      "duration_seconds": 5,
+      "scenario": "service-logs",
+      "kind": "video",
+      "chapter": "Isolate a warning",
+      "chapter_offset_seconds": 0,
+      "label": "Find the connection warning",
+      "description": "Filter the series log by Warning to find the message about the download client."
+    },
+    {
+      "id": "updates",
+      "duration_seconds": 5,
+      "scenario": "updates",
+      "kind": "video",
+      "chapter": "Check for updates without installing",
+      "chapter_offset_seconds": 0,
+      "label": "Compare versions before updating",
+      "description": "Check for an available Sonarr update and compare versions without installing it."
+    },
+    {
+      "id": "policies",
+      "duration_seconds": 5.5,
+      "scenario": "settings-service-policies",
+      "kind": "video",
+      "chapter": "Review the Sonarr instance policy without saving changes",
+      "chapter_offset_seconds": 0.4,
+      "label": "Review Sonarr’s restart policy",
+      "description": "Select Sonarr in Service Policies to inspect its update, restart and logging settings."
+    }
+  ],
+  "inputs": [
+    {
+      "path": "dark/dashboard-expanded.webm",
+      "scenario": "dashboard-expanded",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "8328d3ba5b4e1a9e53341cb4489fc7317d29fee8d00b5da053703fea9c7a0e28",
+      "bytes": 2425175,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Expand service cards",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 1.6,
+      "source_end_seconds": 5.6,
+      "source_duration_seconds": 11.04,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/live-service-map.webm",
+      "scenario": "live-service-map",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "e1fb37273c1a5d8c983f2acc93c5fc35f710957981cfedde3036d8fd99ab3f00",
+      "bytes": 3237228,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Inspect dependency paths",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 5.6,
+      "source_end_seconds": 11.1,
+      "source_duration_seconds": 19.88,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/embedded-sonarr.webm",
+      "scenario": "embedded-sonarr",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "8a6fb122806ee579096bc01da52f3823479ab58dfd13f467bed03a9a2006b10f",
+      "bytes": 916936,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Open Sonarr inside DUMB",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 1.7,
+      "source_end_seconds": 6.7,
+      "source_duration_seconds": 10.08,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/service-logs.webm",
+      "scenario": "service-logs",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "68e3ba0c48a95e9d981b263ba44abeb39069c31e88be1c556d1137c53dc51207",
+      "bytes": 2380155,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Isolate a warning",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 10.1,
+      "source_end_seconds": 15.1,
+      "source_duration_seconds": 24.92,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/updates.webm",
+      "scenario": "updates",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "34cedf35d9b809ac2e1285324b68ae14d5e74e8e1e403c35d2b2a85e071d573b",
+      "bytes": 2159295,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Check for updates without installing",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 10.1,
+      "source_end_seconds": 15.1,
+      "source_duration_seconds": 21.08,
+      "playback_rate": 1
+    },
+    {
+      "path": "dark/settings-service-policies.webm",
+      "scenario": "settings-service-policies",
+      "kind": "video",
+      "theme": "dark",
+      "sha256": "5d56266404a0931b26203f90d8113b07d73d5fd48152d18100e0ed5675bc8df2",
+      "bytes": 2184690,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Review the Sonarr instance policy without saving changes",
+      "chapter_offset_seconds": 0.4,
+      "source_start_seconds": 4.7,
+      "source_end_seconds": 10.2,
+      "source_duration_seconds": 12.76,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/dashboard-expanded.webm",
+      "scenario": "dashboard-expanded",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "3f4f310c47854b02887f5d73ae436c40d3984c7b1ec11732c640ff14ce96b20c",
+      "bytes": 2418015,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Expand service cards",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 1.6,
+      "source_end_seconds": 5.6,
+      "source_duration_seconds": 11.12,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/live-service-map.webm",
+      "scenario": "live-service-map",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "0e83c8b82f8c7539fec666e552f519f0fc5863fb86816f5946a4c1c19d00b514",
+      "bytes": 3275351,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Inspect dependency paths",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 5.6,
+      "source_end_seconds": 11.1,
+      "source_duration_seconds": 19.8,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/embedded-sonarr.webm",
+      "scenario": "embedded-sonarr",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "d0ab1d404205ab7ebf09a0196aee4fb35738b86410042e056b17ede451409dae",
+      "bytes": 1022695,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Open Sonarr inside DUMB",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 1.7,
+      "source_end_seconds": 6.7,
+      "source_duration_seconds": 10.08,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/service-logs.webm",
+      "scenario": "service-logs",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "c88e2c7e62d2e96ec4ca2db7c76679f0e04a59d8440056b7f406fdfe3f8faa4f",
+      "bytes": 2589851,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Isolate a warning",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 10,
+      "source_end_seconds": 15,
+      "source_duration_seconds": 24.92,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/updates.webm",
+      "scenario": "updates",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "a4f16814c60eef2cc1065cb1be813a97bf68fbc127daba2f1754c07e47c7fd65",
+      "bytes": 2424486,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Check for updates without installing",
+      "chapter_offset_seconds": 0,
+      "source_start_seconds": 10.2,
+      "source_end_seconds": 15.2,
+      "source_duration_seconds": 21.12,
+      "playback_rate": 1
+    },
+    {
+      "path": "light/settings-service-policies.webm",
+      "scenario": "settings-service-policies",
+      "kind": "video",
+      "theme": "light",
+      "sha256": "92e8cd704b869468bcd24b62de88b99e186048cefdc67fd32990c63bc4fdccc6",
+      "bytes": 2293036,
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "chapter": "Review the Sonarr instance policy without saving changes",
+      "chapter_offset_seconds": 0.4,
+      "source_start_seconds": 4.7,
+      "source_end_seconds": 10.2,
+      "source_duration_seconds": 12.72,
+      "playback_rate": 1
+    }
+  ],
+  "recordings": [
+    {
+      "theme": "dark",
+      "duration_seconds": 30,
+      "raw_duration_seconds": 32.08,
+      "leading_trim_seconds": 2.0799999999999983,
+      "animation": {
+        "frames": 174,
+        "duration_seconds": 29.999
+      },
+      "scene_timing": [
+        {
+          "id": "dashboard",
+          "at_seconds": 0.41234990900000024,
+          "source_start_seconds": 1.6,
+          "source_end_seconds": 5.6537,
+          "playback_rate": 1
+        },
+        {
+          "id": "connections",
+          "at_seconds": 4.025857985,
+          "source_start_seconds": 5.6,
+          "source_end_seconds": 11.0989,
+          "playback_rate": 1
+        },
+        {
+          "id": "embedded",
+          "at_seconds": 9.524688745999999,
+          "source_start_seconds": 1.7,
+          "source_end_seconds": 6.7002,
+          "playback_rate": 1
+        },
+        {
+          "id": "logs",
+          "at_seconds": 14.521633882999998,
+          "source_start_seconds": 10.1,
+          "source_end_seconds": 15.0966,
+          "playback_rate": 1
+        },
+        {
+          "id": "updates",
+          "at_seconds": 19.521967489999998,
+          "source_start_seconds": 10.1,
+          "source_end_seconds": 15.0979,
+          "playback_rate": 1
+        },
+        {
+          "id": "policies",
+          "at_seconds": 24.520978855000003,
+          "source_start_seconds": 4.7,
+          "source_end_seconds": 10.2004,
+          "playback_rate": 1
+        }
+      ],
+      "errors": []
+    },
+    {
+      "theme": "light",
+      "duration_seconds": 30,
+      "raw_duration_seconds": 32.04,
+      "leading_trim_seconds": 2.039999999999999,
+      "animation": {
+        "frames": 172,
+        "duration_seconds": 29.999
+      },
+      "scene_timing": [
+        {
+          "id": "dashboard",
+          "at_seconds": 0.39677001599999495,
+          "source_start_seconds": 1.6,
+          "source_end_seconds": 5.6496,
+          "playback_rate": 1
+        },
+        {
+          "id": "connections",
+          "at_seconds": 4.029552275999995,
+          "source_start_seconds": 5.6,
+          "source_end_seconds": 11.0984,
+          "playback_rate": 1
+        },
+        {
+          "id": "embedded",
+          "at_seconds": 9.526568211999999,
+          "source_start_seconds": 1.7,
+          "source_end_seconds": 6.6975,
+          "playback_rate": 1
+        },
+        {
+          "id": "logs",
+          "at_seconds": 14.530497193000002,
+          "source_start_seconds": 10,
+          "source_end_seconds": 14.9976,
+          "playback_rate": 1
+        },
+        {
+          "id": "updates",
+          "at_seconds": 19.528379109000003,
+          "source_start_seconds": 10.2,
+          "source_end_seconds": 15.1976,
+          "playback_rate": 1
+        },
+        {
+          "id": "policies",
+          "at_seconds": 24.525816594000002,
+          "source_start_seconds": 4.7,
+          "source_end_seconds": 10.198,
+          "playback_rate": 1
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "files": [
+    {
+      "path": "dark/hero.mp4",
+      "theme": "dark",
+      "role": "video",
+      "kind": "video",
+      "media_type": "video/mp4",
+      "sha256": "6451ba2193e944e42300e21e8536102f0149ee275f5c43eb4b4fbba2d3ff7616",
+      "bytes": 3923824,
+      "duration_seconds": 30,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "dark/poster.webp",
+      "theme": "dark",
+      "role": "poster",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "2fa8280cc43c5d1e94fda4b91c52d1b90b458d45e5de90a0de2a892027a25ba9",
+      "bytes": 187452,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "dark/animated.webp",
+      "theme": "dark",
+      "role": "animated",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "d421cd03effc082f9c2344503f89b468fcd793b9a494b14f03a2d3737d12b732",
+      "bytes": 1674540,
+      "viewport": {
+        "width": 1280,
+        "height": 854
+      }
+    },
+    {
+      "path": "light/hero.mp4",
+      "theme": "light",
+      "role": "video",
+      "kind": "video",
+      "media_type": "video/mp4",
+      "sha256": "5880ec92939e89a02b26c94ddecd3a9d4478870dbb63f82516ac9a91465e73a3",
+      "bytes": 4297166,
+      "duration_seconds": 30,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "light/poster.webp",
+      "theme": "light",
+      "role": "poster",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "82765fe1e848dc68a3568aab0250725c23444e7ccc25fd6f8dc065d54768a99c",
+      "bytes": 181664,
+      "viewport": {
+        "width": 1920,
+        "height": 1280
+      }
+    },
+    {
+      "path": "light/animated.webp",
+      "theme": "light",
+      "role": "animated",
+      "kind": "image",
+      "media_type": "image/webp",
+      "sha256": "20c343d58d34aa900fde321ce077d81dda407fc328144467ed214125fdb0bbff",
+      "bytes": 1706368,
+      "viewport": {
+        "width": 1280,
+        "height": 854
+      }
+    },
+    {
+      "path": "captions.vtt",
+      "role": "captions",
+      "kind": "text",
+      "media_type": "text/vtt",
+      "sha256": "e51f4b8464a17a1c7a8c13074894bdaddb246062a632ffcaef1a0af8cee9beff",
+      "bytes": 924
+    },
+    {
+      "path": "chapters.vtt",
+      "role": "chapters",
+      "kind": "text",
+      "media_type": "text/vtt",
+      "sha256": "8d40cfbc0df33e5800864aa3d0e070e1c2627c23cd57f8d2df883b2b4810c156",
+      "bytes": 423
+    },
+    {
+      "path": "transcript.txt",
+      "role": "transcript",
+      "kind": "text",
+      "media_type": "text/plain",
+      "sha256": "c3784cc93c305871fa18c0d894b6b6cb0b0c64dc42da0051fd60a38f0399db83",
+      "bytes": 873
+    }
+  ],
+  "errors": []
+}
