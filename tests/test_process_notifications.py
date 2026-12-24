@@ -469,6 +469,78 @@ class ProcessNotificationTests(unittest.TestCase):
         )
         self.assertNotIn("Example", handler.process_names)
 
+    def test_stop_cleans_original_logger_after_registry_removal(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        original_logger = Mock()
+        handler.subprocess_loggers["Example"] = original_logger
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._process_group_alive = Mock(return_value=False)
+        handler._update_running_processes_file = Mock()
+
+        def signal_and_reap(*_args, **_kwargs):
+            handler.process_names.pop("Example", None)
+            return 1234
+
+        handler._signal_process_group = Mock(side_effect=signal_and_reap)
+        with (
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+        ):
+            self.assertIs(handler.stop_process("Example"), True)
+
+        original_logger.stop_logging_stdout.assert_called_once_with()
+        original_logger.stop_monitoring_stderr.assert_called_once_with()
+        self.assertNotIn("Example", handler.subprocess_loggers)
+
+    def test_stop_does_not_clean_replacement_logger(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        original_logger = Mock()
+        replacement_logger = Mock()
+        handler.subprocess_loggers["Example"] = original_logger
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._process_group_alive = Mock(return_value=False)
+        handler._update_running_processes_file = Mock()
+
+        def signal_and_replace(*_args, **_kwargs):
+            replacement = Mock(pid=5678)
+            replacement.poll.return_value = None
+            handler.process_names["Example"] = replacement
+            handler.subprocess_loggers["Example"] = replacement_logger
+            return 1234
+
+        handler._signal_process_group = Mock(side_effect=signal_and_replace)
+        with (
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+        ):
+            self.assertIs(handler.stop_process("Example"), True)
+
+        original_logger.stop_logging_stdout.assert_not_called()
+        original_logger.stop_monitoring_stderr.assert_not_called()
+        replacement_logger.stop_logging_stdout.assert_not_called()
+        replacement_logger.stop_monitoring_stderr.assert_not_called()
+        self.assertIs(handler.subprocess_loggers["Example"], replacement_logger)
+
     def test_stop_reports_process_group_that_survives_forced_shutdown(self):
         handler = self._handler_with_process()
         process = handler.process_names["Example"]
@@ -1310,8 +1382,13 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._is_restart_disabled = Mock(return_value=False)
         handler._is_ready_for_healthcheck = Mock(return_value=True)
         handler._is_healthcheck_due = Mock(return_value=True)
-        handler._check_process_health = Mock(
-            return_value=(None, "Application health probe is still running.", True)
+        handler.get_process_health = Mock(
+            return_value={
+                "status": "starting",
+                "healthy": True,
+                "reason": "Application health probe is still running.",
+                "details": {"probe": "application", "pending": True},
+            }
         )
         handler._record_healthcheck_result = Mock()
         handler._set_last_healthcheck_time = Mock()
@@ -1331,8 +1408,84 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._record_healthcheck_result.assert_not_called()
         handler._set_last_healthcheck_time.assert_not_called()
         handler._maybe_schedule_restart.assert_not_called()
+        handler.get_process_health.assert_called_once_with("Example", 123)
         self.assertEqual(state["unhealthy_count"], 2)
         self.assertEqual(state["last_healthcheck_time"], 123.0)
+
+    def test_health_verdict_for_replaced_process_is_discarded(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        old_process = Mock(pid=123)
+        old_process.poll.return_value = None
+        replacement = Mock(pid=456)
+        replacement.poll.return_value = None
+        handler.process_names["Example"] = old_process
+        handler.startup_complete_event.set()
+        handler.wait_for_startup_complete = Mock(return_value=True)
+        handler._get_auto_restart_config = Mock(
+            return_value={"enabled": True, "grace_period_seconds": 0}
+        )
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "restart_on_unhealthy": True,
+                "grace_period_seconds": 0,
+            }
+        )
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._is_ready_for_healthcheck = Mock(return_value=True)
+        handler._is_healthcheck_due = Mock(return_value=True)
+
+        def replace_before_verdict(_name, _pid):
+            handler.process_names["Example"] = replacement
+            return {
+                "status": "unhealthy",
+                "healthy": False,
+                "reason": "old child failed",
+                "details": {"probe": "application"},
+            }
+
+        handler.get_process_health = Mock(side_effect=replace_before_verdict)
+        handler._record_healthcheck_result = Mock()
+        handler._set_last_healthcheck_time = Mock()
+        handler._maybe_schedule_restart = Mock()
+
+        def stop_after_one_check(_seconds):
+            handler.shutting_down = True
+
+        with patch("utils.processes.time.sleep", side_effect=stop_after_one_check):
+            handler.start_auto_restart_monitor()
+            handler.auto_restart_thread.join(timeout=1)
+
+        self.assertFalse(handler.auto_restart_thread.is_alive())
+        handler._record_healthcheck_result.assert_not_called()
+        handler._set_last_healthcheck_time.assert_not_called()
+        handler._maybe_schedule_restart.assert_not_called()
+
+    @patch("utils.processes.notify_event")
+    def test_replacement_threshold_request_is_requeued_after_old_timer_cancels(
+        self, notify_event
+    ):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler._maybe_schedule_restart = Mock()
+        state = handler._get_restart_state("Example")
+        state["pending"] = True
+
+        should_restart = handler._record_healthcheck_result(
+            "Example",
+            False,
+            "replacement unhealthy",
+            {"unhealthy_threshold": 1},
+        )
+
+        self.assertTrue(should_restart)
+        self.assertTrue(state["restart_requested"])
+        handler._requeue_restart_for_replacement("Example")
+        handler._maybe_schedule_restart.assert_called_once_with(
+            "Example", "replacement unhealthy"
+        )
+        notify_event.assert_called_once()
 
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)

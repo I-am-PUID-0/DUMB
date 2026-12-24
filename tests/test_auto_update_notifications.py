@@ -798,6 +798,18 @@ class UpdateNotificationTests(unittest.TestCase):
             updater.process_handler.get_service_readiness.call_count,
             3,
         )
+        self.assertEqual(
+            updater.process_handler.get_service_readiness.call_args_list[0].kwargs,
+            {},
+        )
+        self.assertEqual(
+            updater.process_handler.get_service_readiness.call_args_list[1].kwargs,
+            {},
+        )
+        self.assertEqual(
+            updater.process_handler.get_service_readiness.call_args_list[2].kwargs,
+            {"force_probe": True},
+        )
         self.assertEqual(updater._mark_update_service_ready.call_count, 2)
         updater._mark_update_downtime_started.assert_not_called()
 

@@ -316,6 +316,23 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(identity[0], os.getpid())
         self.assertGreater(identity[1], 0)
 
+    def test_forced_process_health_requests_a_fresh_application_probe(self):
+        monitor = Mock()
+        monitor.check.return_value = {"status": "healthy", "reason": None}
+        self.handler.service_health_monitor = monitor
+        with (
+            patch.object(
+                self.handler,
+                "_get_process_context",
+                return_value=("example", {"enabled": True}),
+            ),
+            patch.object(self.handler, "_collect_config_ports", return_value=[]),
+        ):
+            ProcessHandler.get_process_health(
+                self.handler, "Example", os.getpid(), force_probe=True
+            )
+        self.assertTrue(monitor.check.call_args.kwargs["force"])
+
     def test_shared_probe_timeout_does_not_mark_non_silo_application_healthy(self):
         monitor = Mock()
         monitor.check.side_effect = TimeoutError("probe still in flight")

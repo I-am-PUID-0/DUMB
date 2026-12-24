@@ -7270,8 +7270,15 @@ class Update:
         deadline = time.monotonic() + timeout
         ready_since = None
         last_reason = "Service did not become ready."
+        force_probe = False
         while time.monotonic() < deadline:
-            readiness = self.process_handler.get_service_readiness(process_name)
+            if force_probe:
+                readiness = self.process_handler.get_service_readiness(
+                    process_name, force_probe=True
+                )
+                force_probe = False
+            else:
+                readiness = self.process_handler.get_service_readiness(process_name)
             state = readiness.get("state")
             health_details = readiness.get("health_details")
             if (
@@ -7279,7 +7286,9 @@ class Update:
                 and health_details.get("pending") is True
             ):
                 # A coalesced waiter has no new health observation. Preserve
-                # any ready stabilization window and the observed downtime.
+                # any ready stabilization window and the observed downtime, then
+                # request one independent probe on the next iteration.
+                force_probe = True
                 time.sleep(2)
                 continue
             last_reason = readiness.get("reason") or last_reason

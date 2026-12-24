@@ -97,9 +97,12 @@ class HealthRouterTests(unittest.TestCase):
             remaining = [
                 asyncio.create_task(health_router.health_check()) for _ in range(7)
             ]
-            await asyncio.sleep(0)
-            release_subprocess.set()
-            return await asyncio.gather(first, *remaining)
+            try:
+                await asyncio.sleep(0)
+                release_subprocess.set()
+                return await asyncio.gather(first, *remaining)
+            finally:
+                release_subprocess.set()
 
         with patch.object(
             health_router.subprocess, "run", side_effect=wait_for_release

@@ -290,6 +290,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     result = waiter.result(timeout=2)
                     self.assertEqual(result["status"], "starting")
                     self.assertTrue(result["healthy"])
+                    self.assertTrue(result["details"]["pending"])
                 finally:
                     release_probe.set()
                 self.assertEqual(owner.result(timeout=2)["status"], "healthy")
@@ -569,6 +570,60 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 self.assertEqual(new_probe.result(timeout=2)["status"], "degraded")
                 self.assertEqual(third_probe.result(timeout=2)["status"], "degraded")
 
+                cached = monitor.check(
+                    "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+                )
+                self.assertEqual(cached["status"], "degraded")
+            finally:
+                release_old_probe.set()
+                release_replacement.set()
+
+        self.assertEqual(request.call_count, 2)
+
+    @patch("utils.service_health.requests.request")
+    def test_force_check_starts_a_new_probe_while_old_probe_finishes(self, request):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        old_started = threading.Event()
+        replacement_started = threading.Event()
+        release_old_probe = threading.Event()
+        release_replacement = threading.Event()
+        calls = []
+
+        def blocked_request(*_args, **_kwargs):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                old_started.set()
+                release_old_probe.wait()
+                return FakeResponse(body="Healthy")
+            replacement_started.set()
+            release_replacement.wait()
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            try:
+                old_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(old_started.wait(timeout=2))
+                new_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                    force=True,
+                )
+                self.assertTrue(replacement_started.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+                release_replacement.set()
+                self.assertEqual(new_probe.result(timeout=2)["status"], "degraded")
+                release_old_probe.set()
+                self.assertEqual(old_probe.result(timeout=2)["status"], "healthy")
                 cached = monitor.check(
                     "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
                 )

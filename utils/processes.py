@@ -605,7 +605,12 @@ class ProcessHandler:
                 except (psutil.Error, OSError):
                     pass
                 try:
-                    details = dict(self.get_service_readiness(name))
+                    if force:
+                        details = dict(
+                            self.get_service_readiness(name, force_probe=True)
+                        )
+                    else:
+                        details = dict(self.get_service_readiness(name))
                 except Exception as error:
                     self.logger.warning(
                         "Readiness probe failed safely for %s: %s",
@@ -784,7 +789,7 @@ class ProcessHandler:
                 return pid, None
         return None, None
 
-    def get_service_readiness(self, process_name):
+    def get_service_readiness(self, process_name, *, force_probe=False):
         pid, process = self._find_process_entry(process_name)
         if not pid:
             with self.startup_lock:
@@ -794,7 +799,7 @@ class ProcessHandler:
             return {"state": "pending", "reason": "Process has not started."}
         if process is not None and process.poll() is not None:
             return {"state": "failed", "reason": "Process exited during startup."}
-        health = self.get_process_health(process_name, pid)
+        health = self.get_process_health(process_name, pid, force_probe=force_probe)
         health_status = health["status"]
         key, config = self._get_silo_context(process_name)
         if key == "silo":
@@ -2252,6 +2257,19 @@ class ProcessHandler:
                 return True
             if process is not expected_process:
                 return False, "The managed service process changed before shutdown."
+        else:
+            internal_name = (
+                process_name
+                if process_name in self.process_names
+                else self._prefixed_name(process_name)
+            )
+            process = self.process_names.get(internal_name)
+
+        # Capture the logger belonging to the child being stopped before any
+        # lifecycle helper can register a replacement under the same name.
+        original_logger = (
+            self.subprocess_loggers.get(internal_name) if internal_name else None
+        )
 
         from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
 
@@ -2274,12 +2292,13 @@ class ProcessHandler:
             process_description = process_name
             self.logger.info(f"Initiating shutdown for {process_description}")
             if not verify_expected_process:
-                internal_name = (
+                current_internal_name = (
                     process_name
                     if process_name in self.process_names
                     else self._prefixed_name(process_name)
                 )
-                process = self.process_names.get(internal_name)
+                internal_name = current_internal_name
+                process = self.process_names.get(current_internal_name)
             else:
                 current_process = self.process_names.get(internal_name)
                 if current_process is None:
@@ -2390,10 +2409,13 @@ class ProcessHandler:
                             f"{process_description} process forcefully terminated."
                         )
                 owns_registry_entry = self.process_names.get(internal_name) is process
-                if owns_registry_entry and self.subprocess_loggers.get(internal_name):
-                    self.subprocess_loggers[internal_name].stop_logging_stdout()
-                    self.subprocess_loggers[internal_name].stop_monitoring_stderr()
-                    del self.subprocess_loggers[internal_name]
+                if original_logger is not None and (
+                    self.subprocess_loggers.get(internal_name) is original_logger
+                ):
+                    original_logger.stop_logging_stdout()
+                    original_logger.stop_monitoring_stderr()
+                    if self.subprocess_loggers.get(internal_name) is original_logger:
+                        del self.subprocess_loggers[internal_name]
                     self.logger.debug(f"Stopped logging for {process_description}")
                 if owns_registry_entry:
                     proxy = self._native_compatibility_proxies.pop(internal_name, None)
@@ -2870,14 +2892,21 @@ class ProcessHandler:
                         healthy, reason, pending_probe = self._check_process_health(
                             process_name, process.pid
                         )
-                        if pending_probe:
-                            continue
-                        should_restart = self._record_healthcheck_result(
-                            process_name, healthy, reason, policy
-                        )
-                        self._set_last_healthcheck_time(process_name)
-                        if should_restart and reason:
-                            self._maybe_schedule_restart(process_name, reason)
+                        # The probe may overlap a stop/start. Never apply a
+                        # verdict obtained for the old child to its replacement.
+                        # Keep the identity check and result recording together
+                        # so a replacement cannot slip in between those steps.
+                        with self._service_lifecycle_lock:
+                            if self.process_names.get(process_name) is not process:
+                                continue
+                            if pending_probe:
+                                continue
+                            should_restart = self._record_healthcheck_result(
+                                process_name, healthy, reason, policy
+                            )
+                            self._set_last_healthcheck_time(process_name)
+                            if should_restart and reason:
+                                self._maybe_schedule_restart(process_name, reason)
                     except Exception as error:
                         self.logger.error(
                             "Auto-restart monitor failed for %s (%s); continuing with remaining services.",
@@ -2937,6 +2966,7 @@ class ProcessHandler:
                 "readiness_state": "pending",
                 "ready_at": None,
                 "awaiting_recovery": False,
+                "restart_requested": False,
             },
         )
 
@@ -3011,6 +3041,7 @@ class ProcessHandler:
                 state["unhealthy_count"] = 0
                 state["readiness_state"] = "ready"
                 state["ready_at"] = state.get("ready_at") or time.time()
+                state["restart_requested"] = False
                 if state.get("awaiting_recovery"):
                     state["awaiting_recovery"] = False
                     state["restart_successes"] += 1
@@ -3038,10 +3069,11 @@ class ProcessHandler:
             count = state["unhealthy_count"]
             if count >= threshold:
                 state["unhealthy_count"] = 0
+                state["restart_requested"] = True
+                state["last_failure_reason"] = reason
                 if state.get("awaiting_recovery"):
                     state["awaiting_recovery"] = False
                     state["restart_failures"] += 1
-                    state["last_failure_reason"] = reason
                 notify_event(
                     "service.unhealthy",
                     "critical",
@@ -3052,6 +3084,17 @@ class ProcessHandler:
                 )
                 return True
         return False
+
+    def _requeue_restart_for_replacement(self, process_name):
+        """Requeue a threshold reached by a replacement during old backoff."""
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            if not state.get("restart_requested"):
+                return
+            reason = state.get("last_failure_reason") or (
+                "The replacement process remains unhealthy."
+            )
+        self._maybe_schedule_restart(process_name, reason)
 
     def _reset_healthcheck_state(self, process_name):
         with self.auto_restart_lock:
@@ -3220,6 +3263,7 @@ class ProcessHandler:
             index = min(len(recent), max(len(backoffs) - 1, 0))
             delay = backoffs[index] if backoffs else 0
             state["pending"] = True
+            state["restart_requested"] = False
             state["next_restart_time"] = now + delay
             state["last_exit_time"] = now
             state["last_exit_reason"] = reason
@@ -3254,6 +3298,7 @@ class ProcessHandler:
                     and current_process is not expected_process
                 ):
                     self._clear_pending_restart(process_name)
+                    self._requeue_restart_for_replacement(process_name)
                     self.logger.info(
                         "Auto-restart canceled for %s because its managed process changed while pending.",
                         process_name,
@@ -3276,6 +3321,7 @@ class ProcessHandler:
                         == "The managed service process changed before shutdown."
                     ):
                         self._clear_pending_restart(process_name)
+                        self._requeue_restart_for_replacement(process_name)
                         self.logger.info(
                             "Auto-restart canceled for %s because its managed process changed while pending.",
                             process_name,
@@ -3406,7 +3452,7 @@ class ProcessHandler:
             pending_probe,
         )
 
-    def get_process_health(self, process_name, pid):
+    def get_process_health(self, process_name, pid, *, force_probe=False):
         if not pid or not psutil.pid_exists(pid):
             return {
                 "status": "unhealthy",
@@ -3466,11 +3512,11 @@ class ProcessHandler:
             monitor = ServiceHealthMonitor(logger=getattr(self, "logger", None))
             self.service_health_monitor = monitor
         try:
+            monitor_kwargs = {"process_identity": process_identity}
+            if force_probe:
+                monitor_kwargs["force"] = True
             application_health = monitor.check(
-                config_key,
-                process_name,
-                config,
-                process_identity=process_identity,
+                config_key, process_name, config, **monitor_kwargs
             )
         except Exception as error:
             self.logger.warning(

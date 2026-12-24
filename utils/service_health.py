@@ -304,6 +304,8 @@ class ServiceHealthMonitor:
         process_name: str,
         config: dict[str, Any] | None,
         process_identity: Any = None,
+        *,
+        force: bool = False,
     ) -> dict[str, Any] | None:
         key = str(config_key or "").strip().lower()
         config = config if isinstance(config, dict) else {}
@@ -319,6 +321,25 @@ class ServiceHealthMonitor:
         )
         now = time.monotonic()
         with self._cache_lock:
+            if force:
+                # A forced read is reserved for lifecycle operations that need
+                # an independent verdict (for example update activation and an
+                # operator-requested readiness recheck). Advance the generation
+                # before dropping the old flight so a late result cannot refill
+                # the cache or remove the replacement flight.
+                self._process_generations[process_name] = (
+                    self._process_generations.get(process_name, 0) + 1
+                )
+                self._cache = {
+                    item_key: item
+                    for item_key, item in self._cache.items()
+                    if item_key[1] != process_name
+                }
+                self._inflight = {
+                    item_key: item
+                    for item_key, item in self._inflight.items()
+                    if item_key[1] != process_name
+                }
             generation = self._generation_for_process(process_name)
             cached = self._cache.get(cache_key)
             if cached and now - cached[0] < self.cache_ttl_seconds:
