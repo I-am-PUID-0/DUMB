@@ -286,9 +286,11 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     {"backend_port": 8080},
                     123,
                 )
-                with self.assertRaises(TimeoutError):
-                    waiter.result(timeout=2)
-                release_probe.set()
+                try:
+                    error = waiter.exception(timeout=2)
+                    self.assertIsInstance(error, TimeoutError)
+                finally:
+                    release_probe.set()
                 self.assertEqual(owner.result(timeout=2)["status"], "healthy")
 
     @patch("utils.service_health.requests.request")
@@ -385,7 +387,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
             return FakeResponse(body="Warning")
 
         request.side_effect = blocked_request
-        with ThreadPoolExecutor(max_workers=2) as executor:
+        with ThreadPoolExecutor(max_workers=3) as executor:
             try:
                 old_probe = executor.submit(
                     monitor.check,
@@ -406,10 +408,19 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 self.assertTrue(replacement_started.wait(timeout=2))
                 self.assertEqual(request.call_count, 2)
 
-                release_old_probe.set()
-                self.assertEqual(old_probe.result(timeout=2)["status"], "healthy")
+                joined = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertEqual(request.call_count, 2)
                 release_replacement.set()
                 self.assertEqual(replacement.result(timeout=2)["status"], "degraded")
+                self.assertEqual(joined.result(timeout=2)["status"], "degraded")
+                release_old_probe.set()
+                self.assertEqual(old_probe.result(timeout=2)["status"], "healthy")
                 cached = monitor.check(
                     "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
                 )

@@ -300,6 +300,25 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(identity[0], os.getpid())
         self.assertGreater(identity[1], 0)
 
+    def test_shared_probe_timeout_does_not_mark_non_silo_application_healthy(self):
+        monitor = Mock()
+        monitor.check.side_effect = TimeoutError("probe still in flight")
+        self.handler.service_health_monitor = monitor
+        with (
+            patch.object(
+                self.handler,
+                "_get_process_context",
+                return_value=("example", {"enabled": True}),
+            ),
+            patch.object(self.handler, "_collect_config_ports", return_value=[]),
+        ):
+            result = ProcessHandler.get_process_health(
+                self.handler, "Example", os.getpid()
+            )
+        self.assertEqual(result["status"], "degraded")
+        self.assertFalse(result["healthy"])
+        self.assertIn("timed out", result["reason"])
+
     def test_background_checks_refresh_the_file_without_a_browser_request(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         self.handler.get_process_health.return_value["status"] = "unhealthy"

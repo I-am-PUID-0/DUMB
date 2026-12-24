@@ -3381,11 +3381,15 @@ class ProcessHandler:
                 process_name,
                 type(error).__name__,
             )
+            timed_out = isinstance(error, TimeoutError)
             return {
                 "status": "unhealthy" if config_key == "silo" else "degraded",
-                "healthy": config_key != "silo",
+                "healthy": config_key != "silo" and not timed_out,
                 "reason": (
-                    "Application health probe could not be evaluated; "
+                    "Application health probe timed out; using process and port "
+                    "checks without marking the application healthy"
+                    if timed_out
+                    else "Application health probe could not be evaluated; "
                     "using process and port checks"
                 ),
                 "details": {
