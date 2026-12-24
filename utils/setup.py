@@ -2255,6 +2255,7 @@ def setup_release_version(process_handler, config, process_name, key):
 
 
 def setup_branch_version(process_handler, config, process_name, key):
+    """Install an exact commit pin or a configured branch source archive."""
     if key in {"dumb_frontend", "cli_debrid", "zilean"}:
         from utils.image_runtime_overrides import (
             ImageRuntimeOverrideError,
@@ -2276,7 +2277,15 @@ def setup_branch_version(process_handler, config, process_name, key):
             return True, None
         except (RuntimeError, OSError, ValueError) as error:
             return False, str(error)
-    """Install an exact commit pin or a configured branch source archive."""
+    # Environment overrides can reintroduce the old owner after config migration.
+    # Use the canonical pair for native downloads, state checks and state writes
+    # without rewriting the operator's environment or shared configuration.
+    if key == "dumb_frontend":
+        config = dict(config)
+        repository = f"{config['repo_owner']}/{config['repo_name']}"
+        config["repo_owner"], config["repo_name"] = canonical_frontend_repository(
+            repository
+        ).split("/", 1)
     if key == "sabnzbd":
         try:
             with SABNZBD_INSTALL_LOCK:

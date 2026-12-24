@@ -71,15 +71,20 @@ class FrontendStartupTests(unittest.TestCase):
                 patch.object(setup, "_BRANCH_STATE_DIR", directory),
                 patch.object(
                     setup.downloader, "get_commit", return_value=("archive", "folder")
-                ),
+                ) as get_commit,
                 patch.object(setup.downloader, "download_and_extract") as download,
             ):
-                self.assertEqual(
-                    (True, None),
-                    setup.setup_branch_version(
-                        Mock(), config, "Dashboard", "dumb_frontend"
-                    ),
-                )
+                for owner in ("I-am-PUID-0", "nicocapalbo"):
+                    config["repo_owner"] = owner
+                    with self.subTest(configured_owner=owner):
+                        self.assertEqual(
+                            (True, None),
+                            setup.setup_branch_version(
+                                Mock(), config, "Dashboard", "dumb_frontend"
+                            ),
+                        )
+                        get_commit.assert_called_with("I-am-PUID-0", "dmbdb", sha)
+                        self.assertEqual(config["repo_owner"], owner)
                 download.assert_not_called()
 
     def test_image_frontend_sync_is_opt_in(self):
