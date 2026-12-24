@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 
 from utils.service_health import MAX_RESPONSE_BYTES, ServiceHealthMonitor
@@ -49,6 +51,134 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIsNone(result["reason"])
         self.assertEqual(result["details"]["endpoint"], "/health")
         request.assert_called_once()
+
+    @patch("utils.service_health.requests.request")
+    def test_concurrent_checks_share_one_inflight_probe(self, request):
+        started = threading.Event()
+        release_probe = threading.Event()
+        request.return_value = FakeResponse(body="Healthy")
+
+        def blocked_request(*_args, **_kwargs):
+            started.set()
+            release_probe.wait()
+            return FakeResponse(body="Healthy")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            first = executor.submit(
+                self.monitor.check,
+                "infinidysk",
+                "InfiniDysk",
+                {"backend_port": 8080},
+                123,
+            )
+            self.assertTrue(started.wait(timeout=2))
+            remaining = [
+                executor.submit(
+                    self.monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                for _ in range(7)
+            ]
+            release_probe.set()
+            results = [first.result()] + [future.result() for future in remaining]
+
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
+
+    @patch("utils.service_health.requests.request")
+    def test_failed_probe_is_shared_but_next_check_retries(self, request):
+        class ProbeFailure(probe_requests.RequestException):
+            pass
+
+        started = threading.Event()
+        release_probe = threading.Event()
+
+        def failed_request(*_args, **_kwargs):
+            started.set()
+            release_probe.wait()
+            raise ProbeFailure("fixture failure")
+
+        request.side_effect = failed_request
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            first = executor.submit(
+                self.monitor.check,
+                "infinidysk",
+                "InfiniDysk",
+                {"backend_port": 8080},
+                123,
+            )
+            self.assertTrue(started.wait(timeout=2))
+            remaining = [
+                executor.submit(
+                    self.monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                for _ in range(7)
+            ]
+            release_probe.set()
+            results = [first.result()] + [future.result() for future in remaining]
+
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual([result["status"] for result in results], ["unhealthy"] * 8)
+
+        request.side_effect = None
+        request.return_value = FakeResponse(body="Healthy")
+        retry = self.monitor.check(
+            "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+        )
+        self.assertEqual(retry["status"], "healthy")
+        self.assertEqual(request.call_count, 2)
+
+    @patch("utils.service_health.requests.request")
+    def test_invalidate_starts_a_new_probe_while_old_probe_finishes(self, request):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        started = threading.Event()
+        release_probe = threading.Event()
+        calls = []
+
+        def blocked_request(*_args, **_kwargs):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                started.set()
+                release_probe.wait()
+                return FakeResponse(body="Healthy")
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            old_probe = executor.submit(
+                monitor.check,
+                "infinidysk",
+                "InfiniDysk",
+                {"backend_port": 8080},
+                123,
+            )
+            self.assertTrue(started.wait(timeout=2))
+            monitor.invalidate(["InfiniDysk"])
+            new_probe = executor.submit(
+                monitor.check,
+                "infinidysk",
+                "InfiniDysk",
+                {"backend_port": 8080},
+                123,
+            )
+            self.assertEqual(new_probe.result()["status"], "degraded")
+            release_probe.set()
+            self.assertEqual(old_probe.result()["status"], "healthy")
+
+            cached = monitor.check(
+                "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+            )
+            self.assertEqual(cached["status"], "degraded")
+
+        self.assertEqual(request.call_count, 2)
 
     @patch("utils.service_health.requests.request")
     def test_emby_native_ping_identity_is_healthy(self, request):

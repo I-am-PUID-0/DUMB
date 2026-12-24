@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import requests
@@ -247,6 +247,14 @@ def _result(
     }
 
 
+@dataclass
+class _ProbeFlight:
+    generation: int
+    event: threading.Event = field(default_factory=threading.Event)
+    result: dict[str, Any] | None = None
+    error: BaseException | None = None
+
+
 class ServiceHealthMonitor:
     """Runs and briefly caches safe application-level service probes."""
 
@@ -257,6 +265,7 @@ class ServiceHealthMonitor:
         self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
         self._cache_lock = threading.Lock()
         self._cache_generation = 0
+        self._inflight: dict[tuple[Any, ...], _ProbeFlight] = {}
 
     def invalidate(self, process_names=None):
         """Force new probes without letting older in-flight results refill them."""
@@ -265,10 +274,16 @@ class ServiceHealthMonitor:
             self._cache_generation += 1
             if names is None:
                 self._cache.clear()
+                self._inflight.clear()
             else:
                 self._cache = {
                     key: value
                     for key, value in self._cache.items()
+                    if key[1] not in names
+                }
+                self._inflight = {
+                    key: flight
+                    for key, flight in self._inflight.items()
                     if key[1] not in names
                 }
 
@@ -298,10 +313,32 @@ class ServiceHealthMonitor:
             if cached and now - cached[0] < self.cache_ttl_seconds:
                 return cached[1]
 
-        if probe["kind"] == "postgres":
-            result = self._probe_postgres(process_name, config)
-        else:
-            result = self._probe_http(process_name, probe)
+            flight = self._inflight.get(cache_key)
+            if flight is None or flight.generation != generation:
+                flight = _ProbeFlight(generation=generation)
+                self._inflight[cache_key] = flight
+                owner = True
+            else:
+                owner = False
+
+        if not owner:
+            flight.event.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.result
+
+        try:
+            if probe["kind"] == "postgres":
+                result = self._probe_postgres(process_name, config)
+            else:
+                result = self._probe_http(process_name, probe)
+        except BaseException as error:
+            with self._cache_lock:
+                if self._inflight.get(cache_key) is flight:
+                    del self._inflight[cache_key]
+                flight.error = error
+                flight.event.set()
+            raise
 
         with self._cache_lock:
             if generation == self._cache_generation:
@@ -313,6 +350,10 @@ class ServiceHealthMonitor:
                     for item_key, item in self._cache.items()
                     if item[0] >= cutoff
                 }
+            if self._inflight.get(cache_key) is flight:
+                del self._inflight[cache_key]
+            flight.result = result
+            flight.event.set()
         return result
 
     def _resolve_probe(
