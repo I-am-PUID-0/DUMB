@@ -2271,6 +2271,17 @@ class ProcessHandler:
             self.subprocess_loggers.get(internal_name) if internal_name else None
         )
 
+        def cleanup_original_logger():
+            if original_logger is None or (
+                self.subprocess_loggers.get(internal_name) is not original_logger
+            ):
+                return
+            original_logger.stop_logging_stdout()
+            original_logger.stop_monitoring_stderr()
+            if self.subprocess_loggers.get(internal_name) is original_logger:
+                del self.subprocess_loggers[internal_name]
+            self.logger.debug(f"Stopped logging for {process_name}")
+
         from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
 
         cancelled = (
@@ -2409,14 +2420,7 @@ class ProcessHandler:
                             f"{process_description} process forcefully terminated."
                         )
                 owns_registry_entry = self.process_names.get(internal_name) is process
-                if original_logger is not None and (
-                    self.subprocess_loggers.get(internal_name) is original_logger
-                ):
-                    original_logger.stop_logging_stdout()
-                    original_logger.stop_monitoring_stderr()
-                    if self.subprocess_loggers.get(internal_name) is original_logger:
-                        del self.subprocess_loggers[internal_name]
-                    self.logger.debug(f"Stopped logging for {process_description}")
+                cleanup_original_logger()
                 if owns_registry_entry:
                     proxy = self._native_compatibility_proxies.pop(internal_name, None)
                     if proxy is not None:
@@ -2442,6 +2446,7 @@ class ProcessHandler:
                         readiness_generation,
                     )
             else:
+                cleanup_original_logger()
                 self.logger.warning(
                     f"{process_description} was not found or has already been stopped."
                 )

@@ -541,6 +541,31 @@ class ProcessNotificationTests(unittest.TestCase):
         replacement_logger.stop_monitoring_stderr.assert_not_called()
         self.assertIs(handler.subprocess_loggers["Example"], replacement_logger)
 
+    def test_stop_cleans_logger_when_reaper_removed_process_before_shutdown(self):
+        handler = self._handler_with_process()
+        original_logger = Mock()
+        handler.subprocess_loggers["Example"] = original_logger
+
+        def reap_before_shutdown(*_args, **_kwargs):
+            handler.process_names.pop("Example", None)
+            return True
+
+        with (
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                side_effect=reap_before_shutdown,
+            ),
+        ):
+            self.assertIs(handler.stop_process("Example"), True)
+
+        original_logger.stop_logging_stdout.assert_called_once_with()
+        original_logger.stop_monitoring_stderr.assert_called_once_with()
+        self.assertNotIn("Example", handler.subprocess_loggers)
+
     def test_stop_reports_process_group_that_survives_forced_shutdown(self):
         handler = self._handler_with_process()
         process = handler.process_names["Example"]
