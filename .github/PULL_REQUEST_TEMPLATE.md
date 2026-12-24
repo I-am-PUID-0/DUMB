@@ -29,7 +29,7 @@ Describe what you tested and how.
 
 ## Related Issues
 
-Use `Refs #123` for related issues, not auto-closing keywords. For a completed fix, see CONTRIBUTING.md for the final squash trailer.
+Use `Refs #123` for related issues, not auto-closing keywords. For a completing change, include a standalone `Issue-ready: #123` line with the real issue number. Preserve it in the final squash trailer (see CONTRIBUTING.md).
 
 ## Checklist
 

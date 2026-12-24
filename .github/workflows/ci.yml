@@ -133,6 +133,9 @@ jobs:
       - name: Issue lifecycle regressions
         run: node --test scripts/issue-lifecycle.test.mjs
 
+      - name: Project delivery stage regressions
+        run: node --test scripts/delivery-board.test.mjs
+
       - name: Dev release calculation regressions
         run: npm test --prefix scripts/dev-version
 

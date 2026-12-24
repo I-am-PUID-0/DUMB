@@ -1,0 +1,106 @@
+name: Issue delivery stages
+
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, reopened, ready_for_review, edited]
+  push:
+    branches: [dev]
+  schedule:
+    - cron: '49 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Preview board setup, sync the project, or recover outstanding merges since dev-build'
+        type: choice
+        options: [preview, setup, sync, backfill]
+        default: preview
+
+permissions: {}
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.repository == 'I-am-PUID-0/DUMB' && github.event.pull_request.user.login == github.repository_owner &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Mark actively reviewed work using trusted base code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # The introducing PR has no review handler on its base yet.
+          if grep -q 'export function reviewIssues' scripts/issue-lifecycle.mjs; then
+            node scripts/issue-lifecycle.mjs review
+          fi
+
+  merged:
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      inputs.action == 'backfill'))
+    concurrency:
+      group: dumb-delivery-issues
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Mark completed fixes awaiting a development image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/issue-lifecycle.mjs merge
+
+  board:
+    needs: merged
+    if: >-
+      !cancelled() && github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      (needs.merged.result == 'success' || github.event_name == 'schedule' ||
+       (github.event_name == 'workflow_dispatch' && inputs.action != 'backfill' &&
+        github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: dumb-delivery-board
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Reflect delivery labels on the roadmap
+        env:
+          PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
+          MODE: ${{ inputs.action }}
+        run: |
+          if [[ "$MODE" == preview ]]; then
+            node scripts/delivery-board.mjs --setup
+          else
+            if [[ "$MODE" == setup || "$GITHUB_EVENT_NAME" == push ]]; then
+              node scripts/delivery-board.mjs --setup --apply
+            fi
+            node scripts/delivery-board.mjs --apply
+          fi
