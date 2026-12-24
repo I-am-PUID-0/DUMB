@@ -69,6 +69,7 @@ ROLES = {
             "bazarr",
             "maintainerr",
             "kometa",
+            "unpackerr",
         ),
     ),
     "media-playback": (
@@ -129,6 +130,7 @@ OPTIONAL_KEYS = frozenset(
         "pulsarr",
         "maintainerr",
         "kometa",
+        "unpackerr",
         "navidrome",
         "kavita",
         "aiostreams",
@@ -187,6 +189,7 @@ SERVICE_NAMES = {
     "traefik_proxy_admin": "Traefik Proxy Admin",
     "whisparr": "Whisparr",
     "zilean": "Zilean",
+    "unpackerr": "Unpackerr",
     "zurg": "Zurg",
 }
 
@@ -477,6 +480,14 @@ MANUAL_TASKS = {
             True,
         ),
     ),
+    "unpackerr": (
+        (
+            "extraction_source",
+            "Configure an explicit Unpackerr extraction source",
+            "Edit `/config/unpackerr/unpackerr.conf` and add only the Arr endpoint or absolute folder you intend to extract. Keep the web server disabled or bind it to loopback with a strong password. DUMB does not copy API keys or download paths automatically.",
+            True,
+        ),
+    ),
     "tautulli": (
         (
             "account",
@@ -595,6 +606,8 @@ def service_roles(key: str) -> list[dict]:
 
 
 def docs_url(key: str) -> str:
+    if key == "unpackerr":
+        return "https://unpackerr.zip/docs/install/configuration/"
     if key in {"navidrome", "kavita", "kometa"}:
         return f"https://dumbarr.com/services/optional/#{key}"
     if key == "plex":

@@ -435,7 +435,14 @@ class Versions:
                     "version.txt",
                 )
                 is_file = True
-            elif key in {"audiobookshelf", "chaptarr", "silo", "sabnzbd", "cleanuparr"}:
+            elif key in {
+                "audiobookshelf",
+                "chaptarr",
+                "silo",
+                "sabnzbd",
+                "cleanuparr",
+                "unpackerr",
+            }:
                 config = CONFIG_MANAGER.get_instance(instance_name, key)
                 if not config:
                     raise ValueError(f"Configuration for {process_name} not found.")

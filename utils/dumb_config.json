@@ -1783,6 +1783,32 @@
       }
     }
   },
+  "unpackerr": {
+    "enabled": false,
+    "process_name": "Unpackerr",
+    "repo_owner": "Unpackerr",
+    "repo_name": "unpackerr",
+    "release_version_enabled": true,
+    "release_version": "v1.1.1",
+    "commit_sha": "",
+    "branch_enabled": false,
+    "branch": "main",
+    "suppress_logging": false,
+    "log_level": "INFO",
+    "auto_update": false,
+    "auto_update_mode": "install",
+    "auto_update_interval": 24,
+    "auto_update_start_time": "04:00",
+    "runtime_dir": "/opt/unpackerr",
+    "config_dir": "/config/unpackerr",
+    "config_file": "/config/unpackerr/unpackerr.conf",
+    "command": [
+      "/opt/unpackerr/unpackerr",
+      "-c",
+      "/config/unpackerr/unpackerr.conf"
+    ],
+    "env": {}
+  },
   "navidrome": {
     "enabled": false,
     "process_name": "Navidrome",

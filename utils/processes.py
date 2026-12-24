@@ -1273,6 +1273,20 @@ class ProcessHandler:
                 key, instance_name = CONFIG_MANAGER.find_key_for_process(process_name)
                 config_for_wait = CONFIG_MANAGER.get_instance(instance_name, key)
 
+            if key == "unpackerr":
+                from utils.unpackerr_config import (
+                    UnpackerrConfigurationError,
+                    validate_unpackerr_config_file,
+                )
+
+                try:
+                    validate_unpackerr_config_file(config_for_wait or {})
+                except UnpackerrConfigurationError as error:
+                    self.logger.warning(
+                        "Unpackerr startup blocked because its explicit config is not ready."
+                    )
+                    return False, f"Unpackerr startup blocked: {error}"
+
             if key == "kometa":
                 from utils.kometa_settings import kometa_launch_command
 
@@ -1770,6 +1784,7 @@ class ProcessHandler:
                 "traefik_proxy_admin",
                 "authelia",
                 "cloudflared",
+                "unpackerr",
             }:
                 log_file = config.get("log_file")
                 if log_file:
@@ -2601,6 +2616,7 @@ class ProcessHandler:
                 "clients",
                 (
                     "sabnzbd",
+                    "unpackerr",
                     "decypharr",
                     "infinidysk",
                     "altmount",

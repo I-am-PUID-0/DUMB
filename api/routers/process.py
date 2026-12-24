@@ -456,6 +456,7 @@ STATIC_URLS_BY_KEY = {
     "cloudflared": "https://github.com/cloudflare/cloudflared",
     "neutarr": "https://github.com/I-am-PUID-0/NeutArr",
     "cleanuparr": "https://github.com/Cleanuparr/Cleanuparr",
+    "unpackerr": "https://github.com/Unpackerr/unpackerr",
 }
 
 SPONSORSHIP_URLS_BY_KEY = {
@@ -920,6 +921,7 @@ OPTIONAL_POST_CORE = [
     "sabnzbd",
     "mediastorm",
     "cloudflared",
+    "unpackerr",
 ]
 
 OPTIONAL_SERVICES = {
@@ -942,9 +944,18 @@ OPTIONAL_SERVICES = {
     "traefik_proxy_admin": "Traefik Proxy Admin",
     "authelia": "Authelia",
     "cloudflared": "Cloudflared",
+    "unpackerr": "Unpackerr",
 }
 
 OPTIONAL_SERVICES_DESCRIPTIONS = {
+    "unpackerr": """\
+Unpackerr
+- Optional archive extraction for explicitly configured Arr apps or watched folders.
+- DUMB pins and verifies the official Linux release, manages process lifecycle, and blocks startup until a safe TOML config has an explicit extraction source.
+- DUMB does not import Arr API keys, configure download paths, or enable Unpackerr's web server automatically.
+- Edit the generated config file at `/config/unpackerr/unpackerr.conf` before starting. Keep the web server disabled or bind it to loopback with a strong local password.
+
+Documentation: https://unpackerr.zip/docs/install/configuration/""",
     "chaptarr": """\
 Chaptarr
 - Optional audiobook and ebook library automation, complementing Audiobookshelf playback.

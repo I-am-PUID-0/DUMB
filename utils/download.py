@@ -314,6 +314,31 @@ class Downloader:
                 else:
                     architecture = None
 
+            elif key == "unpackerr":
+                # Unpackerr publishes flat tarballs with explicit Linux/arch
+                # names; never fall back to GitHub's source archive or another OS.
+                m = platform.machine().lower()
+                architecture = {
+                    "x86_64": "linux_amd64",
+                    "amd64": "linux_amd64",
+                    "x64": "linux_amd64",
+                    "aarch64": "linux_arm64",
+                    "arm64": "linux_arm64",
+                    "armv7l": "linux_armv7",
+                    "armv7": "linux_armv7",
+                    "armhf": "linux_armv7",
+                    "i386": "linux_386",
+                    "i486": "linux_386",
+                    "i586": "linux_386",
+                    "i686": "linux_386",
+                }.get(m)
+                if not architecture:
+                    return (
+                        False,
+                        "Unpackerr has no release asset for this architecture.",
+                    )
+                zip_folder_name = None
+
             elif key in [
                 "sonarr",
                 "radarr",
@@ -362,11 +387,34 @@ class Downloader:
 
             # Bazarr's release asset is a flat bazarr.zip, not a GitHub source
             # archive wrapped in an owner-repository directory.
-            if zip_folder_name is None and key not in {"bazarr", "sportarr"}:
+            if zip_folder_name is None and key not in {
+                "bazarr",
+                "sportarr",
+                "unpackerr",
+            }:
                 zip_folder_name = f"{repo_owner}-{repo_name}*"
 
             selected_asset = None
-            if key == "bazarr":
+            if key == "unpackerr":
+                expected_name = (
+                    f"unpackerr_{str(release_version).removeprefix('v')}_"
+                    f"{architecture}.tar.gz"
+                ).lower()
+                selected_asset = next(
+                    (
+                        asset
+                        for asset in release_info.get("assets", [])
+                        if asset.get("name", "").lower() == expected_name
+                    ),
+                    None,
+                )
+                download_url = (
+                    selected_asset.get("browser_download_url")
+                    if selected_asset
+                    else None
+                )
+                asset_id = selected_asset.get("id") if selected_asset else None
+            elif key == "bazarr":
                 bazarr_asset = next(
                     (
                         asset

@@ -6779,6 +6779,105 @@
         }
       }
     },
+    "unpackerr": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "process_name": {
+          "type": "string",
+          "const": "Unpackerr"
+        },
+        "repo_owner": {
+          "type": "string",
+          "const": "Unpackerr"
+        },
+        "repo_name": {
+          "type": "string",
+          "const": "unpackerr"
+        },
+        "release_version_enabled": {
+          "type": "boolean",
+          "const": true
+        },
+        "release_version": {
+          "type": "string",
+          "const": "v1.1.1"
+        },
+        "commit_sha": {
+          "type": "string",
+          "const": ""
+        },
+        "branch_enabled": {
+          "type": "boolean",
+          "const": false
+        },
+        "branch": {
+          "type": "string",
+          "const": "main"
+        },
+        "suppress_logging": {
+          "type": "boolean"
+        },
+        "log_level": {
+          "type": "string",
+          "enum": [
+            "DEBUG",
+            "INFO",
+            "WARNING",
+            "ERROR"
+          ]
+        },
+        "auto_update": {
+          "type": "boolean",
+          "const": false
+        },
+        "auto_update_mode": {
+          "type": "string",
+          "const": "install"
+        },
+        "auto_update_interval": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 168
+        },
+        "auto_update_start_time": {
+          "type": "string",
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+        },
+        "runtime_dir": {
+          "type": "string",
+          "const": "/opt/unpackerr"
+        },
+        "config_dir": {
+          "type": "string",
+          "const": "/config/unpackerr"
+        },
+        "config_file": {
+          "type": "string",
+          "const": "/config/unpackerr/unpackerr.conf"
+        },
+        "command": {
+          "type": "array",
+          "const": [
+            "/opt/unpackerr/unpackerr",
+            "-c",
+            "/config/unpackerr/unpackerr.conf"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "navidrome": {
       "type": "object",
       "properties": {
@@ -7045,6 +7144,7 @@
     "sabnzbd",
     "cleanuparr",
     "navidrome",
-    "kavita"
+    "kavita",
+    "unpackerr"
   ]
 }
