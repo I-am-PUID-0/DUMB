@@ -24,6 +24,32 @@ cd "$tmp/suppress"
 git init -q
 git commit --allow-empty -qm 'initial'
 first=$(git rev-parse HEAD)
+# Gitleaks 8.30.1 can return 0 after git log fails. Exercise both
+# the failure and an allowed Git warning against a clean history.
+mkdir "$tmp/bin"
+REAL_GIT=$(command -v git)
+export REAL_GIT
+cat >"$tmp/bin/git" <<'SH'
+#!/usr/bin/env bash
+for arg; do
+  if [[ "$arg" == log ]]; then
+    if [[ ${PROBE:-} == error ]]; then
+      echo 'fatal: cannot read object: Permission denied' >&2
+      exit 128
+    fi
+    echo 'warning: exhaustive rename detection was skipped due to too many files.' >&2
+    break
+  fi
+done
+exec "$REAL_GIT" "$@"
+SH
+chmod +x "$tmp/bin/git"
+PATH="$tmp/bin:$PATH" PROBE=warning bash "$scanner" secrets
+status=0
+PATH="$tmp/bin:$PATH" PROBE=error bash "$scanner" secrets >result 2>&1 || status=$?
+[[ $status == 2 ]]
+grep -q 'No clean result is available' result
+if grep -q 'Permission denied' result; then exit 1; fi
 dummy="ghp_$(openssl rand -hex 18)"
 echo "key=$dummy" >fixture
 echo 'fixture:github-pat:1' >.gitleaksignore
@@ -78,6 +104,7 @@ git commit -qm 'merge resolution'
 merge=$(git rev-parse HEAD)
 assert_detected
 BASE_SHA=$base HEAD_SHA=$merge assert_detected
+GITHUB_EVENT_NAME=pull_request BASE_SHA=$base HEAD_SHA=$head assert_detected
 # An ordinary commit remains detectable, even after removing the file.
 echo "token=$dummy" >ordinary
 git add ordinary

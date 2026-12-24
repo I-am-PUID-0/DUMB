@@ -103,7 +103,7 @@ TOML
   export GIT_DIR GIT_WORK_TREE="$tmp"
   cd "$tmp"
   "$tmp/gitleaks" git --config "$tmp/rules.toml" --gitleaks-ignore-path "$tmp" \
-    --ignore-gitleaks-allow --redact=100 --no-banner --verbose --exit-code 3 \
+    --ignore-gitleaks-allow --redact=100 --no-banner --no-color --log-level error --verbose --exit-code 3 \
     --log-opts="--diff-merges=first-parent $range" . >"$tmp/scan.log" 2>&1 || {
     status=$?
     details "$tmp/scan.log"
@@ -114,6 +114,12 @@ TOML
     fi
     exit "$status"
   }
+  # Gitleaks 8.30.1 can log a Git failure yet exit successfully. At error
+  # level clean runs (including allowlisted warnings) have no output.
+  if [[ -s "$tmp/scan.log" ]]; then
+    echo "History scan logged errors. No clean result is available." >&2
+    exit 2
+  fi
 }
 
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
@@ -121,6 +127,8 @@ if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
   # Compare like-for-like, and never scan another head on a superseded run.
   [[ $(git rev-parse HEAD^2) == "${HEAD_SHA:-}" ]] || exit 2
   BASE_SHA=$(git rev-parse HEAD^1)
+  # Include the checked-out merge resolution as well as the incoming commits.
+  HEAD_SHA=$(git rev-parse --verify HEAD)
 fi
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request || -n ${BASE_SHA:-}${HEAD_SHA:-} ]]; then
   [[ ${BASE_SHA:-} =~ ^[0-9a-f]{40}$ && ${HEAD_SHA:-} =~ ^[0-9a-f]{40}$ ]] || exit 2
