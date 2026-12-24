@@ -2,6 +2,12 @@
 
 Thanks for contributing to DUMB.
 
+## Voting on feature requests
+
+Add a **thumbs-up reaction to the opening post** of an existing feature
+request. Reactions on comments and separate +1 replies do not count.
+Votes help maintainers prioritise work but do not guarantee a delivery date.
+
 ## Branch Model
 
 - `dev` is the default collaboration branch.
@@ -195,3 +201,28 @@ the default workflow.
 For full guidance, see:
 
 - <https://dumbarr.com/contributing>
+
+### Community and maintenance checks
+
+Open issues with the `enhancement` label in DUMB and dmbdb appear in
+[Community Requests](https://github.com/users/I-am-PUID-0/projects/7/views/7)
+when added to the project. New requests receive a voting hint once. The
+six-hourly **Community and maintenance** workflow counts thumbs-up reactions
+on the opening post and updates only the numeric Votes field on active items.
+The board's auto-add rules own membership. For this user-owned project, set
+the DUMB Actions secret `PROJECT_VOTES_TOKEN` to a dedicated expiring classic
+token with `project` scope. This scope is account-wide for projects; it is
+not the release credential. Without it the report still works, but no project
+fields are written. Manual runs default to read-only. On a missing item check
+the label, archive and board membership; never reset triage to fix a vote.
+
+The maintenance job monitors trusted default-branch scheduled checks and the
+manually run service regression. Two consecutive docs failures or one other
+failure in the last 48 hours open an owner-assigned tracking issue. A later
+failure refreshes its run link; recovery closes only the matching bot issue.
+Unavailable workflows are reported without changing issues. Review sensitive
+findings locally. Never paste logs or credentials into a public ticket.
+
+Run `node --test scripts/community.test.mjs scripts/issue-lifecycle.test.mjs`
+for the contracts. Run `node scripts/community.mjs votes` or
+`node scripts/community.mjs maintenance` for a read-only report.

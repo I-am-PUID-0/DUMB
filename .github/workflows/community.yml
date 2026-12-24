@@ -1,0 +1,86 @@
+name: Community and maintenance
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        type: boolean
+        description: Apply changes instead of reporting only
+        default: false
+      job:
+        type: choice
+        description: Which report to run
+        options: [votes, maintenance, both]
+        default: votes
+  pull_request:
+    paths:
+      - scripts/community*.mjs
+      - .github/workflows/community.yml
+permissions: {}
+concurrency:
+  group: community-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node --test scripts/community.test.mjs
+
+  votes:
+    needs: tests
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner && inputs.job != 'maintenance'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Count reactions and reconcile the Votes field
+        env:
+          PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          if [[ "$APPLY" = true ]]; then
+            node scripts/community.mjs votes --apply
+          else
+            node scripts/community.mjs votes
+          fi
+
+  maintenance:
+    needs: tests
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner && inputs.job != 'votes'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reconcile automation-owned tickets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLY: ${{ github.event_name == 'schedule' || inputs.apply }}
+        run: |
+          if [[ "$APPLY" = true ]]; then
+            node scripts/community.mjs maintenance --apply
+          else
+            node scripts/community.mjs maintenance
+          fi
