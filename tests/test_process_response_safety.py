@@ -25,6 +25,9 @@ def _install_process_router_stubs():
         def post(self, *args, **kwargs):
             return lambda func: func
 
+        def delete(self, *args, **kwargs):
+            return lambda func: func
+
     fastapi.APIRouter = APIRouter
     fastapi.HTTPException = HTTPException
     fastapi.Depends = lambda *args, **kwargs: None
