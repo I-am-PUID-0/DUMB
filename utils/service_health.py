@@ -333,7 +333,10 @@ class ServiceHealthMonitor:
                 owner = False
 
         if not owner:
-            flight.event.wait()
+            if not flight.event.wait(timeout=self.timeout_seconds + 1.0):
+                raise TimeoutError(
+                    "Application health probe did not complete within the bounded wait"
+                )
             if flight.error is not None:
                 raise flight.error
             return flight.result

@@ -93,7 +93,7 @@ class HealthRouterTests(unittest.TestCase):
 
         async def run_concurrent_checks():
             first = asyncio.create_task(health_router.health_check())
-            await asyncio.to_thread(started.wait)
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
             remaining = [
                 asyncio.create_task(health_router.health_check()) for _ in range(7)
             ]
@@ -121,7 +121,7 @@ class HealthRouterTests(unittest.TestCase):
 
         async def cancel_and_wait_for_cleanup():
             health_request = asyncio.create_task(health_router.health_check())
-            await asyncio.to_thread(started.wait)
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
             health_request.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await health_request
@@ -144,6 +144,50 @@ class HealthRouterTests(unittest.TestCase):
 
         self.assertEqual(response, {"status": "healthy"})
         self.assertEqual(run.call_count, 2)
+
+    def test_health_retrieves_failure_after_sole_waiter_cancellation(self):
+        started = threading.Event()
+        release_subprocess = threading.Event()
+        finished = threading.Event()
+        loop_errors = []
+
+        def fail_after_release(*_args, **_kwargs):
+            started.set()
+            release_subprocess.wait()
+            raise RuntimeError("fixture failure")
+
+        async def cancel_and_observe_failure():
+            loop = asyncio.get_running_loop()
+            loop.set_exception_handler(
+                lambda _loop, context: loop_errors.append(context)
+            )
+            health_request = asyncio.create_task(health_router.health_check())
+            self.assertTrue(await asyncio.to_thread(started.wait, 2))
+            health_request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await health_request
+
+            shared_task = health_router._healthcheck_task
+            self.assertIsNotNone(shared_task)
+            shared_task.add_done_callback(lambda _task: finished.set())
+            release_subprocess.set()
+            self.assertTrue(await asyncio.to_thread(finished.wait, 2))
+            await asyncio.sleep(0)
+
+        try:
+            with patch.object(
+                health_router.subprocess, "run", side_effect=fail_after_release
+            ):
+                asyncio.run(cancel_and_observe_failure())
+        finally:
+            release_subprocess.set()
+
+        self.assertFalse(
+            any(
+                "Task exception was never retrieved" in str(error.get("message"))
+                for error in loop_errors
+            )
+        )
 
     def test_health_failure_allows_a_subsequent_retry(self):
         result = types.SimpleNamespace(returncode=0, stderr="")

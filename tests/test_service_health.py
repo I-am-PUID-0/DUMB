@@ -254,6 +254,172 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(retry["status"], "healthy")
         self.assertEqual(probe.call_count, 2)
 
+    def test_waiter_has_bounded_wait_when_owner_probe_stalls(self):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10, timeout_seconds=0.25)
+        started = threading.Event()
+        release_probe = threading.Event()
+
+        def stalled_probe(*_args, **_kwargs):
+            started.set()
+            release_probe.wait()
+            return {
+                "status": "healthy",
+                "healthy": True,
+                "reason": None,
+                "details": {},
+            }
+
+        with patch.object(monitor, "_probe_http", side_effect=stalled_probe):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                owner = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(started.wait(timeout=2))
+                waiter = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                with self.assertRaises(TimeoutError):
+                    waiter.result(timeout=2)
+                release_probe.set()
+                self.assertEqual(owner.result(timeout=2)["status"], "healthy")
+
+    @patch("utils.service_health.requests.request")
+    def test_failed_old_probe_cannot_remove_replacement_flight(self, request):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        old_started = threading.Event()
+        replacement_started = threading.Event()
+        release_old_probe = threading.Event()
+        release_replacement = threading.Event()
+        calls = []
+
+        def blocked_request(*_args, **_kwargs):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                old_started.set()
+                release_old_probe.wait()
+                raise RuntimeError("old probe failed")
+            replacement_started.set()
+            release_replacement.wait()
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            try:
+                old_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(old_started.wait(timeout=2))
+                monitor.invalidate(["InfiniDysk"])
+                replacement = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(replacement_started.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+
+                release_old_probe.set()
+                with self.assertRaises(RuntimeError):
+                    old_probe.result(timeout=2)
+
+                replacement_flight = next(iter(monitor._inflight.values()))
+                third_ready = threading.Event()
+                original_wait = replacement_flight.event.wait
+
+                def track_third_wait(timeout=None):
+                    third_ready.set()
+                    return original_wait(timeout)
+
+                replacement_flight.event.wait = track_third_wait
+                third = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(third_ready.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+                release_replacement.set()
+                self.assertEqual(replacement.result(timeout=2)["status"], "degraded")
+                self.assertEqual(third.result(timeout=2)["status"], "degraded")
+            finally:
+                release_old_probe.set()
+                release_replacement.set()
+
+        self.assertEqual(request.call_count, 2)
+
+    @patch("utils.service_health.requests.request")
+    def test_global_invalidation_replaces_probe_and_blocks_old_cache_write(
+        self, request
+    ):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        old_started = threading.Event()
+        replacement_started = threading.Event()
+        release_old_probe = threading.Event()
+        release_replacement = threading.Event()
+        calls = []
+
+        def blocked_request(*_args, **_kwargs):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                old_started.set()
+                release_old_probe.wait()
+                return FakeResponse(body="Healthy")
+            replacement_started.set()
+            release_replacement.wait()
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            try:
+                old_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(old_started.wait(timeout=2))
+                monitor.invalidate()
+                replacement = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(replacement_started.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+
+                release_old_probe.set()
+                self.assertEqual(old_probe.result(timeout=2)["status"], "healthy")
+                release_replacement.set()
+                self.assertEqual(replacement.result(timeout=2)["status"], "degraded")
+                cached = monitor.check(
+                    "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+                )
+                self.assertEqual(cached["status"], "degraded")
+            finally:
+                release_old_probe.set()
+                release_replacement.set()
+
+        self.assertEqual(request.call_count, 2)
+
     @patch("utils.service_health.requests.request")
     def test_unrelated_targeted_invalidation_preserves_inflight_probe(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=0)

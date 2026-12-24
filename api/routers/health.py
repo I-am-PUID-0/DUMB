@@ -20,6 +20,8 @@ def _sanitize_health_output(details: str) -> str:
 def _clear_finished_healthcheck(task: asyncio.Task) -> None:
     global _healthcheck_task
 
+    if task.done() and not task.cancelled():
+        task.exception()
     if _healthcheck_task is task:
         _healthcheck_task = None
 
