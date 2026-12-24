@@ -139,6 +139,22 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertFalse(status["current_readiness"]["fresh"])
         self.assertFalse(status["startup_history_dismissible"])
 
+    def test_pending_probe_does_not_replace_complete_readiness_snapshot(self):
+        self.handler.complete_startup({"Example": "Original launch failed"})
+        previous = copy.deepcopy(self.handler.startup_current_readiness)
+        self.handler.get_service_readiness = Mock(
+            return_value={
+                "state": "starting",
+                "reason": "Application health probe is still running.",
+                "health_details": {"probe": "application", "pending": True},
+            }
+        )
+
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        self.assertEqual(self.handler.startup_current_readiness, previous)
+        saved = json.loads(Path(self.handler.startup_state_path).read_text())
+        self.assertEqual(saved["current_readiness"], previous)
+
     def test_reentrant_new_lifecycle_snapshot_wins_over_outer_file_write(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         original_fsync = os.fsync
@@ -327,7 +343,7 @@ class CurrentStartupReadinessTests(unittest.TestCase):
                 ProcessHandler._check_process_health(
                     self.handler, "Example", os.getpid()
                 ),
-                (False, result["reason"]),
+                (False, result["reason"], False),
             )
 
     def test_service_readiness_rejects_explicitly_unhealthy_degraded_result(self):

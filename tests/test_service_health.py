@@ -60,7 +60,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         def blocked_request(*_args, **_kwargs):
             started.set()
-            release_probe.wait()
+            release_probe.wait(timeout=3)
             return FakeResponse(body="Healthy")
 
         request.side_effect = blocked_request
@@ -122,7 +122,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         def failed_request(*_args, **_kwargs):
             started.set()
-            release_probe.wait()
+            release_probe.wait(timeout=3)
             raise ProbeFailure("fixture failure")
 
         request.side_effect = failed_request
@@ -189,7 +189,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         def raise_after_release(*_args, **_kwargs):
             started.set()
-            release_probe.wait()
+            release_probe.wait(timeout=3)
             raise RuntimeError("fixture probe failure")
 
         with patch.object(
@@ -261,7 +261,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         def stalled_probe(*_args, **_kwargs):
             started.set()
-            release_probe.wait()
+            release_probe.wait(timeout=3)
             return {
                 "status": "healthy",
                 "healthy": True,
@@ -450,7 +450,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         def blocked_request(*_args, **_kwargs):
             started.set()
-            release_probe.wait()
+            release_probe.wait(timeout=3)
             return FakeResponse(body="Healthy")
 
         request.side_effect = blocked_request

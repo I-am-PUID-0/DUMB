@@ -759,6 +759,48 @@ class UpdateNotificationTests(unittest.TestCase):
         )
         updater._mark_update_service_ready.assert_called_once_with("Example")
 
+    def test_pending_probe_preserves_update_stabilization_and_downtime(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.get_service_readiness.side_effect = [
+            {"state": "ready", "health_status": "healthy", "reason": None},
+            {
+                "state": "starting",
+                "reason": "Application health probe is still running.",
+                "health_details": {"probe": "application", "pending": True},
+            },
+            {"state": "ready", "health_status": "healthy", "reason": None},
+        ]
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 10,
+                "activation_stabilization_seconds": 4,
+            }
+        }
+        clock = [0.0]
+
+        def advance_clock(seconds):
+            clock[0] += seconds
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+            patch("utils.auto_update.time.sleep", side_effect=advance_clock),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertTrue(healthy)
+        self.assertIsNone(error)
+        self.assertEqual(
+            updater.process_handler.get_service_readiness.call_count,
+            3,
+        )
+        self.assertEqual(updater._mark_update_service_ready.call_count, 2)
+        updater._mark_update_downtime_started.assert_not_called()
+
     def test_update_timing_separates_install_time_from_observed_downtime(self):
         updater = self._updater()
         updater._write_update_status = Mock()

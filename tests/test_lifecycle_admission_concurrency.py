@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 
@@ -49,20 +50,25 @@ async def request(method, path):
 
 class LifecycleAdmissionConcurrencyTests(unittest.TestCase):
     def run_proof(self, script, *, asgi=False):
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-c",
-                (_ASGI_PROOF if asgi else "") + textwrap.dedent(script),
-            ],
-            cwd=Path(__file__).resolve().parents[1],
-            capture_output=True,
-            text=True,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
-            timeout=40,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(prefix="dumb-lifecycle-auth-") as config_root:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    (_ASGI_PROOF if asgi else "") + textwrap.dedent(script),
+                ],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "DUMB_AUTH_CONFIG_PATH": str(Path(config_root) / "users.json"),
+                },
+                timeout=40,
+                check=False,
+            )
         self.assertEqual(result.returncode, 0, result.stderr[-6000:])
 
     def test_http_admission_contention_keeps_reads_and_cleans_both_cancellation_modes(

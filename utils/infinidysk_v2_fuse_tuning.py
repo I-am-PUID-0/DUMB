@@ -251,9 +251,37 @@ class FuseTuning:
         self.root_check = root_check or (lambda: os.geteuid() == 0)
         self.lock = threading.Lock()
         self.record = None
+        self.pending_schedule = None
         self.generation = 0
 
+    def _install_record_locked(self, internal_name, process_name, process):
+        record = {
+            "internal_name": internal_name,
+            "process_name": process_name,
+            "process": process,
+            "pid": process.pid,
+            "cancel": threading.Event(),
+            "writer": _HelperWriter(),
+            "last_warning": float("-inf"),
+            "applied_logged": False,
+        }
+        self.record = record
+        thread = threading.Thread(
+            target=self._run,
+            args=(record,),
+            name="infinidysk-fuse-tuning",
+            daemon=True,
+        )
+        record["thread"] = thread
+        try:
+            thread.start()
+        except Exception:
+            record["cancel"].set()
+            raise
+        return True
+
     def schedule(self, internal_name, process_name, process):
+        pending = None
         with self.lock:
             previous = self.record
             if (
@@ -266,6 +294,19 @@ class FuseTuning:
             generation = self.generation
             if previous is not None:
                 previous["cancel"].set()
+                pending = {
+                    "internal_name": internal_name,
+                    "process_name": process_name,
+                    "process": process,
+                    "previous": previous,
+                }
+                self.pending_schedule = pending
+            elif not self.handler.shutting_down:
+                # Publish the first record before releasing the lock so an
+                # identity-scoped stop cannot miss an in-flight schedule.
+                return self._install_record_locked(internal_name, process_name, process)
+            else:
+                return False
         if previous is not None and not previous["writer"].cancel_and_drain():
             self.handler.logger.error(
                 "FUSE tuning helper could not be reaped; no replacement tuning worker was started."
@@ -273,47 +314,49 @@ class FuseTuning:
             return False
         with self.lock:
             if generation != self.generation or self.handler.shutting_down:
+                if self.pending_schedule is pending:
+                    self.pending_schedule = None
                 return False
-            record = {
-                "internal_name": internal_name,
-                "process_name": process_name,
-                "process": process,
-                "pid": process.pid,
-                "cancel": threading.Event(),
-                "writer": _HelperWriter(),
-                "last_warning": float("-inf"),
-                "applied_logged": False,
-            }
-            self.record = record
-            thread = threading.Thread(
-                target=self._run,
-                args=(record,),
-                name="infinidysk-fuse-tuning",
-                daemon=True,
-            )
-            record["thread"] = thread
-            try:
-                thread.start()
-            except Exception:
-                record["cancel"].set()
-                raise
-        return True
+            if self.pending_schedule is pending:
+                self.pending_schedule = None
+            return self._install_record_locked(internal_name, process_name, process)
 
-    def cancel(self, name=None):
+    def cancel(self, name=None, *, expected_process=None):
+        record_to_drain = None
+        pending_to_clear = None
         with self.lock:
             record = self.record
-            if record is None:
-                # Also invalidate a first schedule between its two short lock
-                # sections, before it has installed any cancellable record.
+            pending = self.pending_schedule
+            record_matches = bool(
+                record is not None
+                and name in {None, record["internal_name"], record["process_name"]}
+                and (expected_process is None or record["process"] is expected_process)
+            )
+            pending_matches = bool(
+                pending is not None
+                and name in {None, pending["internal_name"], pending["process_name"]}
+                and (expected_process is None or pending["process"] is expected_process)
+            )
+            if pending_matches:
                 self.generation += 1
+                pending_to_clear = pending
+                record_to_drain = pending["previous"]
+                record_to_drain["cancel"].set()
+            elif record_matches:
+                if pending is None:
+                    self.generation += 1
+                record_to_drain = record
+                record_to_drain["cancel"].set()
+            else:
                 return True
-            if name not in {None, record["internal_name"], record["process_name"]}:
-                return True
-            self.generation += 1
-            record["cancel"].set()
         # Do not join the worker: it may be releasing a reservation while the
         # lifecycle caller owns G. Its privileged writer is independently reaped.
-        return record["writer"].cancel_and_drain()
+        drained = record_to_drain["writer"].cancel_and_drain()
+        if drained and pending_to_clear is not None:
+            with self.lock:
+                if self.pending_schedule is pending_to_clear:
+                    self.pending_schedule = None
+        return drained
 
     def _current(self, record):
         return bool(
@@ -489,9 +532,11 @@ def schedule_fuse_tuning(handler, key, service, process, internal_name, configur
         return False
 
 
-def cancel_fuse_tuning(handler, name=None):
+def cancel_fuse_tuning(handler, name=None, *, expected_process=None):
     """Drain the privileged writer without joining an admission-owning worker."""
     coordinator = getattr(handler, "_native_fuse_tuning", None)
     if coordinator is not None:
-        return coordinator.cancel(name)
+        if expected_process is None:
+            return coordinator.cancel(name)
+        return coordinator.cancel(name, expected_process=expected_process)
     return True

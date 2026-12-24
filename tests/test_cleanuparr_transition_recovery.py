@@ -355,19 +355,26 @@ class RemovedTargetRecoveryTests(unittest.TestCase):
 
     def test_real_api_queues_same_name_recreation_only_after_explicit_review(self):
         if os.environ.get("DUMB_CLEANUPARR_RECOVERY_API_CHILD") != "1":
-            child = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "unittest",
-                    "tests.test_cleanuparr_transition_recovery.RemovedTargetRecoveryTests.test_real_api_queues_same_name_recreation_only_after_explicit_review",
-                ],
-                cwd=self.fixture.defaults_path.parents[1],
-                env={**os.environ, "DUMB_CLEANUPARR_RECOVERY_API_CHILD": "1"},
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
+            with tempfile.TemporaryDirectory(
+                prefix="dumb-cleanuparr-recovery-auth-"
+            ) as auth_root:
+                child = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "unittest",
+                        "tests.test_cleanuparr_transition_recovery.RemovedTargetRecoveryTests.test_real_api_queues_same_name_recreation_only_after_explicit_review",
+                    ],
+                    cwd=self.fixture.defaults_path.parents[1],
+                    env={
+                        **os.environ,
+                        "DUMB_CLEANUPARR_RECOVERY_API_CHILD": "1",
+                        "DUMB_AUTH_CONFIG_PATH": str(Path(auth_root) / "users.json"),
+                    },
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
             self.assertEqual(child.returncode, 0, child.stdout + child.stderr)
             return
         from fastapi import FastAPI

@@ -7273,6 +7273,15 @@ class Update:
         while time.monotonic() < deadline:
             readiness = self.process_handler.get_service_readiness(process_name)
             state = readiness.get("state")
+            health_details = readiness.get("health_details")
+            if (
+                isinstance(health_details, dict)
+                and health_details.get("pending") is True
+            ):
+                # A coalesced waiter has no new health observation. Preserve
+                # any ready stabilization window and the observed downtime.
+                time.sleep(2)
+                continue
             last_reason = readiness.get("reason") or last_reason
             # Application probes are expected to be unhealthy briefly while a
             # newly launched process binds its port and initializes its data.

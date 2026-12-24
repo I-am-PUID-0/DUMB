@@ -962,9 +962,12 @@ class ProcessNotificationTests(unittest.TestCase):
             }
         )
 
-        healthy, reason = handler._check_process_health("InfiniDysk", 1234)
+        healthy, reason, pending_probe = handler._check_process_health(
+            "InfiniDysk", 1234
+        )
 
         self.assertIsNone(healthy)
+        self.assertFalse(pending_probe)
         self.assertIn("migrating", reason)
 
     @patch("utils.processes.notify_event")
@@ -987,7 +990,10 @@ class ProcessNotificationTests(unittest.TestCase):
         state = handler._get_restart_state("Silo")
         state["awaiting_recovery"] = True
 
-        health_status, reason = handler._check_process_health("Silo", 1234)
+        health_status, reason, pending_probe = handler._check_process_health(
+            "Silo", 1234
+        )
+        self.assertFalse(pending_probe)
         should_restart = handler._record_healthcheck_result(
             "Silo", health_status, reason, {"unhealthy_threshold": 3}
         )
@@ -1008,7 +1014,10 @@ class ProcessNotificationTests(unittest.TestCase):
             "reason": None,
             "details": {"probe": "Silo native readiness"},
         }
-        health_status, reason = handler._check_process_health("Silo", 1234)
+        health_status, reason, pending_probe = handler._check_process_health(
+            "Silo", 1234
+        )
+        self.assertFalse(pending_probe)
         should_restart = handler._record_healthcheck_result(
             "Silo", health_status, reason, {"unhealthy_threshold": 3}
         )
@@ -1223,7 +1232,7 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._is_ready_for_healthcheck = Mock(return_value=True)
         handler._is_healthcheck_due = Mock(return_value=True)
         handler._check_process_health = Mock(
-            side_effect=[RuntimeError("private probe detail"), (True, None)]
+            side_effect=[RuntimeError("private probe detail"), (True, None, False)]
         )
         handler._record_healthcheck_result = Mock(return_value=False)
         handler._set_last_healthcheck_time = Mock()
@@ -1250,6 +1259,80 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertIn("Auto-restart monitor failed", latest_error.args[0])
         rendered_error = latest_error.args[0] % latest_error.args[1:]
         self.assertNotIn("private probe detail", rendered_error)
+
+    def test_auto_restart_identity_mismatch_does_not_cancel_service_helpers(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.process_names["Example"] = Mock()
+        original = Mock()
+        with (
+            patch("utils.processes.CONFIG_MANAGER") as config_manager,
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ) as cancel_tuning,
+        ):
+            config_manager.find_key_for_process.return_value = (None, None)
+            result = handler.stop_process(
+                "Example",
+                disable_restart=False,
+                expected_process=original,
+                verify_expected_process=True,
+            )
+
+        self.assertFalse(result[0])
+        cancel_tuning.assert_not_called()
+        self.assertEqual(len(handler.process_names), 1)
+
+    def test_pending_health_probe_does_not_consume_restart_failure_streak(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        process = Mock()
+        process.pid = 123
+        process.poll.return_value = None
+        handler.process_names["Example"] = process
+        handler.startup_complete_event.set()
+        handler.wait_for_startup_complete = Mock(return_value=True)
+        handler._get_auto_restart_config = Mock(
+            return_value={"enabled": True, "grace_period_seconds": 0}
+        )
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "restart_on_unhealthy": True,
+                "grace_period_seconds": 0,
+            }
+        )
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._is_ready_for_healthcheck = Mock(return_value=True)
+        handler._is_healthcheck_due = Mock(return_value=True)
+        handler._check_process_health = Mock(
+            return_value=(None, "Application health probe is still running.", True)
+        )
+        handler._record_healthcheck_result = Mock()
+        handler._set_last_healthcheck_time = Mock()
+        handler._maybe_schedule_restart = Mock()
+        state = handler._get_restart_state("Example")
+        state["unhealthy_count"] = 2
+        state["last_healthcheck_time"] = 123.0
+
+        def stop_after_one_check(_seconds):
+            handler.shutting_down = True
+
+        with patch("utils.processes.time.sleep", side_effect=stop_after_one_check):
+            handler.start_auto_restart_monitor()
+            handler.auto_restart_thread.join(timeout=1)
+
+        self.assertFalse(handler.auto_restart_thread.is_alive())
+        handler._record_healthcheck_result.assert_not_called()
+        handler._set_last_healthcheck_time.assert_not_called()
+        handler._maybe_schedule_restart.assert_not_called()
+        self.assertEqual(state["unhealthy_count"], 2)
+        self.assertEqual(state["last_healthcheck_time"], 123.0)
 
     def test_expected_service_monitoring_stays_paused_when_startup_is_degraded(self):
         handler = object.__new__(ProcessHandler)
