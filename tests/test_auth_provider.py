@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import yaml
+import bcrypt
 from fastapi import HTTPException
 
 _previous_dependencies = sys.modules.get("utils.dependencies")
@@ -18,8 +19,13 @@ sys.modules["utils.dependencies"] = _dependencies
 try:
     from api.routers.auth import (
         AUTH_CONFIG,
+        LoginRequest,
         OIDCProviderRequest,
+        PasswordChangeRequest,
+        _validate_new_password,
         _validate_oidc_provider,
+        change_password,
+        login,
     )
 finally:
     if _previous_dependencies is None:
@@ -28,12 +34,14 @@ finally:
         sys.modules["utils.dependencies"] = _previous_dependencies
 
 from utils.auth_config import AuthConfigManager
+from utils import auth as auth_utils
 from utils.authelia_settings import (
     authelia_environment,
     bootstrap_user,
     ensure_oidc_client,
     render_configuration,
 )
+from scripts.reset_user_password import reset_password
 
 
 class AuthProviderConfigTests(unittest.TestCase):
@@ -82,6 +90,157 @@ class AuthProviderConfigTests(unittest.TestCase):
             self.assertEqual(manager.get_auth_mode(), "local")
             self.assertTrue(manager.local_login_enabled())
             self.assertFalse(manager.oidc_login_enabled())
+
+    def test_new_account_hash_is_argon2id_and_legacy_login_does_not_rewrite_hash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = AuthConfigManager(str(Path(directory, "users.json")))
+            self.assertTrue(manager.add_user("alice", "correct horse battery staple"))
+            manager.enable_auth()
+            self.assertTrue(
+                manager.config.users[0].hashed_password.startswith("$argon2id$")
+            )
+
+            legacy_hash = bcrypt.hashpw(b"legacy-password", bcrypt.gensalt()).decode(
+                "ascii"
+            )
+            manager.config.users[0].hashed_password = legacy_hash
+            manager.save_config()
+
+            authenticated = manager.authenticate_user("alice", "legacy-password")
+
+            self.assertIsNotNone(authenticated)
+            self.assertEqual(manager.config.users[0].hashed_password, legacy_hash)
+
+    def test_password_change_reauthenticates_local_password_in_hybrid_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = AuthConfigManager(str(Path(directory, "users.json")))
+            manager.add_user("alice", "temporary-password")
+            manager.update_auth_provider("hybrid", {"enabled": True})
+            manager.enable_auth()
+
+            request = PasswordChangeRequest(
+                current_password="temporary-password",
+                new_password="🔐" * 40,
+            )
+            old_local_token = types.SimpleNamespace(
+                sub="alice", provider="local", token_version=0
+            )
+            self.assertTrue(manager.validate_token_principal(old_local_token))
+            with patch("api.routers.auth.AUTH_CONFIG", manager):
+                with self.assertRaises(HTTPException) as raised:
+                    change_password(
+                        request.model_copy(
+                            update={"current_password": "incorrect-password"}
+                        ),
+                        current_user="alice",
+                        logger=types.SimpleNamespace(info=lambda message: None),
+                    )
+                self.assertEqual(raised.exception.status_code, 401)
+                self.assertTrue(
+                    manager.config.users[0].hashed_password.startswith("$argon2id$")
+                )
+
+                result = change_password(
+                    request,
+                    current_user="alice",
+                    logger=types.SimpleNamespace(info=lambda message: None),
+                )
+
+            self.assertEqual(result["message"], "Password updated successfully")
+            self.assertTrue(
+                manager.config.users[0].hashed_password.startswith("$argon2id$")
+            )
+            self.assertIsNotNone(manager.authenticate_user("alice", "🔐" * 40))
+            self.assertFalse(manager.validate_token_principal(old_local_token))
+            with patch.object(auth_utils, "_auth_config_manager", manager):
+                new_token = auth_utils.create_token_pair(
+                    "alice", token_version=manager.get_user("alice").token_version
+                )
+                decoded_new_token = auth_utils.decode_token(new_token.access_token)
+            self.assertTrue(manager.validate_token_principal(decoded_new_token))
+
+    def test_login_returns_retryable_status_when_password_kdf_is_busy(self):
+        manager = types.SimpleNamespace(
+            is_auth_enabled=lambda: True,
+            local_login_enabled=lambda: True,
+            authenticate_user=lambda username, password: (_ for _ in ()).throw(
+                auth_utils.PasswordKDFCapacityError("busy")
+            ),
+        )
+        logger = types.SimpleNamespace(warning=lambda message: None)
+
+        with patch("api.routers.auth.AUTH_CONFIG", manager):
+            with self.assertRaises(HTTPException) as raised:
+                login(
+                    LoginRequest(username="alice", password="correct-password"),
+                    logger=logger,
+                )
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertEqual(raised.exception.headers["Retry-After"], "1")
+
+    def test_legacy_bcrypt_account_cannot_self_reset_via_ambiguous_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manager = AuthConfigManager(str(Path(directory, "users.json")))
+            manager.add_user("alice", "temporary-password")
+            manager.enable_auth()
+            legacy_hash = bcrypt.hashpw(b"a" * 72, bcrypt.gensalt()).decode("ascii")
+            manager.config.users[0].hashed_password = legacy_hash
+            manager.save_config()
+
+            request = PasswordChangeRequest(
+                current_password="a" * 72 + "wrong suffix",
+                new_password="attacker-selected password",
+            )
+            with patch("api.routers.auth.AUTH_CONFIG", manager):
+                with self.assertRaises(HTTPException) as raised:
+                    change_password(
+                        request,
+                        current_user="alice",
+                        logger=types.SimpleNamespace(info=lambda message: None),
+                    )
+
+            self.assertEqual(raised.exception.status_code, 409)
+            self.assertEqual(manager.config.users[0].hashed_password, legacy_hash)
+
+    def test_local_shell_reset_can_replace_legacy_bcrypt_password(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = str(Path(directory, "users.json"))
+            manager = AuthConfigManager(config_path)
+            manager.add_user("alice", "temporary-password")
+            manager.enable_auth()
+            manager.config.users[0].hashed_password = bcrypt.hashpw(
+                b"legacy-password", bcrypt.gensalt()
+            ).decode("ascii")
+            manager.save_config()
+
+            reset_password("alice", "operator-selected new password", config_path)
+
+            updated = AuthConfigManager(config_path)
+            self.assertTrue(
+                updated.config.users[0].hashed_password.startswith("$argon2id$")
+            )
+            self.assertIsNotNone(
+                updated.authenticate_user("alice", "operator-selected new password")
+            )
+            self.assertFalse(
+                updated.validate_token_principal(
+                    types.SimpleNamespace(
+                        sub="alice", provider="local", token_version=0
+                    )
+                )
+            )
+
+    def test_password_validation_uses_utf8_bytes_instead_of_bcrypt_character_limit(
+        self,
+    ):
+        _validate_new_password("a" * 73)
+
+        with self.assertRaises(HTTPException) as raised:
+            _validate_new_password("🔐" * 1025)
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("UTF-8 bytes", raised.exception.detail)
 
     def test_oidc_group_authorization_uses_token_claims(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -231,9 +390,17 @@ class ManagedAutheliaConfigTests(unittest.TestCase):
             users_text = Path(directory, "users_database.yml").read_text(
                 encoding="utf-8"
             )
+            users_document = yaml.safe_load(users_text)
             config_text = Path(config_path).read_text(encoding="utf-8")
             config = yaml.safe_load(config_text)
             self.assertNotIn("example-authelia-password", users_text)
+            authelia_hash = users_document["users"]["exampleadmin"]["password"]
+            self.assertTrue(authelia_hash.startswith("$2b$"))
+            self.assertTrue(
+                bcrypt.checkpw(
+                    b"example-authelia-password", authelia_hash.encode("ascii")
+                )
+            )
             self.assertNotIn(client["client_secret"], config_text)
             self.assertNotIn("database-secret", config_text)
             self.assertEqual(

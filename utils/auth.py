@@ -1,7 +1,11 @@
 import os
 from datetime import datetime, timedelta, timezone
+from threading import BoundedSemaphore
 from typing import List, Optional
 import jwt
+from argon2 import PasswordHasher, extract_parameters
+from argon2.exceptions import InvalidHashError, VerificationError
+from argon2.low_level import Type
 from pydantic import BaseModel, Field
 
 # Workaround for passlib + bcrypt 5.x compatibility issue
@@ -18,10 +22,30 @@ try:
 except ImportError:
     pass
 
-from passlib.context import CryptContext
+ARGON2ID_TIME_COST = 2
+ARGON2ID_MEMORY_COST_KIB = 19_456
+ARGON2ID_PARALLELISM = 1
+ARGON2ID_HASH_LENGTH = 32
+ARGON2ID_SALT_LENGTH = 16
+ARGON2ID_MAX_TIME_COST = 3
+ARGON2ID_MAX_MEMORY_COST_KIB = 32_768
+ARGON2ID_MAX_CONCURRENT_OPERATIONS = 2
+MAX_PASSWORD_BYTES = 4096
+_argon2id_kdf_slots = BoundedSemaphore(ARGON2ID_MAX_CONCURRENT_OPERATIONS)
 
-# Password hashing context using bcrypt
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+class PasswordKDFCapacityError(RuntimeError):
+    """The process is already doing its safe maximum of Argon2id work."""
+
+
+password_hasher = PasswordHasher(
+    time_cost=ARGON2ID_TIME_COST,
+    memory_cost=ARGON2ID_MEMORY_COST_KIB,
+    parallelism=ARGON2ID_PARALLELISM,
+    hash_len=ARGON2ID_HASH_LENGTH,
+    salt_len=ARGON2ID_SALT_LENGTH,
+    type=Type.ID,
+)
 
 # JWT Configuration
 # Note: JWT_SECRET_KEY is loaded from the auth config file (users.json) and auto-generated on first run.
@@ -64,6 +88,7 @@ class TokenPayload(BaseModel):
     type: str  # "access" or "refresh"
     provider: str = "local"
     groups: List[str] = Field(default_factory=list)
+    token_version: int = 0
 
 
 class TokenResponse(BaseModel):
@@ -74,53 +99,113 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
 
 
+def _local_token_version(username: str, provider: str) -> int:
+    if provider != "local":
+        return 0
+    manager = _get_auth_config()
+    get_user = getattr(manager, "get_user", None)
+    user = get_user(username) if callable(get_user) else None
+    return int(getattr(user, "token_version", 0) or 0)
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify Argon2id hashes and legacy bcrypt hashes from users.json.
+
+    Legacy bcrypt hashes retain their historical 72-byte behavior so existing
+    users.json files remain usable. They are never upgraded during login because
+    a bcrypt hash cannot reveal whether its original password had a discarded
+    suffix.
     """
-    Verify a plain password against a hashed password using bcrypt directly.
+    if not isinstance(plain_password, str) or not isinstance(hashed_password, str):
+        return False
 
-    Args:
-        plain_password: The plain text password
-        hashed_password: The hashed password to verify against
+    try:
+        password_bytes = plain_password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        return False
 
-    Returns:
-        True if the password matches, False otherwise
-    """
-    # Use bcrypt directly instead of passlib due to compatibility issues
-    # with bcrypt 5.x and passlib 1.7.4
-    import bcrypt as _bcrypt
+    if hashed_password.startswith("$argon2id$"):
+        try:
+            parameters = extract_parameters(hashed_password)
+        except (InvalidHashError, TypeError, ValueError):
+            return False
+        if (
+            parameters.type != Type.ID
+            or parameters.version != 19
+            or not ARGON2ID_TIME_COST <= parameters.time_cost <= ARGON2ID_MAX_TIME_COST
+            or not ARGON2ID_MEMORY_COST_KIB
+            <= parameters.memory_cost
+            <= ARGON2ID_MAX_MEMORY_COST_KIB
+            or parameters.parallelism != ARGON2ID_PARALLELISM
+            or parameters.hash_len != ARGON2ID_HASH_LENGTH
+            or parameters.salt_len != ARGON2ID_SALT_LENGTH
+        ):
+            return False
+        if not _argon2id_kdf_slots.acquire(blocking=False):
+            raise PasswordKDFCapacityError("Password hashing capacity is busy")
+        try:
+            return password_hasher.verify(hashed_password, plain_password)
+        except (InvalidHashError, VerificationError, TypeError, ValueError):
+            return False
+        finally:
+            _argon2id_kdf_slots.release()
 
-    # Bcrypt has a maximum password length of 72 bytes
-    password_bytes = plain_password.encode("utf-8")
-    if len(password_bytes) > 72:
-        password_bytes = password_bytes[:72]
+    if hashed_password.startswith(("$2a$", "$2b$", "$2y$")):
+        import bcrypt as _bcrypt
 
-    hashed_bytes = hashed_password.encode("utf-8")
-    return _bcrypt.checkpw(password_bytes, hashed_bytes)
+        try:
+            return _bcrypt.checkpw(password_bytes[:72], hashed_password.encode("ascii"))
+        except (UnicodeEncodeError, TypeError, ValueError):
+            return False
+
+    return False
 
 
 def get_password_hash(password: str) -> str:
-    """
-    Hash a password using bcrypt directly to avoid passlib compatibility issues.
+    """Hash a DUMB local account password with Argon2id."""
+    if not isinstance(password, str):
+        raise TypeError("Password must be a string")
+    try:
+        password_bytes = password.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Password must contain valid Unicode text") from exc
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        raise ValueError("Password cannot exceed 4096 UTF-8 bytes")
 
-    Args:
-        password: The plain text password to hash
+    if not _argon2id_kdf_slots.acquire(blocking=False):
+        raise PasswordKDFCapacityError("Password hashing capacity is busy")
+    try:
+        return password_hasher.hash(password)
+    finally:
+        _argon2id_kdf_slots.release()
 
-    Returns:
-        The hashed password
-    """
-    # Bcrypt has a maximum password length of 72 bytes
-    # Truncate if necessary to avoid errors
-    password_bytes = password.encode("utf-8")
+
+def password_byte_length(password: str) -> int:
+    """Return a password's UTF-8 length or reject invalid Unicode input."""
+    if not isinstance(password, str):
+        raise TypeError("Password must be a string")
+    try:
+        return len(password.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("Password must contain valid Unicode text") from exc
+
+
+def get_bcrypt_password_hash(password: str) -> str:
+    """Create a standard bcrypt hash for applications that require bcrypt."""
+    if not isinstance(password, str):
+        raise TypeError("Password must be a string")
+    try:
+        password_bytes = password.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError("Password must contain valid Unicode text") from exc
     if len(password_bytes) > 72:
-        password_bytes = password_bytes[:72]
+        raise ValueError("Bcrypt passwords cannot exceed 72 UTF-8 bytes")
 
-    # Use bcrypt directly instead of passlib due to compatibility issues
-    # with bcrypt 5.x and passlib 1.7.4
     import bcrypt as _bcrypt
 
-    salt = _bcrypt.gensalt()
-    hashed = _bcrypt.hashpw(password_bytes, salt)
-    return hashed.decode("utf-8")
+    return _bcrypt.hashpw(password_bytes, _bcrypt.gensalt()).decode("ascii")
 
 
 def create_access_token(
@@ -128,6 +213,7 @@ def create_access_token(
     expires_delta: Optional[timedelta] = None,
     provider: str = "local",
     groups: Optional[List[str]] = None,
+    token_version: Optional[int] = None,
 ) -> str:
     """
     Create a JWT access token.
@@ -152,6 +238,11 @@ def create_access_token(
         "type": "access",
         "provider": provider,
         "groups": groups or [],
+        "token_version": (
+            _local_token_version(username, provider)
+            if token_version is None
+            else token_version
+        ),
     }
     encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=JWT_ALGORITHM)
     return encoded_jwt
@@ -162,6 +253,7 @@ def create_refresh_token(
     expires_delta: Optional[timedelta] = None,
     provider: str = "local",
     groups: Optional[List[str]] = None,
+    token_version: Optional[int] = None,
 ) -> str:
     """
     Create a JWT refresh token.
@@ -185,6 +277,11 @@ def create_refresh_token(
         "type": "refresh",
         "provider": provider,
         "groups": groups or [],
+        "token_version": (
+            _local_token_version(username, provider)
+            if token_version is None
+            else token_version
+        ),
     }
     encoded_jwt = jwt.encode(to_encode, get_jwt_secret(), algorithm=JWT_ALGORITHM)
     return encoded_jwt
@@ -204,8 +301,14 @@ def decode_token(token: str) -> Optional[TokenPayload]:
         payload = jwt.decode(token, get_jwt_secret(), algorithms=[JWT_ALGORITHM])
         username: str = payload.get("sub")
         token_type: str = payload.get("type")
+        token_version = payload.get("token_version", 0)
 
-        if username is None or token_type is None:
+        if (
+            username is None
+            or token_type is None
+            or not isinstance(token_version, int)
+            or token_version < 0
+        ):
             return None
 
         return TokenPayload(
@@ -218,6 +321,7 @@ def decode_token(token: str) -> Optional[TokenPayload]:
                 for group in (payload.get("groups") or [])
                 if isinstance(group, str)
             ],
+            token_version=token_version,
         )
     except jwt.ExpiredSignatureError:
         return None
@@ -226,7 +330,10 @@ def decode_token(token: str) -> Optional[TokenPayload]:
 
 
 def create_token_pair(
-    username: str, provider: str = "local", groups: Optional[List[str]] = None
+    username: str,
+    provider: str = "local",
+    groups: Optional[List[str]] = None,
+    token_version: Optional[int] = None,
 ) -> TokenResponse:
     """
     Create both access and refresh tokens for a user.
@@ -237,9 +344,17 @@ def create_token_pair(
     Returns:
         TokenResponse containing both access and refresh tokens
     """
-    access_token = create_access_token(username, provider=provider, groups=groups or [])
+    access_token = create_access_token(
+        username,
+        provider=provider,
+        groups=groups or [],
+        token_version=token_version,
+    )
     refresh_token = create_refresh_token(
-        username, provider=provider, groups=groups or []
+        username,
+        provider=provider,
+        groups=groups or [],
+        token_version=token_version,
     )
 
     return TokenResponse(access_token=access_token, refresh_token=refresh_token)

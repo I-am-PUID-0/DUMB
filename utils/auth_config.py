@@ -14,6 +14,7 @@ class User(BaseModel):
     username: str
     hashed_password: str = Field(..., alias="password")
     disabled: bool = False
+    token_version: int = Field(default=0, ge=0)
 
     class Config:
         populate_by_name = True
@@ -111,6 +112,7 @@ class AuthConfigManager:
                     "username": user.username,
                     "password": user.hashed_password,
                     "disabled": user.disabled,
+                    "token_version": user.token_version,
                 }
                 for user in self.config.users
             ],
@@ -183,7 +185,13 @@ class AuthConfigManager:
             if not self.local_login_enabled():
                 return False
             user = self.get_user(payload.sub)
-            return bool(user and not user.disabled)
+            token_version = getattr(payload, "token_version", 0)
+            return bool(
+                user
+                and not user.disabled
+                and isinstance(token_version, int)
+                and token_version == user.token_version
+            )
 
         if provider != "oidc" or not self.oidc_login_enabled():
             return False
@@ -283,6 +291,7 @@ class AuthConfigManager:
             return False
 
         user.hashed_password = get_password_hash(new_password)
+        user.token_version += 1
         self.save_config()
         return True
 

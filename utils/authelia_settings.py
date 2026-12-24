@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from passlib.hash import pbkdf2_sha512
 
-from utils.auth import get_password_hash
+from utils.auth import get_bcrypt_password_hash
 from utils.private_files import atomic_write_private_text
 from utils.standalone_runtime import (
     StandaloneRuntimeError,
@@ -122,7 +122,7 @@ def bootstrap_user(
     users[username] = {
         "disabled": False,
         "displayname": display_name.strip() or username,
-        "password": get_password_hash(password),
+        "password": get_bcrypt_password_hash(password),
         "email": email.strip(),
         "groups": list(
             dict.fromkeys(group.strip() for group in groups if group.strip())
