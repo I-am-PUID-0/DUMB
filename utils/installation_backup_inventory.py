@@ -46,6 +46,8 @@ PERSISTENT_FIELDS = {
     "data_dir",
 }
 FILE_FIELDS = {"config_file", "zurg_config_file", "settings_file"}
+# Kept local so the backup inventory does not import the runtime cache/manager.
+DEFAULT_INSTALL_CACHE_ROOT = "/config/.cache/dumb"
 FORBIDDEN_ROOTS = {
     "/",
     "/usr",
@@ -351,6 +353,29 @@ def collect_roots(config, config_path, state_root, storage):
     exclusions = [str(Path(state_root))]
     declared_paths = {Path(os.path.abspath(raw)) for raw, _role, _link in candidates}
     declared_paths.add(Path(os.path.abspath(data_root)))
+    config_root = Path(config_path).parent
+    dumb_settings = config.get("dumb")
+    install_cache = (
+        dumb_settings.get("install_cache") if isinstance(dumb_settings, dict) else None
+    )
+    configured_cache = (
+        install_cache.get("path") if isinstance(install_cache, dict) else None
+    )
+    cache_path = Path(
+        configured_cache
+        if isinstance(configured_cache, str) and configured_cache
+        else DEFAULT_INSTALL_CACHE_ROOT
+    )
+    if (
+        cache_path.is_absolute()
+        and ".." not in cache_path.parts
+        and "\x00" not in str(cache_path)
+        and cache_path != config_root
+        and config_root in cache_path.parents
+    ):
+        exclusions.append(str(cache_path))
+    else:
+        cache_path = None
     profiles = []
     # Profile configuration alone excludes artifacts, even before registration.
     # Do not probe mounted destinations or require their current availability.
@@ -418,6 +443,13 @@ def collect_roots(config, config_path, state_root, storage):
     # service is disabled or its persistence does not exist yet, and include
     # physical targets discovered through configured managed aliases.
     declared_paths.update(Path(path) for path in roots)
+    if cache_path is not None and any(
+        cache_path == source or cache_path in source.parents
+        for source in declared_paths
+    ):
+        raise InstallationArchiveError(
+            "The install cache overlaps a managed persistence path."
+        )
     for profile_path in profiles:
         for source in sorted(
             declared_paths, key=lambda path: (len(path.parts), str(path))

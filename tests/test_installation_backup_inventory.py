@@ -412,6 +412,69 @@ class InstallationPersistenceTests(unittest.TestCase):
         self.assertFalse(any("closed-archives" in row.name for row in members))
         self.assertTrue((archived / "old-backup.tar").is_file())
 
+    def test_documented_config_cache_and_closed_archive_mounts_are_excluded(self):
+        neighbor = self.config_root / "operator-settings.json"
+        neighbor.write_text('{"keep": true}')
+        cache = self.config_root / ".cache" / "dumb"
+        cache.mkdir(parents=True)
+        cache_payload = cache / "download.bin"
+        cache_payload.write_bytes(b"existing cache bytes")
+        archived = self.config_root / "closed-backups"
+        archived.mkdir()
+        archive_payload = archived / "installation.tar"
+        archive_payload.write_bytes(b"closed archive bytes")
+        self.config["dumb"] = {"install_cache": {"path": str(cache)}}
+        self.config["backup_storage"] = {
+            "profiles": {"closed": {"path": str(archived), "enabled": False}}
+        }
+        mounts = [{"path": str(cache)}, {"path": str(archived)}]
+
+        with patch(
+            "utils.installation_backup_inventory.mount_records", return_value=mounts
+        ):
+            roots, exclusions = self.collect()
+
+        self.assertIn(str(cache), exclusions)
+        self.assertIn(str(archived), exclusions)
+        members = self.archive_members(roots, exclusions)
+        names = {member.name for member in members}
+        self.assertIn("operator-settings.json", {Path(name).name for name in names})
+        self.assertFalse(any("download.bin" in name for name in names))
+        self.assertFalse(any("installation.tar" in name for name in names))
+        self.assertEqual(cache_payload.read_bytes(), b"existing cache bytes")
+        self.assertEqual(archive_payload.read_bytes(), b"closed archive bytes")
+
+    def test_unclassified_nested_config_mount_still_blocks_inventory(self):
+        unknown = self.config_root / "unclassified-mounted-state"
+        unknown.mkdir()
+        payload = unknown / "state.db"
+        payload.write_bytes(b"must remain untouched")
+        with patch(
+            "utils.installation_backup_inventory.mount_records",
+            return_value=[{"path": str(unknown)}],
+        ):
+            with self.assertRaisesRegex(InstallationArchiveError, "nested mount"):
+                self.collect()
+        self.assertEqual(payload.read_bytes(), b"must remain untouched")
+
+    def test_cache_exclusion_cannot_hide_a_managed_symlink_target(self):
+        cache = self.config_root / ".cache" / "dumb"
+        managed = cache / "service-state"
+        managed.mkdir(parents=True)
+        alias = self.root / "managed-service-alias"
+        alias.symlink_to(managed, target_is_directory=True)
+        self.config["dumb"] = {"install_cache": {"path": str(cache)}}
+        self.config["plex"]["config_dir"] = str(alias)
+        with patch(
+            "utils.installation_backup_inventory.mount_records",
+            return_value=[{"path": str(cache)}],
+        ):
+            with self.assertRaisesRegex(
+                InstallationArchiveError, "install cache overlaps"
+            ):
+                self.collect()
+        self.assertTrue(managed.is_dir())
+
     def test_profile_collision_diagnostic_is_bounded_without_config_values(self):
         message = _backup_profile_overlap_message(
             "/backup/" + "nested/" * 1000, '/data/managed\n"app"'
