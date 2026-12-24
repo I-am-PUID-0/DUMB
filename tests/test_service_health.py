@@ -66,43 +66,48 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         request.side_effect = blocked_request
 
         with ThreadPoolExecutor(max_workers=8) as executor:
-            first = executor.submit(
-                self.monitor.check,
-                "infinidysk",
-                "InfiniDysk",
-                {"backend_port": 8080},
-                123,
-            )
-            self.assertTrue(started.wait(timeout=2))
-            flight = next(iter(self.monitor._inflight.values()))
-            waiters_ready = threading.Event()
-            waiter_count = 0
-            waiter_lock = threading.Lock()
-            original_wait = flight.event.wait
-
-            def tracked_wait(timeout=None):
-                nonlocal waiter_count
-                with waiter_lock:
-                    waiter_count += 1
-                    if waiter_count == 7:
-                        waiters_ready.set()
-                return original_wait(timeout)
-
-            flight.event.wait = tracked_wait
-            remaining = [
-                executor.submit(
+            try:
+                first = executor.submit(
                     self.monitor.check,
                     "infinidysk",
                     "InfiniDysk",
                     {"backend_port": 8080},
                     123,
                 )
-                for _ in range(7)
-            ]
-            self.assertTrue(waiters_ready.wait(timeout=2))
-            self.assertEqual(request.call_count, 1)
-            release_probe.set()
-            results = [first.result()] + [future.result() for future in remaining]
+                self.assertTrue(started.wait(timeout=2))
+                flight = next(iter(self.monitor._inflight.values()))
+                waiters_ready = threading.Event()
+                waiter_count = 0
+                waiter_lock = threading.Lock()
+                original_wait = flight.event.wait
+
+                def tracked_wait(timeout=None):
+                    nonlocal waiter_count
+                    with waiter_lock:
+                        waiter_count += 1
+                        if waiter_count == 7:
+                            waiters_ready.set()
+                    return original_wait(timeout)
+
+                flight.event.wait = tracked_wait
+                remaining = [
+                    executor.submit(
+                        self.monitor.check,
+                        "infinidysk",
+                        "InfiniDysk",
+                        {"backend_port": 8080},
+                        123,
+                    )
+                    for _ in range(7)
+                ]
+                self.assertTrue(waiters_ready.wait(timeout=2))
+                self.assertEqual(request.call_count, 1)
+                release_probe.set()
+                results = [first.result(timeout=2)] + [
+                    future.result(timeout=2) for future in remaining
+                ]
+            finally:
+                release_probe.set()
 
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
@@ -123,43 +128,48 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         request.side_effect = failed_request
 
         with ThreadPoolExecutor(max_workers=8) as executor:
-            first = executor.submit(
-                self.monitor.check,
-                "infinidysk",
-                "InfiniDysk",
-                {"backend_port": 8080},
-                123,
-            )
-            self.assertTrue(started.wait(timeout=2))
-            flight = next(iter(self.monitor._inflight.values()))
-            waiters_ready = threading.Event()
-            waiter_count = 0
-            waiter_lock = threading.Lock()
-            original_wait = flight.event.wait
-
-            def tracked_wait(timeout=None):
-                nonlocal waiter_count
-                with waiter_lock:
-                    waiter_count += 1
-                    if waiter_count == 7:
-                        waiters_ready.set()
-                return original_wait(timeout)
-
-            flight.event.wait = tracked_wait
-            remaining = [
-                executor.submit(
+            try:
+                first = executor.submit(
                     self.monitor.check,
                     "infinidysk",
                     "InfiniDysk",
                     {"backend_port": 8080},
                     123,
                 )
-                for _ in range(7)
-            ]
-            self.assertTrue(waiters_ready.wait(timeout=2))
-            self.assertEqual(request.call_count, 1)
-            release_probe.set()
-            results = [first.result()] + [future.result() for future in remaining]
+                self.assertTrue(started.wait(timeout=2))
+                flight = next(iter(self.monitor._inflight.values()))
+                waiters_ready = threading.Event()
+                waiter_count = 0
+                waiter_lock = threading.Lock()
+                original_wait = flight.event.wait
+
+                def tracked_wait(timeout=None):
+                    nonlocal waiter_count
+                    with waiter_lock:
+                        waiter_count += 1
+                        if waiter_count == 7:
+                            waiters_ready.set()
+                    return original_wait(timeout)
+
+                flight.event.wait = tracked_wait
+                remaining = [
+                    executor.submit(
+                        self.monitor.check,
+                        "infinidysk",
+                        "InfiniDysk",
+                        {"backend_port": 8080},
+                        123,
+                    )
+                    for _ in range(7)
+                ]
+                self.assertTrue(waiters_ready.wait(timeout=2))
+                self.assertEqual(request.call_count, 1)
+                release_probe.set()
+                results = [first.result(timeout=2)] + [
+                    future.result(timeout=2) for future in remaining
+                ]
+            finally:
+                release_probe.set()
 
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["unhealthy"] * 8)
@@ -171,6 +181,78 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         )
         self.assertEqual(retry["status"], "healthy")
         self.assertEqual(request.call_count, 2)
+
+    def test_raised_probe_exception_is_shared_and_next_check_retries(self):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        started = threading.Event()
+        release_probe = threading.Event()
+
+        def raise_after_release(*_args, **_kwargs):
+            started.set()
+            release_probe.wait()
+            raise RuntimeError("fixture probe failure")
+
+        with patch.object(
+            monitor, "_probe_http", side_effect=raise_after_release
+        ) as probe:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                try:
+                    first = executor.submit(
+                        monitor.check,
+                        "infinidysk",
+                        "InfiniDysk",
+                        {"backend_port": 8080},
+                        123,
+                    )
+                    self.assertTrue(started.wait(timeout=2))
+                    flight = next(iter(monitor._inflight.values()))
+                    waiters_ready = threading.Event()
+                    waiter_count = 0
+                    waiter_lock = threading.Lock()
+                    original_wait = flight.event.wait
+
+                    def tracked_wait(timeout=None):
+                        nonlocal waiter_count
+                        with waiter_lock:
+                            waiter_count += 1
+                            if waiter_count == 7:
+                                waiters_ready.set()
+                        return original_wait(timeout)
+
+                    flight.event.wait = tracked_wait
+                    remaining = [
+                        executor.submit(
+                            monitor.check,
+                            "infinidysk",
+                            "InfiniDysk",
+                            {"backend_port": 8080},
+                            123,
+                        )
+                        for _ in range(7)
+                    ]
+                    self.assertTrue(waiters_ready.wait(timeout=2))
+                    self.assertEqual(probe.call_count, 1)
+                    release_probe.set()
+                    for future in [first, *remaining]:
+                        with self.assertRaises(RuntimeError):
+                            future.result(timeout=2)
+                finally:
+                    release_probe.set()
+
+            self.assertEqual(probe.call_count, 1)
+            probe.side_effect = None
+            probe.return_value = {
+                "status": "healthy",
+                "healthy": True,
+                "reason": None,
+                "details": {},
+            }
+            retry = monitor.check(
+                "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+            )
+
+        self.assertEqual(retry["status"], "healthy")
+        self.assertEqual(probe.call_count, 2)
 
     @patch("utils.service_health.requests.request")
     def test_unrelated_targeted_invalidation_preserves_inflight_probe(self, request):
@@ -186,44 +268,49 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         request.side_effect = blocked_request
 
         with ThreadPoolExecutor(max_workers=8) as executor:
-            first = executor.submit(
-                monitor.check,
-                "infinidysk",
-                "InfiniDysk",
-                {"backend_port": 8080},
-                123,
-            )
-            self.assertTrue(started.wait(timeout=2))
-            monitor.invalidate(["Silo"])
-            flight = next(iter(monitor._inflight.values()))
-            waiters_ready = threading.Event()
-            waiter_count = 0
-            waiter_lock = threading.Lock()
-            original_wait = flight.event.wait
-
-            def tracked_wait(timeout=None):
-                nonlocal waiter_count
-                with waiter_lock:
-                    waiter_count += 1
-                    if waiter_count == 7:
-                        waiters_ready.set()
-                return original_wait(timeout)
-
-            flight.event.wait = tracked_wait
-            remaining = [
-                executor.submit(
+            try:
+                first = executor.submit(
                     monitor.check,
                     "infinidysk",
                     "InfiniDysk",
                     {"backend_port": 8080},
                     123,
                 )
-                for _ in range(7)
-            ]
-            self.assertTrue(waiters_ready.wait(timeout=2))
-            self.assertEqual(request.call_count, 1)
-            release_probe.set()
-            results = [first.result()] + [future.result() for future in remaining]
+                self.assertTrue(started.wait(timeout=2))
+                monitor.invalidate(["Silo"])
+                flight = next(iter(monitor._inflight.values()))
+                waiters_ready = threading.Event()
+                waiter_count = 0
+                waiter_lock = threading.Lock()
+                original_wait = flight.event.wait
+
+                def tracked_wait(timeout=None):
+                    nonlocal waiter_count
+                    with waiter_lock:
+                        waiter_count += 1
+                        if waiter_count == 7:
+                            waiters_ready.set()
+                    return original_wait(timeout)
+
+                flight.event.wait = tracked_wait
+                remaining = [
+                    executor.submit(
+                        monitor.check,
+                        "infinidysk",
+                        "InfiniDysk",
+                        {"backend_port": 8080},
+                        123,
+                    )
+                    for _ in range(7)
+                ]
+                self.assertTrue(waiters_ready.wait(timeout=2))
+                self.assertEqual(request.call_count, 1)
+                release_probe.set()
+                results = [first.result(timeout=2)] + [
+                    future.result(timeout=2) for future in remaining
+                ]
+            finally:
+                release_probe.set()
 
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
@@ -231,44 +318,76 @@ class ServiceHealthMonitorTests(unittest.TestCase):
     @patch("utils.service_health.requests.request")
     def test_invalidate_starts_a_new_probe_while_old_probe_finishes(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
-        started = threading.Event()
-        release_probe = threading.Event()
+        old_started = threading.Event()
+        replacement_started = threading.Event()
+        release_old_probe = threading.Event()
+        release_replacement = threading.Event()
         calls = []
 
         def blocked_request(*_args, **_kwargs):
             calls.append(len(calls) + 1)
             if len(calls) == 1:
-                started.set()
-                release_probe.wait()
+                old_started.set()
+                release_old_probe.wait()
                 return FakeResponse(body="Healthy")
+            replacement_started.set()
+            release_replacement.wait()
             return FakeResponse(body="Warning")
 
         request.side_effect = blocked_request
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            old_probe = executor.submit(
-                monitor.check,
-                "infinidysk",
-                "InfiniDysk",
-                {"backend_port": 8080},
-                123,
-            )
-            self.assertTrue(started.wait(timeout=2))
-            monitor.invalidate(["InfiniDysk"])
-            new_probe = executor.submit(
-                monitor.check,
-                "infinidysk",
-                "InfiniDysk",
-                {"backend_port": 8080},
-                123,
-            )
-            self.assertEqual(new_probe.result()["status"], "degraded")
-            release_probe.set()
-            self.assertEqual(old_probe.result()["status"], "healthy")
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            try:
+                old_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(old_started.wait(timeout=2))
+                monitor.invalidate(["InfiniDysk"])
+                new_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(replacement_started.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
 
-            cached = monitor.check(
-                "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
-            )
-            self.assertEqual(cached["status"], "degraded")
+                release_old_probe.set()
+                self.assertEqual(old_probe.result(timeout=2)["status"], "healthy")
+
+                replacement_flight = next(iter(monitor._inflight.values()))
+                third_ready = threading.Event()
+                original_wait = replacement_flight.event.wait
+
+                def track_third_wait(timeout=None):
+                    third_ready.set()
+                    return original_wait(timeout)
+
+                replacement_flight.event.wait = track_third_wait
+                third_probe = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                )
+                self.assertTrue(third_ready.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+                release_replacement.set()
+                self.assertEqual(new_probe.result(timeout=2)["status"], "degraded")
+                self.assertEqual(third_probe.result(timeout=2)["status"], "degraded")
+
+                cached = monitor.check(
+                    "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+                )
+                self.assertEqual(cached["status"], "degraded")
+            finally:
+                release_old_probe.set()
+                release_replacement.set()
 
         self.assertEqual(request.call_count, 2)
 

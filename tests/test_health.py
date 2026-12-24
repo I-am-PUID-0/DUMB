@@ -109,6 +109,42 @@ class HealthRouterTests(unittest.TestCase):
         self.assertEqual(run.call_count, 1)
         self.assertEqual(responses, [{"status": "healthy"}] * 8)
 
+    def test_health_clears_finished_task_after_waiter_cancellation(self):
+        started = threading.Event()
+        release_subprocess = threading.Event()
+        result = types.SimpleNamespace(returncode=0, stderr="")
+
+        def wait_for_release(*_args, **_kwargs):
+            started.set()
+            release_subprocess.wait()
+            return result
+
+        async def cancel_and_wait_for_cleanup():
+            health_request = asyncio.create_task(health_router.health_check())
+            await asyncio.to_thread(started.wait)
+            health_request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await health_request
+
+            unfinished_task = health_router._healthcheck_task
+            self.assertIsNotNone(unfinished_task)
+            release_subprocess.set()
+            await asyncio.wait_for(asyncio.shield(unfinished_task), timeout=2)
+            await asyncio.sleep(0)
+            self.assertIsNone(health_router._healthcheck_task)
+            return await health_router.health_check()
+
+        try:
+            with patch.object(
+                health_router.subprocess, "run", side_effect=wait_for_release
+            ) as run:
+                response = asyncio.run(cancel_and_wait_for_cleanup())
+        finally:
+            release_subprocess.set()
+
+        self.assertEqual(response, {"status": "healthy"})
+        self.assertEqual(run.call_count, 2)
+
     def test_health_failure_allows_a_subsequent_retry(self):
         result = types.SimpleNamespace(returncode=0, stderr="")
 

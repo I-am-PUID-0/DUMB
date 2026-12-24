@@ -17,6 +17,13 @@ def _sanitize_health_output(details: str) -> str:
     return safe[:200]
 
 
+def _clear_finished_healthcheck(task: asyncio.Task) -> None:
+    global _healthcheck_task
+
+    if _healthcheck_task is task:
+        _healthcheck_task = None
+
+
 async def _run_healthcheck():
     try:
         result = await run_in_threadpool(
@@ -54,10 +61,11 @@ async def health_check():
     task = _healthcheck_task
     if task is None or task.done() or task.get_loop() is not loop:
         task = loop.create_task(_run_healthcheck())
+        task.add_done_callback(_clear_finished_healthcheck)
         _healthcheck_task = task
 
     try:
         return await asyncio.shield(task)
     finally:
-        if task.done() and _healthcheck_task is task:
-            _healthcheck_task = None
+        if task.done():
+            _clear_finished_healthcheck(task)
