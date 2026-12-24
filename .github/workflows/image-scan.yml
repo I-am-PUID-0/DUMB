@@ -1,0 +1,70 @@
+name: Published image scan
+
+# Check the published GHCR images without rebuilding, running or promoting one.
+# Separate hosted machines keep layer downloads and temporary files isolated.
+on:
+  schedule:
+    - cron: '13 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: published-image-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan ${{ matrix.channel }} (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [latest, dev]
+        arch: [amd64, arm64]
+    steps:
+      - name: Verify Trivy and scan for fixable high or critical vulnerabilities
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          cd "$tmp"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 180 \
+            https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz \
+            --output trivy.tar.gz
+          echo 'c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  trivy.tar.gz' | sha256sum -c -
+          tar -xzf trivy.tar.gz --no-same-owner trivy
+
+          # Resolve the public tag once; the tag can move during or after a scan.
+          repository=i-am-puid-0/dumb
+          token=$(curl -fsS --retry 3 --max-time 60 \
+            "https://ghcr.io/token?scope=repository:$repository:pull&service=ghcr.io" | jq -er .token)
+          digest=$(curl -fsS --retry 3 --max-time 60 \
+            -H "Authorization: Bearer $token" \
+            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json" \
+            "https://ghcr.io/v2/$repository/manifests/$CHANNEL" |
+            jq -er '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == env.ARCH)]
+              | if length == 1 then .[0].digest else error("Expected one platform manifest") end')
+          unset token
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image="ghcr.io/$repository@$digest"
+          echo "Scanning $CHANNEL linux/$ARCH: $image"
+          printf 'Scanned reference for %s linux/%s: %s\n' "$CHANNEL" "$ARCH" "$image" >>"$GITHUB_STEP_SUMMARY"
+
+          # Reproduce privately without the output redirection to review findings.
+          ./trivy image --cache-dir "$tmp/cache" --image-src remote --platform "linux/$ARCH" \
+            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --timeout 30m \
+            --exit-code 3 "$image" >/dev/null 2>&1 || {
+              status=$?
+              if [[ $status == 3 ]]; then
+                echo 'Image findings require private review.'
+              else
+                echo 'Image or database scan failed. No clean result is available.'
+              fi
+              exit "$status"
+            }
