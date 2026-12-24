@@ -17,6 +17,7 @@ from utils.dependencies import (
     get_media_protection_manager,
 )
 from utils.config_loader import CONFIG_MANAGER, find_service_config
+from utils.external_qbittorrent import snapshot as external_qbittorrent_snapshot
 from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
 from utils.ai_diagnostics import record_config_change, record_diagnostic_event
 from utils.setup import (
@@ -1385,6 +1386,30 @@ def get_external_arr_services(
     except (OSError, PermissionError, TypeError, ValueError):
         raise HTTPException(
             status_code=503, detail="External Arr status is unavailable."
+        ) from None
+
+
+@process_router.get("/external-downloaders/qbittorrent")
+def get_external_qbittorrent_status(
+    response: Response,
+    current_user: str = Depends(get_optional_current_user),
+):
+    """Return qBittorrent version and global transfer rates only.
+
+    The API key remains in DUMB's config. This endpoint never returns endpoint
+    URLs, credentials, torrent names, torrent lists, or remote error messages.
+    qBittorrent API-key auth requires stable version 5.2.0 or newer.
+    """
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Authorization, Cookie"
+    try:
+        dumb_config = CONFIG_MANAGER.config.get("dumb", {})
+        external_downloaders = dumb_config.get("external_downloaders", {})
+        qbittorrent = external_downloaders.get("qbittorrent", {})
+        return external_qbittorrent_snapshot(qbittorrent)
+    except (AttributeError, OSError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=503, detail="External qBittorrent status is unavailable."
         ) from None
 
 

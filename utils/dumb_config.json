@@ -204,6 +204,15 @@
         "database_pressure": "high",
         "duration_sec": 60
       }
+    },
+    "external_downloaders": {
+      "qbittorrent": {
+        "enabled": false,
+        "url": "",
+        "api_key": "",
+        "allow_private": false,
+        "verify_tls": true
+      }
     }
   },
   "traefik": {

@@ -1139,6 +1139,66 @@
             "thresholds"
           ],
           "additionalProperties": false
+        },
+        "external_downloaders": {
+          "type": "object",
+          "properties": {
+            "qbittorrent": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "url": {
+                  "type": "string",
+                  "maxLength": 2048
+                },
+                "api_key": {
+                  "type": "string",
+                  "maxLength": 32,
+                  "pattern": "^(?:qbt_[A-Za-z0-9]{28})?$"
+                },
+                "allow_private": {
+                  "type": "boolean"
+                },
+                "verify_tls": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "url",
+                "api_key",
+                "allow_private",
+                "verify_tls"
+              ],
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    },
+                    "required": ["enabled"]
+                  },
+                  "then": {
+                    "properties": {
+                      "url": {
+                        "minLength": 1
+                      },
+                      "api_key": {
+                        "pattern": "^qbt_[A-Za-z0-9]{28}$"
+                      }
+                    }
+                  }
+                }
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": ["qbittorrent"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -1161,7 +1221,8 @@
         "api_service",
         "frontend",
         "metrics",
-        "notifications"
+        "notifications",
+        "external_downloaders"
       ]
     },
     "traefik": {

@@ -247,6 +247,46 @@ services:
 
 See the [environment example](.env.example) and [Docker setup guide](https://dumbarr.com/dev/deployment/docker/).
 
+## External qBittorrent monitoring
+
+DUMB can monitor one explicitly configured external qBittorrent instance. The
+feature is disabled by default and does not install, start, stop, or modify
+qBittorrent. It requires stable qBittorrent 5.2.0 or newer and an API key
+generated in the qBittorrent Web UI. Username/password authentication for older
+versions is not supported. Private-network URLs require `allow_private: true`;
+TLS verification remains enabled by default.
+
+The API key is stored in DUMB's config and redacted from full-config API
+responses. qBittorrent API keys grant broad API access, although this DUMB
+integration only calls the version and global transfer-info read endpoints.
+It never requests or returns torrent names, torrent lists, endpoint URLs, raw
+remote errors, or control actions. The status route follows DUMB's configured
+authentication mode: it requires the usual DUMB credentials when auth is
+enabled, and has no user authentication when DUMB auth is disabled.
+
+The backend snapshot contract is `GET /api/process/external-downloaders/qbittorrent`:
+
+```json
+{
+  "service_key": "qbittorrent",
+  "configured": true,
+  "status": "connected",
+  "version": "v5.2.0",
+  "checked_at": "2026-01-01T00:00:00+00:00",
+  "transfer": {
+    "download_bps": 0,
+    "upload_bps": 0,
+    "connection_status": "connected"
+  }
+}
+```
+
+`status` is `not_configured`, `invalid_configuration`, `unauthorized`,
+`unreachable`, `unsupported`, `unavailable`, or `connected`. Transfer rates are
+bytes per second; values can be `null` when qBittorrent returns malformed or
+out-of-range fields. The endpoint is sent with `Cache-Control: private,
+no-store` to prevent caching of status data.
+
 ## 🌐 Default Ports Used
 
 The included Compose file publishes only **3005**. These are container defaults, not ports you need to open. Check the assigned port for each instance, especially when two services share a default. See the [port guide](https://dumbarr.com/dev/reference/ports/).

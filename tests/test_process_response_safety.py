@@ -1,4 +1,5 @@
 import importlib
+import inspect
 import json
 import sys
 import tempfile
@@ -133,6 +134,31 @@ def _load_process_router_with_scoped_stubs():
 
 
 process_router = _load_process_router_with_scoped_stubs()
+
+
+class ExternalQbittorrentEndpointTests(unittest.TestCase):
+    def test_status_endpoint_uses_auth_dependency_and_no_store_headers(self):
+        manager = types.SimpleNamespace(
+            config={
+                "dumb": {"external_downloaders": {"qbittorrent": {"enabled": False}}}
+            }
+        )
+        response = types.SimpleNamespace(headers={})
+
+        with patch.object(process_router, "CONFIG_MANAGER", manager):
+            result = process_router.get_external_qbittorrent_status(
+                response=response, current_user="operator"
+            )
+
+        self.assertEqual(result["service_key"], "qbittorrent")
+        self.assertEqual(result["status"], "not_configured")
+        normalized_headers = {
+            name.lower(): value for name, value in response.headers.items()
+        }
+        self.assertEqual(normalized_headers["cache-control"], "private, no-store")
+        self.assertEqual(normalized_headers["vary"], "Authorization, Cookie")
+        source = inspect.getsource(process_router.get_external_qbittorrent_status)
+        self.assertIn("Depends(get_optional_current_user)", source)
 
 
 class ProcessResponseSanitizerTests(unittest.TestCase):

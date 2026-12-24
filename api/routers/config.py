@@ -210,6 +210,16 @@ def _redact_notification_secrets(config: Dict[str, Any]) -> Dict[str, Any]:
             continue
         service["api_key_configured"] = bool(str(service.get("api_key") or "").strip())
         service["api_key"] = ""
+    qbittorrent = (
+        safe.get("dumb", {}).get("external_downloaders", {}).get("qbittorrent", {})
+        if isinstance(safe, dict)
+        else {}
+    )
+    if isinstance(qbittorrent, dict):
+        qbittorrent["api_key_configured"] = bool(
+            str(qbittorrent.get("api_key") or "").strip()
+        )
+        qbittorrent["api_key"] = ""
     return safe
 
 
@@ -280,6 +290,29 @@ def _preserve_redacted_media_protection_secrets(
         )
         if isinstance(current, dict) and not str(service.get("api_key") or "").strip():
             service["api_key"] = current.get("api_key", "")
+    return safe_updates
+
+
+def _preserve_redacted_qbittorrent_secret(
+    updates: Dict[str, Any], current_config: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Keep the stored qBittorrent API key when a redacted config is resubmitted."""
+    safe_updates = copy.deepcopy(updates)
+    qbittorrent = (
+        (safe_updates.get("dumb", {}) or {})
+        .get("external_downloaders", {})
+        .get("qbittorrent")
+    )
+    if not isinstance(qbittorrent, dict):
+        return safe_updates
+    qbittorrent.pop("api_key_configured", None)
+    current = (
+        (current_config.get("dumb", {}) or {})
+        .get("external_downloaders", {})
+        .get("qbittorrent", {})
+    )
+    if isinstance(current, dict) and not str(qbittorrent.get("api_key") or "").strip():
+        qbittorrent["api_key"] = current.get("api_key", "")
     return safe_updates
 
 
@@ -1184,6 +1217,7 @@ def update_config(
     updates = _preserve_redacted_media_protection_secrets(
         updates, CONFIG_MANAGER.config
     )
+    updates = _preserve_redacted_qbittorrent_secret(updates, CONFIG_MANAGER.config)
     updates = _normalize_legacy_global_config(copy.deepcopy(updates))
     if not updates:
         raise HTTPException(

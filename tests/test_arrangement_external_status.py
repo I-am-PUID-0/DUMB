@@ -133,6 +133,8 @@ class ExternalStatusTests(unittest.TestCase):
         manager.store.write("run", run["run_id"], old)
         tick[0] += 31 * 86400
         for _ in range(205):
+            # Distinct timestamps keep retention order deterministic across filesystems.
+            tick[0] += 1
             plan_id = uuid.uuid4().hex
             empty_payload = request()
             empty_plan = build_plan(empty_payload, DEFAULTS, DEFAULTS, plan_id=plan_id)

@@ -1622,6 +1622,49 @@ class ConfigRouterHelperTests(unittest.TestCase):
             "jellyfin-secret",
         )
 
+    def test_global_config_redacts_external_qbittorrent_api_key(self):
+        source = {
+            "dumb": {
+                "external_downloaders": {
+                    "qbittorrent": {
+                        "enabled": True,
+                        "url": "https://qbt.example.invalid",
+                        "api_key": "qbt-private-key",
+                    }
+                }
+            }
+        }
+
+        safe = config_router._redact_notification_secrets(source)
+
+        qbittorrent = safe["dumb"]["external_downloaders"]["qbittorrent"]
+        self.assertEqual(qbittorrent["api_key"], "")
+        self.assertTrue(qbittorrent["api_key_configured"])
+        self.assertEqual(
+            source["dumb"]["external_downloaders"]["qbittorrent"]["api_key"],
+            "qbt-private-key",
+        )
+
+    def test_redacted_external_qbittorrent_key_is_preserved_on_round_trip(self):
+        current = {
+            "dumb": {
+                "external_downloaders": {
+                    "qbittorrent": {
+                        "enabled": True,
+                        "url": "https://qbt.example.invalid",
+                        "api_key": "qbt-private-key",
+                    }
+                }
+            }
+        }
+        updates = config_router._redact_notification_secrets(current)
+
+        safe = config_router._preserve_redacted_qbittorrent_secret(updates, current)
+
+        qbittorrent = safe["dumb"]["external_downloaders"]["qbittorrent"]
+        self.assertEqual(qbittorrent["api_key"], "qbt-private-key")
+        self.assertNotIn("api_key_configured", qbittorrent)
+
     def test_redacted_media_key_is_preserved_on_global_round_trip(self):
         current = {
             "dumb": {
