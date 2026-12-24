@@ -190,6 +190,39 @@ the default workflow.
 - Lightweight Python CI runs project metadata checks, Black, Ruff, syntax compilation, and unit tests on every PR targeting `dev` or `master` and on pushes touching backend code, tests, dependency metadata, or the CI workflow.
 - Release automation remains pinned to `master`.
 
+### Image announcements and diagnostics
+
+The image workflow announces each new stable release and successful development
+build to Discord. Use a conventional squash title and explicit `Refs #123` or
+`Issue-ready: #123` lines to link the relevant issues. The first announcement
+per channel links dashboard history; later ones compare the exact dashboard
+commits, not the current branch tip. The message links the build summary for
+dependency-only rebuilds.
+
+Delivery receipts live in `refs/notes/dumb-discord-dev` and
+`refs/notes/dumb-discord-master`. Each has one note anchored to the first
+publication, with the last confirmed `sent` receipt retained while a new batch
+is `pending`. A receipt identifies the backend, dashboard and both platform
+digests. An identical artifact is not replayed. A rebuild with changed
+artifacts is a new announcement, even in the same workflow run. Only
+explicit rate-limit refusals retry automatically. For uncertain delivery,
+check the run's confirmed part count and the actual channel **before** any
+retry. Reconcile missing parts manually and correct the receipt only after
+verification. A pending receipt blocks the entire channel, not just that
+commit. For confirmed delivery, copy `pending` to `sent` and set `pending` to
+`null` in that note. Never clear pending just to force another post.
+Development advances `dev-build` with the final receipt. Rerunning the
+announcement job with identical artifacts can repair a stale tag without
+replaying messages; the publisher refuses to move it backwards.
+
+For a temporary troubleshooting image, the repository owner can manually run
+**Build diagnostic image** from `dev` and choose the published `dev` or `latest`
+base. This creates a run-specific `dumb-diagnostics` package on GHCR. Share the
+exact image digest from its summary, not a floating tag. No DUMB release tags,
+issue transitions or announcements are triggered. Use a separate test stack
+and run `docker exec dumb-test dumb-snapshot --samples 6 --interval 5` to
+collect aggregate resource and startup data.
+
 ## Full Contributor Guide
 
 For full guidance, see:
