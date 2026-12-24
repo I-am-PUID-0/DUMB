@@ -57,9 +57,14 @@ audit() {
   install_scanner zizmor 1.33.1 zizmorcore/zizmor "$sha" "zizmor-$(uname -m)-unknown-linux-gnu.tar.gz"
   : >"$tmp/base.keys"
   if [[ -n ${BASE_SHA:-} ]]; then
-    mkdir "$tmp/base"
-    git archive "$BASE_SHA" .github | tar -x -C "$tmp/base"
-    audit_tree "$tmp/base" base
+    local entry
+    entry=$(git ls-tree "$BASE_SHA" -- .github)
+    if [[ -n "$entry" ]]; then
+      [[ "$entry" == "040000 tree "* ]] || exit 2
+      mkdir "$tmp/base"
+      git archive "$BASE_SHA" .github | tar -x -C "$tmp/base"
+      audit_tree "$tmp/base" base
+    fi
   fi
   audit_tree . current
   comm -13 "$tmp/base.keys" "$tmp/current.keys" >"$tmp/findings"
@@ -92,6 +97,11 @@ paths = ['^(dev/)?(api/(auth|websocket)/index\.html|llms-full\.txt|search\.json)
 regexTarget = "secret"
 regexes = ['^eyJhbGciOiJIUzI1NiIs\.\.\.$']
 TOML
+  # Gitleaks also loads .gitleaksignore from the scan root, even with an
+  # explicit ignore path. Read the same Git history from an empty worktree.
+  GIT_DIR=$(git rev-parse --absolute-git-dir)
+  export GIT_DIR GIT_WORK_TREE="$tmp"
+  cd "$tmp"
   "$tmp/gitleaks" git --config "$tmp/rules.toml" --gitleaks-ignore-path "$tmp" \
     --ignore-gitleaks-allow --redact=100 --no-banner --verbose --exit-code 3 \
     --log-opts="--diff-merges=first-parent $range" . >"$tmp/scan.log" 2>&1 || {
