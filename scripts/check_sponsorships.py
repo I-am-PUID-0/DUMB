@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Projects distributed outside GitHub or through a separate release repository.
 REPOS = {
     "dumb_api_service": "I-am-PUID-0/DUMB",
-    "dumb_frontend": "nicocapalbo/dmbdb",
+    "dumb_frontend": "I-am-PUID-0/dmbdb",
     "traefik": "traefik/traefik",
     "cloudflared": "cloudflare/cloudflared",
     "jellyfin": "jellyfin/jellyfin",

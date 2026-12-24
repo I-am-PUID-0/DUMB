@@ -47,6 +47,46 @@ class FrontendStartupTests(unittest.TestCase):
             "release_version_enabled": False,
         }
 
+    def test_transferred_native_pin_keeps_installed_commit(self):
+        from utils import setup
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._frontend_config(root)
+            sha = "a" * 40
+            config.update(repo_owner="I-am-PUID-0", repo_name="dmbdb", commit_sha=sha)
+            (root / "version.txt").write_text("commit-" + sha[:12])
+            (root / ".dumb_branch_state.json").write_text(
+                json.dumps(
+                    dict(
+                        repo_owner="nicocapalbo",
+                        repo_name="dmbdb",
+                        source_kind="commit",
+                        source_ref=sha,
+                        commit_sha=sha,
+                    )
+                )
+            )
+            with (
+                patch.object(setup, "_BRANCH_STATE_DIR", directory),
+                patch.object(
+                    setup.downloader, "get_commit", return_value=("archive", "folder")
+                ) as get_commit,
+                patch.object(setup.downloader, "download_and_extract") as download,
+            ):
+                for owner in ("I-am-PUID-0", "nicocapalbo"):
+                    config["repo_owner"] = owner
+                    with self.subTest(configured_owner=owner):
+                        self.assertEqual(
+                            (True, None),
+                            setup.setup_branch_version(
+                                Mock(), config, "Dashboard", "dumb_frontend"
+                            ),
+                        )
+                        get_commit.assert_called_with("I-am-PUID-0", "dmbdb", sha)
+                        self.assertEqual(config["repo_owner"], owner)
+                download.assert_not_called()
+
     def test_image_frontend_sync_is_opt_in(self):
         manager = Mock()
         logger = Mock()
@@ -74,7 +114,7 @@ class FrontendStartupTests(unittest.TestCase):
         current = {
             "enabled": True,
             "config_dir": managed_runtime_dir,
-            "repo_owner": "nicocapalbo",
+            "repo_owner": "I-am-PUID-0",
             "repo_name": "dmbdb",
             "commit_sha": "8d647ca5b57c22ce6a95862f51882063f55f9c2c",
             "branch_enabled": False,
@@ -91,7 +131,7 @@ class FrontendStartupTests(unittest.TestCase):
         origin = {
             "runtime_dir": managed_runtime_dir,
             "identity": {
-                "repository": "nicocapalbo/dmbdb",
+                "repository": "I-am-PUID-0/dmbdb",
                 "source_kind": "branch",
                 "requested_ref": "dev",
                 "source_commit": "8686cdb6c027fc932396c4609da17c27f277bc8f",
@@ -121,7 +161,7 @@ class FrontendStartupTests(unittest.TestCase):
             origin = {
                 "runtime_dir": "/dumb/frontend",
                 "identity": {
-                    "repository": "nicocapalbo/dmbdb",
+                    "repository": "I-am-PUID-0/dmbdb",
                     "source_kind": "commit",
                     "requested_ref": "dev",
                     "source_commit": "a" * 40,
@@ -157,7 +197,7 @@ class FrontendStartupTests(unittest.TestCase):
         manager.get.return_value = {"frontend": {"enabled": True, "branch": "main"}}
         logger = Mock()
         origin = {
-            "identity": {"repository": "nicocapalbo/dmbdb", "source_commit": "bad"}
+            "identity": {"repository": "I-am-PUID-0/dmbdb", "source_commit": "bad"}
         }
         with patch("utils.runtime_origins.read_runtime_origin", return_value=origin):
             self.assertFalse(
@@ -236,7 +276,7 @@ class FrontendStartupTests(unittest.TestCase):
             origin = {
                 "runtime_dir": str(Path(temp_dir).resolve()),
                 "identity": {
-                    "repository": "nicocapalbo/dmbdb",
+                    "repository": "I-am-PUID-0/dmbdb",
                     "source_commit": "a" * 40,
                 },
             }

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.node_program_runtime import _PrivateBuildHandler, _env, _run
@@ -65,7 +66,7 @@ def _selector(service, config):
     owner = str(
         config.get("repo_owner")
         or {
-            "dumb_frontend": "nicocapalbo",
+            "dumb_frontend": "I-am-PUID-0",
             "cli_debrid": "godver3",
             "zilean": "iPromKnight",
         }[service]
@@ -83,6 +84,10 @@ def _selector(service, config):
         for item in (owner, repository)
     ):
         raise ImageRuntimeOverrideError("Invalid image-runtime repository selection.")
+    if service == "dumb_frontend":
+        owner, repository = canonical_frontend_repository(
+            f"{owner}/{repository}"
+        ).split("/", 1)
     commit = str(config.get("commit_sha") or "").strip().lower()
     if commit:
         if not _SHA.fullmatch(commit):
@@ -107,6 +112,25 @@ def _selector(service, config):
         sort_keys=True,
         separators=(",", ":"),
     )
+
+
+def _matches_selector(service, stored, selector):
+    if stored == selector:
+        return True
+    if service != "dumb_frontend":
+        return False
+    try:
+        source = json.loads(stored)
+    except (ValueError, TypeError, RecursionError):
+        return False
+    if not isinstance(source, dict):
+        return False
+    repository = f"{source.get('owner')}/{source.get('repository')}"
+    canonical = canonical_frontend_repository(repository)
+    if canonical == repository:
+        return False
+    source["owner"], source["repository"] = canonical.split("/")
+    return source == json.loads(selector)
 
 
 def _resolve(client, service, selector, origin):
@@ -161,7 +185,7 @@ def _baked_satisfies(selector, origin):
     selected, baked = json.loads(selector), origin["identity"]
     if (
         f"{selected['owner']}/{selected['repository']}".casefold()
-        != baked["repository"].casefold()
+        != canonical_frontend_repository(baked["repository"]).casefold()
     ):
         return False
     kind, ref = selected["kind"], selected["ref"]
@@ -825,10 +849,10 @@ def ensure_image_runtime_override(
                     "The new image's baked program is unavailable; preserve the old override and review runtime mounts."
                 )
             return {"runtime_cache_status": "baked_new_image", "identity": None}
-        selected = bool(
-            receipt and not origin_changed and receipt["selector"] == selector
+        accepted_target = bool(
+            receipt and _matches_selector(service, receipt["selector"], selector)
         )
-        accepted_target = bool(receipt and receipt["selector"] == selector)
+        selected = accepted_target and not origin_changed
         if not force and receipt is None and not baked:
             return {"runtime_cache_status": "reused_uncached", "identity": None}
         if force and receipt is None and not baked:
@@ -1023,6 +1047,13 @@ def ensure_image_runtime_override(
                     source.mkdir(mode=0o700)
                     observed = {}
                     commit = identity["commit_sha"]
+                    if service == "dumb_frontend":
+                        slug = canonical_frontend_repository(
+                            f"{identity['repo_owner']}/{identity['repo_name']}"
+                        )
+                        identity["repo_owner"], identity["repo_name"] = slug.split(
+                            "/", 1
+                        )
                     repository = identity["repo_name"]
                     success, error = client.download_and_extract(
                         f"https://github.com/{identity['repo_owner']}/{repository}/archive/{commit}.zip",
@@ -1164,7 +1195,7 @@ def image_runtime_override_preinstall_required(service, config):
             != origin["origin_sha256"]
         ):
             return not (baked and _baked_satisfies(selector, origin))
-        if receipt["selector"] != selector:
+        if not _matches_selector(service, receipt["selector"], selector):
             return True
         recipe = receipt["compatibility"].get("build_flags")
         if recipe and recipe != hashlib.sha256(Path(__file__).read_bytes()).hexdigest():

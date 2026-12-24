@@ -1263,7 +1263,7 @@ class UpdateNotificationTests(unittest.TestCase):
         config = {
             "release_version_enabled": True,
             "release_version": "v1.81.0",
-            "repo_owner": "nicocapalbo",
+            "repo_owner": "I-am-PUID-0",
             "repo_name": "dmbdb",
         }
 
@@ -1294,7 +1294,7 @@ class UpdateNotificationTests(unittest.TestCase):
         config = {
             "branch_enabled": True,
             "branch": "dev",
-            "repo_owner": "nicocapalbo",
+            "repo_owner": "I-am-PUID-0",
             "repo_name": "dmbdb",
         }
 
@@ -1325,7 +1325,7 @@ class UpdateNotificationTests(unittest.TestCase):
         config = {
             "branch_enabled": True,
             "branch": "dev",
-            "repo_owner": "nicocapalbo",
+            "repo_owner": "I-am-PUID-0",
             "repo_name": "dmbdb",
         }
 

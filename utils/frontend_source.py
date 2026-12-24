@@ -36,6 +36,13 @@ _CACHE = OrderedDict()
 _CACHE_LOCK = threading.Lock()
 
 
+def canonical_frontend_repository(repository):
+    """The transferred dashboard retains its history; forks remain distinct."""
+    if repository.casefold() == "nicocapalbo/dmbdb":
+        return "I-am-PUID-0/dmbdb"
+    return repository
+
+
 class FrontendSourceError(ValueError):
     """The image source marker cannot establish the installed runtime's identity."""
 

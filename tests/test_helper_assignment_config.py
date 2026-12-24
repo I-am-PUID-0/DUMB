@@ -33,6 +33,39 @@ def manager_class():
 
 
 class HelperAssignmentConfigTests(unittest.TestCase):
+    def test_dashboard_transfer_preserves_forks_pins_and_original_backup(self):
+        cls = manager_class()
+        for owner, name, expected in (
+            ("NicoCapalbo", "dmbdb", "I-am-PUID-0"),
+            ("custom", "dmbdb", "custom"),
+            ("nicocapalbo", "other", "nicocapalbo"),
+        ):
+            with (
+                self.subTest(owner=owner, name=name),
+                tempfile.TemporaryDirectory() as folder,
+            ):
+                manager = object.__new__(cls)
+                manager.file_path = str(Path(folder) / "config.json")
+                manager.default_config_path = str(ROOT / "utils/dumb_config.json")
+                manager.schema = json.loads(
+                    (ROOT / "utils/dumb_config_schema.json").read_text()
+                )
+                manager._legacy_infinidysk_identity = False
+                config = json.loads(Path(manager.default_config_path).read_text())
+                frontend = config["dumb"]["frontend"]
+                frontend.update(repo_owner=owner, repo_name=name, commit_sha="a" * 40)
+                manager._atomic_write(config)
+                original = Path(manager.file_path).read_bytes()
+                manager.update_config_with_defaults()
+                saved = json.loads(Path(manager.file_path).read_text())["dumb"][
+                    "frontend"
+                ]
+                self.assertEqual(saved, {**frontend, "repo_owner": expected})
+                if expected != owner:
+                    self.assertEqual(
+                        Path(manager.file_path + ".bak").read_bytes(), original
+                    )
+
     def test_instance_choices_survive_save_reload_and_legacy_migration(self):
         cls = manager_class()
         defaults = json.loads((ROOT / "utils/dumb_config.json").read_text())

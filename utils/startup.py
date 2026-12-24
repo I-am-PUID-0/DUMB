@@ -7,6 +7,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from utils.frontend_source import canonical_frontend_repository
 from utils.resource_limits import preinstall_worker_count
 
 
@@ -89,7 +90,7 @@ def sync_frontend_source_from_image(config_manager, *, logger, enabled=None) -> 
         )
         return False
 
-    owner, repo_name = repository.split("/", 1)
+    owner, repo_name = canonical_frontend_repository(repository).split("/", 1)
     updated = copy.deepcopy(frontend)
     selectors = {
         "repo_owner": owner,
@@ -215,14 +216,14 @@ def _verified_baked_frontend_commit_matches(frontend_config: dict) -> bool:
         ):
             return False
 
-        owner = str(frontend_config.get("repo_owner") or "nicocapalbo")
+        owner = str(frontend_config.get("repo_owner") or "I-am-PUID-0")
         repository = str(frontend_config.get("repo_name") or "dmbdb")
         expected_repository = f"{owner}/{repository}"
         selected_commit = str(frontend_config.get("commit_sha") or "").strip().lower()
         if (
             not selected_commit
-            or identity.get("repository", "").casefold()
-            != expected_repository.casefold()
+            or canonical_frontend_repository(identity.get("repository", "")).casefold()
+            != canonical_frontend_repository(expected_repository).casefold()
             or identity.get("source_commit", "").lower() != selected_commit
         ):
             return False

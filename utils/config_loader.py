@@ -3,6 +3,7 @@ from json import load, dump, JSONDecodeError
 from jsonschema import validate, ValidationError
 from dotenv import load_dotenv, find_dotenv
 from collections import OrderedDict
+from utils.frontend_source import canonical_frontend_repository
 from utils.release_selection import normalize_release_selectors
 from utils.infinidysk_release_controls import normalize_config
 from utils.runtime_paths import default_config_file, default_schema_file
@@ -281,6 +282,16 @@ class ConfigManager:
 
             # GitHub renamed the same repository. Keep all runtime identities,
             # release selectors and native data intact; custom forks stay put.
+            dumb = existing_config.get("dumb")
+            frontend = dumb.get("frontend") if isinstance(dumb, dict) else None
+            if isinstance(frontend, dict):
+                owner = str(frontend.get("repo_owner") or "").strip()
+                name = str(frontend.get("repo_name") or "dmbdb").strip()
+                repo = f"{owner}/{name}"
+                canonical = canonical_frontend_repository(repo)
+                if canonical != repo:
+                    frontend["repo_owner"] = canonical.split("/", 1)[0]
+
             cli_cfg = existing_config.get("cli_debrid")
             if (
                 isinstance(cli_cfg, dict)

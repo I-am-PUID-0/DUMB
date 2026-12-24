@@ -10,6 +10,7 @@ from utils.whisparr_settings import (
     whisparr_repository,
     whisparr_release_selector,
 )
+from utils.frontend_source import canonical_frontend_repository
 from utils import postgres
 from utils.tautulli_update import tautulli_persistent_excludes
 from utils.config_loader import CONFIG_MANAGER
@@ -2254,6 +2255,7 @@ def setup_release_version(process_handler, config, process_name, key):
 
 
 def setup_branch_version(process_handler, config, process_name, key):
+    """Install an exact commit pin or a configured branch source archive."""
     if key in {"dumb_frontend", "cli_debrid", "zilean"}:
         from utils.image_runtime_overrides import (
             ImageRuntimeOverrideError,
@@ -2275,7 +2277,15 @@ def setup_branch_version(process_handler, config, process_name, key):
             return True, None
         except (RuntimeError, OSError, ValueError) as error:
             return False, str(error)
-    """Install an exact commit pin or a configured branch source archive."""
+    # Environment overrides can reintroduce the old owner after config migration.
+    # Use the canonical pair for native downloads, state checks and state writes
+    # without rewriting the operator's environment or shared configuration.
+    if key == "dumb_frontend":
+        config = dict(config)
+        repository = f"{config['repo_owner']}/{config['repo_name']}"
+        config["repo_owner"], config["repo_name"] = canonical_frontend_repository(
+            repository
+        ).split("/", 1)
     if key == "sabnzbd":
         try:
             with SABNZBD_INSTALL_LOCK:
@@ -2512,9 +2522,20 @@ def setup_branch_version(process_handler, config, process_name, key):
                 previous_ref = previous_state.get("source_ref") or previous_state.get(
                     "branch"
                 )
+                previous_repo = (
+                    previous_state.get("repo_owner"),
+                    previous_state.get("repo_name"),
+                )
+                if key == "dumb_frontend" and all(
+                    isinstance(part, str) for part in previous_repo
+                ):
+                    previous_repo = tuple(
+                        canonical_frontend_repository("/".join(previous_repo)).split(
+                            "/", 1
+                        )
+                    )
                 state_matches = (
-                    previous_state.get("repo_owner") == config["repo_owner"]
-                    and previous_state.get("repo_name") == config["repo_name"]
+                    previous_repo == (config["repo_owner"], config["repo_name"])
                     and previous_kind == source_kind
                     and previous_ref == source_ref
                     and previous_state.get("commit_sha") == current_sha

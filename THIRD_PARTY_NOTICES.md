@@ -123,10 +123,10 @@ THE SOFTWARE.
 
 ## dmbdb
 
-- Project: <https://github.com/nicocapalbo/dmbdb>
+- Project: <https://github.com/I-am-PUID-0/dmbdb>
 - License: GNU General Public License version 3 only
 - Upstream license:
-  <https://github.com/nicocapalbo/dmbdb/blob/main/LICENSE>
+  <https://github.com/I-am-PUID-0/dmbdb/blob/main/LICENSE>
 - Note: DUMB redistributes the compiled dmbdb frontend in its container image.
   The complete corresponding source is available from the upstream repository.
 
