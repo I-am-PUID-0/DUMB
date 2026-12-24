@@ -1,8 +1,9 @@
-"""Refresh selected optional action requirements without removing plan scope.
+"""Refresh optional action scope and selected-input readiness.
 
 This is an in-memory operation only. Call it while accepting a revision, and at
 initial planning before computing coverage. Original required actions remain
-required even when an operator defers them.
+required even when an operator defers them; unselected optional actions remain
+in the plan as not-applicable and can return to planned when selected later.
 """
 
 from __future__ import annotations
@@ -51,10 +52,48 @@ def refresh_requirements(record, payload):
                 or (isinstance(choice, str) and choice not in {"", "own"})
             )
         if selected is not None:
-            base_required = action.setdefault(
-                "base_required", bool(action.get("required", True))
-            )
+            base_required = action.get("base_required")
+            if base_required is None:
+                # External registry requiredness is derived from the current
+                # selection, including in runs persisted before base_required
+                # was stored. Do not freeze a previously selected row as a
+                # permanent requirement when it is removed later.
+                base_required = (
+                    False
+                    if kind == "external_registry"
+                    else bool(action.get("required", True))
+                )
+                action["base_required"] = base_required
             action["required"] = base_required or selected
+            if not action["required"] and not selected:
+                # Optional choices such as external Arrs, indexers and companion
+                # connections are complete when the operator leaves them off.
+                # Do not present their default False/[] values as missing work.
+                if action.get("execution") in {"planned", "waiting_input"} and (
+                    action.get("deferred_by_user") is not True
+                ):
+                    action["execution"] = "not_applicable"
+                    action["verification"] = "not_checked"
+                    action["evidence"] = None
+                    action["missing_inputs"] = []
+                    action["selection_not_applicable"] = True
+            elif selected and action.pop("selection_not_applicable", False):
+                # A previously unselected option can be enabled in a later
+                # checklist revision. Restore its normal pending state and
+                # recompute the inputs from the retained input key list.
+                if action.get("execution") == "not_applicable":
+                    action["execution"] = (
+                        "waiting_input"
+                        if action.get("automation") == "manual"
+                        else "planned"
+                    )
+                    action["verification"] = "not_checked"
+                    action["evidence"] = None
+                    action["missing_inputs"] = [
+                        key
+                        for key in action.get("input_keys", [])
+                        if not values.get(key)
+                    ]
     by_id = {a["id"]: a for a in record.get("actions", [])}
     for action in record.get("actions", []):
         kind = str(action.get("action") or "")

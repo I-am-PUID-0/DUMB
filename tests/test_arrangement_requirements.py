@@ -165,6 +165,198 @@ class ArrangementRequirementTests(unittest.TestCase):
         self.assertEqual(coverage(record["actions"])["denominator"], 4)
         self.assertEqual([item["id"] for item in record["actions"]], identifiers)
 
+    def test_unselected_false_and_empty_optional_inputs_are_not_pending(self):
+        record = {
+            "actions": [
+                {
+                    "id": "maintainerr::tautulli_connection",
+                    "source": "maintainerr",
+                    "service_key": "maintainerr",
+                    "action": "tautulli_connection",
+                    "required": False,
+                    "automation": "after_input",
+                    "execution": "waiting_input",
+                    "missing_inputs": ["maintainerr::connect_tautulli"],
+                    "input_keys": ["maintainerr::connect_tautulli"],
+                },
+                {
+                    "id": "setup::external_registry",
+                    "source": "setup",
+                    "service_key": "setup",
+                    "action": "external_registry",
+                    "required": False,
+                    "automation": "after_input",
+                    "execution": "waiting_input",
+                    "missing_inputs": ["setup::external_arrs"],
+                    "input_keys": ["setup::external_arrs"],
+                },
+            ]
+        }
+
+        refresh_requirements(
+            record,
+            {
+                "arrangement": {
+                    "values": {
+                        "maintainerr::connect_tautulli": False,
+                        "setup::external_arrs": [],
+                    }
+                }
+            },
+        )
+
+        for item in record["actions"]:
+            with self.subTest(action=item["id"]):
+                self.assertFalse(item["required"])
+                self.assertEqual(item["execution"], "not_applicable")
+                self.assertEqual(item["missing_inputs"], [])
+                self.assertTrue(item["selection_not_applicable"])
+
+    def test_selected_optional_inputs_restore_pending_action_and_coverage(self):
+        record = {
+            "actions": [
+                {
+                    "id": "maintainerr::tautulli_connection",
+                    "source": "maintainerr",
+                    "service_key": "maintainerr",
+                    "action": "tautulli_connection",
+                    "required": False,
+                    "automation": "after_input",
+                    "execution": "not_applicable",
+                    "selection_not_applicable": True,
+                    "missing_inputs": [],
+                    "input_keys": ["maintainerr::connect_tautulli"],
+                },
+                {
+                    "id": "setup::external_registry",
+                    "source": "setup",
+                    "service_key": "setup",
+                    "action": "external_registry",
+                    "required": False,
+                    "automation": "after_input",
+                    "execution": "not_applicable",
+                    "selection_not_applicable": True,
+                    "missing_inputs": [],
+                    "input_keys": ["setup::external_arrs"],
+                },
+            ]
+        }
+
+        refresh_requirements(
+            record,
+            {
+                "arrangement": {
+                    "values": {
+                        "maintainerr::connect_tautulli": True,
+                        "setup::external_arrs": [{"id": "external-radarr"}],
+                    }
+                }
+            },
+        )
+
+        for item in record["actions"]:
+            with self.subTest(action=item["id"]):
+                self.assertTrue(item["required"])
+                self.assertEqual(item["execution"], "planned")
+                self.assertEqual(item["missing_inputs"], [])
+                self.assertNotIn("selection_not_applicable", item)
+        self.assertEqual(coverage(record["actions"])["denominator"], 2)
+
+    def test_optional_selection_does_not_overwrite_terminal_action_state(self):
+        record = {
+            "actions": [
+                {
+                    "id": "maintainerr::tautulli_connection",
+                    "source": "maintainerr",
+                    "service_key": "maintainerr",
+                    "action": "tautulli_connection",
+                    "required": False,
+                    "automation": "after_input",
+                    "execution": "failed",
+                    "verification": "failed",
+                    "attempts": 1,
+                    "missing_inputs": [],
+                }
+            ]
+        }
+        refresh_requirements(
+            record,
+            {"arrangement": {"values": {"maintainerr::connect_tautulli": False}}},
+        )
+        self.assertEqual(record["actions"][0]["execution"], "failed")
+        self.assertEqual(record["actions"][0]["verification"], "failed")
+
+    def test_adapter_not_applicable_state_is_not_reclassified_as_unselected(self):
+        action = {
+            "id": "decypharr::indexers",
+            "source": "decypharr",
+            "service_key": "decypharr",
+            "action": "indexers",
+            "required": False,
+            "automation": "after_input",
+            "execution": "not_applicable",
+            "verification": "stale",
+            "evidence": {"level": "adapter_result"},
+            "missing_inputs": [],
+        }
+        record = {"actions": [action]}
+
+        refresh_requirements(
+            record, {"arrangement": {"values": {"decypharr::indexers": []}}}
+        )
+
+        self.assertEqual(action["execution"], "not_applicable")
+        self.assertEqual(action["verification"], "stale")
+        self.assertEqual(action["evidence"], {"level": "adapter_result"})
+        self.assertNotIn("selection_not_applicable", action)
+
+    def test_removed_external_selection_releases_legacy_requiredness(self):
+        # Older persisted runs can have required=True because an external row
+        # was selected before base_required was recorded.
+        registry = {
+            "id": "setup::external_registry",
+            "source": "setup",
+            "service_key": "setup",
+            "action": "external_registry",
+            "required": True,
+            "automation": "after_input",
+            "execution": "waiting_input",
+            "missing_inputs": ["setup::external_arrs"],
+            "input_keys": ["setup::external_arrs"],
+        }
+        record = {"actions": [registry]}
+
+        refresh_requirements(
+            record, {"arrangement": {"values": {"setup::external_arrs": []}}}
+        )
+
+        self.assertFalse(registry["required"])
+        self.assertFalse(registry["base_required"])
+        self.assertEqual(registry["execution"], "not_applicable")
+        self.assertEqual(registry["missing_inputs"], [])
+
+    def test_required_provider_with_empty_account_list_stays_pending(self):
+        provider = {
+            "id": "infinidysk::nntp",
+            "source": "infinidysk",
+            "service_key": "infinidysk",
+            "action": "nntp",
+            "required": True,
+            "automation": "after_input",
+            "execution": "waiting_input",
+            "missing_inputs": ["infinidysk::nntp"],
+            "input_keys": ["infinidysk::nntp"],
+        }
+        record = {"actions": [provider]}
+
+        refresh_requirements(
+            record, {"arrangement": {"values": {"infinidysk::nntp": []}}}
+        )
+
+        self.assertTrue(provider["required"])
+        self.assertEqual(provider["execution"], "waiting_input")
+        self.assertEqual(provider["missing_inputs"], ["infinidysk::nntp"])
+
     def test_accounts_or_workflow_intent_require_decypharr_nntp(self):
         for arrangement in (
             {"values": {"decypharr::nntp": [{"host": "news.example.com"}]}},

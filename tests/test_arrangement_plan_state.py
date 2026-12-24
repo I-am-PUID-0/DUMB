@@ -107,6 +107,57 @@ class ArrangementPlanTests(unittest.TestCase):
             "waiting_input",
         )
 
+    def test_unselected_optional_connections_are_not_left_pending(self):
+        from utils.arrangement_app_companions import schema_fields
+
+        plan = build_plan(
+            {
+                "core_services": [],
+                "optional_services": ["maintainerr"],
+                "arrangement": {"values": {"maintainerr::connect_tautulli": False}},
+            },
+            DEFAULTS,
+            DEFAULTS,
+            plan_id="a" * 32,
+            discover_fields=schema_fields,
+        )
+
+        for action_id in (
+            "maintainerr::tautulli_connection",
+            "setup::external_registry",
+        ):
+            with self.subTest(action=action_id):
+                action = next(
+                    item for item in plan["actions"] if item["id"] == action_id
+                )
+                self.assertFalse(action["required"])
+                self.assertEqual(action["execution"], "not_applicable")
+                self.assertEqual(action["missing_inputs"], [])
+
+    def test_selected_optional_connection_becomes_required_and_schedulable(self):
+        from utils.arrangement_app_companions import schema_fields
+
+        plan = build_plan(
+            {
+                "core_services": [],
+                "optional_services": ["maintainerr"],
+                "arrangement": {"values": {"maintainerr::connect_tautulli": True}},
+            },
+            DEFAULTS,
+            DEFAULTS,
+            plan_id="a" * 32,
+            discover_fields=schema_fields,
+        )
+        action = next(
+            item
+            for item in plan["actions"]
+            if item["id"] == "maintainerr::tautulli_connection"
+        )
+
+        self.assertTrue(action["required"])
+        self.assertEqual(action["execution"], "planned")
+        self.assertEqual(action["missing_inputs"], [])
+
     def test_coverage_keeps_required_manual_and_unknown_tasks(self):
         actions = [
             {
@@ -211,11 +262,57 @@ class SetupStateTests(unittest.TestCase):
 
     def test_read_only_recheck_does_not_reapply_or_restart_services(self):
         run = self._run()
+        registry = next(
+            item for item in run["actions"] if item["action"] == "external_registry"
+        )
+        self.assertEqual(registry["execution"], "not_applicable")
+        # Model a run persisted by an older build before optional selections
+        # were reconciled into not_applicable states.
+        registry["required"] = False
+        registry["execution"] = "waiting_input"
+        registry["missing_inputs"] = ["setup::external_arrs"]
+        registry.pop("base_required", None)
+        registry.pop("selection_not_applicable", None)
+        self.manager.store.write("run", run["run_id"], run)
         applied = list(self.applied)
         self.manager.operate(run["run_id"], "recheck")
         self.manager.run_pending(run["run_id"])
         self.assertEqual(self.applied, applied)
         self.assertEqual(len(self.started), 1)
+        refreshed = self.manager.get_run(run["run_id"])
+        self.assertEqual(
+            next(
+                item
+                for item in refreshed["actions"]
+                if item["action"] == "external_registry"
+            )["execution"],
+            "not_applicable",
+        )
+        registry_after_recheck = next(
+            item
+            for item in refreshed["actions"]
+            if item["action"] == "external_registry"
+        )
+        self.assertFalse(registry_after_recheck["required"])
+        self.assertTrue(registry_after_recheck["selection_not_applicable"])
+
+    def test_adapter_not_applicable_with_stale_verification_is_rechecked(self):
+        run = self._run()
+        action = next(item for item in run["actions"] if item["id"] == "plex::account")
+        action.update(
+            execution="not_applicable",
+            verification="stale",
+            evidence={"level": "adapter_result"},
+        )
+        action.pop("selection_not_applicable", None)
+        self.manager.store.write("run", run["run_id"], run)
+        before = list(self.inspected)
+
+        self.manager.operate(run["run_id"], "recheck")
+        self.manager.run_pending(run["run_id"])
+
+        self.assertNotIn(action["id"], before)
+        self.assertIn(action["id"], self.inspected)
 
     def test_required_deferral_does_not_shrink_coverage(self):
         run = self._run()

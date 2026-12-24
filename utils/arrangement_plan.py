@@ -1130,7 +1130,9 @@ def build_plan(
         "external_registry",
         "Manage external Arr connections",
         automation="after_input",
-        required=bool(external_resources(payload)),
+        # Selection is reflected by refresh_requirements(); it is not a
+        # permanent baseline requirement for a run that later removes entries.
+        required=False,
         fields=["setup::external_arrs"],
         reason="Keep external credentials protected and choose write authorization separately from discovery.",
     )

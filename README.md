@@ -65,6 +65,11 @@
 
 **Distributed Unlimited Media Bridge (DUMB)** is an All-In-One (AIO) platform for building and operating a complete automated media stack. It brings together Debrid and Usenet workflows, Arr automation, media servers, request/watchlist tools, service management, logs, metrics, notifications, updates, and embedded service UIs behind a guided setup experience. The maintained container image remains the normal deployment, while the Proxmox Community Scripts integration installs the same controller and managed services natively in an LXC.
 
+The guided setup checklist keeps selection-driven optional connections out of the
+pending work until they are enabled. Operators can add those integrations later;
+their required inputs and verification state are refreshed with each checklist
+revision.
+
 DUMB is designed to reduce the glue work that usually comes with multi-service media deployments. You can choose the services that fit your workflow, let DUMB wire the required dependencies, manage them from the DUMB dashboard, and optionally expose selected UIs or public routes through the bundled Traefik access layer.
 
 ## 📦 Projects Included
