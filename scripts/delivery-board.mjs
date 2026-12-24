@@ -56,6 +56,11 @@ function provision(options) {
   const result = [...options];
   let position = result.findIndex(o => o.name === 'In review');
   if (position < 0 || !result.some(o => o.name === 'Done')) throw Error('Missing Status anchors');
+  // Retire only the wording originally installed by the old publication flow.
+  // Keep every other user-authored description and each option ID unchanged.
+  if (result[position].description === 'Ready for review. The Pushed to Dev Branch label indicates an available development image.') {
+    result[position] = { ...result[position], description: 'A pull request is ready for review. Delivery labels indicate merged or testable changes.' };
+  }
   for (const stage of stages) {
     const index = result.findIndex(o => o.name.toLowerCase() === stage.name.toLowerCase());
     if (index < 0) result.splice(++position, 0, stage);
@@ -98,7 +103,9 @@ export async function deliveryBoard(graphql, { setup = false, apply = false, rep
   const desired = provision(options);
   const missing = desired.filter(o => !o.id);
   if (setup) {
-    if (apply && missing.length) {
+    const changed = desired.some(o => o.id && options.find(current => current.id === o.id)?.description !== o.description);
+    if (changed) report((apply ? 'Updating' : 'Would update') + ' obsolete In review description');
+    if (apply && (missing.length || changed)) {
       // The mutation replaces the entire option list. Preserve IDs and reject
       // concurrent edits before writing; the API has no compare-and-swap.
       if (!matches(board, await readBoard(graphql, true), options)) throw Error('Status options changed');

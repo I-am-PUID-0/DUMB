@@ -145,3 +145,17 @@ test('writes require explicit apply on trusted dev events, with owner-only manua
   }
   assert.throws(() => command(['--update'], env));
 });
+
+test('retire only the exact old publication hint, even on an already provisioned board', async () => {
+  const { run, mutations, field } = fixture();
+  const review = field.options.find(o => o.name === 'In review');
+  review.description = 'Ready for review. The Pushed to Dev Branch label indicates an available development image.';
+  await run({ setup: true, apply: true });
+  await run({ setup: true, apply: true });
+  assert.equal(mutations.length, 1);
+  const updated = field.options.find(o => o.id === review.id);
+  assert.match(updated.description, /pull request/);
+  updated.description = 'Custom review policy';
+  await run({ setup: true, apply: true });
+  assert.equal(mutations.length, 1);
+});
