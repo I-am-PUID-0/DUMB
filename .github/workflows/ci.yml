@@ -110,11 +110,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+
+      - name: Test change routing and report proposed coverage
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          node --test scripts/ci-routing.test.mjs
+          node scripts/ci-routing.mjs
 
       - name: Install the pinned release calculator
         run: npm ci --prefix scripts/dev-version --ignore-scripts
@@ -127,3 +138,21 @@ jobs:
 
       - name: Release calculator dependency audit
         run: npm audit --prefix scripts/dev-version --audit-level=moderate
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [python-checks, dev-version-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every validation job to succeed
+        env:
+          PYTHON_CHECKS_RESULT: ${{ needs.python-checks.result }}
+          DEV_VERSION_CHECKS_RESULT: ${{ needs.dev-version-checks.result }}
+        run: |
+          {
+            echo '### Actual CI outcomes'
+            echo "- Python 3.11 and 3.12: $PYTHON_CHECKS_RESULT"
+            echo "- Dev version automation: $DEV_VERSION_CHECKS_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [[ "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]
