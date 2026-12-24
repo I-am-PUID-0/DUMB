@@ -42,9 +42,9 @@ audit_tree() (
     echo "Workflow analysis failed. Reproduce locally with security-checks.sh audit." >&2
     exit 1
   }
-  # Match rule, severity, workflow, YAML location and affected source, not line
+  # Match rule, severity, workflow, YAML key path and affected source, not step or line
   # numbers. Use a multiset so duplicate findings cannot cancel each other out.
-  jq -cS '.[] | [.ident, .determinations, [.locations[] | [.symbolic, .concrete.feature]]]' \
+  jq -cS '.[] | [.ident, .determinations, [.locations[] | [(.symbolic | del(.route.route[]? | select(has("Index")))), .concrete.feature]]]' \
     "$tmp/$2.json" | sort >"$tmp/$2.keys"
 )
 
@@ -94,7 +94,7 @@ regexes = ['^eyJhbGciOiJIUzI1NiIs\.\.\.$']
 TOML
   "$tmp/gitleaks" git --config "$tmp/rules.toml" --gitleaks-ignore-path "$tmp" \
     --ignore-gitleaks-allow --redact=100 --no-banner --verbose --exit-code 3 \
-    --log-opts="$range" . >"$tmp/scan.log" 2>&1 || {
+    --log-opts="--diff-merges=first-parent $range" . >"$tmp/scan.log" 2>&1 || {
     status=$?
     details "$tmp/scan.log"
     if [[ $status == 3 ]]; then

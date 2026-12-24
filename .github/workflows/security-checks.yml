@@ -23,18 +23,47 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Checkout with history
-        id: source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
+      # PR workflow edits themselves still need maintainer review. Use the
+      # base implementation rather than taking the proposed script on trust.
+      - name: Select scanner policy from the actual merge base
+        id: policy
+        run: |
+          set -euo pipefail
+          source_file=scripts/security-checks.sh
+          destination="$RUNNER_TEMP/security-checks.sh"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            parent=$(git rev-parse --verify HEAD^2)
+            [[ "$parent" == "$HEAD_SHA" ]]
+            base=$(git rev-parse --verify HEAD^1)
+            entry=$(git ls-tree "$base" -- "$source_file")
+            if [[ -n "$entry" ]]; then
+              [[ "$entry" == "100644 blob "* || "$entry" == "100755 blob "* ]]
+              git show "$base:$source_file" >"$destination"
+              test -s "$destination"
+              exit 0
+            fi
+            echo "::warning::Bootstrap only: the base has no scanner. Review this PR's workflow and script manually."
+          fi
+          [[ -s "$source_file" && ! -L "$source_file" ]]
+          cp "$source_file" "$destination"
+
       - name: Audit workflows with zizmor
         env:
           # Scheduled runs use the trusted default branch for advisory checks.
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
-        run: bash scripts/security-checks.sh audit
+        run: |
+          if [[ -n "$GH_TOKEN" ]]; then
+            echo "Scheduled audit with online checks enabled."
+          else
+            echo "Offline audit: no GitHub advisory lookups."
+          fi
+          bash "$RUNNER_TEMP/security-checks.sh" audit
 
       - name: Scan every PR commit or all branches and tags with Gitleaks
-        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
-        run: bash scripts/security-checks.sh secrets
+        if: ${{ !cancelled() && steps.policy.outcome == 'success' }}
+        run: bash "$RUNNER_TEMP/security-checks.sh" secrets
