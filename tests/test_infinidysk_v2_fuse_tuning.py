@@ -667,7 +667,7 @@ time.sleep(60)
         proc = Path("/proc") / (root / "reader.pid").read_text().strip() / "stat"
         try:
             state = proc.read_text().rsplit(") ", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             pass  # The terminated reader may already have been reaped.
         else:
             self.assertEqual(state, "Z")

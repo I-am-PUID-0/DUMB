@@ -20,12 +20,16 @@ def _install_process_router_stubs():
         def post(self, *args, **kwargs):
             return lambda func: func
 
+        def delete(self, *args, **kwargs):
+            return lambda func: func
+
     fastapi.APIRouter = APIRouter
     fastapi.HTTPException = HTTPException
     fastapi.Depends = lambda *args, **kwargs: None
     fastapi.Query = lambda default=None, *args, **kwargs: default
     fastapi.WebSocket = type("WebSocket", (), {})
     fastapi.Request = type("Request", (), {})
+    fastapi.Response = type("Response", (), {})
     sys.modules["fastapi"] = fastapi
 
     fastapi_concurrency = types.ModuleType("fastapi.concurrency")
