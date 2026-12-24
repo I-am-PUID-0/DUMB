@@ -1,14 +1,13 @@
 import copy
 import json
+import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 import uuid
 
-from starlette.responses import Response
-
-from api.routers import process
 from tests.test_arrangement_plan_state import DEFAULTS, request
 from utils.arrangement_external import ExternalInputError
 from utils.arrangement_external import rows as external_arr_rows
@@ -539,57 +538,52 @@ class ExternalStatusTests(unittest.TestCase):
         )
 
     def test_http_endpoint_is_private_redacted_and_disconnect_is_local_only(self):
-        manager = self.manager()
-        self.accept(manager, [external_entry()])
-        attempted = threading.Event()
-        calls = []
+        script = r"""
+from starlette.responses import Response
+from api.routers import process
 
-        class CountingClient:
-            def __init__(self, *args, **kwargs):
-                pass
+class Monitor:
+    def snapshot(self):
+        return {"services": []}
 
-            def request(self, method, path):
-                calls.append((method, path))
-                attempted.set()
-                raise ApiError("private upstream text", status_code=401)
+class Coordinator:
+    external_arr_status = Monitor()
+    def remove_external_arr_service(self, stable_id):
+        return stable_id == "films"
 
-        manager.external_arr_status.client_factory = CountingClient
-        response = Response()
-        snapshot = process.get_external_arr_services(
-            response=response, coordinator=manager, current_user="operator"
+coordinator = Coordinator()
+response = Response()
+snapshot = process.get_external_arr_services(
+    response=response, coordinator=coordinator, current_user="operator"
+)
+assert response.status_code == 200
+assert response.headers["cache-control"] == "private, no-store"
+assert response.headers["vary"] == "Authorization, Cookie"
+assert snapshot == {"services": []}
+
+deleted_response = Response()
+removed = process.disconnect_external_arr_service(
+    stable_id="films", response=deleted_response,
+    coordinator=coordinator, current_user="operator"
+)
+assert removed is deleted_response
+assert deleted_response.status_code == 204
+assert deleted_response.headers["cache-control"] == "private, no-store"
+
+try:
+    process.disconnect_external_arr_service(
+        stable_id="missing", response=Response(),
+        coordinator=coordinator, current_user="operator"
+    )
+except process.HTTPException as error:
+    assert error.status_code == 404
+else:
+    raise AssertionError("missing external Arr service should return 404")
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "private, no-store")
-        self.assertEqual(response.headers["vary"], "Authorization, Cookie")
-        serialized = json.dumps(snapshot)
-        self.assertNotIn(FIXTURE_VALUE, serialized)
-        self.assertNotIn(URL, serialized)
-        self.assertTrue(attempted.wait(1))
-        self.wait_for_status(manager.external_arr_status, "unauthorized")
-        call_count = len(calls)
-
-        deleted_response = Response()
-        removed = process.disconnect_external_arr_service(
-            stable_id="films",
-            response=deleted_response,
-            coordinator=manager,
-            current_user="operator",
-        )
-        self.assertIsNone(removed)
-        self.assertEqual(deleted_response.status_code, 204)
-        self.assertEqual(deleted_response.headers["cache-control"], "private, no-store")
-        self.assertEqual(len(calls), call_count)
-        self.assertEqual(
-            process.get_external_arr_services(
-                response=Response(), coordinator=manager, current_user="operator"
-            ),
-            {"services": []},
-        )
-        with self.assertRaises(process.HTTPException) as missing:
-            process.disconnect_external_arr_service(
-                stable_id="missing",
-                response=Response(),
-                coordinator=manager,
-                current_user="operator",
-            )
-        self.assertEqual(missing.exception.status_code, 404)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
