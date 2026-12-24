@@ -3307,7 +3307,7 @@ class ProcessHandler:
         health = self.get_process_health(process_name, pid)
         if health["status"] == "starting":
             return None, health["reason"]
-        return health["status"] != "unhealthy", health["reason"]
+        return health.get("healthy", health["status"] != "unhealthy"), health["reason"]
 
     def get_process_health(self, process_name, pid):
         if not pid or not psutil.pid_exists(pid):

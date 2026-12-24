@@ -318,6 +318,17 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(result["status"], "degraded")
         self.assertFalse(result["healthy"])
         self.assertIn("timed out", result["reason"])
+        with patch.object(
+            self.handler,
+            "get_process_health",
+            return_value=result,
+        ):
+            self.assertEqual(
+                ProcessHandler._check_process_health(
+                    self.handler, "Example", os.getpid()
+                ),
+                (False, result["reason"]),
+            )
 
     def test_background_checks_refresh_the_file_without_a_browser_request(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
