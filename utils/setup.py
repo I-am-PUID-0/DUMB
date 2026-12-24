@@ -2253,6 +2253,12 @@ def setup_release_version(process_handler, config, process_name, key):
     return True, None
 
 
+def _directory_has_entries(path: str) -> bool:
+    """Return whether a directory has an entry and close its iterator promptly."""
+    with os.scandir(path) as entries:
+        return next(entries, None) is not None
+
+
 def setup_branch_version(process_handler, config, process_name, key):
     if key in {"dumb_frontend", "cli_debrid", "zilean"}:
         from utils.image_runtime_overrides import (
@@ -2348,7 +2354,7 @@ def setup_branch_version(process_handler, config, process_name, key):
             has_output = False
             try:
                 if os.path.isdir(backend_output_dir):
-                    has_output = any(os.scandir(backend_output_dir))
+                    has_output = _directory_has_entries(backend_output_dir)
             except Exception:
                 has_output = False
             return (

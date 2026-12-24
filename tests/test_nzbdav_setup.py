@@ -28,6 +28,45 @@ class InfiniDyskSetupTests(unittest.TestCase):
             patch("utils.runtime_origins.read_runtime_origin", return_value=None)
         )
 
+    def test_directory_entry_check_closes_scandir_for_empty_and_nonempty_dirs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            empty = root / "empty"
+            empty.mkdir()
+            populated = root / "populated"
+            populated.mkdir()
+            (populated / "runtime-file").touch()
+
+            real_scandir = os.scandir
+            opened = []
+
+            class TrackingScandir:
+                def __init__(self, iterator):
+                    self.iterator = iterator
+                    self.closed = False
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    self.closed = True
+                    self.iterator.close()
+
+                def __next__(self):
+                    return next(self.iterator)
+
+            def tracked_scandir(path):
+                iterator = TrackingScandir(real_scandir(path))
+                opened.append(iterator)
+                return iterator
+
+            with patch.object(setup.os, "scandir", side_effect=tracked_scandir):
+                self.assertFalse(setup._directory_has_entries(str(empty)))
+                self.assertTrue(setup._directory_has_entries(str(populated)))
+
+            self.assertEqual(len(opened), 2)
+            self.assertTrue(all(iterator.closed for iterator in opened))
+
     def test_configure_persists_completed_credentials_and_reuses_them_after_reload(
         self,
     ):
