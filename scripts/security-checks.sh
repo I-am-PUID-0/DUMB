@@ -29,7 +29,12 @@ details() {
 audit_tree() (
   cd "$1"
   local flags=(--offline)
-  if [[ -n ${GH_TOKEN:-} ]]; then flags=(); fi
+  if [[ -n ${GH_TOKEN:-} ]]; then
+    flags=()
+  else
+    # Actions sets the variable to an empty string on PRs; zizmor rejects it.
+    unset GH_TOKEN
+  fi
   "$tmp/zizmor" --strict-collection --no-config --no-ignores --no-exit-codes \
     --cache-dir "$tmp/cache" --format json --collect all "${flags[@]}" -- .github \
     >"$tmp/$2.json" 2>"$tmp/$2.log" || {
@@ -75,7 +80,18 @@ secrets() {
   local range=--all
   if [[ -n ${BASE_SHA:-} ]]; then range="$BASE_SHA..$HEAD_SHA"; fi
   # Ignore repository-provided suppressions, including inline allow comments.
-  printf '[extend]\nuseDefault = true\n' >"$tmp/rules.toml"
+  cat >"$tmp/rules.toml" <<'TOML'
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Literal truncated example from the published API authentication guide"
+targetRules = ["generic-api-key", "curl-auth-header"]
+condition = "AND"
+paths = ['^(dev/)?(api/(auth|websocket)/index\.html|llms-full\.txt|search\.json)$']
+regexTarget = "secret"
+regexes = ['^eyJhbGciOiJIUzI1NiIs\.\.\.$']
+TOML
   "$tmp/gitleaks" git --config "$tmp/rules.toml" --gitleaks-ignore-path "$tmp" \
     --ignore-gitleaks-allow --redact=100 --no-banner --verbose --exit-code 3 \
     --log-opts="$range" . >"$tmp/scan.log" 2>&1 || {
@@ -90,6 +106,12 @@ secrets() {
   }
 }
 
+if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
+  # GitHub can rebuild the merge ref against a newer base than the event.
+  # Compare like-for-like, and never scan another head on a superseded run.
+  [[ $(git rev-parse HEAD^2) == "${HEAD_SHA:-}" ]] || exit 2
+  BASE_SHA=$(git rev-parse HEAD^1)
+fi
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request || -n ${BASE_SHA:-}${HEAD_SHA:-} ]]; then
   [[ ${BASE_SHA:-} =~ ^[0-9a-f]{40}$ && ${HEAD_SHA:-} =~ ^[0-9a-f]{40}$ ]] || exit 2
   git cat-file -e "$BASE_SHA^{commit}"
