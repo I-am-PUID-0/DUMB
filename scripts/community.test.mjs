@@ -59,7 +59,7 @@ test('unavailable project or invalid field, access or cursor stops writes', asyn
 const now = Date.parse('2026-11-15T10:00:00Z');
 const spec = monitors.find(([, file]) => file === 'security-checks.yml');
 const run = { head_repository: { full_name: repo }, head_branch: 'dev', path: '.github/workflows/' + spec[1],
-  id: 123, event: 'schedule', status: 'completed', conclusion: 'failure', updated_at: new Date(now).toISOString() };
+  id: 123, run_number: 42, run_attempt: 1, event: 'schedule', status: 'completed', conclusion: 'failure', updated_at: new Date(now).toISOString() };
 const plan = (changes = {}, issues = []) => incidentPlan(spec, [{ ...run, ...changes }], issues, now);
 const ticket = { ...plan()[1], number: 34, state: 'open', user: { login: 'github-actions[bot]' },
   created_at: new Date(now - 60000).toISOString() };
@@ -68,17 +68,17 @@ test('one owner-assigned ticket per monitor; repeat, refresh and recover', () =>
   assert.deepEqual(ticket.assignees, ['I-am-PUID-0']);
   assert.deepEqual(ticket.labels, ['github_actions']);
   assert.equal(plan({}, [ticket]), undefined);
-  const [path, { body }] = plan({ id: 124, display_title: 'untrusted' }, [ticket]);
+  const [path, { body }] = plan({ id: 124, run_number: 43, display_title: 'untrusted' }, [ticket]);
   assert.equal(path, 'repos/' + repo + '/issues/34');
   assert.match(body, /runs\/124/);
   assert.doesNotMatch(body, /untrusted/);
-  assert.deepEqual(plan({ conclusion: 'success' }, [ticket]), [path, { state: 'closed', state_reason: 'completed' }]);
-  assert.equal(plan({ conclusion: 'success', updated_at: new Date(now - 120000).toISOString() }, [ticket]), undefined);
+  assert.deepEqual(plan({ conclusion: 'success', run_attempt: 2 }, [ticket]), [path, { state: 'closed', state_reason: 'completed' }]);
+  assert.equal(plan({ run_number: 41, conclusion: 'success', updated_at: new Date(now - 120000).toISOString() }, [ticket]), undefined);
 });
 
 test('never edits a human ticket, PR or lookalike and respects manual closure', () => {
   for (const change of [{ user: { login: 'person' } }, { pull_request: {} }, { body: 'same title' }]) {
-    assert.equal(plan({ conclusion: 'success' }, [{ ...ticket, ...change }]), undefined);
+    assert.equal(plan({ conclusion: 'success', run_number: 43 }, [{ ...ticket, ...change }]), undefined);
   }
   assert.throws(() => plan({}, [ticket, ticket]), /Ambiguous/);
   assert.equal(plan({}, [{ ...ticket, state: 'closed', closed_at: run.updated_at }]), undefined);
@@ -114,4 +114,27 @@ test('report never writes and an API error cannot be mistaken for recovery', asy
     assert.equal(writes.length, Number(apply));
   }
   assert.deepEqual(writes, [['repos/' + repo + '/issues', 'POST']]);
+});
+
+test('recovery between failure discovery and ticket creation still closes it', () => {
+  const late = { ...ticket, created_at: new Date(now + 30000).toISOString() };
+  const recovery = { id: 124, run_number: 43, conclusion: 'success' };
+  assert.equal(plan(recovery, [late])[1].state, 'closed');
+  assert.equal(plan({ ...recovery, run_number: 41 }, [late]), undefined);
+  assert.equal(plan({ ...recovery, run_number: 42 }, [late]), undefined);
+  assert.equal(plan({ id: 122, run_number: 41 }, [late]), undefined);
+  assert.throws(() => plan({ run_attempt: null }, [late]), /identity/);
+});
+
+test('an incomplete second page cannot apply already queued vote edits', async () => {
+  for (const fail of [true, false]) {
+    const calls = [];
+    const graphql = async (query, variables) => {
+      calls.push(query.split('(')[0]);
+      if (variables.after && fail) throw Error('second page unavailable');
+      return board([item('write', 12, 1)], 'same');
+    };
+    await assert.rejects(syncVotes(new Map([[key, 2]]), graphql, true), fail ? /unavailable/ : /cursor/);
+    assert.deepEqual(calls, ['query','query']);
+  }
 });

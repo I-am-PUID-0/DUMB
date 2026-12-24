@@ -126,10 +126,21 @@ export function incidentPlan([repo, file, event, threshold], runs, issues, now) 
     run.head_repository?.full_name === source && run.path === '.github/workflows/' + file &&
     run.status === 'completed' && ['failure', 'timed_out', 'success'].includes(run.conclusion));
   const latest = eligible[0];
-  if (!latest || !Number.isSafeInteger(latest.id)) return;
+  if (!latest) return;
+  if (![latest.id, latest.run_number, latest.run_attempt].every(n => Number.isSafeInteger(n) && n > 0)) {
+    throw Error('Missing workflow run identity');
+  }
+  // A recovery may finish while the failure ticket is being created. Order
+  // by the workflow's run and attempt, not the time GitHub created the issue.
+  if (ticket) {
+    const recorded = /^<!-- run:(\d+):(\d+) -->$/.exec(ticket.body.split('\n')[1]);
+    if (!recorded) throw Error('Missing incident run identity');
+    if (latest.run_number < Number(recorded[1]) ||
+        (latest.run_number === Number(recorded[1]) && latest.run_attempt <= Number(recorded[2]))) return;
+  }
   const prefix = 'repos/' + repository + '/issues';
   if (latest.conclusion === 'success') {
-    if (ticket && Date.parse(latest.updated_at) >= Date.parse(ticket.created_at)) {
+    if (ticket) {
       return [prefix + '/' + ticket.number, { state: 'closed', state_reason: 'completed' }];
     }
     return;
@@ -140,7 +151,8 @@ export function incidentPlan([repo, file, event, threshold], runs, issues, now) 
       !(now - Date.parse(latest.updated_at) <= 48 * 3600 * 1000))) return;
   const link = 'https://github.com/' + source + '/actions/runs/' + latest.id;
   const title = '[Maintenance] ' + repo + ': ' + file.replace(/\.yml$/, '') + ' needs review';
-  const body = marker + '\n\n[Latest unsuccessful check](' + link + '). ' +
+  const receipt = '<!-- run:' + latest.run_number + ':' + latest.run_attempt + ' -->';
+  const body = marker + '\n' + receipt + '\n\n[Latest unsuccessful check](' + link + '). ' +
     'The next successful check will close this tracking issue. Do not post logs, credentials or sensitive findings here.';
   if (!ticket) return [prefix, { title, body, assignees: [owner], labels: ['github_actions'] }];
   if (ticket.body !== body) return [prefix + '/' + ticket.number, { body }];
