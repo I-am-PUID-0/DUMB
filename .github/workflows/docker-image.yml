@@ -764,30 +764,17 @@ jobs:
           fi
 
   announce:
-    needs: [release, build-and-push, setup]
-    if: needs.release.outputs.release_exists == 'false' && github.ref_name == 'master'
+    needs: [release, build-and-push, setup, fetch-latest-tags]
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/master' &&
+      needs.release.outputs.release_exists == 'false' &&
+      ((github.event_name == 'workflow_dispatch' && github.actor_id == github.repository_owner_id) ||
+       (github.event_name == 'pull_request' && github.event.pull_request.merged &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Post announcement to Discord
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          VERSION: ${{ needs.setup.outputs.VERSION }}
-        run: |
-          RELEASE_NOTES=$(sed -n '/^## \[[0-9]\+\.[0-9]\+\.[0-9]\+\](/,$p' CHANGELOG.md | sed -n '1!{/^## \[/q;p}')
-          ANNOUNCEMENT_BODY="<@&1360241608649605240> 🚀 **New Release: Version [${{ env.VERSION }}]**${RELEASE_NOTES}"
-          ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)
-          curl -H "Content-Type: application/json" \
-               -d "{\"content\": $ESCAPED_BODY, \"flags\": 4}" \
-               $DISCORD_WEBHOOK_URL
-
-  announce-dev:
-    needs: [build-and-push, setup, fetch-latest-tags]
-    if: github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      contents: write
+      contents: write # Serialized Git note receipts and dev-build tag
     steps:
       - name: Checkout code (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -795,58 +782,64 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
-      - name: Post dev announcement to Discord
+          persist-credentials: false
+      - name: Post announcement to Discord
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_ROLE: '1360241608649605240'
           VERSION: ${{ needs.setup.outputs.VERSION }}
           DEV_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
           FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
           FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
           FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
           FRONTEND_PACKAGE_VERSION: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_PACKAGE_VERSION }}
         run: |
-          set -Eeuo pipefail
-
-          DEV_TAG="dev-build"
-          BASE_LABEL="Changes since last dev build"
-
-          if git rev-parse -q --verify "refs/tags/${DEV_TAG}" >/dev/null; then
-            RANGE="${DEV_TAG}..HEAD"
-          else
-            BASE_LABEL=""
-            if LAST_TAG=$(gh release view --json tagName -q .tagName --repo "${{ github.repository }}" 2>/dev/null); then
-              RANGE="${LAST_TAG}..HEAD"
-              BASE_LABEL="Changes since Release ${LAST_TAG}"
-            else
-              RANGE=""
-              BASE_LABEL="Changes since initial commit"
-            fi
-          fi
-
-          COMMITS=$(git log ${RANGE} --pretty=format:"- %s ([%h](https://github.com/${REPO}/commit/%H))")
-          if [[ -z "${COMMITS}" ]]; then
-            COMMITS="- (no new backend commits)"
-          fi
-
-          export COMMITS BASE_LABEL
-          ANNOUNCEMENT_BODY=" <@&1360221114541805578> $(python -c 'import os; version=os.environ.get("DEV_VERSION") or os.environ.get("VERSION","dev"); commits=os.environ.get("COMMITS","").strip(); base=os.environ.get("BASE_LABEL","").strip(); source=os.environ.get("FRONTEND_SOURCE","release"); ref=os.environ.get("FRONTEND_REF",""); frontend_sha=os.environ.get("FRONTEND_SHA",""); package=os.environ.get("FRONTEND_PACKAGE_VERSION",""); header=f"🛠️ **Dev Branch Update** (version `{version}`)\n"; frontend=f"**Frontend:** {source} / {ref} / v{package}\nCommit: {frontend_sha}\n"; label=(f"{base}\n" if base else ""); body=header+frontend+label+commits; max_len=1900; print(body[:max_len-3].rstrip()+"..." if len(body)>max_len else body)')"
-
-          ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)
-          curl -H "Content-Type: application/json" \
-               -d "{\"content\": $ESCAPED_BODY, \"flags\": 4}" \
-               $DISCORD_WEBHOOK_URL
-
-      - name: Update dev build tag
-        if: success()
-        run: |
-          set -Eeuo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -f dev-build
-          git push -f origin dev-build
-          
+          python3 scripts/announce_image.py
+
+  # Also permit GitHub Actions (the scheduled dependency refresh dispatch).
+  announce-dev:
+    needs: [build-and-push, setup, fetch-latest-tags]
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      github.event_name == 'workflow_dispatch' &&
+      (github.actor_id == github.repository_owner_id || github.actor_id == '41898282')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # Serialized Git note receipts and dev-build tag
+    steps:
+      - name: Checkout code (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Post dev announcement to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_ROLE: '1360221114541805578'
+          VERSION: ${{ needs.setup.outputs.VERSION }}
+          DEV_VERSION: ${{ needs.setup.outputs.DEV_VERSION }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
+          FRONTEND_SOURCE: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SOURCE }}
+          FRONTEND_REF: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_REF }}
+          FRONTEND_SHA: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_SHA }}
+          FRONTEND_PACKAGE_VERSION: ${{ needs.fetch-latest-tags.outputs.DUMB_FRONTEND_PACKAGE_VERSION }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python3 scripts/announce_image.py
+
   update-pr-label:
     needs: release
     if: needs.release.outputs.release_exists == 'false' && github.ref_name == 'master'
