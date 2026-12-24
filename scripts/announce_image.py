@@ -19,6 +19,7 @@ CATEGORIES = {
     "perf": "Performance",
     "security": "Security",
 }
+MAX_MESSAGE_UTF16_BYTES = 4000
 
 
 def git(*args):
@@ -123,13 +124,20 @@ def messages(rows, role):
     """Keep links atomic and count astral characters as two UTF-16 units."""
     if not re.fullmatch(r"\d{1,20}", role):
         raise ValueError("Invalid announcement role")
-    parts = [f"<@&{role}> "]
+    mention = f"<@&{role}> "
+    parts = [mention]
     for row in rows:
-        if len(row.encode("utf-16-le")) > 3800:
+        row_with_newline = row + "\n"
+        if len(row_with_newline.encode("utf-16-le")) > MAX_MESSAGE_UTF16_BYTES:
             raise ValueError("Oversized announcement line")
-        if len((parts[-1] + row).encode("utf-16-le")) > 3998:
+        if (
+            len((parts[-1] + row_with_newline).encode("utf-16-le"))
+            > MAX_MESSAGE_UTF16_BYTES
+        ):
+            if parts[-1] == mention:
+                raise ValueError("Announcement line does not fit with role mention")
             parts.append("")
-        parts[-1] += row + "\n"
+        parts[-1] += row_with_newline
     return [
         {
             "content": part.rstrip(),
