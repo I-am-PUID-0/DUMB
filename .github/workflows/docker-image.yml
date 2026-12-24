@@ -606,12 +606,12 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           VERSION: ${{ needs.setup.outputs.VERSION }}
         run: |
+          set -Eeuo pipefail
           RELEASE_NOTES=$(sed -n '/^## \[[0-9]\+\.[0-9]\+\.[0-9]\+\](/,$p' CHANGELOG.md | sed -n '1!{/^## \[/q;p}')
-          ANNOUNCEMENT_BODY="<@&1360241608649605240> 🚀 **New Release: Version [${{ env.VERSION }}]**${RELEASE_NOTES}"
-          ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)
-          curl -H "Content-Type: application/json" \
-               -d "{\"content\": $ESCAPED_BODY, \"flags\": 4}" \
-               $DISCORD_WEBHOOK_URL
+          BODY_FILE=$(mktemp)
+          trap 'rm -f "$BODY_FILE"' EXIT
+          printf '<@&1360241608649605240> 🚀 **New Release: Version [%s]**%s' "$VERSION" "$RELEASE_NOTES" > "$BODY_FILE"
+          python scripts/post_discord_announcement.py "$BODY_FILE"
 
   announce-dev:
     needs: [build-and-push, setup, fetch-latest-tags]
@@ -663,12 +663,11 @@ jobs:
           fi
 
           export COMMITS BASE_LABEL
-          ANNOUNCEMENT_BODY=" <@&1360221114541805578> $(python -c 'import os; version=os.environ.get("DEV_VERSION") or os.environ.get("VERSION","dev"); commits=os.environ.get("COMMITS","").strip(); base=os.environ.get("BASE_LABEL","").strip(); source=os.environ.get("FRONTEND_SOURCE","release"); ref=os.environ.get("FRONTEND_REF",""); frontend_sha=os.environ.get("FRONTEND_SHA",""); package=os.environ.get("FRONTEND_PACKAGE_VERSION",""); header=f"🛠️ **Dev Branch Update** (version `{version}`)\n"; frontend=f"**Frontend:** {source} / {ref} / v{package}\nCommit: {frontend_sha}\n"; label=(f"{base}\n" if base else ""); body=header+frontend+label+commits; max_len=1900; print(body[:max_len-3].rstrip()+"..." if len(body)>max_len else body)')"
-
-          ESCAPED_BODY=$(echo "$ANNOUNCEMENT_BODY" | jq -Rsa .)
-          curl -H "Content-Type: application/json" \
-               -d "{\"content\": $ESCAPED_BODY, \"flags\": 4}" \
-               $DISCORD_WEBHOOK_URL
+          ANNOUNCEMENT_BODY="<@&1360221114541805578> $(python -c 'import os; version=os.environ.get("DEV_VERSION") or os.environ.get("VERSION","dev"); commits=os.environ.get("COMMITS","").strip(); base=os.environ.get("BASE_LABEL","").strip(); source=os.environ.get("FRONTEND_SOURCE","release"); ref=os.environ.get("FRONTEND_REF",""); frontend_sha=os.environ.get("FRONTEND_SHA",""); package=os.environ.get("FRONTEND_PACKAGE_VERSION",""); header=f"🛠️ **Dev Branch Update** (version `{version}`)\n"; frontend=f"**Frontend:** {source} / {ref} / v{package}\nCommit: {frontend_sha}\n"; label=(f"{base}\n" if base else ""); print(header+frontend+label+commits)')"
+          BODY_FILE=$(mktemp)
+          trap 'rm -f "$BODY_FILE"' EXIT
+          printf '%s' "$ANNOUNCEMENT_BODY" > "$BODY_FILE"
+          python scripts/post_discord_announcement.py "$BODY_FILE"
 
       - name: Update dev build tag
         if: success()

@@ -548,7 +548,27 @@ class FrontendImageWorkflowTests(unittest.TestCase):
                 )
                 self.assertIn(source + " / " + reference + " / v1.91.0", result.stdout)
                 self.assertIn("Commit: " + SHA, result.stdout)
-                self.assertLessEqual(len(result.stdout.rstrip()), 1900)
+                self.assertEqual(result.stdout.count("- backend change"), 300)
+                self.assertGreater(len(result.stdout.rstrip()), 1900)
+                self.assertIn(
+                    'python scripts/post_discord_announcement.py "$BODY_FILE"',
+                    announcement["run"],
+                )
+
+    def test_release_announcement_uses_the_bounded_chunking_helper(self):
+        job = self.workflow["jobs"]["announce"]
+        step = next(
+            step
+            for step in job["steps"]
+            if step.get("name") == "Post announcement to Discord"
+        )
+
+        self.assertIn(
+            'python scripts/post_discord_announcement.py "$BODY_FILE"',
+            step["run"],
+        )
+        self.assertIn("mktemp", step["run"])
+        self.assertNotIn("curl", step["run"])
 
 
 if __name__ == "__main__":
