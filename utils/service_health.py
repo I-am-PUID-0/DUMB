@@ -249,7 +249,7 @@ def _result(
 
 @dataclass
 class _ProbeFlight:
-    generation: int
+    generation: tuple[int, int]
     event: threading.Event = field(default_factory=threading.Event)
     result: dict[str, Any] | None = None
     error: BaseException | None = None
@@ -265,17 +265,28 @@ class ServiceHealthMonitor:
         self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
         self._cache_lock = threading.Lock()
         self._cache_generation = 0
+        self._process_generations: dict[str, int] = {}
         self._inflight: dict[tuple[Any, ...], _ProbeFlight] = {}
+
+    def _generation_for_process(self, process_name: str) -> tuple[int, int]:
+        return (
+            self._cache_generation,
+            self._process_generations.get(process_name, 0),
+        )
 
     def invalidate(self, process_names=None):
         """Force new probes without letting older in-flight results refill them."""
         names = None if process_names is None else set(process_names)
         with self._cache_lock:
-            self._cache_generation += 1
             if names is None:
+                self._cache_generation += 1
                 self._cache.clear()
                 self._inflight.clear()
             else:
+                for process_name in names:
+                    self._process_generations[process_name] = (
+                        self._process_generations.get(process_name, 0) + 1
+                    )
                 self._cache = {
                     key: value
                     for key, value in self._cache.items()
@@ -308,7 +319,7 @@ class ServiceHealthMonitor:
         )
         now = time.monotonic()
         with self._cache_lock:
-            generation = self._cache_generation
+            generation = self._generation_for_process(process_name)
             cached = self._cache.get(cache_key)
             if cached and now - cached[0] < self.cache_ttl_seconds:
                 return cached[1]
@@ -341,7 +352,7 @@ class ServiceHealthMonitor:
             raise
 
         with self._cache_lock:
-            if generation == self._cache_generation:
+            if generation == self._generation_for_process(process_name):
                 self._cache[cache_key] = (now, result)
             if len(self._cache) > 256:
                 cutoff = now - max(self.cache_ttl_seconds, 1.0)
