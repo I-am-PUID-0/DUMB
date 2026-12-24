@@ -191,6 +191,18 @@ function report(line) {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, line + '\n\n');
 }
 
+export async function readVoteReport(token, apply, call = request, warn = report) {
+  try {
+    return await featureVotes(path => call(path, { token }));
+  } catch (error) {
+    if (!token || apply || ![401, 403].includes(error.status)) throw error;
+    warn('Authenticated issue read rejected (' + error.status + '). Retrying the public report without credentials.');
+    // Restart from the first page. Never mix partial results or make a
+    // project mutation from the fallback. The board query still uses auth.
+    return featureVotes(call);
+  }
+}
+
 async function main() {
   const [command, flag] = process.argv.slice(2);
   const apply = flag === '--apply';
@@ -203,9 +215,12 @@ async function main() {
     }), apply, report);
   }
   if (command !== 'votes') throw Error('Expected votes or maintenance');
-  const votes = await featureVotes(request);
-  for (const [key, count] of [...votes].sort((a, b) => b[1] - a[1])) report(key + ': ' + count);
+  // Anonymous reads share a small IP-based quota with unrelated hosted jobs.
+  // Use the existing project credential only for the two fixed public issue
+  // lists and the board. Without it, retain the local report-only path.
   const token = process.env.PROJECT_VOTES_TOKEN;
+  const votes = await readVoteReport(token, apply);
+  for (const [key, count] of [...votes].sort((a, b) => b[1] - a[1])) report(key + ': ' + count);
   if (!token) {
     report('Report only: PROJECT_VOTES_TOKEN not configured. No project changes.');
     return;
