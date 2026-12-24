@@ -1,7 +1,10 @@
+import asyncio
 import sys
+import threading
 import types
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 
 def _install_process_router_stubs():
@@ -148,6 +151,92 @@ class ProcessUpdateNoticeHelperTests(unittest.TestCase):
             {"process_name": "DUMB API", "status": "update_available", "checked_at": 10}
         )
         self.assertNotIn("preference_key", unknown)
+
+    def test_service_catalog_endpoints_dispatch_template_reads(self):
+        template_path = str(
+            Path(__file__).resolve().parents[1] / "utils" / "dumb_config.json"
+        )
+        manager = types.SimpleNamespace(default_config_path=template_path, config={})
+        manager.get = lambda key, default=None: manager.config.get(key, default)
+        logger = Mock()
+        dispatched = []
+
+        async def record_threadpool_dispatch(func, *args, **kwargs):
+            dispatched.append((func, args, kwargs))
+            return func(*args, **kwargs)
+
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(
+                process_router, "run_in_threadpool", record_threadpool_dispatch
+            ),
+        ):
+            core_services = asyncio.run(process_router.get_core_services(logger=logger))
+            optional_services = asyncio.run(
+                process_router.get_optional_services(
+                    logger=logger, core_service=None, optional_services=[]
+                )
+            )
+
+        self.assertTrue(core_services["core_services"])
+        self.assertTrue(optional_services["optional_services"])
+        template_reads = [
+            call
+            for call in dispatched
+            if call[0] is process_router._load_template_config
+        ]
+        secret_reads = [
+            call
+            for call in dispatched
+            if call[0] is process_router._resolve_cloudflared_tunnel_token
+        ]
+        self.assertEqual(len(template_reads), 2)
+        self.assertEqual(len(secret_reads), 1)
+        self.assertTrue(
+            all(call[1] == (template_path, logger) for call in template_reads)
+        )
+
+    def test_slow_template_read_does_not_block_event_loop(self):
+        template_path = str(
+            Path(__file__).resolve().parents[1] / "utils" / "dumb_config.json"
+        )
+        manager = types.SimpleNamespace(default_config_path=template_path, config={})
+        manager.get = lambda key, default=None: manager.config.get(key, default)
+        logger = Mock()
+        started = threading.Event()
+        release = threading.Event()
+        finished = threading.Event()
+        read_template = process_router._load_template_config
+
+        def slow_read(path, read_logger):
+            started.set()
+            if not release.wait(timeout=2):
+                raise TimeoutError("test did not release the slow template read")
+            result = read_template(path, read_logger)
+            finished.set()
+            return result
+
+        async def threadpool(func, *args, **kwargs):
+            return await asyncio.to_thread(func, *args, **kwargs)
+
+        async def check_event_loop_progress():
+            request = asyncio.create_task(
+                process_router.get_core_services(logger=logger)
+            )
+            await asyncio.to_thread(started.wait, 1)
+            progressed_while_reading = not finished.is_set()
+            release.set()
+            await request
+            return progressed_while_reading
+
+        with (
+            patch.object(process_router, "CONFIG_MANAGER", manager),
+            patch.object(process_router, "_load_template_config", slow_read),
+            patch.object(process_router, "run_in_threadpool", threadpool),
+        ):
+            progressed_while_reading = asyncio.run(check_event_loop_progress())
+
+        self.assertTrue(progressed_while_reading)
 
     def test_notice_preserves_explicit_source_target_evidence(self):
         for installed in (True, False):
