@@ -626,6 +626,7 @@ class WhisparrConsumerTests(unittest.TestCase):
         handler.logger = self.logger
         handler.setup_tracker = {"Whisparr"}
         handler.setup_tracker_lock = threading.Lock()
+        handler.process_registry_lock = threading.RLock()
         handler.process_names = {}
         handler._prefixed_name = Mock(return_value="Whisparr")
         handler._set_restart_disabled = Mock()

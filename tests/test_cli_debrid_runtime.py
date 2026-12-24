@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 import unittest
@@ -221,6 +222,7 @@ class CliDebridRuntimeTests(unittest.TestCase):
             root = Path(tmp)
             cli, battery = self._configs(root)
             handler = object.__new__(processes.ProcessHandler)
+            handler.process_registry_lock = threading.RLock()
             handler._prefixed_name = lambda name: name
             handler.process_names = {"CLI Battery": 123}
             handler.stop_process = Mock(

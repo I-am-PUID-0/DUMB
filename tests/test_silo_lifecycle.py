@@ -360,7 +360,9 @@ class SiloLifecycleTests(unittest.TestCase):
             response = Mock(
                 status_code=200, headers={"content-type": "application/json"}
             )
-            response.raw.read.return_value = body
+            response.raw.read.side_effect = [
+                body[offset : offset + 1] for offset in range(len(body))
+            ] + [b""]
             response.__enter__ = Mock(return_value=response)
             response.__exit__ = Mock(return_value=False)
             with patch("utils.service_health.requests.request", return_value=response):

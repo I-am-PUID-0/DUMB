@@ -420,7 +420,10 @@ class SiloServiceTests(unittest.TestCase):
                     status_code=status_code,
                     headers={"content-type": "application/json"},
                 )
-                response.raw.read.return_value = json.dumps({"status": status}).encode()
+                body = json.dumps({"status": status}).encode()
+                response.raw.read.side_effect = [
+                    body[offset : offset + 1] for offset in range(len(body))
+                ] + [b""]
                 response.__enter__ = Mock(return_value=response)
                 response.__exit__ = Mock(return_value=False)
                 with patch(

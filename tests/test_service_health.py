@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
@@ -13,9 +14,12 @@ from utils.service_health import requests as probe_requests
 class FakeRaw:
     def __init__(self, body):
         self.body = body
+        self.position = 0
 
     def read(self, amount, decode_content=True):
-        return self.body[:amount]
+        chunk = self.body[self.position : self.position + amount]
+        self.position += len(chunk)
+        return chunk
 
 
 class FakeResponse:
@@ -111,6 +115,76 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
+
+    @patch("utils.service_health.requests.request")
+    def test_forced_check_claims_fresh_flight_and_coalesces_later_callers(
+        self, request
+    ):
+        old_started = threading.Event()
+        fresh_started = threading.Event()
+        release_old = threading.Event()
+        release_fresh = threading.Event()
+        calls = []
+
+        def blocked_request(*_args, **_kwargs):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                old_started.set()
+                release_old.wait(timeout=3)
+                return FakeResponse(body="Healthy")
+            fresh_started.set()
+            release_fresh.wait(timeout=3)
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        config = {"backend_port": 8080}
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            try:
+                old = executor.submit(
+                    monitor.check, "infinidysk", "InfiniDysk", config, 123
+                )
+                self.assertTrue(old_started.wait(timeout=2))
+                fresh = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    config,
+                    123,
+                    force=True,
+                )
+                self.assertTrue(fresh_started.wait(timeout=2))
+                fresh_flight = next(iter(monitor._inflight.values()))
+                joined_waiting = threading.Event()
+                original_wait = fresh_flight.event.wait
+
+                def track_joiner(timeout=None):
+                    joined_waiting.set()
+                    return original_wait(timeout)
+
+                fresh_flight.event.wait = track_joiner
+                joined = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    config,
+                    123,
+                )
+                self.assertTrue(joined_waiting.wait(timeout=2))
+                release_fresh.set()
+                self.assertEqual(fresh.result(timeout=2)["status"], "degraded")
+                self.assertEqual(joined.result(timeout=2)["status"], "degraded")
+                release_old.set()
+                self.assertEqual(old.result(timeout=2)["status"], "healthy")
+                self.assertEqual(
+                    monitor.check("infinidysk", "InfiniDysk", config, 123)["status"],
+                    "degraded",
+                )
+            finally:
+                release_old.set()
+                release_fresh.set()
+
+        self.assertEqual(request.call_count, 2)
 
     @patch("utils.service_health.requests.request")
     def test_failed_probe_is_shared_but_next_check_retries(self, request):
@@ -294,6 +368,59 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 finally:
                     release_probe.set()
                 self.assertEqual(owner.result(timeout=2)["status"], "healthy")
+
+    @patch("utils.service_health.requests.request")
+    def test_forced_probe_does_not_join_another_forced_flight(self, request):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=10, timeout_seconds=0.25)
+        first_started = threading.Event()
+        second_started = threading.Event()
+        release_first = threading.Event()
+        release_second = threading.Event()
+
+        def blocked_request(*_args, **_kwargs):
+            if request.call_count == 1:
+                first_started.set()
+                release_first.wait(timeout=3)
+                return FakeResponse(body="Healthy")
+            second_started.set()
+            release_second.wait(timeout=3)
+            return FakeResponse(body="Warning")
+
+        request.side_effect = blocked_request
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            try:
+                first = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                    force=True,
+                )
+                self.assertTrue(first_started.wait(timeout=2))
+                second = executor.submit(
+                    monitor.check,
+                    "infinidysk",
+                    "InfiniDysk",
+                    {"backend_port": 8080},
+                    123,
+                    force=True,
+                )
+                self.assertTrue(second_started.wait(timeout=2))
+                self.assertEqual(request.call_count, 2)
+                release_second.set()
+                self.assertEqual(second.result(timeout=2)["status"], "degraded")
+                release_first.set()
+                self.assertEqual(first.result(timeout=2)["status"], "healthy")
+                cached = monitor.check(
+                    "infinidysk", "InfiniDysk", {"backend_port": 8080}, 123
+                )
+                self.assertEqual(cached["status"], "degraded")
+            finally:
+                release_first.set()
+                release_second.set()
+
+        self.assertEqual(request.call_count, 2)
 
     @patch("utils.service_health.requests.request")
     def test_failed_old_probe_cannot_remove_replacement_flight(self, request):
@@ -654,7 +781,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     auth=None,
                     allow_redirects=False,
                     stream=True,
-                    timeout=2.5,
+                    timeout=(1.25, 1.25),
                 )
 
     @patch("utils.service_health.requests.request")
@@ -791,6 +918,75 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["status"], "degraded")
         self.assertTrue(result["details"]["response_truncated"])
         self.assertIn("safe size limit", result["reason"])
+
+    @patch("utils.service_health.requests.request")
+    def test_trickling_response_cannot_exceed_total_probe_deadline(self, request):
+        class TricklingRaw:
+            def __init__(self):
+                self.read_count = 0
+
+            def read(self, _amount, decode_content=True):
+                self.read_count += 1
+                time.sleep(0.005)
+                return b"x"
+
+        class TricklingResponse(FakeResponse):
+            def __init__(self):
+                super().__init__(body="")
+                self.raw = TricklingRaw()
+
+        response = TricklingResponse()
+        request.return_value = response
+        monitor = ServiceHealthMonitor(timeout_seconds=0.025)
+
+        result = monitor.check("emby", "Emby", {"port": 8096})
+
+        self.assertEqual(result["status"], "unhealthy")
+        self.assertEqual(result["details"]["error_type"], "_ProbeDeadlineExceeded")
+        self.assertIn("time limit", result["reason"])
+        self.assertGreater(response.raw.read_count, 0)
+
+    @patch("utils.service_health.requests.request")
+    def test_blocked_body_read_uses_only_remaining_deadline(self, request):
+        class TimeoutSocket:
+            def __init__(self):
+                self.timeout = 10
+                self.read_timeout = None
+
+            def gettimeout(self):
+                return self.timeout
+
+            def settimeout(self, timeout):
+                self.timeout = timeout
+                self.read_timeout = timeout
+
+        class BlockingRaw:
+            def __init__(self):
+                self._connection = type("Connection", (), {"sock": TimeoutSocket()})()
+
+            def read(self, _amount, decode_content=True):
+                timeout = self._connection.sock.timeout
+                time.sleep(timeout + 0.02)
+                raise probe_requests.Timeout("read exceeded remaining budget")
+
+        class BlockingResponse(FakeResponse):
+            def __init__(self):
+                super().__init__(body="")
+                self.raw = BlockingRaw()
+
+        response = BlockingResponse()
+        request.return_value = response
+        monitor = ServiceHealthMonitor(timeout_seconds=0.25)
+        started = time.monotonic()
+
+        result = monitor.check("emby", "Emby", {"port": 8096})
+
+        elapsed = time.monotonic() - started
+        self.assertEqual("unhealthy", result["status"])
+        self.assertEqual("ConnectionError", result["details"]["error_type"])
+        self.assertGreater(response.raw._connection.sock.read_timeout, 0)
+        self.assertLess(elapsed, 0.4)
+        self.assertEqual(10, response.raw._connection.sock.timeout)
 
     @patch("utils.service_health.requests.request")
     def test_mediastorm_uses_application_health_endpoint(self, request):
@@ -1207,7 +1403,7 @@ class ClydeReadinessTests(unittest.TestCase):
             auth=None,
             allow_redirects=False,
             stream=True,
-            timeout=2.5,
+            timeout=(1.25, 1.25),
         )
 
     @patch("utils.service_health.requests.request")

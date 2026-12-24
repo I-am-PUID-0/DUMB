@@ -503,7 +503,9 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
                 response = Mock(
                     status_code=200, headers={"content-type": "application/json"}
                 )
-                response.raw.read.return_value = content
+                response.raw.read.side_effect = [
+                    content[offset : offset + 1] for offset in range(len(content))
+                ] + [b""]
                 response.__enter__ = Mock(return_value=response)
                 response.__exit__ = Mock(return_value=False)
                 with patch(

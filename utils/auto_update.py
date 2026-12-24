@@ -7270,28 +7270,46 @@ class Update:
         deadline = time.monotonic() + timeout
         ready_since = None
         last_reason = "Service did not become ready."
-        force_probe = False
+        fresh_probe_attempted = False
         while time.monotonic() < deadline:
-            if force_probe:
-                readiness = self.process_handler.get_service_readiness(
-                    process_name, force_probe=True
-                )
-                force_probe = False
-            else:
-                readiness = self.process_handler.get_service_readiness(process_name)
+            readiness = self.process_handler.get_service_readiness(process_name)
+            if time.monotonic() >= deadline:
+                return False, last_reason
+            last_reason = readiness.get("reason") or last_reason
             state = readiness.get("state")
             health_details = readiness.get("health_details")
             if (
                 isinstance(health_details, dict)
                 and health_details.get("pending") is True
             ):
-                # A coalesced waiter has no new health observation. Preserve
-                # any ready stabilization window and the observed downtime, then
-                # request one independent probe on the next iteration.
-                force_probe = True
-                time.sleep(2)
-                continue
-            last_reason = readiness.get("reason") or last_reason
+                # A pending sample cannot extend a previously observed stable
+                # interval, even if the fresh probe below succeeds immediately.
+                ready_since = None
+                # The shared flight may belong to a monitor request that began
+                # before this replacement was ready. Claim one atomic fresh
+                # probe so an unrelated pending flight cannot consume the
+                # activation deadline. A second pending response remains
+                # unverified and is never promoted to healthy.
+                if not fresh_probe_attempted:
+                    fresh_probe_attempted = True
+                    readiness = self.process_handler.get_service_readiness(
+                        process_name, force_probe=True
+                    )
+                    if time.monotonic() >= deadline:
+                        return False, last_reason
+                    last_reason = readiness.get("reason") or last_reason
+                    state = readiness.get("state")
+                    health_details = readiness.get("health_details")
+                if (
+                    isinstance(health_details, dict)
+                    and health_details.get("pending") is True
+                ):
+                    # No observation means the stability interval cannot
+                    # continue to accumulate, and it is not proof of downtime.
+                    time.sleep(2)
+                    continue
+            if time.monotonic() >= deadline:
+                return False, last_reason
             # Application probes are expected to be unhealthy briefly while a
             # newly launched process binds its port and initializes its data.
             # get_service_readiness() deliberately represents that condition

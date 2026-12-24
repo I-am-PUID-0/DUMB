@@ -476,6 +476,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         handler = object.__new__(ProcessHandler)
         handler.shutting_down = False
         handler.process_names = {}
+        handler.process_registry_lock = threading.RLock()
         handler._prefixed_name = Mock(return_value="Sonarr")
         handler.logger = Mock()
         expected_process = Mock()
@@ -514,6 +515,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         original = Mock()
         handler.shutting_down = False
         handler.process_names = {"Sonarr": original}
+        handler.process_registry_lock = threading.RLock()
         handler._prefixed_name = Mock(return_value="Sonarr")
         handler._signal_process_group = Mock()
         handler.logger = Mock()
@@ -558,6 +560,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         replacement = Mock()
         handler.shutting_down = False
         handler.process_names = {"Sonarr": original}
+        handler.process_registry_lock = threading.RLock()
         handler._prefixed_name = Mock(return_value="Sonarr")
         handler._signal_process_group = Mock()
         handler.logger = Mock()
@@ -668,7 +671,13 @@ class ServicePolicyEngineTests(unittest.TestCase):
         handler._get_service_restart_policy = Mock(
             return_value={"enabled": True, "backoff_seconds": [0]}
         )
-        handler.stop_process = Mock(return_value=(True, None))
+
+        def stop_expected(process_name, *, expected_process, **_kwargs):
+            if handler.process_names.get(process_name) is expected_process:
+                handler.process_names.pop(process_name)
+            return True, None
+
+        handler.stop_process = Mock(side_effect=stop_expected)
         handler.start_process = Mock(return_value=(True, None))
         threads = []
 
@@ -696,6 +705,187 @@ class ServicePolicyEngineTests(unittest.TestCase):
         handler.start_process.assert_not_called()
         self.assertFalse(handler.auto_restart_state["Sonarr"]["pending"])
         self.assertEqual(handler.auto_restart_state["Sonarr"]["restart_attempts"], 0)
+
+    def test_replacement_restart_request_supersedes_stale_pending_timer(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        original = Mock()
+        replacement = Mock()
+        handler.process_names["Sonarr"] = original
+        handler.is_startup_complete = Mock(return_value=True)
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler._get_service_restart_policy = Mock(
+            return_value={"enabled": True, "backoff_seconds": [0]}
+        )
+
+        def stop_expected(process_name, *, expected_process, **_kwargs):
+            if handler.process_names.get(process_name) is expected_process:
+                handler.process_names.pop(process_name)
+            return True, None
+
+        handler.stop_process = Mock(side_effect=stop_expected)
+        handler.start_process = Mock(return_value=(True, None))
+        threads = []
+
+        class DeferredThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+                threads.append(self)
+
+            def start(self):
+                pass
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch("utils.processes.threading.Thread", DeferredThread),
+            patch("utils.processes.notify_event"),
+        ):
+            handler._maybe_schedule_restart(
+                "Sonarr", "old child failed", expected_process=original
+            )
+            handler.process_names["Sonarr"] = replacement
+            handler._maybe_schedule_restart(
+                "Sonarr", "replacement failed", expected_process=replacement
+            )
+
+            self.assertEqual(len(threads), 2)
+            current_token = handler.auto_restart_state["Sonarr"]["pending_token"]
+            threads[0].target()
+            self.assertEqual(
+                handler.auto_restart_state["Sonarr"]["pending_token"], current_token
+            )
+            handler.stop_process.assert_not_called()
+
+            threads[1].target()
+
+        handler.stop_process.assert_called_once_with(
+            "Sonarr",
+            disable_restart=False,
+            expected_process=replacement,
+            verify_expected_process=True,
+        )
+        handler.start_process.assert_called_once_with("Sonarr")
+        self.assertFalse(handler.auto_restart_state["Sonarr"]["pending"])
+
+    def test_restart_request_during_replacement_start_is_queued_after_start(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        original = Mock()
+        replacement = Mock()
+        handler.process_names["Sonarr"] = original
+        handler.is_startup_complete = Mock(return_value=True)
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler._get_service_restart_policy = Mock(
+            return_value={"enabled": True, "backoff_seconds": [0]}
+        )
+        start_entered = threading.Event()
+        finish_start = threading.Event()
+        start_timeouts = []
+
+        def stop_expected(process_name, *, expected_process, **_kwargs):
+            with handler.process_registry_lock:
+                if handler.process_names.get(process_name) is expected_process:
+                    handler.process_names.pop(process_name)
+            return True, None
+
+        def start_replacement(_process_name):
+            with handler.process_registry_lock:
+                handler.process_names["Sonarr"] = replacement
+            start_entered.set()
+            if not finish_start.wait(timeout=2):
+                start_timeouts.append(True)
+                return False, "test start barrier timed out"
+            return True, None
+
+        handler.stop_process = Mock(side_effect=stop_expected)
+        handler.start_process = Mock(side_effect=start_replacement)
+        scheduled_threads = []
+        real_thread = threading.Thread
+        second_lock_requested = threading.Event()
+        lock_request_count = 0
+        lock_request_guard = threading.Lock()
+        get_transition_lock = handler._restart_transition_lock_for
+
+        def track_transition_lock_request(internal_name):
+            nonlocal lock_request_count
+            lock = get_transition_lock(internal_name)
+            with lock_request_guard:
+                lock_request_count += 1
+                if lock_request_count == 2:
+                    second_lock_requested.set()
+            return lock
+
+        handler._restart_transition_lock_for = track_transition_lock_request
+
+        class DeferredThread:
+            def __init__(self, target, **_kwargs):
+                self.target = target
+                scheduled_threads.append(self)
+
+            def start(self):
+                pass
+
+        scheduler_done = threading.Event()
+
+        def schedule_replacement_failure():
+            try:
+                handler._maybe_schedule_restart(
+                    "Sonarr", "replacement failed", expected_process=replacement
+                )
+            finally:
+                scheduler_done.set()
+
+        worker_errors = []
+
+        def run_initial_worker():
+            try:
+                scheduled_threads[0].target()
+            except BaseException as error:
+                worker_errors.append(error)
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch("utils.processes.threading.Thread", DeferredThread),
+            patch("utils.processes.notify_event"),
+        ):
+            handler._maybe_schedule_restart(
+                "Sonarr", "original failed", expected_process=original
+            )
+            self.assertEqual(1, len(scheduled_threads))
+            worker = real_thread(target=run_initial_worker)
+            worker.start()
+            self.assertTrue(start_entered.wait(timeout=2))
+
+            scheduler = real_thread(target=schedule_replacement_failure)
+            scheduler.start()
+            self.assertTrue(second_lock_requested.wait(timeout=2))
+            self.assertFalse(scheduler_done.is_set())
+
+            finish_start.set()
+            worker.join(timeout=2)
+            scheduler.join(timeout=2)
+            self.assertEqual(2, len(scheduled_threads))
+            scheduled_threads[1].target()
+
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(scheduler.is_alive())
+        self.assertEqual([], worker_errors)
+        self.assertEqual([], start_timeouts)
+        self.assertEqual(2, handler.start_process.call_count)
+        self.assertEqual(2, len(scheduled_threads))
+        state = handler.auto_restart_state["Sonarr"]
+        self.assertFalse(state["pending"])
+        self.assertIsNone(state["pending_process"])
 
     def test_disabled_service_cancels_old_schedule_without_creating_or_starting_anything(
         self,
@@ -725,6 +915,8 @@ class ServicePolicyEngineTests(unittest.TestCase):
         handler.logger = Mock()
         handler.shutting_down = False
         handler.auto_restart_lock = threading.Lock()
+        handler._restart_transition_locks = {}
+        handler.process_registry_lock = threading.RLock()
         handler.auto_restart_state = {}
         handler.process_names = {"Sonarr": Mock()}
         handler.is_startup_complete = Mock(return_value=True)

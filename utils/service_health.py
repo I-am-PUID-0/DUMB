@@ -21,6 +21,11 @@ import requests
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_COMPONENTS = 12
 
+
+class _ProbeDeadlineExceeded(TimeoutError):
+    """The complete health response exceeded its wall-clock budget."""
+
+
 HEALTHY_STATES = {
     "available",
     "healthy",
@@ -250,6 +255,7 @@ def _result(
 @dataclass
 class _ProbeFlight:
     generation: tuple[int, int]
+    forced: bool = False
     event: threading.Event = field(default_factory=threading.Event)
     result: dict[str, Any] | None = None
     error: BaseException | None = None
@@ -307,6 +313,13 @@ class ServiceHealthMonitor:
         *,
         force: bool = False,
     ) -> dict[str, Any] | None:
+        """Return a cached health result or join/own one application probe.
+
+        ``force`` atomically invalidates older evidence and claims a new flight.
+        Ordinary callers join that fresh flight; another forced caller claims
+        its own sample so a readiness recheck cannot inherit someone else's
+        probe deadline.
+        """
         key = str(config_key or "").strip().lower()
         config = config if isinstance(config, dict) else {}
         probe = self._resolve_probe(key, config)
@@ -322,17 +335,19 @@ class ServiceHealthMonitor:
         now = time.monotonic()
         with self._cache_lock:
             if force:
-                # A forced read is reserved for lifecycle operations that need
-                # an independent verdict (for example update activation and an
-                # operator-requested readiness recheck). Advance the generation
-                # before dropping the old flight so a late result cannot refill
-                # the cache or remove the replacement flight.
+                # Claim this fresh sample in the same critical section as
+                # invalidation. A separate invalidate(); check() sequence lets
+                # another caller win the new flight and leave the force caller
+                # with only a pending result. Forced callers do not coalesce:
+                # operator rechecks and update activation each need an
+                # independent deadline and result.
                 self._process_generations[process_name] = (
                     self._process_generations.get(process_name, 0) + 1
                 )
+                generation = self._generation_for_process(process_name)
                 self._cache = {
-                    item_key: item
-                    for item_key, item in self._cache.items()
+                    item_key: value
+                    for item_key, value in self._cache.items()
                     if item_key[1] != process_name
                 }
                 self._inflight = {
@@ -340,18 +355,22 @@ class ServiceHealthMonitor:
                     for item_key, item in self._inflight.items()
                     if item_key[1] != process_name
                 }
-            generation = self._generation_for_process(process_name)
-            cached = self._cache.get(cache_key)
-            if cached and now - cached[0] < self.cache_ttl_seconds:
-                return cached[1]
-
-            flight = self._inflight.get(cache_key)
-            if flight is None or flight.generation != generation:
-                flight = _ProbeFlight(generation=generation)
+                flight = _ProbeFlight(generation=generation, forced=True)
                 self._inflight[cache_key] = flight
                 owner = True
             else:
-                owner = False
+                generation = self._generation_for_process(process_name)
+                cached = self._cache.get(cache_key)
+                if cached and now - cached[0] < self.cache_ttl_seconds:
+                    return cached[1]
+
+                flight = self._inflight.get(cache_key)
+                if flight is None or flight.generation != generation:
+                    flight = _ProbeFlight(generation=generation)
+                    self._inflight[cache_key] = flight
+                    owner = True
+                else:
+                    owner = False
 
         if not owner:
             if not flight.event.wait(timeout=self.timeout_seconds + 1.0):
@@ -539,6 +558,7 @@ class ServiceHealthMonitor:
         probe: dict[str, Any],
     ) -> dict[str, Any]:
         started = time.monotonic()
+        deadline = started + self.timeout_seconds
         details = {
             "probe": probe["name"],
             "endpoint": probe["path"],
@@ -552,9 +572,11 @@ class ServiceHealthMonitor:
                 auth=probe.get("auth"),
                 allow_redirects=False,
                 stream=True,
-                timeout=self.timeout_seconds,
+                # Bound connection establishment and response headers together
+                # so the streamed body still has room inside the same budget.
+                timeout=(self.timeout_seconds / 2, self.timeout_seconds / 2),
             ) as response:
-                body = response.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
+                body = self._read_bounded_body(response, deadline)
                 details["http_status"] = response.status_code
                 details["latency_ms"] = round((time.monotonic() - started) * 1000)
                 if len(body) > MAX_RESPONSE_BYTES:
@@ -565,6 +587,14 @@ class ServiceHealthMonitor:
                         details,
                     )
                 content_type = response.headers.get("content-type", "")
+        except _ProbeDeadlineExceeded as error:
+            details["latency_ms"] = round((time.monotonic() - started) * 1000)
+            details["error_type"] = type(error).__name__
+            return _result(
+                "unhealthy",
+                f"{process_name} application health response exceeded its time limit",
+                details,
+            )
         except requests.RequestException as error:
             details["latency_ms"] = round((time.monotonic() - started) * 1000)
             details["error_type"] = type(error).__name__
@@ -634,6 +664,58 @@ class ServiceHealthMonitor:
 
         reason = self._health_reason(process_name, final_status, reported, components)
         return _result(final_status, reason, details)
+
+    @staticmethod
+    def _read_bounded_body(response, deadline):
+        """Read a bounded body with an absolute deadline for trickling peers.
+
+        One-byte reads let the loop check wall-clock time between bytes. For a
+        real requests/urllib3 response, update its socket timeout to the
+        remaining budget before each read so a final blocked read cannot run
+        past the deadline. The response-size cap bounds work for large bodies.
+        """
+        body = bytearray()
+        raw = getattr(response, "raw", None)
+        connection = getattr(raw, "_connection", None)
+        sock = getattr(connection, "sock", None)
+        if sock is None:
+            fp = getattr(raw, "_fp", None)
+            fp = getattr(fp, "fp", None)
+            fp = getattr(fp, "raw", None)
+            sock = getattr(fp, "_sock", None)
+        restore_timeout = None
+        can_bound_read = callable(getattr(sock, "settimeout", None))
+        if can_bound_read:
+            try:
+                restore_timeout = sock.gettimeout()
+            except (AttributeError, OSError):
+                can_bound_read = False
+        try:
+            while len(body) <= MAX_RESPONSE_BYTES:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise _ProbeDeadlineExceeded
+                if can_bound_read:
+                    try:
+                        sock.settimeout(remaining)
+                    except OSError:
+                        can_bound_read = False
+                try:
+                    chunk = response.raw.read(1, decode_content=True)
+                except Exception as error:
+                    raise requests.ConnectionError(
+                        "Health response body could not be read"
+                    ) from error
+                if not chunk:
+                    break
+                body.extend(chunk)
+        finally:
+            if can_bound_read:
+                try:
+                    sock.settimeout(restore_timeout)
+                except OSError:
+                    pass
+        return bytes(body)
 
     @staticmethod
     def _validate_success_payload(

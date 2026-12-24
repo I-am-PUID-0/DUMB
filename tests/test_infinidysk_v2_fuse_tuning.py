@@ -599,7 +599,11 @@ class ExclusionTests(unittest.TestCase):
     def test_controller_reaper_does_not_steal_unregistered_helper_children(self):
         from utils.processes import ProcessHandler
 
-        handler = SimpleNamespace(processes={111: {"name": "native"}}, logger=Mock())
+        handler = SimpleNamespace(
+            processes={111: {"name": "native"}},
+            process_registry_lock=threading.RLock(),
+            logger=Mock(),
+        )
         with patch("utils.processes.os.waitpid", return_value=(0, 0)) as wait:
             ProcessHandler.reap_zombies(handler, None, None)
         wait.assert_called_once_with(111, os.WNOHANG)

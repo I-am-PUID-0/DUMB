@@ -755,11 +755,17 @@ class ChaptarrServiceTests(unittest.TestCase):
 
     def test_native_healthcheck_uses_selected_service_port(self):
         class Raw:
+            def __init__(self, body):
+                self.body = body
+                self.position = 0
+
             def read(self, amount, decode_content=True):
-                return b"OK"
+                chunk = self.body[self.position : self.position + amount]
+                self.position += len(chunk)
+                return chunk
 
         response = Mock(
-            status_code=200, raw=Raw(), headers={"content-type": "text/plain"}
+            status_code=200, raw=Raw(b"OK"), headers={"content-type": "text/plain"}
         )
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)

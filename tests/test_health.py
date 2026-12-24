@@ -92,12 +92,12 @@ class HealthRouterTests(unittest.TestCase):
             return result
 
         async def run_concurrent_checks():
-            first = asyncio.create_task(health_router.health_check())
-            self.assertTrue(await asyncio.to_thread(started.wait, 2))
-            remaining = [
-                asyncio.create_task(health_router.health_check()) for _ in range(7)
-            ]
             try:
+                first = asyncio.create_task(health_router.health_check())
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                remaining = [
+                    asyncio.create_task(health_router.health_check()) for _ in range(7)
+                ]
                 await asyncio.sleep(0)
                 release_subprocess.set()
                 return await asyncio.gather(first, *remaining)

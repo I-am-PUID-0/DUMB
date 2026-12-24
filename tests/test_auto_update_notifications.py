@@ -772,6 +772,8 @@ class UpdateNotificationTests(unittest.TestCase):
                 "health_details": {"probe": "application", "pending": True},
             },
             {"state": "ready", "health_status": "healthy", "reason": None},
+            {"state": "ready", "health_status": "healthy", "reason": None},
+            {"state": "ready", "health_status": "healthy", "reason": None},
         ]
         config_manager = Mock()
         config_manager.get.return_value = {
@@ -796,22 +798,56 @@ class UpdateNotificationTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(
             updater.process_handler.get_service_readiness.call_count,
-            3,
+            5,
         )
-        self.assertEqual(
-            updater.process_handler.get_service_readiness.call_args_list[0].kwargs,
-            {},
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
         )
-        self.assertEqual(
-            updater.process_handler.get_service_readiness.call_args_list[1].kwargs,
-            {},
-        )
-        self.assertEqual(
-            updater.process_handler.get_service_readiness.call_args_list[2].kwargs,
-            {"force_probe": True},
-        )
-        self.assertEqual(updater._mark_update_service_ready.call_count, 2)
+        self.assertEqual(updater._mark_update_service_ready.call_count, 4)
         updater._mark_update_downtime_started.assert_not_called()
+
+    def test_pending_fresh_probe_cannot_complete_update_health(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        pending = {
+            "state": "starting",
+            "reason": "Application health probe is still running.",
+            "health_details": {"probe": "application", "pending": True},
+        }
+        updater.process_handler.get_service_readiness.side_effect = [
+            pending.copy(),
+            pending.copy(),
+            pending.copy(),
+            pending.copy(),
+        ]
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+        clock = [0.0]
+
+        def advance_clock(seconds):
+            clock[0] += seconds
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+            patch("utils.auto_update.time.sleep", side_effect=advance_clock),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertIn("still running", error)
+        updater._mark_update_service_ready.assert_not_called()
+        updater._mark_update_downtime_started.assert_not_called()
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
 
     def test_update_timing_separates_install_time_from_observed_downtime(self):
         updater = self._updater()
