@@ -1,0 +1,40 @@
+name: Security checks
+
+on:
+  pull_request:
+  schedule:
+    - cron: '37 5 * * *'
+  workflow_dispatch:
+
+# No secrets or write access. Fork code runs only on hosted runners.
+permissions:
+  contents: read
+
+concurrency:
+  group: security-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout with history
+        id: source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Audit workflows with zizmor
+        env:
+          # Scheduled runs use the trusted default branch for advisory checks.
+          GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
+        run: bash scripts/security-checks.sh audit
+
+      - name: Scan every PR commit or all branches and tags with Gitleaks
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        run: bash scripts/security-checks.sh secrets
