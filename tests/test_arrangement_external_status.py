@@ -169,9 +169,9 @@ class ExternalStatusTests(unittest.TestCase):
         records = restarted._external_arr_probe_records()
         self.assertEqual(records[0]["id"], "films")
         self.assertEqual(records[0]["entry"]["api_key"], FIXTURE_VALUE)
-        self.assertEqual(
-            restarted.external_arr_status.snapshot()["services"][0]["status"], "unknown"
-        )
+        monitor = restarted.external_arr_status
+        self.assertEqual(monitor.snapshot()["services"][0]["status"], "unknown")
+        self.wait_for_status(monitor, "unreachable", timeout=5)
 
     def test_accepted_nonempty_entries_upsert_but_empty_setup_does_not_disconnect(self):
         manager = self.manager()

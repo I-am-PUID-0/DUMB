@@ -173,7 +173,9 @@ class ProcessUpdateNoticeHelperTests(unittest.TestCase):
         ):
             core_services = asyncio.run(process_router.get_core_services(logger=logger))
             optional_services = asyncio.run(
-                process_router.get_optional_services(logger=logger)
+                process_router.get_optional_services(
+                    logger=logger, core_service=None, optional_services=[]
+                )
             )
 
         self.assertTrue(core_services["core_services"])
