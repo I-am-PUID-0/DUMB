@@ -31,6 +31,7 @@ def _install_process_router_stubs():
     fastapi.Query = lambda default=None, *args, **kwargs: default
     fastapi.WebSocket = type("WebSocket", (), {})
     fastapi.Request = type("Request", (), {})
+    fastapi.Response = type("Response", (), {})
     sys.modules["fastapi"] = fastapi
 
     fastapi_concurrency = types.ModuleType("fastapi.concurrency")
