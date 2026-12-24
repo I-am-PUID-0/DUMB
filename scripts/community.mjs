@@ -203,9 +203,12 @@ async function main() {
     }), apply, report);
   }
   if (command !== 'votes') throw Error('Expected votes or maintenance');
-  const votes = await featureVotes(request);
-  for (const [key, count] of [...votes].sort((a, b) => b[1] - a[1])) report(key + ': ' + count);
+  // Anonymous reads share a small IP-based quota with unrelated hosted jobs.
+  // Use the existing project credential only for the two fixed public issue
+  // lists and the board. Without it, retain the local report-only path.
   const token = process.env.PROJECT_VOTES_TOKEN;
+  const votes = await featureVotes(path => request(path, { token }));
+  for (const [key, count] of [...votes].sort((a, b) => b[1] - a[1])) report(key + ': ' + count);
   if (!token) {
     report('Report only: PROJECT_VOTES_TOKEN not configured. No project changes.');
     return;
