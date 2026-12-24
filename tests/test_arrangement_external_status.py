@@ -339,6 +339,7 @@ class ExternalStatusTests(unittest.TestCase):
         manager = self.manager()
         self.accept(manager, [external_entry()])
         calls = []
+        requests = []
         complete = threading.Event()
 
         class Client:
@@ -346,8 +347,23 @@ class ExternalStatusTests(unittest.TestCase):
                 calls.append((url, dict(headers), kwargs))
 
             def request(self, method, path):
-                self.assert_request = (method, path)
-                complete.set()
+                requests.append((method, path))
+                if path.endswith("/health"):
+                    complete.set()
+                    return FakeResponse(
+                        [
+                            {
+                                "type": "warning",
+                                "source": FIXTURE_VALUE,
+                                "message": f"private detail {FIXTURE_VALUE} {URL}",
+                            },
+                            {
+                                "type": "error",
+                                "source": "Private label",
+                                "message": f"private detail {FIXTURE_VALUE} {URL}",
+                            },
+                        ]
+                    )
                 return FakeResponse({"appName": "Radarr", "version": "5.3.1.9000"})
 
         monitor = manager.external_arr_status
@@ -363,6 +379,17 @@ class ExternalStatusTests(unittest.TestCase):
         connected = self.wait_for_status(monitor, "connected")
         self.assertEqual(connected["version"], "5.3.1.9000")
         self.assertIsNotNone(connected["checked_at"])
+        self.assertEqual(
+            requests[:2], [("GET", "/api/v3/system/status"), ("GET", "/api/v3/health")]
+        )
+        self.assertEqual(connected["health"]["status"], "issues")
+        self.assertIsNotNone(connected["health"]["checked_at"])
+        self.assertEqual(connected["health"]["total"], 2)
+        self.assertEqual(connected["health"]["errors"], 1)
+        self.assertEqual(connected["health"]["warnings"], 1)
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(connected["health"]))
+        self.assertNotIn(URL, json.dumps(connected["health"]))
+        self.assertNotIn("Private label", json.dumps(connected["health"]))
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][1], {"X-Api-Key": FIXTURE_VALUE})
         cached = monitor.snapshot()["services"][0]
@@ -387,6 +414,91 @@ class ExternalStatusTests(unittest.TestCase):
             ),
             "films",
         )
+
+    def test_empty_health_is_healthy_and_malformed_health_is_unknown(self):
+        manager = self.manager()
+        monitor = manager.external_arr_status
+        empty = monitor._summarize_health([], "2026-12-24T00:00:00+00:00")
+        malformed = monitor._summarize_health(
+            {"message": f"private {FIXTURE_VALUE}"}, "2026-12-24T00:00:00+00:00"
+        )
+        invalid_entry = monitor._summarize_health(
+            ["private " + FIXTURE_VALUE], "2026-12-24T00:00:00+00:00"
+        )
+        self.assertEqual(empty["status"], "healthy")
+        self.assertEqual(empty["total"], 0)
+        self.assertEqual(malformed["status"], "unknown")
+        self.assertEqual(invalid_entry["status"], "unknown")
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(malformed))
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(invalid_entry))
+
+        bounded = monitor._summarize_health(
+            [
+                {"type": "warning", "source": f"Source {index}", "message": "hidden"}
+                for index in range(120)
+            ],
+            "2026-12-24T00:00:00+00:00",
+        )
+        self.assertEqual(bounded["total"], 100)
+        self.assertTrue(bounded["truncated"])
+        self.assertEqual(bounded["warnings"], 100)
+        self.assertNotIn("sources", bounded)
+
+    def test_health_failure_keeps_validated_connection_status(self):
+        manager = self.manager()
+        self.accept(manager, [external_entry()])
+        record = manager._external_arr_probe_records()[0]
+        requests = []
+
+        class HealthUnavailableClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, path):
+                requests.append(path)
+                if path.endswith("/health"):
+                    raise ApiError(f"private {FIXTURE_VALUE}", status_code=503)
+                return FakeResponse({"appName": "Radarr", "version": "5.3.1.9000"})
+
+        manager.external_arr_status.client_factory = HealthUnavailableClient
+        result = manager.external_arr_status._probe(
+            record["id"], record["plan_id"], record["entry"]
+        )
+        self.assertEqual(result["status"], "connected")
+        self.assertEqual(result["health"]["status"], "unknown")
+        self.assertEqual(requests, ["/api/v3/system/status", "/api/v3/health"])
+        self.assertNotIn(FIXTURE_VALUE, json.dumps(result))
+
+    def test_lidarr_health_uses_v1_api_prefix(self):
+        manager = self.manager()
+        self.accept(
+            manager,
+            [
+                external_entry(
+                    service_key="lidarr", url="https://lidarr.example.invalid"
+                )
+            ],
+        )
+        record = manager._external_arr_probe_records()[0]
+        requests = []
+
+        class LidarrClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def request(self, method, path):
+                requests.append(path)
+                if path.endswith("/health"):
+                    return FakeResponse([])
+                return FakeResponse({"appName": "Lidarr", "version": "2.10.1.2000"})
+
+        manager.external_arr_status.client_factory = LidarrClient
+        result = manager.external_arr_status._probe(
+            record["id"], record["plan_id"], record["entry"]
+        )
+        self.assertEqual(result["status"], "connected")
+        self.assertEqual(result["health"]["status"], "healthy")
+        self.assertEqual(requests, ["/api/v1/system/status", "/api/v1/health"])
 
     def test_probe_errors_are_classified_without_exposing_remote_error_text(self):
         manager = self.manager()
@@ -512,7 +624,7 @@ class ExternalStatusTests(unittest.TestCase):
                 with lock:
                     active[0] -= 1
                     completed[0] += 1
-                    if completed[0] == 6:
+                    if completed[0] == 12:
                         all_finished.set()
                 return FakeResponse({"appName": "Radarr", "version": "5.3.1.9000"})
 

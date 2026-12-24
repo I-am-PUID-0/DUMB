@@ -14,6 +14,7 @@ from utils.arrangement_http import ApiClient, ApiError
 STATUS_CACHE_TTL_SECONDS = 60.0
 STATUS_WORKERS = 4
 SAFE_VERSION = re.compile(r"\A\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.-]+)?\Z")
+HEALTH_ENTRY_LIMIT = 100
 
 
 class ExternalArrStatusMonitor:
@@ -62,6 +63,7 @@ class ExternalArrStatusMonitor:
                     status = "unknown"
                     version = None
                     checked_at = None
+                    health = self._unknown_health()
                 else:
                     freshness = (
                         "fresh" if 0 <= age < STATUS_CACHE_TTL_SECONDS else "stale"
@@ -69,6 +71,7 @@ class ExternalArrStatusMonitor:
                     status = cached["status"]
                     version = cached["version"]
                     checked_at = cached["checked_at"]
+                    health = cached.get("health", self._unknown_health())
             if entry is not None and freshness != "fresh":
                 self._schedule(stable_id, plan_id, generation, entry)
             services.append(
@@ -84,6 +87,7 @@ class ExternalArrStatusMonitor:
                     "status": status,
                     "version": version,
                     "checked_at": checked_at,
+                    "health": health,
                     "freshness": freshness,
                 }
             )
@@ -122,6 +126,7 @@ class ExternalArrStatusMonitor:
 
     def _probe(self, stable_id, plan_id, entry, generation=0):
         payload = {"arrangement": {"values": {"setup::external_arrs": [entry]}}}
+        health = self._unknown_health()
         try:
             target = resolve_target(
                 payload,
@@ -132,6 +137,7 @@ class ExternalArrStatusMonitor:
             if not isinstance(version, str) or not SAFE_VERSION.fullmatch(version):
                 version = None
             status = "connected"
+            health = self._probe_health(target)
         except ApiError as error:
             status = (
                 "unauthorized" if error.status_code in {401, 403} else "unreachable"
@@ -147,15 +153,72 @@ class ExternalArrStatusMonitor:
             version = None
         except (OSError, TypeError, ValueError):
             status, version = "unreachable", None
+        checked_at_epoch = self.clock()
         return {
             "plan_id": plan_id,
             "generation": generation,
             "status": status,
             "version": version,
             "checked_at": datetime.fromtimestamp(
-                self.clock(), timezone.utc
+                checked_at_epoch, timezone.utc
             ).isoformat(),
-            "checked_at_epoch": self.clock(),
+            "checked_at_epoch": checked_at_epoch,
+            "health": health,
+        }
+
+    def _probe_health(self, target):
+        checked_at_epoch = self.clock()
+        checked_at = datetime.fromtimestamp(checked_at_epoch, timezone.utc).isoformat()
+        try:
+            response = target["client"].request("GET", target["api_prefix"] + "/health")
+            response.raise_for_status()
+            payload = response.json()
+            return self._summarize_health(payload, checked_at)
+        except Exception:
+            # Health diagnostics are optional: keep the successful identity probe.
+            return self._unknown_health(checked_at)
+
+    @staticmethod
+    def _unknown_health(checked_at=None):
+        return {
+            "status": "unknown",
+            "checked_at": checked_at,
+            "total": 0,
+            "errors": 0,
+            "warnings": 0,
+            "notices": 0,
+            "other": 0,
+            "truncated": False,
+        }
+
+    @classmethod
+    def _summarize_health(cls, payload, checked_at):
+        if not isinstance(payload, list):
+            return cls._unknown_health(checked_at)
+
+        entries = payload[:HEALTH_ENTRY_LIMIT]
+        counts = {"error": 0, "warning": 0, "notice": 0, "other": 0}
+        for item in entries:
+            if not isinstance(item, dict):
+                return cls._unknown_health(checked_at)
+            level = item.get("type")
+            if not isinstance(level, str):
+                level = "other"
+            level = level.strip().lower()
+            if level not in counts:
+                level = "other"
+            counts[level] += 1
+
+        total = len(entries)
+        return {
+            "status": "issues" if total else "healthy",
+            "checked_at": checked_at,
+            "total": total,
+            "errors": counts["error"],
+            "warnings": counts["warning"],
+            "notices": counts["notice"],
+            "other": counts["other"],
+            "truncated": len(payload) > HEALTH_ENTRY_LIMIT,
         }
 
     def _complete(self, key, future):
