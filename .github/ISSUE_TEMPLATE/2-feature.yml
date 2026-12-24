@@ -10,6 +10,9 @@ body:
         Use this form for DUMB backend improvements.
 
         For support questions or setup help, use GitHub Discussions instead. For security issues, use the private reporting flow in the Security tab.
+
+        If this request already exists, add a thumbs-up reaction to the original issue
+        instead of posting a duplicate or a +1 comment.
   - type: checkboxes
     id: duplicate-check
     attributes:

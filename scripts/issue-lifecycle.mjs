@@ -98,6 +98,19 @@ export function update(mode, number, readyAt, request = api) {
     // conditional status write, so never reset a newer triage decision.
     if (issue.state === 'OPEN') {
       request(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
+      // Keep the author's report intact. Don't notify old issues on manual intake.
+      if (process.env.GITHUB_EVENT_NAME === 'issues' &&
+          issue.labels.nodes.some(label => label.name === 'enhancement')) {
+        const marker = '<!-- dumb:community-voting -->';
+        const comments = endpoint + '/comments';
+        const existing = request(comments + '?per_page=100', '--paginate', '--jq',
+          '.[] | select(.user.login == "github-actions[bot]") | .body | @json');
+        if (!existing.split('\n').some(line => line && JSON.parse(line).endsWith(marker))) {
+          request(comments, '-f', 'body=Interested in this feature? Please add a thumbs-up reaction to the ' +
+            '**opening post** instead of a +1 reply. [Community requests](https://github.com/users/I-am-PUID-0/projects/7/views/7) ' +
+            'help prioritise work, but votes do not guarantee delivery.\n\n' + marker);
+        }
+      }
     }
     return;
   }
