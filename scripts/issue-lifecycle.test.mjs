@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readyIssues, transition, update } from './issue-lifecycle.mjs';
+import { readyIssues, transition, update, reviewIssues, withoutFollowups } from './issue-lifecycle.mjs';
 
 const issue = (name, labels = []) => ({
   state: 'OPEN', status: name && { name }, createdAt: '2026-01-01T00:00:00Z',
@@ -68,7 +68,7 @@ test('intake skips a closed issue', () => {
 test('only active work moves to review and only tested-channel work can close', () => {
   assert.equal(transition('dev', issue('In progress'), ready), 'In review');
   assert.equal(transition('dev', issue('Todo'), ready), undefined);
-  assert.equal(transition('dev', issue('In review'), ready), undefined);
+  assert.equal(transition('dev', issue('In review'), ready), 'In review');
   assert.equal(transition('master', issue('In review'), ready), undefined);
   assert.equal(transition('master', issue('In progress'), ready), undefined);
   assert.equal(transition('master', issue('In review', ['Pushed to Dev Branch']), ready), 'Done');
@@ -121,7 +121,7 @@ test('dev notifies once per ready change, not once per build or retry', t => {
   assert.ok(comments[1].body.includes('[DUMB 1.2.3-dev.7 development image](https://github.com/Example/DUMB/actions/runs/456)'));
   assert.ok(comments[1].body.includes('ghcr.io/example/dumb:dev'));
   assert.deepEqual(writes, [
-    ['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Pushed to Dev Branch'],
+    ['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Available in dev image'],
     ['graphql', 's=In review'],
   ]);
   process.env.DEV_VERSION = '1.2.3-dev.8';
@@ -185,4 +185,57 @@ test('a new feature gets one voting hint; no issue body edits, replay spam or ma
   assert.equal(comments.length, 2);
   assert.match(comments[1].body, /thumbs-up reaction/);
   assert.ok(writes.every(([endpoint]) => endpoint.endsWith('/assignees')));
+});
+
+test('only explicit ready lines mark review; related and partial PRs have no effect', t => {
+  assert.deepEqual([...reviewIssues('Refs #12\nIssue-ready: other/repo#4\nnot Issue-ready: #1')], []);
+  assert.deepEqual([...reviewIssues('Refs #9\r\n\r\nIssue-ready: #12\r\nIssue-ready: #17\r\n')], [12, 17]);
+  const { comments, writes, request } = publication(t, issue('In progress'));
+  update('review', 12, ready, request);
+  assert.deepEqual(writes, [['graphql', 's=In review']]);
+  assert.equal(comments.length, 0);
+});
+
+test('merge into dev is distinct from testing and cannot close an issue', t => {
+  const current = issue('In review');
+  const { comments, writes, request } = publication(t, current);
+  update('merge', 12, ready, request);
+  assert.deepEqual(writes, [['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Merged to dev']]);
+  current.labels.nodes.push({ name: 'Merged to dev' });
+  update('merge', 12, ready, request);
+  update('master', 12, ready, request);
+  assert.equal(writes.length, 1);
+  assert.equal(comments.length, 0);
+  update('dev', 12, ready, request);
+  assert.deepEqual(writes.slice(1), [
+    ['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Available in dev image'],
+    ['repos/{owner}/{repo}/issues/12/labels/Merged%20to%20dev', 'DELETE'],
+  ]);
+  assert.equal(comments.length, 1);
+});
+
+test('a subsequent fix returns to merged; an older build or tag cannot claim it', t => {
+  const current = issue('In review', ['Available in dev image']);
+  const { comments, writes, request } = publication(t, current);
+  update('merge', 12, ready, request);
+  assert.deepEqual(writes, [
+    ['repos/{owner}/{repo}/issues/12/labels', 'labels[]=Merged to dev'],
+    ['repos/{owner}/{repo}/issues/12/labels/Available%20in%20dev%20image', 'DELETE'],
+  ]);
+  assert.equal(comments.length, 0);
+  assert.deepEqual([...withoutFollowups(readyIssues('30 #12,#14'), readyIssues('20 #12'))], [[14, 30000]]);
+});
+
+test('stable publication removes current and legacy labels and retry cleans up without renotifying', t => {
+  const current = issue('In review', ['Available in dev image', 'Pushed to Dev Branch']);
+  const { comments, writes, request } = publication(t, current);
+  update('master', 12, ready, request);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(writes.map(row => row[1]), ['s=Done', 'DELETE', 'DELETE']);
+  current.state = 'CLOSED';
+  current.status = { name: 'Done' };
+  current.labels.nodes.pop();
+  update('master', 12, ready, request);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(writes[3], ['repos/{owner}/{repo}/issues/12/labels/Available%20in%20dev%20image', 'DELETE']);
 });

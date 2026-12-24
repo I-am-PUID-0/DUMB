@@ -185,8 +185,17 @@ the default workflow.
   the squash message with a separate `Issue-ready: #123` line in the final
   trailer block, after a blank line. Check the actual merge message, not just
   the branch commits. Do not mark partial fixes or unrelated issues ready.
-  Successful dev image publication moves linked active work to review;
-  stable publication completes eligible review items.
+  For a completing owner PR put the same standalone trailer in the PR body
+  when ready for review. Active work then moves to In review. Refs alone
+  never marks a partial PR complete. After squash, the Merged to dev label
+  and project column mean the change is not yet available to test. Only a
+  successful dev image publication adds Available in dev image and sends
+  testing instructions. Both delivery stages use the native In review status;
+  stable publication links the release and completes eligible tested items.
+  For project-only retries use Issue delivery stages on dev: preview checks
+  the Status options, setup adds missing delivery stages, sync refreshes
+  columns from issue labels, and backfill recovers merges since dev-build.
+  None of these actions posts a testing announcement.
 - Add docs updates when behavior changes.
 
 ## Dependabot and CI Notes
