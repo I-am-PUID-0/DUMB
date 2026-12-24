@@ -330,6 +330,28 @@ class CurrentStartupReadinessTests(unittest.TestCase):
                 (False, result["reason"]),
             )
 
+    def test_service_readiness_rejects_explicitly_unhealthy_degraded_result(self):
+        cases = (
+            ({"status": "degraded", "healthy": False}, "starting"),
+            ({"status": "degraded", "healthy": True}, "ready"),
+        )
+        for health, expected_state in cases:
+            with self.subTest(health=health):
+                with (
+                    patch.object(
+                        self.handler,
+                        "_find_process_entry",
+                        return_value=(os.getpid(), None),
+                    ),
+                    patch.object(
+                        self.handler,
+                        "get_process_health",
+                        return_value={**health, "reason": "fixture", "details": {}},
+                    ),
+                ):
+                    result = self.handler.get_service_readiness("Example")
+                self.assertEqual(result["state"], expected_state)
+
     def test_background_checks_refresh_the_file_without_a_browser_request(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         self.handler.get_process_health.return_value["status"] = "unhealthy"

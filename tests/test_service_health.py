@@ -278,17 +278,18 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     {"backend_port": 8080},
                     123,
                 )
-                self.assertTrue(started.wait(timeout=2))
-                waiter = executor.submit(
-                    monitor.check,
-                    "infinidysk",
-                    "InfiniDysk",
-                    {"backend_port": 8080},
-                    123,
-                )
                 try:
-                    error = waiter.exception(timeout=2)
-                    self.assertIsInstance(error, TimeoutError)
+                    self.assertTrue(started.wait(timeout=2))
+                    waiter = executor.submit(
+                        monitor.check,
+                        "infinidysk",
+                        "InfiniDysk",
+                        {"backend_port": 8080},
+                        123,
+                    )
+                    result = waiter.result(timeout=2)
+                    self.assertEqual(result["status"], "starting")
+                    self.assertTrue(result["healthy"])
                 finally:
                     release_probe.set()
                 self.assertEqual(owner.result(timeout=2)["status"], "healthy")
@@ -408,6 +409,15 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 self.assertTrue(replacement_started.wait(timeout=2))
                 self.assertEqual(request.call_count, 2)
 
+                replacement_flight = next(iter(monitor._inflight.values()))
+                third_ready = threading.Event()
+                original_wait = replacement_flight.event.wait
+
+                def track_third_wait(timeout=None):
+                    third_ready.set()
+                    return original_wait(timeout)
+
+                replacement_flight.event.wait = track_third_wait
                 joined = executor.submit(
                     monitor.check,
                     "infinidysk",
@@ -415,6 +425,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     {"backend_port": 8080},
                     123,
                 )
+                self.assertTrue(third_ready.wait(timeout=2))
                 self.assertEqual(request.call_count, 2)
                 release_replacement.set()
                 self.assertEqual(replacement.result(timeout=2)["status"], "degraded")

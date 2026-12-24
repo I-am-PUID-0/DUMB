@@ -799,7 +799,9 @@ class ProcessHandler:
                         "state": "failed",
                         "reason": "Silo startup requires manual database/runtime recovery; review its retained receipt.",
                     }
-                if health_status in {"healthy", "degraded"}:
+                if health_status in {"healthy", "degraded"} and health.get(
+                    "healthy", True
+                ):
                     mark_silo_healthy(config)
                     with self.auto_restart_lock:
                         state = self._get_restart_state(process_name)
@@ -812,7 +814,10 @@ class ProcessHandler:
                 }
         return {
             "state": (
-                "ready" if health_status in {"healthy", "degraded"} else "starting"
+                "ready"
+                if health_status in {"healthy", "degraded"}
+                and health.get("healthy", True)
+                else "starting"
             ),
             "reason": health["reason"],
             "health_status": health_status,
@@ -3307,6 +3312,8 @@ class ProcessHandler:
         health = self.get_process_health(process_name, pid)
         if health["status"] == "starting":
             return None, health["reason"]
+        # A degraded fallback can carry an explicit false health bit after a
+        # probe timeout; restart and startup readiness must honor that decision.
         return health.get("healthy", health["status"] != "unhealthy"), health["reason"]
 
     def get_process_health(self, process_name, pid):
