@@ -1237,6 +1237,43 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
                     origins.baked_payload_matches(service, self.paths[service], newer)
                 )
 
+    def test_transferred_branch_retains_accepted_commit_and_digest(self):
+        service = "dumb_frontend"
+        self.configs[service].update(
+            repo_owner="nicocapalbo", branch_enabled=True, branch="feature/custom"
+        )
+        with patch.object(
+            overrides, "canonical_frontend_repository", side_effect=lambda slug: slug
+        ):
+            self.install(service)
+        old = self.state.read(service, self.paths[service])
+        self.assertIn("nicocapalbo", old["selector"])
+        self.configs[service]["repo_owner"] = "I-am-PUID-0"
+        self.recreate(service, "B")
+        newer = self.origin(
+            service, "B", source_kind="branch", ref="main", commit="c" * 40
+        )
+        with (
+            patch.object(
+                self.client,
+                "get_ref_commit_sha",
+                side_effect=AssertionError("do not move branch"),
+            ),
+            patch.object(
+                self.client,
+                "download_and_extract",
+                wraps=self.client.download_and_extract,
+            ) as download,
+        ):
+            result = self.install(service, origin=newer)
+        self.assertEqual(
+            old["identity"]["commit_sha"], result["identity"]["commit_sha"]
+        )
+        self.assertIn("/I-am-PUID-0/dmbdb/", download.call_args.args[0])
+        self.assertEqual(
+            old["package_sha256"], download.call_args.kwargs["expected_sha256"]
+        )
+
     def test_explicit_custom_branch_rebuilds_retained_exact_commit_on_new_image(self):
         service = "dumb_frontend"
         self.configs[service].update(branch_enabled=True, branch="feature/custom")

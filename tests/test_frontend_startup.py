@@ -47,6 +47,41 @@ class FrontendStartupTests(unittest.TestCase):
             "release_version_enabled": False,
         }
 
+    def test_transferred_native_pin_keeps_installed_commit(self):
+        from utils import setup
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self._frontend_config(root)
+            sha = "a" * 40
+            config.update(repo_owner="I-am-PUID-0", repo_name="dmbdb", commit_sha=sha)
+            (root / "version.txt").write_text("commit-" + sha[:12])
+            (root / ".dumb_branch_state.json").write_text(
+                json.dumps(
+                    dict(
+                        repo_owner="nicocapalbo",
+                        repo_name="dmbdb",
+                        source_kind="commit",
+                        source_ref=sha,
+                        commit_sha=sha,
+                    )
+                )
+            )
+            with (
+                patch.object(setup, "_BRANCH_STATE_DIR", directory),
+                patch.object(
+                    setup.downloader, "get_commit", return_value=("archive", "folder")
+                ),
+                patch.object(setup.downloader, "download_and_extract") as download,
+            ):
+                self.assertEqual(
+                    (True, None),
+                    setup.setup_branch_version(
+                        Mock(), config, "Dashboard", "dumb_frontend"
+                    ),
+                )
+                download.assert_not_called()
+
     def test_image_frontend_sync_is_opt_in(self):
         manager = Mock()
         logger = Mock()
