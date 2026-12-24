@@ -7029,16 +7029,21 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
     }
 
 
+def _load_template_config(template_path: str, logger) -> Dict[str, Any]:
+    """Read the packaged service template without blocking the async event loop."""
+    if not os.path.isfile(template_path):
+        logger.error("DUMB template config file is unavailable")
+        raise HTTPException(status_code=500, detail="Template config file not found")
+    with open(template_path) as handle:
+        return json.load(handle)
+
+
 @process_router.get("/core-services")
 async def get_core_services(
     logger=Depends(get_logger), current_user: str = Depends(get_optional_current_user)
 ):
     template_path = CONFIG_MANAGER.default_config_path
-    if not os.path.isfile(template_path):
-        logger.error("DUMB template config file is unavailable")
-        raise HTTPException(status_code=500, detail="Template config file not found")
-    with open(template_path) as f:
-        default_conf = json.load(f)
+    default_conf = await run_in_threadpool(_load_template_config, template_path, logger)
 
     core_services = []
     for key, display_name in CORE_SERVICE_NAMES.items():
@@ -7192,11 +7197,7 @@ async def get_optional_services(
     picked = set(optional_services)
 
     template_path = CONFIG_MANAGER.default_config_path
-    if not os.path.isfile(template_path):
-        logger.error("DUMB template config file is unavailable")
-        raise HTTPException(status_code=500, detail="Template config file not found")
-    with open(template_path) as f:
-        default_conf = json.load(f)
+    default_conf = await run_in_threadpool(_load_template_config, template_path, logger)
 
     results = []
     for (
@@ -7229,7 +7230,7 @@ async def get_optional_services(
         if not svc_opts and isinstance(raw, dict):
             svc_opts = _basic_service_fields(key, raw)
         if key == "cloudflared" and not str(svc_opts.get("tunnel_token") or "").strip():
-            resolved_token = _resolve_cloudflared_tunnel_token()
+            resolved_token = await run_in_threadpool(_resolve_cloudflared_tunnel_token)
             if resolved_token:
                 svc_opts["tunnel_token"] = resolved_token
 
