@@ -15,7 +15,7 @@ const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migrati
 
 export function assess(pr, paths) {
   const [base, gate] = projects.get(pr.base.repo.name);
-  const body = (pr.body || '').replace(/<!--[\s\S]*?-->/g, '').replaceAll('\x60', '');
+  const body = (pr.body || '').replaceAll('\x60', '').replace(/<!--[\s\S]*?-->/g, ' ');
   const field = name => {
     const values = body.split(/\r?\n/).filter(line => line.toLowerCase().startsWith(name + ':'));
     if (values.length !== 1) return '';

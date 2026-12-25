@@ -350,7 +350,7 @@ test('fresh untyped issues use only known title prefixes, with additive metadata
   t.mock.property(process, 'env', { ...process.env, GITHUB_EVENT_NAME: 'issues', GITHUB_RUN_ATTEMPT: '1' });
   for (const [title, type, label] of [
     ['[BUG] A problem', 'Bug', 'bug'], ['fix(api): handle restarts', 'Bug', 'bug'],
-    ['[FEATURE] Better reports', 'Feature', 'enhancement'], ['feat(ui)!: new screen', 'Feature', 'enhancement'],
+    ['[FEATURE] Better reports', 'Feature', 'enhancement'], ['perf(map): batch requests', 'Feature', 'enhancement'], ['feat(ui)!: new screen', 'Feature', 'enhancement'],
     ['[help] Setup question', null, 'question'],
   ]) {
     const current = { ...issue('Backlog'), title };
@@ -391,4 +391,52 @@ test('intake preserves manual decisions, ignores ambiguous titles, and does not 
       if (data.duringAssignment) current.issueType = { name: 'Feature' };
     });
   }
+});
+
+test('an enhancement added after opening sends one hint, without reassigning or classifying', t => {
+  const current = { ...issue('In progress', ['enhancement']), title: 'Current behavior' };
+  const { comments, request, writes } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  process.env.GITHUB_RUN_ATTEMPT = '1';
+  update('remind', 12, undefined, request);
+  update('remind', 12, undefined, request);
+  assert.equal(comments.length, 1);
+  assert.deepEqual(writes, []);
+});
+
+test('a Feature type gets an additive enhancement label and a single voting hint', t => {
+  const current = { ...issue('Todo'), title: 'An improvement', issueType: { name: 'Feature' } };
+  const { comments, request, writes } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  process.env.GITHUB_RUN_ATTEMPT = '1';
+  const apply = (endpoint, ...args) => {
+    const result = request(endpoint, ...args);
+    if (endpoint.endsWith('/labels') && !current.labels.nodes.length) current.labels.nodes.push({ name: 'enhancement' });
+    return result;
+  };
+  update('typed', 12, undefined, apply);
+  assert.deepEqual(writes, [['repos/{owner}/{repo}/issues/12/labels', 'labels[]=enhancement']]);
+  update('remind', 12, undefined, apply);
+  update('intake', 12, undefined, apply);
+  assert.equal(comments.length, 1);
+  assert.ok(writes[1][0].endsWith('/assignees'));
+  assert.equal(writes.length, 2);
+});
+
+test('no voting reminders for closed issues, bug conflicts, removed labels, or unknown types', t => {
+  const current = issue('Todo', ['enhancement']);
+  const { comments, request, writes } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  process.env.GITHUB_RUN_ATTEMPT = '1';
+  for (const data of [
+    { state: 'CLOSED' }, { issueType: { name: 'Bug' } }, { issueType: { name: 'Task' } },
+    { title: '[BUG] Fix this' }, { title: 'fix(api): handle missing state' },
+    issue('Todo', ['bug', 'enhancement']),
+    { ...issue('Todo', ['bug']), issueType: { name: 'Feature' } }, issue('Todo'),
+  ]) {
+    Object.assign(current, issue('Todo', ['enhancement']), { title: '', issueType: null }, data);
+    update('remind', 12, undefined, request);
+    update('typed', 12, undefined, request);
+  }
+  assert.deepEqual([comments, writes], [[], []]);
 });

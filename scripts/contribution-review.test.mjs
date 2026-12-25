@@ -74,3 +74,12 @@ test('do not assess stale, superseded, truncated or mismatched data', async () =
   let calls = 0;
   await assert.rejects(inspect(event, async () => [pr, [{ filename: 'x' }], { ...pr, title: 'edited' }][calls++]), /changed/);
 });
+
+test('template comments neither count as evidence nor join unrelated text', () => {
+  const pr = fixture().pull_request;
+  pr.body = 'Re<!-- ignored -->fs #12\nScope: <!-- explain -->\n<!--\nChecks: make verify passed\n-->';
+  const gaps = assess(pr, []).gaps.join();
+  assert.match(gaps, /Refs/);
+  assert.match(gaps, /Scope/);
+  assert.match(gaps, /Checks/);
+});
