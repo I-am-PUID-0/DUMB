@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assess, inspect, summary } from './contribution-review.mjs';
+import { assess, inspect as runInspection, summary } from './contribution-review.mjs';
+
+const context = { GITHUB_REPOSITORY: 'I-am-PUID-0/DUMB', GITHUB_REF: 'refs/pull/24/merge' };
+const inspect = (event, get, env = context) => runInspection(event, get, env);
 
 function fixture(repo = 'DUMB', command = 'make verify') {
   const repository = { name: repo, owner: { login: 'I-am-PUID-0' }, full_name: 'I-am-PUID-0/' + repo };
@@ -119,5 +122,38 @@ test('a nonzero exit is a reported result but cannot be hidden by a later succes
     const { gaps, advice } = assess(pr, []);
     assert.deepEqual(gaps, []);
     assert.equal(advice.some(line => line.includes('validation gaps')), expected);
+  }
+});
+
+test('reject a mismatched event file before sending any request', async () => {
+  let reads = 0;
+  for (const change of [{ GITHUB_REPOSITORY: 'I-am-PUID-0/dmbdb' },
+    { GITHUB_REF: 'refs/pull/25/merge' }, { GITHUB_REF: 'refs/heads/dev' }]) {
+    await assert.rejects(inspect(fixture(), async () => { reads++; }, { ...context, ...change }), /Invalid review event/);
+  }
+  assert.equal(reads, 0);
+});
+
+test('unclosed inline notes do not swallow later fields', () => {
+  const pr = fixture().pull_request;
+  pr.body = pr.body.replace('saved setup', 'saved setup <!-- todo');
+  assert.deepEqual(assess(pr, []).gaps, []);
+});
+
+test('trailing slashes are optional for directories without conflating SEO targets', () => {
+  const pr = fixture('DUMB_docs',
+    'unittest discover; build_docs.py; audit_seo.py site/; audit_seo.py site/dev/; audit_reader_paths.py').pull_request;
+  assert.deepEqual(assess(pr, []).gaps, []);
+  pr.body = pr.body.replace('audit_seo.py site/;', '');
+  assert.match(assess(pr, []).gaps.join(), /full gate/);
+});
+
+test('parse both command exit values and diagnostic separators', () => {
+  for (const [result, failed] of [['exit: 1; unit tests passed', true], ['exit code=2', true],
+    ['exit: 0', false], ['exit status: 0', false]]) {
+    const pr = fixture().pull_request;
+    const { gaps, advice } = assess({ ...pr, body: pr.body.replace('passed', result) }, []);
+    assert.deepEqual(gaps, []);
+    assert.equal(advice.some(item => item.includes('validation gaps')), failed);
   }
 });

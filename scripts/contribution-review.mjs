@@ -16,32 +16,36 @@ const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migrati
 // Treat comments as separators, except when quoted as inline code. Keep
 // line boundaries for the handoff fields and backtick-wrapped commands.
 function evidenceText(body) {
-  const output = [];
+  // A block comment can span lines. An unclosed inline opener is literal:
+  // it must not swallow the next handoff field.
   let comment = false;
-  let ticks = 0;
-  for (const part of body.split(/(\x60+|<!--|--!?>|\n)/)) {
-    if (part === '\n') {
-      ticks = 0;
-      output.push(part);
-    } else if (comment) {
-      if (part === '-->' || part === '--!>') comment = false;
-    } else if (!ticks && part === '<!--') {
-      comment = true;
-      output.push(' ');
-    } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
-      ticks = ticks ? 0 : part.length;
-    } else {
-      output.push(part);
+  return body.split('\n').map(line => {
+    const lastEnd = Math.max(line.lastIndexOf('-->'), line.lastIndexOf('--!>'));
+    const output = [];
+    let offset = 0, ticks = 0;
+    for (const part of line.split(/(\x60+|<!--|--!?>)/)) {
+      if (comment) {
+        if (part === '-->' || part === '--!>') comment = false;
+      } else if (!ticks && part === '<!--' && (offset < lastEnd || offset === line.search(/\S/))) {
+        comment = true;
+        output.push(' ');
+      } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
+        ticks = ticks ? 0 : part.length;
+      } else {
+        output.push(part);
+      }
+      offset += part.length;
     }
-  }
-  return output.join('');
+    return output.join('');
+  }).join('\n');
 }
 
 function mentionsCommand(checks, command) {
   // The command list is fixed above. Match complete arguments so site/dev
   // cannot also count as the release audit of site.
   const pattern = command.replaceAll('.', '\\.').replaceAll(' ', '[ \\t]+');
-  return new RegExp('(?:^|[\\s;/])' + pattern + '(?=$|[\\s;,():]|[.]$)').test(checks);
+  const trailingSlash = command.startsWith('audit_seo.py ') ? '/?' : '';
+  return new RegExp('(?:^|[\\s;/])' + pattern + trailingSlash + '(?=$|[\\s;,():]|[.]$)').test(checks);
 }
 
 export function assess(pr, paths) {
@@ -70,10 +74,12 @@ export function assess(pr, paths) {
   const blockers = field('blockers');
   if (!checks) gaps.push('List commands and results in Checks.');
   if (!blockers) gaps.push('Describe failed or skipped checks in Blockers, or state None.');
+  const exits = [...checks.matchAll(/\bexit(?:[ \t]+(?:code|status))?(?:[ \t]*[:=][ \t]*|[ \t]+)([+-]?\d+)\b/gi)];
   const incomplete = gate.some(command => !mentionsCommand(checks, command)) ||
-    !/\b(passed|pass|ok|succeeded|success|successful|exit(?: code)?[ \t]+-?\d+|failed|blocked|skipped|pending|not run)\b/i.test(checks);
+    (!exits.length && !/\b(passed|pass|ok|succeeded|success|successful|failed|blocked|skipped|pending|not run)\b/i.test(checks));
   if (!pr.draft && incomplete) gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
-  if (!pr.draft && (blockers.toLowerCase() !== 'none' || /\b(?:failed|pending|blocked|skipped|not run|exit(?: code)?[ \t]+-?0*[1-9]\d*)\b/i.test(checks))) {
+  if (!pr.draft && (blockers.toLowerCase() !== 'none' || exits.some(match => Number(match[1]) !== 0) ||
+      /\b(?:failed|pending|blocked|skipped|not run)\b/i.test(checks))) {
     advice.push('Reconcile validation gaps with the maintainer. Return to draft if verification is incomplete.');
   }
   if (pr.draft) advice.push('Draft: focused results are useful; refresh all evidence before marking ready.');
@@ -96,13 +102,18 @@ export function summary(pr, paths) {
   ].join('\n');
 }
 
-export async function inspect(event, get) {
+export async function inspect(event, get, env = process.env) {
+  // Derive the network endpoint solely from the runner's fixed PR context.
+  // Event file data is used only to reject mismatches, never to build a URL.
+  const repository = env.GITHUB_REPOSITORY;
+  const number = /^refs\/pull\/([1-9]\d{0,9})\/merge$/.exec(env.GITHUB_REF)?.[1];
   const repo = event.repository;
   const expected = event.pull_request;
   if (repo?.owner?.login !== owner || !projects.has(repo.name) ||
-      !Number.isSafeInteger(event.number) || event.number < 1 ||
+      repository !== owner + '/' + repo.name || repo.full_name !== repository ||
+      !number || Number(number) !== event.number ||
       !/^[a-f0-9]{40}$/.test(expected?.head?.sha)) throw Error('Invalid review event');
-  const path = '/repos/' + owner + '/' + repo.name + '/pulls/' + event.number;
+  const path = '/repos/' + repository + '/pulls/' + number;
   const snapshot = async () => {
     const pr = await get(path);
     if (pr.head.sha !== expected.head.sha || pr.base.sha !== expected.base.sha ||
