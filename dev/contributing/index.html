@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.19">
+    <meta name="dumb-docs-package-version" content="1.27.20">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="8df5092288c475f4f85c62dac697b8ffffb507f2">
-    <meta name="dumb-docs-release-tag" content="1.27.19">
+    <meta name="dumb-docs-build-commit" content="e68fe8b5b91f3b9c6f528a6e9a6b8a92b8ae3a82">
+    <meta name="dumb-docs-release-tag" content="1.27.20">
   
 
     
@@ -6112,10 +6112,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#coordinate-before-coding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Coordinate before coding
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#develop-and-validate" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         Develop and validate
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#handoff-to-the-maintainer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Handoff to the maintainer
       </span>
     </span>
   </a>
@@ -6262,10 +6284,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#coordinate-before-coding" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Coordinate before coding
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#develop-and-validate" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         Develop and validate
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#handoff-to-the-maintainer" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Handoff to the maintainer
       </span>
     </span>
   </a>
@@ -6436,23 +6480,84 @@
 </table>
 <p>DUMB's release branch is <code>master</code>; dmbdb's release branch is <code>main</code>. Normal fixes and features go to <code>dev</code>. Release work and approved hotfixes may target the release branch.</p>
 <p>A change can span repositories. An API change may need a dashboard capability check and a docs update; a dashboard workflow change may need revised user instructions.</p>
+<h2 id="coordinate-before-coding">Coordinate before coding<a class="headerlink" href="#coordinate-before-coding" title="Permanent link">&para;</a></h2>
+<p>For people and coding agents: search the <a href="https://github.com/users/I-am-PUID-0/projects/7">shared DUMB project</a>
+and open PRs across DUMB, dmbdb and DUMB_docs. Reuse the issue that describes
+the work, or open one in the repository that owns the problem. Post <strong>one
+comment</strong> there, starting with <code>Claim:</code>, before editing. For example:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>Claim: distinguish intentionally skipped setup choices from unresolved inputs
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>Component: setup review, optional service selection
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>Repositories: DUMB, dmbdb, DUMB_docs
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>Acceptance: turning off an optional service no longer blocks a saved run
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>Dependencies: confirm the backend status contract before changing the UI
+</code></pre></div>
+<p>Name the specific area, not an entire repository. Coordinate any overlaps on
+the issue. Link companion PRs as they open, and post <code>Release claim</code> on its
+own to withdraw your claim. Anyone can declare scope; only invited accounts'
+claims are recognised automatically. Otherwise wait for the maintainer to
+confirm the claim. Check the <strong>Coordination</strong> and <strong>Review queue</strong> views in
+the shared project. Assignment tracks maintainer responsibility, not who is
+coding. Contributors need no project write access.</p>
+<p>The maintainer controls risk, acceptance, approvals and merges. A claim is
+not permission to change a sensitive design.</p>
+<p>Discuss service lifecycle, startup, updates and configuration before coding.
+Get explicit maintainer agreement before changing authentication, credentials,
+backups, migrations, destructive operations or privileged workflows. Use private
+reporting for suspected vulnerabilities. Keep credentials and personal data
+out of issues, logs and examples.</p>
 <h2 id="develop-and-validate">Develop and validate<a class="headerlink" href="#develop-and-validate" title="Permanent link">&para;</a></h2>
 <p>Use the selected repository's devcontainer and checked-in instructions. For the backend, fork the repo, create a feature branch from <code>dev</code>, and run focused tests while iterating.</p>
-<p>Before opening a backend pull request:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>make<span class="w"> </span>format
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>make<span class="w"> </span>verify
+<p>For a backend handoff, check the hooks and run the full verification gate:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>make<span class="w"> </span>check-hooks
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>make<span class="w"> </span>verify
 </code></pre></div>
 <p><code>make format</code> applies formatting; <code>make verify</code> checks metadata, the lockfile, formatting, lint, syntax, tests, and security. Run it in a disposable development environment rather than against a live media library.</p>
-<p>For the dashboard, use the pinned package manager, a frozen lockfile installation, the relevant test scripts, and a production build. Embedded routing changes need the repository's browser checks as well.</p>
-<p>For docs, use the <a href="https://github.com/I-am-PUID-0/DUMB_docs#readme">repository README</a> for the current build and validation commands. Check both release and development output when changing channel-specific content.</p>
+<p>For the dashboard, use Node 24 and the pinned pnpm 10 release. After a frozen lockfile install, follow the <a href="https://github.com/I-am-PUID-0/dmbdb/blob/dev/CONTRIBUTING.md#required-checks">dashboard setup instructions</a> and run <code>pnpm hooks:check</code> and <code>pnpm verify</code>, including both browser suites.</p>
+<p>For docs, use the <a href="https://github.com/I-am-PUID-0/DUMB_docs#readme">repository README</a> for the current build and validation commands. Run the tooling tests, build both channels, audit SEO for each and check reader paths. Document a dev-only feature as such; a merged PR does not mean a release shipped.</p>
 <h3 id="service-installer-and-updater-regressions">Service installer and updater regressions<a class="headerlink" href="#service-installer-and-updater-regressions" title="Permanent link">&para;</a></h3>
 <p>DUMB includes a disposable previous-version-to-latest matrix. It gives each selected case fresh configuration, data, logs, mounts, and databases rather than downgrading an operator's installation.</p>
 <p>From a Docker-capable development host:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>make<span class="w"> </span>regression-image
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>make<span class="w"> </span>regression-service-updates<span class="w"> </span><span class="nv">REGRESSION_JOBS</span><span class="o">=</span><span class="m">2</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>make<span class="w"> </span>regression-image
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>make<span class="w"> </span>regression-service-updates<span class="w"> </span><span class="nv">REGRESSION_JOBS</span><span class="o">=</span><span class="m">2</span>
 </code></pre></div>
 <p>Two workers are the default because source builds can be resource-intensive. To focus a run, pass <code>REGRESSION_ARGS="--case &lt;case-id&gt;"</code>; use <code>--include-pending</code> while qualifying a pending entry. <code>--use-gh-auth-token</code> uses the current GitHub CLI token without printing it.</p>
 <p>The matrix is <code>scripts/service_update_regression_matrix.json</code>. Qualified entries run by default. Pending entries still need prior versions, dependency fixtures, or disposable credentials. Reports go to ignored <code>.regression-reports/</code>; the separate verified install cache is retained for reuse checks.</p>
+<h2 id="handoff-to-the-maintainer">Handoff to the maintainer<a class="headerlink" href="#handoff-to-the-maintainer" title="Permanent link">&para;</a></h2>
+<p>Open a draft for early coordination. Focused tests are useful while iterating;
+do not bypass installed hooks. Before requesting review, run the full gate on
+the clean revision you intend to submit. If blocked, keep the PR in draft and
+explain the environment, checks that passed, failure and help needed. Refresh
+the evidence after each push or rebase. A pending approval is not a test result.</p>
+<p>Start the PR description with <strong>six consecutive plain-text lines</strong> in this
+order, even when using a CLI. Replace the examples, including the issue number;
+do not include a heading, blank line, Markdown fence, HTML or backticks in the
+header. Normal Unicode text and plain URLs are welcome. Avoid square brackets,
+backslashes, pipes, dollar signs, asterisks, tildes and invisible control
+characters. Use underscores only inside words or keys. Add links with custom
+text, code samples and other free-form details <strong>after</strong> Blockers.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Refs I-am-PUID-0/DUMB#123
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>Scope: Display the new setup state without changing other states
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>Companions: None because the API already returns this state
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>Tested SHA: FULL_COMMIT_SHA
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>Checks: unittest discover: pass; build_docs.py: pass; audit_seo.py site: pass; audit_seo.py site/dev: pass; audit_reader_paths.py: pass
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>Blockers: None
+</code></pre></div>
+<p>The header above uses <strong>documentation</strong> keys. For the backend, replace
+the Checks line with <code>Checks: make verify: pass</code>. For the dashboard,
+use <code>Checks: pnpm verify: pass</code>. Replace each sample result with the real one.</p>
+<p>Use a local <code>Refs #123</code> or a full ecosystem reference as shown. State the
+affected behavior and boundaries, companion PR links or why none are needed,
+and the full tested commit from <code>git rev-parse HEAD</code>. Use the exact check keys
+above once each with <code>pass</code>, <code>fail</code>, <code>skipped</code>, <code>blocked</code> or <code>pending</code>. Separate
+entries with semicolons. Drafts can instead use <code>Checks: focused: pass</code>. List
+gaps in Blockers or write <code>None</code>. Include actual commands, counts, environment
+and separate hosted evidence below. Leave completion trailers to maintainers.</p>
+<p>The <strong>Contribution evidence (advisory)</strong> Actions summary flags missing details
+and highlights sensitive changes for manual review. The workflow normally loads the reviewer
+from the base branch. Review workflow changes themselves before relying on
+their output. This summary cannot prove a local test ran or authorize a
+merge. Maintainers independently check issues, changed files and CI. Fork
+checks may require approval before they start.</p>
 <h2 id="submit-a-pull-request">Submit a pull request<a class="headerlink" href="#submit-a-pull-request" title="Permanent link">&para;</a></h2>
 <p>Describe the concrete problem, the resulting behavior, and how you tested it. Link related issues, include screenshots for UI changes, and update user docs when behavior changes. Keep unrelated cleanup separate.</p>
 <p>Use Conventional Commit titles, for example:</p>
@@ -6545,11 +6650,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.19</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.19">Release notes</a>
+              <span>Documentation release 1.27.20</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.20">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;8df5092288c475f4f85c62dac697b8ffffb507f2" title="Documentation source commit 8df5092288c475f4f85c62dac697b8ffffb507f2">Source 8df50922</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e68fe8b5b91f3b9c6f528a6e9a6b8a92b8ae3a82" title="Documentation source commit e68fe8b5b91f3b9c6f528a6e9a6b8a92b8ae3a82">Source e68fe8b5</a>
             
             
           </div>
