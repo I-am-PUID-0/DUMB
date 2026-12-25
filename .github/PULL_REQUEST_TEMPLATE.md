@@ -40,6 +40,8 @@ Tested SHA: <!-- Full commit tested, from git rev-parse HEAD. -->
 
 Checks: <!-- Replace with commands and results, including make verify. -->
 
+<!-- Use passed, failed, skipped, blocked, pending or exit N per command; separate runs with semicolons. -->
+
 Blockers: <!-- Failures, skips, environment limits and help needed; otherwise None. -->
 
 <!-- Use a draft until ready. Hosted CI is separate from reported local tests. -->

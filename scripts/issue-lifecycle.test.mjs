@@ -5,6 +5,7 @@ import { coveredBy, readyIssues, transition, update, reviewIssues, withoutFollow
 
 const issue = (name, labels = []) => ({
   state: 'OPEN', status: name && { name }, createdAt: '2026-01-01T00:00:00Z',
+  removedLabels: { nodes: [], pageInfo: { hasPreviousPage: false } },
   timelineItems: { nodes: [] }, labels: { nodes: labels.map(name => ({ name })) },
 });
 const ready = Date.parse('2026-01-02T00:00:00Z');
@@ -465,4 +466,26 @@ test('a failed Feature label write recovers on rerun without inferring again or 
   assert.equal(typed, 1);
   assert.equal(writes.filter(([path]) => path.endsWith('/labels')).length, 1);
   assert.equal(comments.length, 1);
+});
+
+test('never restore an intentionally removed voting label or guess from incomplete history', t => {
+  const current = { ...issue('Todo'), title: 'feat(ui): selection', issueType: { name: 'Feature' } };
+  const { comments, writes, request } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  for (const history of [
+    { nodes: [{ label: { name: 'Enhancement' } }], pageInfo: { hasPreviousPage: false } },
+    { nodes: [], pageInfo: { hasPreviousPage: true } },
+    { nodes: [{ label: null }], pageInfo: { hasPreviousPage: false } },
+    null,
+  ]) {
+    current.removedLabels = history;
+    for (const attempt of ['1', '2']) {
+      process.env.GITHUB_RUN_ATTEMPT = attempt;
+      update('typed', 12, undefined, request);
+      update('intake', 12, undefined, request);
+    }
+  }
+  assert.deepEqual(comments, []);
+  assert.equal(writes.length, 8);
+  assert.ok(writes.every(([path]) => path.endsWith('/assignees')));
 });

@@ -147,6 +147,14 @@ function alreadyTestable(endpoint, readyAt, request, sha) {
   return coveredBy(refs.split('\n'), readyAt, sha);
 }
 
+// Explicit label removal takes precedence over automatic recovery. If the
+// removal history is incomplete, leave addition to the maintainer instead.
+function mayAddLabel(issue, label) {
+  const history = issue?.removedLabels;
+  return history?.pageInfo?.hasPreviousPage === false && Array.isArray(history.nodes) &&
+    history.nodes.every(event => event?.label?.name && event.label.name.toLowerCase() !== label);
+}
+
 // Title conventions fill missing metadata only at intake. Never replace
 // maintainer decisions or infer a category from unstructured issue text.
 function classification(issue) {
@@ -159,6 +167,7 @@ function classification(issue) {
   const [label, type] = kind === 'help' ? ['question', null]
     : ['bug', 'fix'].includes(kind) ? ['bug', 'Bug'] : ['enhancement', 'Feature'];
   if (issue.issueType && issue.issueType.name !== type) return;
+  if (!mayAddLabel(issue, label)) return;
   if (issue.labels.nodes.some(item => item.name !== label)) return;
   return { label: issue.labels.nodes.length ? null : label, type: issue.issueType ? null : type };
 }
@@ -181,7 +190,7 @@ function completeClassification(issue, read, endpoint, request, mode) {
   const expected = mode === 'intake' && process.env.GITHUB_RUN_ATTEMPT === '1'
     ? classification(issue) : null;
   const nativeFeature = row => votingEligible(row) && row.issueType?.name === 'Feature' &&
-    !labelsOf(row).has('enhancement');
+    !labelsOf(row).has('enhancement') && mayAddLabel(row, 'enhancement');
   if (!nativeFeature(issue) && !expected?.label && !expected?.type) return issue;
   // Assignment can race triage. Recheck before each write and send only
   // the missing type or an additive label, never a full set of labels.
@@ -218,11 +227,15 @@ function votingHint(read, endpoint, request) {
 
 export function update(mode, number, readyAt, request = api, sha) {
   const endpoint = 'repos/{owner}/{repo}/issues/' + number;
+  const removals = ['intake', 'typed'].includes(mode) ? `removedLabels:timelineItems(last:100,itemTypes:[UNLABELED_EVENT]){
+          nodes{... on UnlabeledEvent{label{name}}} pageInfo{hasPreviousPage}
+        }` : '';
   const query = `query($owner:String!,$repo:String!,$number:Int!){
     repository(owner:$owner,name:$repo){
       planningStatuses(first:50){nodes{id name}}
       issue(number:$number){
         id state title issueType{name} createdAt status{name} labels(first:100){nodes{name}}
+        ${removals}
         timelineItems(last:1,itemTypes:[REOPENED_EVENT]){nodes{... on ReopenedEvent{createdAt}}}
       }
     }

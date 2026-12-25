@@ -157,3 +157,26 @@ test('parse both command exit values and diagnostic separators', () => {
     assert.equal(advice.some(item => item.includes('validation gaps')), failed);
   }
 });
+
+test('a closed inline comment can hide multiline fields without hiding following evidence', () => {
+  const pr = fixture().pull_request;
+  for (const end of ['-->', '--!>']) {
+    const body = pr.body.replace('Checks: make verify passed', 'Risk: no <!-- note\nChecks: make verify passed\n' + end);
+    const result = assess({ ...pr, body }, []);
+    assert.match(result.gaps.join(), /List commands/);
+    assert.doesNotMatch(result.gaps.join(), /Blockers/);
+  }
+});
+
+test('accept template success wording and report negations even alongside success', () => {
+  const pr = fixture('dmbdb', 'pnpm verify').pull_request;
+  for (const [word, failed] of [
+    ['passes', false], ['did not pass', true], ["didn't pass", true],
+    ['not successful', true], ['never passed; focused tests passed', true],
+    ['failed; rerun passes', true], ['fails', true], ['not run', true],
+  ]) {
+    const { gaps, advice } = assess({ ...pr, body: pr.body.replace('passed', word) }, []);
+    assert.deepEqual(gaps, []);
+    assert.equal(advice.some(line => line.includes('validation gaps')), failed);
+  }
+});

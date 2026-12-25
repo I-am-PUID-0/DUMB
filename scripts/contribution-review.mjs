@@ -16,28 +16,31 @@ const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migrati
 // Treat comments as separators, except when quoted as inline code. Keep
 // line boundaries for the handoff fields and backtick-wrapped commands.
 function evidenceText(body) {
-  // A block comment can span lines. An unclosed inline opener is literal:
-  // it must not swallow the next handoff field.
-  let comment = false;
-  return body.split('\n').map(line => {
-    const lastEnd = Math.max(line.lastIndexOf('-->'), line.lastIndexOf('--!>'));
-    const output = [];
-    let offset = 0, ticks = 0;
-    for (const part of line.split(/(\x60+|<!--|--!?>)/)) {
-      if (comment) {
-        if (part === '-->' || part === '--!>') comment = false;
-      } else if (!ticks && part === '<!--' && (offset < lastEnd || offset === line.search(/\S/))) {
-        comment = true;
-        output.push(' ');
-      } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
-        ticks = ticks ? 0 : part.length;
-      } else {
-        output.push(part);
-      }
-      offset += part.length;
+  // A closed comment can span fields. An unmatched inline opener is literal;
+  // do not let it hide the next field. This is not an HTML renderer.
+  const lastEnd = Math.max(body.lastIndexOf('-->'), body.lastIndexOf('--!>'));
+  let comment = false, ticks = 0, offset = 0, atStart = true;
+  const output = [];
+  for (const part of body.split(/(\x60+|<!--|--!?>|\n)/)) {
+    if (part === '\n') {
+      atStart = true;
+      ticks = 0;
+      output.push(part);
+    } else if (comment) {
+      if (part === '-->' || part === '--!>') comment = false;
+    } else if (!ticks && part === '<!--' && (atStart || offset < lastEnd)) {
+      comment = true;
+      output.push(' ');
+    } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
+      ticks = ticks ? 0 : part.length;
+      atStart = false;
+    } else {
+      output.push(part);
+      if (part.trim()) atStart = false;
     }
-    return output.join('');
-  }).join('\n');
+    offset += part.length;
+  }
+  return output.join('');
 }
 
 function mentionsCommand(checks, command) {
@@ -74,13 +77,16 @@ export function assess(pr, paths) {
   const blockers = field('blockers');
   if (!checks) gaps.push('List commands and results in Checks.');
   if (!blockers) gaps.push('Describe failed or skipped checks in Blockers, or state None.');
+  // Classify explicit result tokens only. Failure signals take precedence
+  // over a later success; prose and self-reports are not test attestation.
   const exits = [...checks.matchAll(/\bexit(?:[ \t]+(?:code|status))?(?:[ \t]*[:=][ \t]*|[ \t]+)([+-]?\d+)\b/gi)];
-  const incomplete = gate.some(command => !mentionsCommand(checks, command)) ||
-    (!exits.length && !/\b(passed|pass|ok|succeeded|success|successful|failed|blocked|skipped|pending|not run)\b/i.test(checks));
-  if (!pr.draft && incomplete) gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
-  if (!pr.draft && (blockers.toLowerCase() !== 'none' || exits.some(match => Number(match[1]) !== 0) ||
-      /\b(?:failed|pending|blocked|skipped|not run)\b/i.test(checks))) {
-    advice.push('Reconcile validation gaps with the maintainer. Return to draft if verification is incomplete.');
+  const negative = /\b(?:fail(?:s|ed|ing|ure)?|pending|blocked|skipped|not run|unsuccessful|(?:not|never|[a-z]+n['’]t)\s+(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|successful|ok))\b/i.test(checks);
+  const reported = negative || exits.length > 0 || /\b(?:pass(?:es|ed)?|ok|succeeded|success|successful)\b/i.test(checks);
+  if (!pr.draft && (!reported || gate.some(command => !mentionsCommand(checks, command)))) {
+    gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
+  }
+  if (negative || exits.some(match => Number(match[1]) !== 0) || (!pr.draft && blockers.toLowerCase() !== 'none')) {
+    advice.push('Reconcile validation gaps with the maintainer. Keep unverified work in draft.');
   }
   if (pr.draft) advice.push('Draft: focused results are useful; refresh all evidence before marking ready.');
   if (paths.some(path => release.test(path))) advice.push('Release or workflow paths changed: review publication scope and permissions.');
