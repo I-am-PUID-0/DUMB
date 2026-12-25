@@ -90,7 +90,11 @@ export function assemble(issues, prs, config) {
     const track = anchor || placeholder || pr;
     const id = key(track);
     if (!groups.has(id)) groups.set(id, { issue: track, plan: config.plan[id], active: new Map(), prs: [] });
-    groups.get(id).prs.push(pr);
+    const group = groups.get(id);
+    // A named plan on the issue wins. Otherwise migrate its linked PR's
+    // configured plan, including into an existing claim group.
+    if (anchor && placeholder && !group.plan) group.plan = config.plan[pinned];
+    group.prs.push(pr);
   }
 
   const byPath = new Map();
@@ -162,13 +166,14 @@ export function progress(group, previous, current, maintainer) {
   if (current !== next) return { status: next, marker: next === base ? '' : base + '>' + next };
 }
 
-async function collect(get, path) {
+async function collect(get, path, pages = Infinity) {
   const all = [];
   for (let page = 1; ; page++) {
     const rows = await get(path + (path.includes('?') ? '&' : '?') + 'per_page=100&page=' + page);
     if (!Array.isArray(rows)) throw Error('Expected a list');
     all.push(...rows);
     if (rows.length < 100) return all;
+    if (page >= pages) throw Error('Page budget exceeded');
   }
 }
 
@@ -187,8 +192,17 @@ export async function discover(config, get = path => request(path, { token: proc
     const root = 'repos/' + owner + '/' + repo;
     for (const issue of await collect(get, root + '/issues?state=open')) {
       if (issue.pull_request) continue;
-      const discussion = issue.comments ? await collect(get, root + '/issues/' + issue.number + '/comments') : [];
-      issues.push({ ...issue, repo, discussion });
+      // A long or temporarily unavailable discussion is not a release.
+      // Preserve its existing claims rather than inferring abandonment.
+      let discussion = [], incomplete = false;
+      if (issue.comments) {
+        try {
+          if (issue.comments > 300) throw Error('Review long discussion manually');
+          discussion = await collect(get, root + '/issues/' + issue.number + '/comments', 4);
+          incomplete = discussion.length !== issue.comments;
+        } catch { incomplete = true; }
+      }
+      issues.push({ ...issue, repo, discussion, incomplete });
     }
     for (const pr of await collect(get, root + '/pulls?state=open&base=' + branch)) {
       snapshots.set(pr.node_id, { ...pr, repo, pull_request: true });
@@ -214,5 +228,12 @@ export async function discover(config, get = path => request(path, { token: proc
   if (prs.some(p => p.unavailable)) {
     for (const entry of groups.values()) entry.collisions.add('Incomplete comparison');
   }
-  return { issues, groups, snapshots };
+  const orphan = async (repo, number, id) => {
+    if (!Object.hasOwn(bases, repo) || !Number.isSafeInteger(number) || number < 1) return;
+    const pr = await get('repos/' + owner + '/' + repo + '/pulls/' + number);
+    if (pr.node_id !== id || pr.state !== 'open' ||
+        (pr.base.ref === bases[repo] && config.actors.has(String(pr.user.id)))) return;
+    return { ...pr, repo, pull_request: true };
+  };
+  return { issues, groups, snapshots, orphan };
 }

@@ -175,6 +175,9 @@ export function changes(group, current, maintainer, stale = []) {
   const desired = record(group);
   const result = {};
   const intent = scopeIntent(current, desired);
+  // Include the effective manual values, not merely the ownership bits.
+  const criteria = manual.map(name => desired[name] ?? current[name] ?? '');
+  desired.Revision = createHash('sha256').update(JSON.stringify([desired.Revision, criteria])).digest('hex');
   const revised = current.Revision !== desired.Revision || current.Contributor !== desired.Contributor ||
     intent !== current['Scope fingerprint'];
   for (const name of ['Verification', 'Maintainer review']) {
@@ -237,12 +240,20 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     const repo = item.content.repository?.nameWithOwner;
     if (!found && (item.content.__typename !== 'PullRequest' ||
         !Object.keys(bases).some(r => repo === owner + '/' + r))) continue;
-    const issue = found || source.snapshots?.get(item.content.id);
+    let issue = found || source.snapshots?.get(item.content.id);
+    if (!issue && source.orphan) {
+      try { issue = await source.orphan(repo.split('/')[1], item.content.number, item.content.id); }
+      catch { report('Standalone PR lookup unavailable; preserving card'); }
+    }
     if (!issue || issue.unavailable) continue;
     source.groups.set(issue.repo + '#' + issue.number, { issue, retiring: true, prs: [], active: new Map(), collisions: new Set() });
   }
   for (const [id, group] of source.groups) {
     const issue = group.issue;
+    if (issue.incomplete) {
+      report(id + ': discussion unavailable or too long; confirm claims manually');
+      continue;
+    }
     let item = rows.get(issue.node_id);
     if (item?.isArchived) continue;
     if (!item && apply) {
@@ -259,8 +270,9 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       Contributor: '', 'Active PRs': 'None', Revision: 'Inactive', 'Hosted CI': 'Not run',
       Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
     } : changes(group, current, config.maintainer, staleEvidence(item));
-    if (!issue.pull_request && !delivered && !group.prs.length && !group.active.size &&
-        current['Active PRs'] && current['Active PRs'] !== 'None' && await merged(current['Active PRs'])) {
+    const abandoning = !issue.pull_request && !delivered && !group.prs.length && !group.active.size &&
+      current['Active PRs'] && current['Active PRs'] !== 'None';
+    if (abandoning && await merged(current['Active PRs'])) {
       delete patch.Status;
       patch['Progress origin'] = 'Manual';
     }
@@ -272,7 +284,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
     if (!edits.length || !apply) continue;
     // The last field makes a retirement visible only after progress recovery.
-    const order = name => ({ 'Progress origin': 2, Status: 1, Revision: 3, Coordination: 4 })[name] || 0;
+    const order = name => ({ 'Progress origin': 2, Status: 1, 'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
     edits.sort(([a], [b]) => order(a) - order(b));
     if (patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
     if (patch.Status) {
@@ -304,7 +316,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
-          (name === 'Status' && config.validate && !await config.validate(group))) {
+          (name === 'Status' && ((config.validate && !await config.validate(group)) ||
+            (abandoning && await merged(current['Active PRs']))))) {
         report(id + ': card changed; refresh on next sync');
         break;
       }

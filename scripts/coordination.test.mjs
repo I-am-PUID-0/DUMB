@@ -355,3 +355,57 @@ test('an unavailable PR does not leave its earlier coordination stage visible', 
   assert.equal(valueOf(item, 'Coordination'), 'Recheck');
   assert.equal(valueOf(item, 'Status'), 'In progress');
 });
+
+test('a tracking issue inherits a placeholder plan even when a claim already exists', () => {
+  const plan = { 'DUMB#15': { prs: ['DUMB#15', 'dmbdb#19'], risk: 'Critical', scope: 'approved scope',
+    component: 'API', acceptance: 'required', dependencies: 'dashboard' } };
+  const linked = { ...issue, discussion: [{ user: actor, body: 'Claim: proposed scope' }] };
+  const companion = { ...pr, repo: 'dmbdb', number: 19, body: '', files: ['index.md'] };
+  for (const changes of [[pr, companion], [companion, pr]]) {
+    const groups = assemble([linked], changes, { ...config, plan });
+    assert.equal(groups.size, 1);
+    assert.deepEqual(groups.get('DUMB#12').plan, plan['DUMB#15']);
+    const details = record(groups.get('DUMB#12'));
+    assert.equal(details.Risk, 'Critical');
+    assert.equal(details['Work scope'], 'approved scope');
+  }
+});
+
+test('only confirmed out-of-scope standalone PRs retire after leaving discovery', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  await reconcile(api, board, { issues: [], groups: assemble([], [pr], config) }, config, options);
+  const source = await discover(config, async path => {
+    if (path.endsWith('/pulls/15')) return { ...pr, state: 'open', base: { ref: 'master' } };
+    return [];
+  });
+  await reconcile(api, board, { ...source, orphan: async () => { throw Error('offline'); } }, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  await reconcile(api, board, source, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+});
+
+test('a second manual acceptance edit invalidates review even with unchanged ownership', () => {
+  const g = group();
+  const current = { ...changes(g, {}, '1'), 'Acceptance criteria': 'first' };
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': current.Revision, 'Maintainer review': 'Accepted', Verification: 'Passed' });
+  current['Acceptance criteria'] = 'second';
+  const patch = changes(g, current, '1');
+  assert.notEqual(patch.Revision, current.Revision);
+  assert.equal(patch['Maintainer review'], 'Pending');
+  assert.equal(patch.Verification, 'Pending');
+});
+
+test('retirement retains the PR identity if a merge interrupts restoration', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(group()), config, options);
+  let reads = 0;
+  await reconcile(api, board, data(), config, { ...options, merged: async () => ++reads > 1 });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+  assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
+  await reconcile(api, board, data(), config, { ...options, merged: async () => true });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+});
