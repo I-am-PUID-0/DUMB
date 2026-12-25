@@ -38,7 +38,7 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
     concurrency:
-      group: coordination-register
+      group: dumb-delivery-board
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15

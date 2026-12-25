@@ -78,7 +78,7 @@ test('draft, review, abandonment, owner override and delivery are distinct', () 
 
 test('never infers approval from CI; revisions invalidate stale manual evidence but do not lower risk', () => {
   const g = group();
-  const current = { ...record(g), Risk: 'Critical', Verification: 'Passed', 'Maintainer review': 'Accepted', Component: 'Custom' };
+  const current = { ...changes(g, {}, '1'), Risk: 'Critical', Verification: 'Passed', 'Maintainer review': 'Accepted' };
   assert.deepEqual(changes(g, current, '1'), {});
   g.prs = [{ ...pr, head: { sha: 'b'.repeat(40) }, ci: 'success' }];
   const patch = changes(g, current, '1');
@@ -86,17 +86,19 @@ test('never infers approval from CI; revisions invalidate stale manual evidence 
   assert.equal(patch['Maintainer review'], 'Pending');
   assert.equal(patch.Risk, undefined);
   assert.equal(patch.Component, undefined);
+  assert.equal(changes(g, { ...current, Component: 'Custom' }, '1').Component, undefined);
 });
 
-test('discovery does not consult uninvited forks and rejects a changed revision before board writes', async () => {
+test('discovery ignores uninvited forks and marks incomplete comparisons explicitly', async () => {
   const foreign = { ...pr, user: { type: 'User', id: 900 } };
   const empty = await discover(config, async path => path.includes('/pulls?') ? [foreign] : []);
   assert.equal(empty.groups.size, 0);
-  await assert.rejects(discover(config, async path => {
+  const changed = await discover(config, async path => {
     if (path.includes('/pulls?')) return [pr];
     if (path.endsWith('pulls/15')) return { ...pr, head: { sha: 'b'.repeat(40) } };
     return [];
-  }), /changed/);
+  });
+  assert.equal(record(changed.groups.get('DUMB#15')).Coordination, 'Recheck');
 });
 
 function mock() {
@@ -193,4 +195,109 @@ test('changed source or merged work never rolls back to the inbox', async () => 
   writes.length = 0;
   await reconcile(api, board, { issues: [issue], groups: new Map() }, config, args);
   assert.ok(!writes.some(w => w.fieldId === 'status'));
+});
+
+test('revision identity covers all head and base SHAs without growing with PR count', () => {
+  for (const count of [10, 11]) {
+    const g = group();
+    g.prs = Array.from({ length: count }, (_, i) => ({ ...pr, number: 20 + i, base: { sha: 'a'.repeat(40) } }));
+    const initial = record(g);
+    assert.equal(initial.Revision.length, 64);
+    assert.ok(initial['Active PRs'].includes('DUMB#' + (19 + count)));
+    for (const field of ['base', 'head']) {
+      g.prs.at(-1)[field] = { sha: 'd'.repeat(40) };
+      assert.notEqual(record(g).Revision, initial.Revision);
+      g.prs.at(-1)[field] = { sha: 'a'.repeat(40) };
+    }
+  }
+});
+
+const options = { apply: true, report() {}, merged: async () => false };
+const valueOf = (item, name) => item.fieldValues.nodes.find(v => v.field.name === name)?.text;
+const data = g => ({ issues: [issue], groups: g ? new Map([['DUMB#12', g]]) : new Map() });
+
+test('interrupted scope writes retain automation ownership without overwriting manual edits', async () => {
+  for (const populated of [true, false]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    if (populated) await reconcile(api, board, data(group()), config, options);
+    const g = group();
+    g.plan = { scope: 'new scope', acceptance: 'new criteria', component: 'services' };
+    const stop = (q, args) => {
+      if (args.input?.fieldId === 'Acceptance criteria') throw Error('offline');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
+    assert.equal(valueOf(item, 'Work scope'), 'new scope');
+    item.fieldValues.nodes.find(v => v.field.name === 'Component').text = 'operator';
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Component'), 'operator');
+    assert.equal(valueOf(item, 'Acceptance criteria'), 'new criteria');
+    g.plan.scope = 'next scope';
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Work scope'), 'next scope');
+  }
+});
+
+test('interrupted status transitions can finish and restore on abandonment', async () => {
+  for (const failure of ['status', 'Progress origin']) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const g = group();
+    g.prs = [{ ...pr, draft: false }];
+    const stop = (q, args) => {
+      if (args.input?.fieldId === failure && !args.input.value.text?.startsWith('pending:')) throw Error('offline');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Status'), 'In review');
+    assert.equal(valueOf(item, 'Progress origin'), 'Todo>In review');
+    await reconcile(api, board, data(), config, options);
+    assert.equal(valueOf(item, 'Status'), 'Todo');
+    assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+    assert.equal(valueOf(item, 'Progress origin'), undefined);
+    const plan = { risk: 'High', scope: 'revisit', prs: [] };
+    const reopened = assemble([issue], [], { ...config, plan: { 'DUMB#12': plan } });
+    await reconcile(api, board, { issues: [issue], groups: reopened }, config, options);
+    assert.equal(valueOf(item, 'Coordination'), 'Planning');
+    assert.equal(valueOf(item, 'Work scope'), 'revisit');
+  }
+});
+
+test('retire a superseded standalone PR without touching project status', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  const groups = assemble([], [pr], config);
+  await reconcile(api, board, { issues: [], groups }, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  writes.length = 0;
+  await reconcile(api, board, data(), config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+  assert.ok(writes.every(w => w.fieldId !== 'status'));
+});
+
+test('a concurrent edit stops subsequent writes; evidence predating a revision expires', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const racing = async (q, args) => {
+    const result = await api(q, args);
+    if (args.input?.fieldId === 'Verification') item.fieldValues.nodes.push({ field: { name: 'Component' }, text: 'Manual' });
+    return result;
+  };
+  await reconcile(racing, board, data(group()), config, options);
+  assert.equal(valueOf(item, 'Component'), 'Manual');
+  assert.equal(valueOf(item, 'Revision'), undefined);
+  await reconcile(api, board, data(group()), config, options);
+  for (const entry of item.fieldValues.nodes) {
+    if (entry.field.name === 'Revision') entry.updatedAt = '2026-01-02T12:00:00Z';
+    if (entry.field.name === 'Maintainer review') {
+      delete entry.text;
+      entry.name = 'Accepted';
+      entry.updatedAt = '2026-01-01T12:00:00Z';
+    }
+  }
+  await reconcile(api, board, data(group()), config, options);
+  assert.equal(valueOf(item, 'Maintainer review'), 'Pending');
 });

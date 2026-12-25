@@ -118,16 +118,17 @@ export function record(group) {
   const repos = new Set([issue.repo, ...prs.map(p => p.repo), ...(first?.repositories || '').split(/[, ]+/).filter(r => Object.hasOwn(bases, r))]);
   const contributors = [...new Set(people.map(u => u.login))].sort();
   const drafts = prs.some(p => p.draft);
-  const revision = prs.map(p => key(p) + ':' + p.head.sha + '/' + p.base?.sha).sort();
+  const revision = prs.map(p => key(p) + ':' + p.head.sha + '/' + p.base?.sha + (p.unavailable ? ':stale' : '')).sort();
   if (active.size) {
     const claims = [...active.values()].map(c => [c.user.id, c.scope, c.component, c.repositories,
       c.acceptance, c.dependencies]).sort((a, b) => a[0] - b[0]);
     revision.push('claims:' + createHash('sha256').update(JSON.stringify(claims)).digest('hex').slice(0, 20));
   }
-  const stage = issue.pull_request ? 'Needs issue' : contributors.length > 1 || collisions.size ? 'Overlap' :
+  const stage = prs.some(p => p.unavailable) ? 'Recheck' : issue.pull_request ? 'Needs issue' : contributors.length > 1 || collisions.size ? 'Overlap' :
     drafts ? 'Draft' : prs.length ? 'Review' : active.size ? 'Claimed' : 'Planning';
+  const bounded = value => value.length <= 850 ? value : value.slice(0, 830) + ' (truncated)';
   return {
-    Contributor: contributors.join(', ') || 'Unclaimed',
+    Contributor: bounded(contributors.join(', ')) || 'Unclaimed',
     Coordination: stage,
     'Work scope': plan?.scope || first?.scope || key(issue),
     Component: plan?.component || first?.component || issue.repo,
@@ -135,10 +136,10 @@ export function record(group) {
     'Acceptance criteria': plan?.acceptance || first?.acceptance || 'Confirm on the tracking issue',
     Dependencies: plan?.dependencies || first?.dependencies || 'Check before starting',
     Risk: risk,
-    'Active PRs': prs.map(key).join(', ') || 'None',
-    'Potential overlap': [...collisions].sort().join(', ') || (contributors.length > 1 ? 'Multiple contributors' : 'None'),
-    'Hosted CI': prs.map(p => key(p) + ': ' + p.ci).join('; ') || 'Not run',
-    Revision: revision.join(' ') || 'No active PR',
+    'Active PRs': bounded(prs.map(key).join(', ')) || 'None',
+    'Potential overlap': bounded([...collisions].sort().join(', ')) || (contributors.length > 1 ? 'Multiple contributors' : 'None'),
+    'Hosted CI': bounded(prs.map(p => key(p) + ': ' + p.ci).join('; ')) || 'Not run',
+    Revision: createHash('sha256').update(JSON.stringify(revision)).digest('hex'),
   };
 }
 
@@ -180,16 +181,24 @@ export async function discover(config, get = path => request(path, { token: proc
     for (const pr of await collect(get, root + '/pulls?state=open&base=' + branch)) {
       if (!config.actors.has(String(pr.user.id)) || pr.user.type !== 'User') continue;
       const url = root + '/pulls/' + pr.number;
-      const files = await collect(get, url + '/files');
-      const latest = await get(url);
-      if (pr.head.sha !== latest.head.sha || latest.base?.sha !== pr.base?.sha || latest.state !== 'open' || latest.base.ref !== branch) throw Error('PR changed during collection');
-      if (files.length !== latest.changed_files) throw Error('Incomplete file list');
-      const workflow = repo === 'DUMB_docs' ? 'deploy.yml' : 'ci.yml';
-      const runs = await get(root + '/actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + latest.head.sha);
-      const run = runs.workflow_runs.find(r => r.head_repository?.id === latest.head.repo?.id && r.head_branch === latest.head.ref);
-      prs.push({ ...latest, pull_request: true, repo, files: files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)),
-        ci: run?.conclusion || run?.status || 'Not run' });
+      try {
+        const files = await collect(get, url + '/files');
+        const latest = await get(url);
+        if (pr.head.sha !== latest.head.sha || latest.base?.sha !== pr.base?.sha || latest.state !== 'open' || latest.base.ref !== branch) throw Error('PR changed during collection');
+        if (files.length !== latest.changed_files) throw Error('Incomplete file list');
+        const workflow = repo === 'DUMB_docs' ? 'deploy.yml' : 'ci.yml';
+        const runs = await get(root + '/actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + latest.head.sha);
+        const run = runs.workflow_runs.find(r => r.head_repository?.id === latest.head.repo?.id && r.head_branch === latest.head.ref);
+        prs.push({ ...latest, pull_request: true, repo, files: files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)),
+          ci: run?.conclusion || run?.status || 'Not run' });
+      } catch {
+        prs.push({ ...pr, pull_request: true, repo, files: [], unavailable: true, ci: 'Unavailable' });
+      }
     }
   }
-  return { issues, groups: assemble(issues, prs, config) };
+  const groups = assemble(issues, prs, config);
+  if (prs.some(p => p.unavailable)) {
+    for (const entry of groups.values()) entry.collisions.add('Incomplete comparison');
+  }
+  return { issues, groups };
 }
