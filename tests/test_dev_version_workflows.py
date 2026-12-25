@@ -322,22 +322,55 @@ class DevVersionWorkflowTests(unittest.TestCase):
     def test_ci_checks_pinned_node_calculator_and_metadata_only_changes(self):
         events = workflow_events(self.ci)
         # Required PR checks must report even on documentation-only changes.
-        self.assertEqual(events["pull_request"], {"branches": ["dev", "master"]})
-        paths = events["push"]["paths"]
-        self.assertIn(".github/.release-please-manifest.json", paths)
-        self.assertIn(".github/release-please-config.json", paths)
-        self.assertIn("scripts/**", paths)
+        self.assertEqual(events["pull_request"]["branches"], ["dev", "master"])
+        self.assertNotIn("paths", events["pull_request"])
+        self.assertNotIn("paths-ignore", events["pull_request"])
+        self.assertEqual(
+            set(events["pull_request"]["types"]),
+            {"opened", "synchronize", "reopened", "ready_for_review", "labeled"},
+        )
+        self.assertEqual(events["push"], {"branches": ["dev", "master"]})
+        self.assertIn("workflow_dispatch", events)
         job = self.ci["jobs"]["dev-version-checks"]
         self.assertEqual(
             str(action_step(job, "actions/setup-node")["with"]["node-version"]), "24"
         )
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertIn("npm ci --prefix scripts/dev-version --ignore-scripts", runs)
-        self.assertIn("node --test scripts/issue-lifecycle.test.mjs", runs)
+        for suite in ("ci-routing", "issue-lifecycle", "delivery-board", "community"):
+            self.assertIn(f"node --test scripts/{suite}.test.mjs", runs)
         self.assertIn("npm test --prefix scripts/dev-version", runs)
         self.assertIn(
             "npm audit --prefix scripts/dev-version --audit-level=moderate", runs
         )
+
+    def test_ci_only_gates_runtime_steps_and_preserves_security_and_matrix(self):
+        job = self.ci["jobs"]["python-checks"]
+        self.assertEqual(job["strategy"]["matrix"]["python-version"], ["3.11", "3.12"])
+        self.assertEqual(job["name"], "Python ${{ matrix.python-version }}")
+        self.assertEqual(job["steps"][0]["name"], "Validate coverage plan")
+        conditional = {
+            step["name"]: step["if"] for step in job["steps"] if "if" in step
+        }
+        self.assertEqual(
+            conditional,
+            {
+                name: "needs.route.outputs.profile != 'quick'"
+                for name in (
+                    "Install test system dependencies",
+                    "PHP conversion compatibility",
+                    "Unit tests",
+                    "Root Audiobookshelf build ownership regressions",
+                )
+            },
+        )
+        runs = [step.get("run") for step in job["steps"]]
+        for command in (
+            "make security",
+            "poetry run python scripts/verify_project.py",
+            "poetry run python -m unittest discover -s tests",
+        ):
+            self.assertIn(command, runs)
 
 
 if __name__ == "__main__":
