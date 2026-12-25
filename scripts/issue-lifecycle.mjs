@@ -258,6 +258,10 @@ export function update(mode, number, readyAt, request = api, sha) {
     if (mode === 'intake') {
       // Assignment can promote Backlog to Todo. Never reset active triage.
       request(endpoint + '/assignees', '-f', 'assignees[]=' + process.env.GITHUB_REPOSITORY_OWNER);
+      if (!issue.issueType && !issue.labels.nodes.length &&
+          (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || Number(process.env.GITHUB_RUN_ATTEMPT) > 1)) {
+        console.log('::warning::Issue intake did not infer a type on replay. Check the issue type and labels manually.');
+      }
     }
     if (process.env.GITHUB_EVENT_NAME !== 'issues') return;
     if (mode === 'typed' && issue.issueType?.name !== 'Feature') return;

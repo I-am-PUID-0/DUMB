@@ -117,3 +117,17 @@ test('reject a mismatched event file before sending any request', async () => {
   }
   assert.equal(reads, 0);
 });
+
+test('unfilled placeholders are not scope or companion details; command results can be pending', () => {
+  const pr = fixture().pull_request;
+  for (const sample of ['pending', 'PENDING.', 'TODO', 'TBA', 'tbd', 'N/A', 'None', 'unknown', '...']) {
+    for (const field of ['saved setup', 'None – backend only']) {
+      const body = pr.body.replace(field, sample);
+      assert.match(summary({ ...pr, body }, []), /Unassessed/);
+    }
+  }
+  const waiting = assess({ ...pr, body: pr.body.replace('make verify: pass', 'make verify: pending') }, []);
+  assert.deepEqual(waiting.gaps, []);
+  assert.ok(waiting.advice.some(line => line.includes('validation gaps')));
+  assert.deepEqual(assess(pr, []).gaps, []);
+});

@@ -26,14 +26,14 @@ function handoff(text, head, gate, draft) {
     const line = fields[index] || '';
     const prefix = name + ': ';
     const value = line.startsWith(prefix) ? line.slice(prefix.length).trim() : '';
-    if (!value || /[<>\x60\x00-\x1f]|~~~/.test(value) || /^(?:tbd|todo|n\/a|[-.]+)$/i.test(value)) {
+    if (!value || /[<>\x60\x00-\x1f]|~~~/.test(value) || /^(?:tbd|tba|todo|pending|unknown|n\/a|not yet|[-.]+)[.!]?$/i.test(value) ||
+        (name !== 'Blockers' && /^none[.!]?$/i.test(value))) {
       gaps.push('Use a plain ' + name + ' field on line ' + (index + 2) + '.');
       return '';
     }
     return value;
   });
-  const [, companions, sha, checks, blockers] = values;
-  if (/^none$/i.test(companions)) gaps.push('Explain why no companion change is needed.');
+  const [, , sha, checks, blockers] = values;
   if (sha.toLowerCase() !== head) gaps.push('Record the full tested SHA of the current head.');
 
   const results = new Map();

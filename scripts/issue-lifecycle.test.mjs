@@ -513,3 +513,22 @@ test('Bug intake retries only an unfinished label write and never hints or overr
   assert.equal(writes.filter(([, value]) => value === 'type=Bug').length, 1);
   assert.deepEqual(comments, []);
 });
+
+test('an interrupted untyped intake asks for manual triage without repeating title inference', t => {
+  const current = { ...issue('Todo'), title: '[BUG] untrusted issue title' };
+  const { comments, writes, request } = publication(t, current);
+  const log = t.mock.method(console, 'log', () => {});
+  for (const [event, attempt] of [['issues', '2'], ['workflow_dispatch', '1']]) {
+    process.env.GITHUB_EVENT_NAME = event;
+    process.env.GITHUB_RUN_ATTEMPT = attempt;
+    update('intake', 12, undefined, request);
+  }
+  assert.equal(log.mock.calls.length, 2);
+  for (const call of log.mock.calls) {
+    assert.match(call.arguments[0], /^::warning::Issue intake/);
+    assert.doesNotMatch(call.arguments[0], /untrusted/);
+  }
+  assert.equal(writes.length, 2);
+  assert.ok(writes.every(([path]) => path.endsWith('/assignees')));
+  assert.deepEqual(comments, []);
+});
