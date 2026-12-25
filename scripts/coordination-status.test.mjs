@@ -88,7 +88,7 @@ test('only a fresh local issue is updated, then read back before acknowledging',
 test('ignore cross-repo, duplicate, stale, delivered or unsafe proposals', async () => {
   const reject = async (rows, data = issue, pull = pr) => {
     const get = async url => url === path ? data : url.includes('comments?') ? data.discussion : pull;
-    assert.deepEqual(await applyBatch('dmbdb', rows, get, assert.fail), []);
+    assert.deepEqual(await applyBatch('dmbdb', rows, get, assert.fail, assert.fail), []);
   };
   await reject([row, row]);
   for (const delta of [{ after: 'Done' }, { repo: 'DUMB_docs' }, { number: '../99' }, { author: 3 },
@@ -145,4 +145,64 @@ test('annotation and failure diagnostics contain no response text or tokens', as
   const { patch } = localClient('dmbdb', 'fixture', async () => { throw Error('private text'); });
   await assert.rejects(patch(path, 'In review'), /^Error: GitHub PATCH issues request failed$/);
   publish([], line => assert.equal(line, '::notice title=DUMB coordination v1::coord-v1:W10'));
+});
+
+test('a newer no-op cannot hide a trusted earlier receipt, and no older proposal can execute', async () => {
+  const receipt = { id: 'issue', after: 'In progress', updated: 'two', origin: row.origin };
+  const f = feed();
+  const repository = { full_name: 'I-am-PUID-0/dmbdb' };
+  const earlier = { ...f.run, head_repository: repository, repository, path: '.github/workflows/coordination-status.yml' };
+  const latest = { ...earlier, id: 7 };
+  const get = async url => {
+    if (url.includes('workflow')) return { workflow_runs: [latest, earlier] };
+    if (url.endsWith('/actions/runs/3')) return earlier;
+    if (url.endsWith('/jobs')) {
+      const old = url.includes('/runs/3/');
+      return { jobs: [{ ...f.job, name: 'status', id: old ? 2 : 8, run_id: old ? 3 : 7 }] };
+    }
+    if (url.includes('/annotations?')) {
+      let message;
+      publish(url.includes('/2/') ? [receipt] : [], line => { message = line.split('::').at(-1); });
+      return [{ ...f.notes[0], message }];
+    }
+    if (url.includes('/check-runs/')) return { ...f.check, name: 'status' };
+    assert.fail('Unexpected URL');
+  };
+  assert.deepEqual(await readBatch('dmbdb', get, now), [receipt]);
+  earlier.run_attempt = 2;
+  assert.deepEqual(await readBatch('dmbdb', get, now), []);
+  const superseded = async path => path.includes('workflow') ?
+    { workflow_runs: [{ ...f.run, id: 7, status: 'in_progress' }, f.run] } : f.get(path);
+  assert.deepEqual(await readBatch('DUMB', superseded, now), []);
+});
+
+test('failed rows warn but cannot discard previously confirmed receipts', async () => {
+  const warnings = [];
+  let saved;
+  const get = async url => {
+    if (url === path) return saved || issue;
+    if (url.includes('/issues/16')) throw Error('untrusted text');
+    if (url.includes('/comments?')) return issue.discussion;
+    return pr;
+  };
+  const patch = async () => (saved = { ...issue, updated_at: 'two', status: { name: row.after } });
+  const received = await applyBatch('dmbdb', [row, { ...row, number: 16 }], get, patch, line => warnings.push(line));
+  assert.deepEqual(received, [{ id: 'issue', origin: row.origin, updated: 'two', after: row.after }]);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /#16/);
+  assert.doesNotMatch(warnings[0], /untrusted text/);
+});
+
+test('native manual status label cancels a published proposal even during the final read', async () => {
+  let calls = 0, writes = 0;
+  const get = async url => {
+    if (url === path) return ++calls === 1 ? issue : { ...issue, labels: [{ name: 'Manual Status' }] };
+    return url.includes('comments?') ? issue.discussion : pr;
+  };
+  const warnings = [];
+  const received = await applyBatch('dmbdb', [row], get, () => { writes++; }, line => warnings.push(line));
+  assert.equal(calls, 2);
+  assert.equal(writes, 0);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(received, []);
 });

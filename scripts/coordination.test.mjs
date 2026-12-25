@@ -464,7 +464,7 @@ test('merged companions survive partial withdrawal; detached PRs are not merges'
   await reconcile(api, board, data(), config, { ...options, merged: (refs, id) => handoffState(refs, id, config, lookup) });
   assert.equal(valueOf(item, 'Status'), 'In progress');
   const open = body => handoffState('DUMB#15', 'DUMB#12', config, async () => ({ state: 'open', merged: false, body }));
-  assert.equal(await open('Refs #33'), false);
+  assert.equal(await open('Refs #33'), 'manual');
   assert.equal(await open('Refs #12'), 'unresolved');
 });
 
@@ -537,7 +537,8 @@ test('no writes to stale, closed, unrelated or delivered issues; recheck after a
   const initial = { ...issue, state: 'open', status: { name: 'Todo' } };
   const env = { DUMB_ISSUES_TOKEN: 'local' };
   for (const diff of [{ state: 'closed' }, { node_id: 'other' }, { pull_request: {} },
-    { status: { name: 'Backlog' } }, { labels: [{ name: 'Merged to dev' }] }]) {
+    { status: { name: 'Backlog' } }, { labels: [{ name: 'Merged to dev' }] },
+    { labels: [{ name: 'manual status' }] }]) {
     const move = statusWriter(env, async (_, options) => {
       assert.equal(options.method, undefined);
       return { ...initial, ...diff };
@@ -671,4 +672,25 @@ test('withdrawal of a claim-only companion can be acknowledged before a new clai
   assert.equal(out[0].after, 'In progress');
   const lookup = async () => ({ state: 'open', merged: false, body: 'Refs #44' });
   assert.equal(await handoffState('dmbdb#15', 'dmbdb#12', config, lookup), 'manual');
+});
+
+test('a detached open PR cannot demote an issue and disable a queued delivery', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(group()), config, options);
+  const get = async () => ({ state: 'open', merged: false, body: 'Refs #999' });
+  await reconcileBoard(api, board, data(), config, { ...options, writer: assert.fail,
+    merged: (refs, id) => handoffState(refs, id, config, get) });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+  assert.equal(valueOf(item, 'Progress origin'), 'Manual');
+});
+
+test('manual status suppresses proposals while preserving active work', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.issue = { ...issue, labels: [{ name: 'Manual Status' }] };
+  await reconcileBoard(api, board, data(g), config, { ...options, writer: assert.fail, enqueue: assert.fail });
+  assert.equal(valueOf(item, 'Progress origin'), undefined);
+  assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
 });

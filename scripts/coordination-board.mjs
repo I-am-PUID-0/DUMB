@@ -224,11 +224,11 @@ export async function handoffState(refs, id, config, get) {
       // A confirmed detached open PR is not a merge. A reattached or
       // owner-pinned PR requires fresh discovery before any rollback.
       if (references({ repo, body: pr.body }).has(id) || config.plan[id]?.prs.includes(value)) unresolved = true;
-      else if (!id.startsWith('DUMB#')) detached = true;
+      else detached = true;
     } else if (pr.state !== 'closed' || pr.merged !== false) unresolved = true;
   }
-  // Companion writers cannot safely withdraw an open, detached PR from
-  // a delayed snapshot. Keep native status under maintainer control.
+  // Even a detached PR can merge after our last read. Do not withdraw
+  // through an open PR and make a delivery job ineligible.
   return unresolved ? 'unresolved' : detached ? 'manual' : false;
 }
 
@@ -249,7 +249,7 @@ export function statusWriter(env, send = request) {
     return async (before, after) => {
       if (!openStatuses.has(before) || !openStatuses.has(after)) throw Error('Unsafe issue status');
       const latest = await send(path, { token });
-      if (!matches(latest, before)) return false;
+      if (!matches(latest, before) || latest.labels.some(l => l.name.toLowerCase() === 'manual status')) return false;
       // Never turn a later delivery into unfinished work during a rollback.
       if (!(restoreDelivery && after === 'In review') && latest.labels.some(l =>
         ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name))) return false;
@@ -402,12 +402,12 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const outcome = await merged(handoff, id);
       if (outcome === 'unresolved') continue;
       if (outcome) {
-        if (outcome === 'manual') report(id + ': detached companion PR; confirm withdrawal manually');
+        if (outcome === 'manual') report(id + ': detached open PR; confirm withdrawal manually');
         delete patch.Status;
         patch['Progress origin'] = 'Manual';
       }
     }
-    if (group.prs.some(pr => pr.unavailable)) {
+    if (group.prs.some(pr => pr.unavailable) || issue.labels.some(l => l.name.toLowerCase() === 'manual status')) {
       delete patch.Status;
       delete patch['Progress origin'];
     }

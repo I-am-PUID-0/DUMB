@@ -263,6 +263,19 @@ a change. The next register sync checks the receipt. If the source changed,
 wait for the next sync rather than replaying an old run. Owner dispatches
 must use the default branch. Use a fresh run, not a rerun.
 
+To pause a coordination move, add the **manual status** label to the issue
+first. Each local writer checks it before writing. A project-only edit to
+Progress origin cannot revoke an already published proposal: the companion
+cannot read the project and may act until a newer register run supersedes
+the proposal or its 55-minute window expires. Keep the label until a new
+sync completes and any local status run finishes. This affects coordination,
+not release handling. Detached open PRs require manual withdrawal.
+
+A failed row is reported separately and cannot erase another issue's
+confirmed receipt. The register checks up to eight recent companion runs
+within four hours, including runs before a later no-op. A receipt must
+still match the exact issue revision, transition and current board state.
+
 After an interrupted status update, compare the issue with the project and
 check whether a maintainer moved it. Ambiguous changes stay manual. Only
 for a verified draft originally promoted from Todo to In progress, the
