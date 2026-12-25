@@ -16,6 +16,11 @@ on:
 
 permissions: {}
 
+# Never supersede a pending delivery job. Pull requests cannot occupy this queue.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'dumb-delivery-board' }}
+  queue: max
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -38,8 +43,8 @@ jobs:
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
       github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
     concurrency:
-      group: dumb-delivery-board
-      cancel-in-progress: false
+      group: dumb-delivery-issues
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

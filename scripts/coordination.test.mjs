@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assemble, configuration, claims, discover, progress, record, references } from './coordination.mjs';
+import { assemble, ciResult, configuration, claims, discover, progress, record, references } from './coordination.mjs';
 import { authorize, changes, reconcile, setup } from './coordination-board.mjs';
 
 const config = configuration({ GITHUB_REPOSITORY_OWNER_ID: '1', COORDINATION_ACTORS: '2,3' });
@@ -79,6 +79,8 @@ test('draft, review, abandonment, owner override and delivery are distinct', () 
 test('never infers approval from CI; revisions invalidate stale manual evidence but do not lower risk', () => {
   const g = group();
   const current = { ...changes(g, {}, '1'), Risk: 'Critical', Verification: 'Passed', 'Maintainer review': 'Accepted' };
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': current.Revision, Verification: 'Passed', 'Maintainer review': 'Accepted' });
   assert.deepEqual(changes(g, current, '1'), {});
   g.prs = [{ ...pr, head: { sha: 'b'.repeat(40) }, ci: 'success' }];
   const patch = changes(g, current, '1');
@@ -252,11 +254,12 @@ test('interrupted status transitions can finish and restore on abandonment', asy
     await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
     await reconcile(api, board, data(g), config, options);
     assert.equal(valueOf(item, 'Status'), 'In review');
-    assert.equal(valueOf(item, 'Progress origin'), 'Todo>In review');
+    const ambiguous = failure === 'Progress origin';
+    assert.equal(valueOf(item, 'Progress origin'), ambiguous ? 'Manual' : 'Todo>In review');
     await reconcile(api, board, data(), config, options);
-    assert.equal(valueOf(item, 'Status'), 'Todo');
+    assert.equal(valueOf(item, 'Status'), ambiguous ? 'In review' : 'Todo');
     assert.equal(valueOf(item, 'Coordination'), 'Inactive');
-    assert.equal(valueOf(item, 'Progress origin'), undefined);
+    assert.equal(valueOf(item, 'Progress origin'), ambiguous ? 'Manual' : undefined);
     const plan = { risk: 'High', scope: 'revisit', prs: [] };
     const reopened = assemble([issue], [], { ...config, plan: { 'DUMB#12': plan } });
     await reconcile(api, board, { issues: [issue], groups: reopened }, config, options);
@@ -273,7 +276,10 @@ test('retire a superseded standalone PR without touching project status', async 
   await reconcile(api, board, { issues: [], groups }, config, options);
   assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
   writes.length = 0;
-  await reconcile(api, board, data(), config, options);
+  const source = { ...data(), snapshots: new Map([['pr', pr]]) };
+  await reconcile(api, board, source, { ...config, validate: async () => false }, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  await reconcile(api, board, source, config, options);
   assert.equal(valueOf(item, 'Coordination'), 'Inactive');
   assert.ok(writes.every(w => w.fieldId !== 'status'));
 });
@@ -300,4 +306,52 @@ test('a concurrent edit stops subsequent writes; evidence predating a revision e
   }
   await reconcile(api, board, data(group()), config, options);
   assert.equal(valueOf(item, 'Maintainer review'), 'Pending');
+});
+
+test('a maintainer can restore the previous automatic scope', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.plan = { scope: 'alpha' };
+  await reconcile(api, board, data(g), config, options);
+  g.plan.scope = 'beta';
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Work scope'), 'beta');
+  item.fieldValues.nodes.find(v => v.field.name === 'Work scope').text = 'alpha';
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Work scope'), 'alpha');
+});
+
+test('an old decision saved after the new revision cannot carry over', () => {
+  const g = group();
+  const current = changes(g, {}, '1');
+  const old = current.Revision;
+  g.prs = [{ ...pr, head: { sha: '1'.repeat(40) } }];
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': old, Verification: 'Passed', 'Maintainer review': 'Accepted' });
+  const patch = changes(g, current, '1');
+  assert.equal(patch.Verification, 'Pending');
+  assert.equal(patch['Maintainer review'], 'Pending');
+});
+
+test('different base, PR or missing attribution never attests to the current head', () => {
+  const change = { ...pr, base: { sha: 'base', ref: 'dev', repo: { id: 5 } }, head: { sha: 'head', ref: 'topic', repo: { id: 8 } } };
+  const run = { event: 'pull_request', head_sha: 'head', head_branch: 'topic', head_repository: { id: 8 },
+    pull_requests: [change], conclusion: 'success' };
+  assert.equal(ciResult([run], change), 'success');
+  for (const entry of [{ number: 16 }, { base: { ...change.base, sha: 'other' } }, { base: { ...change.base, ref: 'master' } }]) {
+    assert.equal(ciResult([{ ...run, pull_requests: [{ ...change, ...entry }] }], change), 'Unattributed');
+  }
+  assert.equal(ciResult([{ ...run, pull_requests: [] }], change), 'Unattributed');
+});
+
+test('an unavailable PR does not leave its earlier coordination stage visible', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  await reconcile(api, board, data(g), config, options);
+  g.prs = [{ ...pr, unavailable: true }];
+  await reconcile(api, board, data(g), { ...config, validate: async () => false }, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Recheck');
+  assert.equal(valueOf(item, 'Status'), 'In progress');
 });

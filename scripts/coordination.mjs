@@ -80,12 +80,14 @@ export function assemble(issues, prs, config) {
   }
   for (const pr of prs) {
     const pinned = assignments.get(key(pr));
-    const ids = pinned ? [pinned] : [...references(pr)];
+    // A PR placeholder reserves scope only until a real issue is supplied.
+    const placeholder = pinned && prs.find(p => key(p) === pinned);
+    const ids = pinned && !placeholder ? [pinned] : [...references(placeholder || pr)];
     // Unrelated references do not let someone take over another person's work.
     const anchor = issues.find(issue => ids.length === 1 && ids.includes(key(issue)) &&
       (issue.user.id === pr.user.id || String(pr.user.id) === config.maintainer ||
-       groups.get(key(issue))?.active.has(pr.user.id) || pinned));
-    const track = anchor || (pinned && prs.find(p => key(p) === pinned)) || pr;
+       groups.get(key(issue))?.active.has(pr.user.id) || (pinned && !placeholder)));
+    const track = anchor || placeholder || pr;
     const id = key(track);
     if (!groups.has(id)) groups.set(id, { issue: track, plan: config.plan[id], active: new Map(), prs: [] });
     groups.get(id).prs.push(pr);
@@ -124,6 +126,7 @@ export function record(group) {
       c.acceptance, c.dependencies]).sort((a, b) => a[0] - b[0]);
     revision.push('claims:' + createHash('sha256').update(JSON.stringify(claims)).digest('hex').slice(0, 20));
   }
+  if (plan) revision.push('plan:' + JSON.stringify(plan));
   const stage = prs.some(p => p.unavailable) ? 'Recheck' : issue.pull_request ? 'Needs issue' : contributors.length > 1 || collisions.size ? 'Overlap' :
     drafts ? 'Draft' : prs.length ? 'Review' : active.size ? 'Claimed' : 'Planning';
   const bounded = value => value.length <= 850 ? value : value.slice(0, 830) + ' (truncated)';
@@ -169,8 +172,17 @@ async function collect(get, path) {
   }
 }
 
+export function ciResult(runs, pr) {
+  const run = runs.find(r => r.event === 'pull_request' && r.head_sha === pr.head.sha &&
+    r.head_repository?.id === pr.head.repo?.id && r.head_branch === pr.head.ref &&
+    r.pull_requests?.some(link => link.number === pr.number &&
+      link.base?.repo?.id === pr.base.repo.id && link.base.ref === pr.base.ref && link.base.sha === pr.base.sha));
+  if (!run) return runs.length ? 'Unattributed' : 'Not run';
+  return run.conclusion || run.status || 'Not run';
+}
+
 export async function discover(config, get = path => request(path, { token: process.env.PROJECT_VOTES_TOKEN })) {
-  const issues = [], prs = [];
+  const issues = [], prs = [], snapshots = new Map();
   for (const [repo, branch] of Object.entries(bases)) {
     const root = 'repos/' + owner + '/' + repo;
     for (const issue of await collect(get, root + '/issues?state=open')) {
@@ -179,26 +191,28 @@ export async function discover(config, get = path => request(path, { token: proc
       issues.push({ ...issue, repo, discussion });
     }
     for (const pr of await collect(get, root + '/pulls?state=open&base=' + branch)) {
+      snapshots.set(pr.node_id, { ...pr, repo, pull_request: true });
       if (!config.actors.has(String(pr.user.id)) || pr.user.type !== 'User') continue;
       const url = root + '/pulls/' + pr.number;
+      let latest = pr;
       try {
         const files = await collect(get, url + '/files');
-        const latest = await get(url);
+        latest = await get(url);
         if (pr.head.sha !== latest.head.sha || latest.base?.sha !== pr.base?.sha || latest.state !== 'open' || latest.base.ref !== branch) throw Error('PR changed during collection');
         if (files.length !== latest.changed_files) throw Error('Incomplete file list');
         const workflow = repo === 'DUMB_docs' ? 'deploy.yml' : 'ci.yml';
         const runs = await get(root + '/actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + latest.head.sha);
-        const run = runs.workflow_runs.find(r => r.head_repository?.id === latest.head.repo?.id && r.head_branch === latest.head.ref);
         prs.push({ ...latest, pull_request: true, repo, files: files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)),
-          ci: run?.conclusion || run?.status || 'Not run' });
+          ci: ciResult(runs.workflow_runs, latest) });
       } catch {
-        prs.push({ ...pr, pull_request: true, repo, files: [], unavailable: true, ci: 'Unavailable' });
+        prs.push({ ...latest, pull_request: true, repo, files: [], unavailable: true, ci: 'Unavailable' });
       }
     }
   }
+  for (const pr of prs) snapshots.set(pr.node_id, pr);
   const groups = assemble(issues, prs, config);
   if (prs.some(p => p.unavailable)) {
     for (const entry of groups.values()) entry.collisions.add('Incomplete comparison');
   }
-  return { issues, groups };
+  return { issues, groups, snapshots };
 }

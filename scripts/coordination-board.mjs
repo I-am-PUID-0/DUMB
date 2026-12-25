@@ -13,14 +13,14 @@ const selections = {
 };
 const textFields = ['Contributor', 'Component', 'Work scope', 'Affected repositories',
   'Acceptance criteria', 'Dependencies', 'Active PRs', 'Revision', 'Potential overlap',
-  'Hosted CI', 'Progress origin', 'Scope fingerprint'];
+  'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision'];
 const views = [
   ['Coordination', 'is:open has:contributor -coordination:Inactive',
     ['Title', 'Contributor', 'Component', 'Work scope', 'Coordination', 'Status', 'Risk',
       'Affected repositories', 'Active PRs', 'Potential overlap', 'Dependencies', 'Acceptance criteria']],
   ['Review queue', 'is:open has:contributor -coordination:Inactive,Planning,Claimed',
     ['Title', 'Contributor', 'Risk', 'Verification', 'Maintainer review', 'Hosted CI',
-      'Coordination', 'Active PRs', 'Revision', 'Acceptance criteria', 'Potential overlap']],
+      'Coordination', 'Active PRs', 'Revision', 'Reviewed revision', 'Acceptance criteria', 'Potential overlap']],
 ];
 const colors = { Low: 'GREEN', Medium: 'YELLOW', High: 'ORANGE', Critical: 'RED',
   Failed: 'RED', Passed: 'GREEN', Accepted: 'GREEN', Overlap: 'ORANGE', 'Changes requested': 'RED' };
@@ -136,7 +136,7 @@ const manual = ['Component', 'Work scope', 'Acceptance criteria', 'Dependencies'
 const digest = value => createHash('sha256').update(value || '').digest('hex').slice(0, 24);
 
 // Record both expected values before a field update. After an interruption
-// we own either value, but a different maintainer edit always wins.
+// we recognize either value until the scope fields have all been written.
 function scopeIntent(current, desired) {
   let saved;
   try { saved = JSON.parse(current['Scope fingerprint'] || '[]'); } catch { saved = null; }
@@ -148,7 +148,8 @@ function scopeIntent(current, desired) {
       delete desired[name];
       return null;
     }
-    return previous?.[1] === next ? previous : [was, next];
+    if (was === next) return [next];
+    return [was, next];
   });
   return JSON.stringify(intent);
 }
@@ -159,7 +160,9 @@ function progressPatch(group, current, maintainer) {
   const pending = /^pending:(Todo|Backlog|In progress)>(Todo|Backlog|In progress|In review)>(Todo|Backlog|In progress|In review)$/.exec(origin);
   if (pending) {
     const [, base, before, after] = pending;
-    if (status !== before && status !== after) return { 'Progress origin': 'Manual' };
+    // If the final acknowledgement was lost we cannot tell an automated
+    // change from a human moving to the same target. Keep human ownership.
+    if (status !== before || status === after) return { 'Progress origin': 'Manual' };
     origin = status === base ? '' : base + '>' + status;
   }
   const step = progress(group, origin, status, maintainer);
@@ -175,9 +178,11 @@ export function changes(group, current, maintainer, stale = []) {
   const revised = current.Revision !== desired.Revision || current.Contributor !== desired.Contributor ||
     intent !== current['Scope fingerprint'];
   for (const name of ['Verification', 'Maintainer review']) {
-    if (revised || stale.includes(name) || !current[name]) result[name] = 'Pending';
+    const positive = ['Accepted', 'Passed'].includes(current[name]);
+    if (revised || stale.includes(name) || !current[name] ||
+        (positive && current['Reviewed revision'] !== desired.Revision)) result[name] = 'Pending';
   }
-  if (current['Scope fingerprint'] !== intent) result['Scope fingerprint'] = intent;
+  if (current['Scope fingerprint'] !== intent || JSON.parse(intent).some(pair => pair?.length === 2)) result['Scope fingerprint'] = intent;
   for (const [name, value] of Object.entries(desired)) {
     if (name === 'Risk' && selections.Risk.indexOf(current.Risk) > selections.Risk.indexOf(value)) continue;
     if (current[name] !== value) result[name] = value;
@@ -232,8 +237,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     const repo = item.content.repository?.nameWithOwner;
     if (!found && (item.content.__typename !== 'PullRequest' ||
         !Object.keys(bases).some(r => repo === owner + '/' + r))) continue;
-    const issue = found || { node_id: item.content.id, pull_request: true, labels: [], repo: repo.split('/')[1],
-      number: item.content.number };
+    const issue = found || source.snapshots?.get(item.content.id);
+    if (!issue || issue.unavailable) continue;
     source.groups.set(issue.repo + '#' + issue.number, { issue, retiring: true, prs: [], active: new Map(), collisions: new Set() });
   }
   for (const [id, group] of source.groups) {
@@ -277,7 +282,18 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         edits.push(['Progress origin', patch['Progress origin'] || '']);
       }
     }
-    if (config.validate && !(group.retiring && issue.pull_request) && !await config.validate(group)) {
+    if (patch['Scope fingerprint'] && JSON.parse(patch['Scope fingerprint']).some(pair => pair?.length === 2)) {
+      const settled = JSON.stringify(JSON.parse(patch['Scope fingerprint']).map(pair => pair && [pair.at(-1)]));
+      const at = edits.findIndex(([name]) => ['Revision', 'Coordination', 'Status'].includes(name));
+      edits.splice(at < 0 ? edits.length : at, 0, ['Scope fingerprint', settled]);
+    }
+    if (config.validate && !await config.validate(group)) {
+      if (group.prs.some(pr => pr.unavailable) && !retiring) {
+        const latest = await fresh(item.id);
+        if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) {
+          await write(item.id, 'Coordination', 'Recheck');
+        }
+      }
       report(id + ': source changed; refresh on next sync');
       continue;
     }
@@ -285,6 +301,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     for (const [name, value] of edits) {
       // No atomic compare-and-set exists. Re-read before every write,
       // taking our own completed operations into account.
+      if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
           (name === 'Status' && config.validate && !await config.validate(group))) {
@@ -321,7 +338,9 @@ if (import.meta.main) {
   const api = async (query, variables) => {
     // Initial setup writes many independent fields. Keep well below GitHub's
     // secondary content-creation limit and let an interrupted run resume.
-    if (query.startsWith('mutation')) await new Promise(resolve => setTimeout(resolve, 900));
+    if (query.startsWith('mutation') && !query.startsWith('mutation Update(')) {
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }
     const response = await request('graphql', { token, method: 'POST', body: { query, variables } });
     if (response.errors?.length || !response.data) throw Error('Project operation failed: ' + query.split('(')[0] +
       ' (' + (response.errors?.[0]?.type || 'unknown') + ')');
@@ -336,6 +355,7 @@ if (import.meta.main) {
     }
     return false;
   };
+  config.throttle = () => new Promise(resolve => setTimeout(resolve, 900));
   config.validate = async group => {
     for (const item of [group.issue, ...group.prs]) {
       const kind = item.pull_request ? 'pulls' : 'issues';
