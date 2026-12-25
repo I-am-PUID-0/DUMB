@@ -228,9 +228,47 @@ export async function handoffState(refs, id, config, get) {
   return unresolved ? 'unresolved' : false;
 }
 
-export async function reconcile(api, board, source, config, { apply, report, merged }) {
+// A Projects-only credential cannot change the native issue. GitHub silently
+// reverses such board moves. Keep the two permission boundaries separate.
+const openStatuses = new Set(['Todo', 'Backlog', 'In progress', 'In review']);
+export function statusWriter(env, send = request) {
+  return (issue, restoreDelivery = false) => {
+    const { repo, number, node_id: id } = issue;
+    if (!Object.hasOwn(bases, repo) || !Number.isSafeInteger(number) || number <= 0 ||
+        !id || issue.pull_request) throw Error('Invalid tracking issue');
+    const token = repo === 'DUMB' ? env.DUMB_ISSUES_TOKEN : env.COMPANION_ISSUES_TOKEN;
+    if (!token) return;
+    const path = 'repos/' + owner + '/' + repo + '/issues/' + number;
+    const matches = (row, value) => row.node_id === id && row.state === 'open' &&
+      !row.pull_request && row.status?.name === value;
+    return async (before, after) => {
+      if (!openStatuses.has(before) || !openStatuses.has(after)) throw Error('Unsafe issue status');
+      const latest = await send(path, { token });
+      if (!matches(latest, before)) return false;
+      // Never turn a later delivery into unfinished work during a rollback.
+      if (!(restoreDelivery && after === 'In review') && latest.labels.some(l =>
+        ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name))) return false;
+      const result = await send(path, { token, method: 'PATCH', body: { status: after } });
+      return matches(result, after) && matches(await send(path, { token }), after);
+    };
+  };
+}
+
+export async function reconcile(api, board, source, config, { apply, report, merged, writer }) {
   const { project, fields } = board;
   const rows = await existing(api, project);
+  let writerFailed = false;
+  const transition = async (move, before, after, id) => {
+    try {
+      return await move(before, after);
+    } catch {
+      // Preserve intent and finish unrelated rows, then fail the run. Never
+      // forward upstream response text into the public workflow log.
+      report(id + ': issue writer failed; preserving progress for retry');
+      writerFailed = true;
+      return false;
+    }
+  };
   const fresh = async id => {
     const { node } = await api(readItem, { id });
     if (node?.project?.id !== project || node.isArchived || node.content?.state !== 'OPEN') return;
@@ -238,7 +276,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
   };
   const write = async (itemId, name, value) => {
     const field = fields[name];
-    if (!field?.id) throw Error('No field: ' + name);
+    if (!field?.id || name === 'Status') throw Error('Not a writable register field: ' + name);
     const input = { projectId: project, itemId, fieldId: field.id };
     if (value === '') {
       await api(clear, { input });
@@ -246,9 +284,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     if (field.dataType === 'SINGLE_SELECT') {
       const option = field.options.find(o => o.name === value);
-      if (!option || (name === 'Status' && !['In progress', 'In review', 'Todo', 'Backlog'].includes(value))) {
-        throw Error('Unrecognized or unsafe project status');
-      }
+      if (!option) throw Error('Unrecognized project field option');
       input.value = { singleSelectOptionId: option.id };
     } else {
       if (field.dataType !== 'TEXT' || value.length > 900) throw Error('Invalid text for ' + name);
@@ -341,6 +377,13 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       delete patch.Status;
       delete patch['Progress origin'];
     }
+    const move = patch.Status && writer?.(issue, Boolean(interrupted && delivered));
+    if (patch.Status && !move) {
+      report(id + ': native status requires a repository issue writer; keeping register metadata');
+      if (abandoning || interrupted || retiring) continue;
+      delete patch.Status;
+      delete patch['Progress origin'];
+    }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
     if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
@@ -349,17 +392,21 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
     }
     if (!edits.length || !apply) continue;
-    // The last field makes a retirement visible only after progress recovery.
-    const order = name => ({ 'Progress origin': 2, Status: 1, 'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
+    // Publish active PRs even if native status sync stalls. On withdrawal
+    // keep the previous handoff visible until recovery is complete.
+    const progressFirst = retiring || abandoning || interrupted;
+    const order = name => ({ 'Progress origin': progressFirst ? 2 : 7, Status: progressFirst ? 1 : 6,
+      'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
     edits.sort(([a], [b]) => order(a) - order(b));
     if (!interrupted && patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
     if (patch.Status && !interrupted) {
       const saved = current['Progress origin']?.replace(/^pending:/, '').split('>')[0] || current.Status;
       const intent = abandoning ? 'withdraw:' : 'pending:' + saved + '>';
-      edits.unshift(['Progress origin', intent + current.Status + '>' + patch.Status]);
-      if (!edits.some(([name], i) => i > 0 && name === 'Progress origin')) {
-        edits.push(['Progress origin', patch['Progress origin'] || '']);
+      const index = edits.findIndex(([name]) => name === 'Status');
+      if (!edits.some(([name]) => name === 'Progress origin')) {
+        edits.splice(index + 1, 0, ['Progress origin', patch['Progress origin'] || '']);
       }
+      edits.splice(index, 0, ['Progress origin', intent + current.Status + '>' + patch.Status]);
     }
     if (patch['Scope fingerprint'] && JSON.parse(patch['Scope fingerprint']).some(pair => pair?.length === 2)) {
       const settled = JSON.stringify(JSON.parse(patch['Scope fingerprint']).map(pair => pair && [pair.at(-1)]));
@@ -390,18 +437,44 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         report(id + ': card changed; refresh on next sync');
         break;
       }
-      await write(item.id, name, value);
+      if (name === 'Status') {
+        if (!await transition(move, current.Status, value, id)) {
+          complete = false;
+          report(id + ': native status not confirmed; refresh on next sync');
+          break;
+        }
+      } else await write(item.id, name, value);
       if (value === '') delete expected[name];
       else expected[name] = value;
-      if (name === 'Status' && abandoning && await merged(handoff, id)) {
-        // The persistent withdraw marker remains until the subsequent
-        // acknowledgement. A failed compensating write is recoverable.
-        const after = await fresh(item.id);
-        if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
-          await write(item.id, 'Status', current.Status);
+      if (name === 'Status') {
+        // The issue can update before the Project mirror. Wait only while
+        // the original card is intact, never through an unrelated edit.
+        let confirmed = false;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          if (attempt && config.throttle) await config.throttle();
+          const after = await fresh(item.id);
+          if (after?.content.id !== issue.node_id) break;
+          const now = values(after);
+          if (isDeepStrictEqual(now, expected)) {
+            confirmed = true;
+            break;
+          }
+          if (!isDeepStrictEqual(now, { ...expected, Status: current.Status })) break;
         }
-        complete = false;
-        break;
+        if (!confirmed) {
+          report(id + ': card changed or sync delayed; check for manual ownership on the next run');
+          complete = false;
+          break;
+        }
+        if (abandoning && await merged(handoff, id)) {
+          // Leave the withdraw intent until compensation can be verified.
+          const after = await fresh(item.id);
+          if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
+            await transition(move, value, current.Status, id);
+          }
+          complete = false;
+          break;
+        }
       }
     }
     if (complete && !retiring && group.prs.some(pr => pending.has(pr.node_id))) {
@@ -409,6 +482,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) confirm(group, expected);
     }
   }
+  if (writerFailed) throw Error('Native issue updates failed; check issue permissions and retry');
 }
 
 export function authorize(mode, env) {
@@ -455,5 +529,5 @@ if (import.meta.main) {
   };
   const source = await discover(config);
   const board = await setup(api, mode === 'setup', report);
-  await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged });
+  await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged, writer: statusWriter(env) });
 }

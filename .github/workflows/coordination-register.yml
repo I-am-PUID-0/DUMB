@@ -49,6 +49,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+      issues: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,5 +62,7 @@ jobs:
           MODE: ${{ inputs.mode || 'sync' }}
           COORDINATION_ACTORS: ${{ vars.COORDINATION_ACTORS }}
           COORDINATION_PLAN: ${{ vars.COORDINATION_PLAN }}
+          DUMB_ISSUES_TOKEN: ${{ github.token }}
+          COMPANION_ISSUES_TOKEN: ${{ secrets.COORDINATION_ISSUES_TOKEN }}
           PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
         run: node scripts/coordination-board.mjs "$MODE"

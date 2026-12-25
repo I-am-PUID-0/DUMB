@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assemble, ciResult, configuration, claims, discover, progress, record, references } from './coordination.mjs';
-import { authorize, changes, handoffState, reconcile, setup } from './coordination-board.mjs';
+import { authorize, changes, handoffState, reconcile as reconcileBoard, setup, statusWriter } from './coordination-board.mjs';
+
+// Emulate GitHub mirroring a successful native issue mutation to the board.
+// Route it through the mock's fault injection just like other field writes.
+function reconcile(api, board, source, settings, options) {
+  const writer = () => async (_, target) => {
+    await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: target } } });
+    return true;
+  };
+  return reconcileBoard(api, board, source, settings, { writer, ...options });
+}
 
 const config = configuration({ GITHUB_REPOSITORY_OWNER_ID: '1', COORDINATION_ACTORS: '2,3' });
 const actor = { type: 'User', id: 2, login: 'example' };
@@ -251,7 +261,8 @@ test('interrupted status transitions can finish and restore on abandonment', asy
       if (args.input?.fieldId === failure && !args.input.value.text?.startsWith('pending:')) throw Error('offline');
       return api(q, args);
     };
-    await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
+    await assert.rejects(reconcile(stop, board, data(g), config, options),
+      failure === 'status' ? /Native issue updates failed/ : /offline/);
     await reconcile(api, board, data(g), config, options);
     assert.equal(valueOf(item, 'Status'), 'In review');
     const ambiguous = failure === 'Progress origin';
@@ -467,7 +478,7 @@ test('an interrupted compensation can restore only the marked withdrawn status',
       if (args.input?.fieldId === 'status' && args.input.value.singleSelectOptionId === 'In progress') throw Error('lost response');
       return api(q, args);
     };
-    await assert.rejects(reconcile(stopped, board, data(), config, { ...options, merged: async () => ++reads === 3 }), /lost response/);
+    await assert.rejects(reconcile(stopped, board, data(), config, { ...options, merged: async () => ++reads === 3 }), /Native issue updates failed/);
     assert.equal(valueOf(item, 'Status'), 'Todo');
     assert.equal(valueOf(item, 'Progress origin'), 'withdraw:In progress>Todo');
     const next = delivered ? { ...issue, labels: [{ name: 'Merged to dev' }] } : issue;
@@ -498,4 +509,89 @@ test('a changed no-edit destination cannot retire the old card', async () => {
   };
   await reconcile(altered, board, { ...data(g), snapshots: new Map([['pr', pr]]) }, config, options);
   assert.deepEqual(writes, []);
+});
+
+test('only repository issue writers may change safe native states, never a project token', async () => {
+  const env = { PROJECT_VOTES_TOKEN: 'project', DUMB_ISSUES_TOKEN: 'local' };
+  let calls = [];
+  const send = async (path, { token, method, body }) => {
+    calls.push([path, token, method, body]);
+    return { ...issue, state: 'open', status: { name: calls.length > 1 ? 'In progress' : 'Todo' } };
+  };
+  const writer = statusWriter(env, send);
+  const companion = { ...issue, repo: 'dmbdb' };
+  assert.equal(writer(companion), undefined);
+  assert.equal(statusWriter({ PROJECT_VOTES_TOKEN: 'only' }, send)(issue), undefined);
+  assert.throws(() => writer(pr), /Invalid/);
+  assert.throws(() => writer({ ...issue, repo: 'outside' }), /Invalid/);
+  assert.throws(() => writer({ ...issue, number: '../9' }), /Invalid/);
+  await assert.rejects(writer(issue)('Todo', 'Done'), /Unsafe/);
+  assert.equal(calls.length, 0);
+  for (const row of [issue, companion, { ...issue, repo: 'DUMB_docs' }]) {
+    calls = [];
+    const move = statusWriter({ ...env, COMPANION_ISSUES_TOKEN: 'companion' }, send)(row);
+    assert.equal(await move('Todo', 'In progress'), true);
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[1], ['repos/I-am-PUID-0/' + row.repo + '/issues/12',
+      row.repo === 'DUMB' ? 'local' : 'companion', 'PATCH', { status: 'In progress' }]);
+  }
+});
+
+test('no writes to stale, closed, unrelated or delivered issues; recheck after a mutation', async () => {
+  const initial = { ...issue, state: 'open', status: { name: 'Todo' } };
+  const env = { DUMB_ISSUES_TOKEN: 'local' };
+  for (const diff of [{ state: 'closed' }, { node_id: 'other' }, { pull_request: {} },
+    { status: { name: 'Backlog' } }, { labels: [{ name: 'Merged to dev' }] }]) {
+    const move = statusWriter(env, async (_, options) => {
+      assert.equal(options.method, undefined);
+      return { ...initial, ...diff };
+    })(issue);
+    assert.equal(await move('Todo', 'In progress'), false);
+    assert.equal(await move('Todo', 'In review'), false);
+  }
+  const move = statusWriter(env, async (_, options) => options.method === 'PATCH' ?
+    { ...initial, status: { name: 'In progress' } } : initial)(issue);
+  assert.equal(await move('Todo', 'In progress'), false);
+});
+
+test('unavailable native writer or rejected move cannot hide active PRs or acknowledge progress', async () => {
+  for (const writer of [() => undefined, () => async () => false, () => async () => true]) {
+    const { api, item, writes } = mock();
+    const board = await setup(api, true, () => {});
+    const report = [];
+    await reconcileBoard(api, board, data(group()), config, { ...options, writer, report: line => report.push(line) });
+    assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
+    assert.equal(valueOf(item, 'Coordination'), 'Draft');
+    assert.ok(valueOf(item, 'Revision'));
+    assert.notEqual(valueOf(item, 'Progress origin'), 'Todo>In progress');
+    assert.ok(!writes.some(w => w.fieldId === 'status'));
+    assert.ok(report.some(line => /native status|card changed/.test(line)));
+  }
+});
+
+test('a delayed project mirror must converge before progress ownership is recorded', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  let remaining;
+  const delayed = async (q, args) => {
+    if (q.startsWith('query Item') && remaining && --remaining === 0) {
+      await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: 'In progress' } } });
+    }
+    return api(q, args);
+  };
+  const writer = () => async () => { remaining = 3; return true; };
+  await reconcileBoard(delayed, board, data(group()), config, { ...options, writer });
+  assert.equal(valueOf(item, 'Progress origin'), 'Todo>In progress');
+});
+
+test('a writer exception keeps the active card and retry marker, without reporting upstream text', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const writer = () => async () => { throw Error('upstream message'); };
+  const logs = [];
+  await assert.rejects(reconcileBoard(api, board, data(group()), config,
+    { ...options, writer, report: line => logs.push(line) }), /Native issue updates failed/);
+  assert.doesNotMatch(logs.join(), /upstream message/);
+  assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
+  assert.equal(valueOf(item, 'Progress origin'), 'pending:Todo>Todo>In progress');
 });
