@@ -20,17 +20,20 @@ from utils.aiostreams_database import check_managed_aiostreams_database
 from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
 from utils.startup_readiness import (
+    CURRENT_READINESS_MAX_AGE_SECONDS,
     current_readiness_state,
     new_startup_id,
     readiness_roster,
     readiness_service_catalog,
     service_configuration_identity,
+    snapshot_context_is_current,
     snapshot_is_fresh,
     startup_failure_fingerprint,
     startup_history_subject,
 )
 from utils.service_lifecycle import ServiceLifecycleBusy
 import copy
+import math
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -45,6 +48,31 @@ _UNSET_PROCESS = object()
 
 class _StartupReadinessPending(RuntimeError):
     """A fresh readiness scan could not observe a completed probe result."""
+
+
+def _same_process_instance(previous, observed, now):
+    if not isinstance(previous, dict) or not isinstance(observed, dict):
+        return False
+    previous_pid = previous.get("pid")
+    observed_pid = observed.get("pid")
+    previous_created = previous.get("process_created_at")
+    observed_created = observed.get("process_created_at")
+    previous_checked = previous.get("checked_at")
+    return (
+        type(previous_pid) is int
+        and previous_pid > 0
+        and previous_pid == observed_pid
+        and type(previous_created) in {int, float}
+        and math.isfinite(previous_created)
+        and previous_created > 0
+        and type(observed_created) in {int, float}
+        and math.isfinite(observed_created)
+        and observed_created > 0
+        and previous_created == observed_created
+        and type(previous_checked) in {int, float}
+        and math.isfinite(previous_checked)
+        and -1 <= now - previous_checked <= CURRENT_READINESS_MAX_AGE_SECONDS
+    )
 
 
 def _process_stop_error(result):
@@ -538,16 +566,30 @@ class ProcessHandler:
         with self.startup_lock:
             context = self._startup_context()
             current = copy.deepcopy(self.startup_current_readiness)
-            fresh = snapshot_is_fresh(current, context, time.time())
+            now = time.time()
+            fresh = snapshot_is_fresh(current, context, now)
+            observation_current = snapshot_context_is_current(current, context, now)
             services = copy.deepcopy(self.startup_current_services)
             if not fresh:
-                services = {
-                    name: {
-                        "state": "pending",
-                        "reason": "Current readiness has not been verified; recheck readiness.",
+                if observation_current:
+                    services = {
+                        name: services.get(
+                            name,
+                            {
+                                "state": "pending",
+                                "reason": "Current readiness has not been verified; recheck readiness.",
+                            },
+                        )
+                        for name in context["expected_services"]
                     }
-                    for name in context["expected_services"]
-                }
+                else:
+                    services = {
+                        name: {
+                            "state": "pending",
+                            "reason": "Current readiness has not been verified; recheck readiness.",
+                        }
+                        for name in context["expected_services"]
+                    }
                 current = {
                     "protocol": 1,
                     "startup_id": context["startup_id"],
@@ -593,12 +635,18 @@ class ProcessHandler:
         if not self.startup_refresh_lock.acquire(blocking=blocking):
             return False
         try:
-            context = self._startup_context()
+            with self.startup_lock:
+                context = self._startup_context()
+                checked_at = time.time()
+                previous_readiness = copy.deepcopy(self.startup_current_readiness)
+                previous_services = copy.deepcopy(self.startup_current_services)
+                previous_context_current = snapshot_context_is_current(
+                    previous_readiness, context, checked_at
+                )
             if force and (
                 context["phase"] not in {"ready", "degraded"} or self.shutting_down
             ):
                 return False
-            checked_at = time.time()
             services, identities = {}, {}
 
             def probe(name):
@@ -644,6 +692,7 @@ class ProcessHandler:
                         "state": details.get("state", "unknown"),
                         "pid": pid,
                         "process_created_at": created,
+                        "checked_at": checked_at,
                     },
                 )
 
@@ -659,13 +708,47 @@ class ProcessHandler:
                 ):
                     services[name] = details
                     identities[name] = identity
-            # Keep each confirmed service result visible, but do not describe
-            # a mixed scan as aggregate-ready while a probe is still pending.
+            # Keep confirmed results visible in a mixed scan. A pending probe
+            # may retain only evidence for the same, still-running process.
             has_pending = any(
                 isinstance(details.get("health_details"), dict)
                 and details["health_details"].get("pending") is True
                 for details in services.values()
             )
+            published_services = dict(services)
+            published_identities = dict(identities)
+            if has_pending:
+                previous_identities = (
+                    previous_readiness.get("services")
+                    if previous_context_current and isinstance(previous_readiness, dict)
+                    else {}
+                )
+                if not isinstance(previous_identities, dict):
+                    previous_identities = {}
+                for name, details in services.items():
+                    if not (
+                        isinstance(details.get("health_details"), dict)
+                        and details["health_details"].get("pending") is True
+                    ):
+                        continue
+                    previous_identity = previous_identities.get(name)
+                    if _same_process_instance(
+                        previous_identity, identities.get(name), checked_at
+                    ):
+                        published_identities[name] = copy.deepcopy(previous_identity)
+                        previous_details = previous_services.get(name)
+                        if isinstance(previous_details, dict):
+                            retained_details = copy.deepcopy(previous_details)
+                            health_details = retained_details.get("health_details")
+                            if not isinstance(health_details, dict):
+                                health_details = {}
+                            health_details["pending"] = True
+                            retained_details["health_details"] = health_details
+                            published_services[name] = retained_details
+                    else:
+                        # Without prior evidence for this exact process instance,
+                        # keep the live pending row for display but omit its proof.
+                        published_identities.pop(name, None)
             current = {
                 "protocol": 1,
                 "startup_id": context["startup_id"],
@@ -676,20 +759,18 @@ class ProcessHandler:
                 "roster_verified": context["roster_verified"],
                 "roster_sha256": context["roster_sha256"],
                 "history_sha256": startup_failure_fingerprint(context["failures"]),
-                "services": identities,
+                "services": published_identities,
                 "state": current_readiness_state(
                     context["phase"],
                     context["expected_services"],
                     context["failures"],
-                    identities,
+                    published_identities,
                     boot_expected=context["boot_expected_services"],
                     roster_verified=context["roster_verified"],
                 ),
             }
             if has_pending:
-                # The per-service rows above contain the observations this
-                # scan did obtain. Mark the aggregate unknown so an older ready
-                # proof cannot be presented as a complete current scan.
+                # The aggregate is never ready while a probe is still pending.
                 current["state"] = "unknown"
             with self.startup_lock:
                 if self._startup_context() != context or self.shutting_down:
@@ -698,7 +779,7 @@ class ProcessHandler:
                 if (previous.get("state") == "ready") != (current["state"] == "ready"):
                     self.startup_recovery_generation += 1
                 self.startup_current_readiness = current
-                self.startup_current_services = services
+                self.startup_current_services = published_services
             self._write_startup_state()
             if force and has_pending:
                 raise _StartupReadinessPending(
