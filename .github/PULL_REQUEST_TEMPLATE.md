@@ -27,9 +27,22 @@ Describe what you tested and how.
 - [ ] `make verify` passes inside the DUMB devcontainer
 - [ ] `make security` passes when security-sensitive files changed
 
-## Related Issues
+## Contribution handoff
 
-Use `Refs #123` for related issues, not auto-closing keywords. For a completing change, include a standalone `Issue-ready: #123` line with the real issue number. Preserve it in the final squash trailer (see CONTRIBUTING.md).
+<!-- Replace the hints on each line. Keep evidence current after a push or rebase. -->
+Refs <!-- #123 or I-am-PUID-0/DUMB#123; no closing keywords or completion trailers on fork PRs -->
+
+Scope: <!-- Behavior and boundaries; name any sensitive or release paths. -->
+
+Companions: <!-- Related backend, dashboard or docs PRs and order, or explain why none. -->
+
+Tested SHA: <!-- Full commit tested, from git rev-parse HEAD. -->
+
+Checks: <!-- Replace with commands and results, including make verify. -->
+
+Blockers: <!-- Failures, skips, environment limits and help needed; otherwise None. -->
+
+<!-- Use a draft until ready. Hosted CI is separate from reported local tests. -->
 
 ## Checklist
 

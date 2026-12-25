@@ -21,6 +21,10 @@ The container runtime expects persistent paths such as `/config`, `/log`, `/data
 - `tests/` uses `unittest` and includes focused tests for security, config/schema behavior, routers, process manifests, metrics, settings helpers, and utility modules.
 
 
+## Coordination and review
+
+Follow the [contributor contract](CONTRIBUTING.md#coordinate-before-coding). Check the shared register and open PRs across all three repositories. Claim a specific scope on its tracking issue before coding. Keep blocked work in draft and report the exact revision, commands, skipped checks, risks and companion PRs. Leave acceptance, fork workflow approval, completion trailers, merges and releases to maintainers.
+
 ## Companion repositories and cross-repo changes
 
 - DUMB backend/container repo: this repository is the Python orchestration backend and Docker image source of truth. Backend API, config defaults, process lifecycle, and service integration changes belong here.
@@ -46,7 +50,7 @@ Use Poetry-managed commands unless a task is explicitly independent of dependenc
 - Regenerate `.env.example` after config default changes: `make env-example`
 - Check `.env.example` drift without rewriting: `make env-check`
 
-`make verify` currently runs metadata, lock check, Black check, Ruff, compileall with `PYTHONPYCACHEPREFIX=/tmp/dumb-pycache`, unit tests, and security checks. If you cannot run the full gate, run the smallest relevant subset and explain why.
+`make verify` currently runs metadata, lock check, Black check, Ruff, compileall with `PYTHONPYCACHEPREFIX=/tmp/dumb-pycache`, unit tests, and security checks. Check hooks with `make check-hooks`. If the full gate is blocked, run the smallest relevant subset and record the blocker in the draft; do not report a full pass.
 
 ## Style and tooling expectations
 

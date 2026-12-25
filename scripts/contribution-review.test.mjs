@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { assess, inspect, summary } from './contribution-review.mjs';
+
+function fixture(repo = 'DUMB', command = 'make verify') {
+  const repository = { name: repo, owner: { login: 'I-am-PUID-0' }, full_name: 'I-am-PUID-0/' + repo };
+  const sha = 'b'.repeat(40);
+  return { repository, number: 24, pull_request: {
+    head: { sha, repo: { full_name: 'example/fork' } },
+    base: { sha: 'a'.repeat(40), ref: repo === 'DUMB_docs' ? 'master' : 'dev', repo: repository },
+    user: { login: 'example' }, title: 'fix: update plan', draft: false, changed_files: 1,
+    body: ['Refs I-am-PUID-0/DUMB#12', 'Scope: saved setup', 'Companions: None – backend only',
+      'Tested SHA: ' + sha, 'Checks: ' + command + ' passed', 'Blockers: None'].join('\n'),
+  } };
+}
+
+test('handoff format works with all three gates; no pass is inferred', () => {
+  for (const event of [fixture(), fixture('dmbdb', 'pnpm verify'), fixture('DUMB_docs',
+    'unittest discover; build_docs.py; audit_seo.py site; audit_seo.py site/dev; audit_reader_paths.py')]) {
+    const pr = event.pull_request;
+    pr.body = pr.body.replaceAll('\n', '\r\n');
+    assert.deepEqual(assess(pr, ['README.md']).gaps, []);
+    assert.match(summary(pr, []), /not verified passes/);
+    assert.match(assess({ ...pr, body: pr.body.replace('passed', '') }, []).gaps.join(), /full gate/);
+  }
+});
+
+test('draft accepts focused evidence but catches stale SHAs, unsafe references and incomplete fields', () => {
+  const pr = fixture().pull_request;
+  pr.body = pr.body.replace('make verify', 'unit tests').replace('Refs I-am-PUID-0/DUMB#12', 'Refs #12');
+  assert.deepEqual(assess({ ...pr, draft: true }, []).gaps, []);
+  assert.match(assess(pr, []).gaps.join(), /full gate/);
+  pr.body = '<!-- Refs #123 -->\nTested SHA: ' + 'c'.repeat(40) + '\nIssue-ready: #1\nFixes I-am-PUID-0/DUMB#12';
+  const gaps = assess(pr, []).gaps.join();
+  for (const item of ['Refs', 'closing', 'SHA', 'Scope', 'companion', 'Blockers', 'Checks', 'completion']) {
+    assert.ok(gaps.includes(item));
+  }
+  pr.title = 'Resolves https://github.com/I-am-PUID-0/DUMB/issues/12';
+  pr.base.ref = 'master';
+  assert.match(assess({ ...pr, body: null }, []).gaps.join(), /Target dev.*closing/);
+});
+
+test('warnings contain no contributor-controlled body, path, title or workflow commands', () => {
+  const pr = fixture().pull_request;
+  pr.body += '\n::error::from-body';
+  pr.title = '::error::from-title';
+  const report = summary(pr, ['.github/workflows/from-path.yml', 'utils/auth.py']);
+  assert.match(report, /Release or workflow/);
+  assert.match(report, /Sensitive/);
+  assert.doesNotMatch(report, /from-body|from-title|from-path|::error/);
+});
+
+test('paginated file list checks renamed paths without relying on patches', async () => {
+  const event = fixture();
+  event.pull_request.changed_files = 101;
+  const output = await inspect(event, async path => {
+    if (path.endsWith('/24')) return event.pull_request;
+    if (path.endsWith('page=1')) return Array.from({ length: 100 }, (_, i) => ({ filename: 'a' + i }));
+    assert.match(path, /page=2$/);
+    return [{ filename: 'README.md', status: 'renamed', previous_filename: 'auth.js' }];
+  });
+  assert.match(output, /Sensitive/);
+});
+
+test('do not assess stale, superseded, truncated or mismatched data', async () => {
+  const event = fixture();
+  const pr = event.pull_request;
+  for (const change of [{ body: 'edited' }, { draft: true }, { changed_files: 3001 }, { head: { sha: 'f'.repeat(40) } }]) {
+    await assert.rejects(inspect(event, async () => ({ ...pr, ...change })));
+  }
+  for (const rows of [[], [{ status: 'renamed', filename: 'new' }]]) {
+    await assert.rejects(inspect(event, async path => path.includes('/files?') ? rows : pr), /Incomplete/);
+  }
+  let calls = 0;
+  await assert.rejects(inspect(event, async () => [pr, [{ filename: 'x' }], { ...pr, title: 'edited' }][calls++]), /changed/);
+});
