@@ -13,7 +13,8 @@ on:
       - master
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only supersede initial runs of the same PR, never trusted runs or re-runs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -40,10 +41,11 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FORCE_FULL: ${{ github.run_attempt > 1 || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
-          # A PR cannot select its own policy. Changes to the router itself
-          # (including this rollout) always schedule the full suite.
+          # Read policy from the base; workflow edits still require independent
+          # review. Reruns reuse possibly stale labels, so always request full.
+          # Manual dispatch validates its selected ref, not a PR merge ref.
           if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == dev ]] &&
              git diff --quiet HEAD^1 HEAD -- scripts/ci-routing.mjs &&
              git show HEAD^1:scripts/ci-routing.mjs >"$RUNNER_TEMP/ci-routing.mjs"; then
@@ -73,9 +75,13 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.route.result }}
           PROFILE: ${{ needs.route.outputs.profile }}
-          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          FORCE_FULL: ${{ github.run_attempt > 1 || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
         run: |
           set -euo pipefail
+          if [[ "$PROFILE" != full && "$FORCE_FULL" == true ]]; then
+            echo "::error::A reduced run cannot be reused. Re-run all jobs for full coverage."
+            exit 1
+          fi
           [[ "$PLAN_RESULT" == success ]]
           case "$PROFILE" in
             full) ;;
@@ -190,17 +196,20 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [python-checks, dev-version-checks]
+    needs: [route, python-checks, dev-version-checks]
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job to succeed
         env:
+          PROFILE: ${{ needs.route.outputs.profile }}
+          PLAN_RESULT: ${{ needs.route.result }}
           PYTHON_CHECKS_RESULT: ${{ needs.python-checks.result }}
           DEV_VERSION_CHECKS_RESULT: ${{ needs.dev-version-checks.result }}
         run: |
           {
             echo '### Actual CI outcomes'
+            echo "- Coverage profile: $PROFILE ($PLAN_RESULT)"
             echo "- Python 3.11 and 3.12: $PYTHON_CHECKS_RESULT"
             echo "- Dev version automation: $DEV_VERSION_CHECKS_RESULT"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || echo "::warning::Could not write the CI summary."
-          [[ "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]
+          [[ "$PLAN_RESULT" == success && "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]

@@ -43,6 +43,10 @@ test('CI uses the actual base policy, keeps non-PR validation and reruns at read
   assert.match(workflow, /^  workflow_dispatch:$/m);
   assert.match(job('route'), /git show HEAD\^1:scripts\/ci-routing.mjs/);
   assert.match(job('route'), /git diff --quiet HEAD\^1 HEAD -- scripts\/ci-routing.mjs/);
+  for (const name of ['route', 'python-checks']) {
+    assert.ok(job(name).includes("github.run_attempt > 1 || contains(github.event.pull_request.labels.*.name, 'full-ci')"));
+  }
+  assert.ok(workflow.includes("github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id"));
   assert.match(job('route'), /contains\(github.event.pull_request.labels\.\*\.name, 'full-ci'\)/);
   assert.match(job('route'), /persist-credentials: false/);
   assert.match(job('route'), /fetch-depth: 2/);
@@ -77,11 +81,11 @@ test('both required Python jobs fail on unavailable or inappropriate routing', (
 test('the aggregate gate requires both matrix and automation checks even without a writable report', () => {
   const gate = job('ci-gate');
   assert.match(gate, /^    if: always\(\)$/m);
-  assert.match(gate, /^    needs: \[python-checks, dev-version-checks\]$/m);
+  assert.match(gate, /^    needs: \[route, python-checks, dev-version-checks\]$/m);
   assert.doesNotMatch(gate, /continue-on-error:/);
-  const ok = { PYTHON_CHECKS_RESULT: 'success', DEV_VERSION_CHECKS_RESULT: 'success', GITHUB_STEP_SUMMARY: '/' };
+  const ok = { PROFILE: 'full', PLAN_RESULT: 'success', PYTHON_CHECKS_RESULT: 'success', DEV_VERSION_CHECKS_RESULT: 'success', GITHUB_STEP_SUMMARY: '/' };
   assert.equal(runStep(gate, ok), 0);
-  for (const key of ['PYTHON_CHECKS_RESULT', 'DEV_VERSION_CHECKS_RESULT']) {
+  for (const key of ['PLAN_RESULT', 'PYTHON_CHECKS_RESULT', 'DEV_VERSION_CHECKS_RESULT']) {
     for (const result of ['failure', 'cancelled', 'skipped']) assert.notEqual(runStep(gate, { ...ok, [key]: result }), 0);
   }
 });
