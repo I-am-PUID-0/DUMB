@@ -201,6 +201,7 @@ jobs:
     steps:
       - name: Require every validation job to succeed
         env:
+          ATTEMPT: ${{ github.run_attempt }}
           PROFILE: ${{ needs.route.outputs.profile }}
           PLAN_RESULT: ${{ needs.route.result }}
           PYTHON_CHECKS_RESULT: ${{ needs.python-checks.result }}
@@ -212,4 +213,16 @@ jobs:
             echo "- Python 3.11 and 3.12: $PYTHON_CHECKS_RESULT"
             echo "- Dev version automation: $DEV_VERSION_CHECKS_RESULT"
           } >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || echo "::warning::Could not write the CI summary."
+          # A failed-job retry can retain successful prerequisites (including
+          # a reduced plan). Recheck the attempt independently in this gate.
+          case "$PROFILE" in
+            full) ;;
+            quick)
+              if [[ "$ATTEMPT" != 1 ]]; then
+                echo "::error::Re-run all jobs; the previous coverage plan was reduced."
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
           [[ "$PLAN_RESULT" == success && "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]
