@@ -177,3 +177,14 @@ test('fences in comments and comments in fences do not hide the following handof
     }
   }
 });
+
+test('a standalone triple-backtick command neither opens a fence nor exposes a later fenced sample', () => {
+  const pr = fixture().pull_request;
+  const ticks = '\x60'.repeat(3);
+  const inline = ticks + 'make verify' + ticks + '\n';
+  assert.deepEqual(assess({ ...pr, body: inline + pr.body }, []).gaps, []);
+  for (const suffix of ['', 'text']) {
+    const body = inline + ticks + suffix + '\n' + pr.body + '\n' + ticks;
+    assert.match(assess({ ...pr, body }, []).gaps.join(), /Unassessed/);
+  }
+});

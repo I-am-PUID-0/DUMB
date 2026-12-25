@@ -26,7 +26,8 @@ function evidenceText(body) {
       if (marker && marker[1].startsWith(fence) && !marker[2]) fence = '';
       return '';
     }
-    if (!comment && marker) {
+    // Backtick fences cannot have a backtick in their info string.
+    if (!comment && marker && !(marker[1][0] === '\x60' && marker[2].includes('\x60'))) {
       fence = marker[1];
       return '';
     }
