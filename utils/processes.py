@@ -21,13 +21,17 @@ from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
 from utils.startup_readiness import (
     CURRENT_READINESS_MAX_AGE_SECONDS,
+    STARTUP_READINESS_FAILURE_KEY,
+    STARTUP_READINESS_UNVERIFIED_REASON,
     current_readiness_state,
     new_startup_id,
     readiness_roster,
     readiness_service_catalog,
     service_configuration_identity,
+    snapshot_context_matches,
     snapshot_context_is_current,
     snapshot_is_fresh,
+    snapshot_service_is_fresh,
     startup_failure_fingerprint,
     startup_history_subject,
 )
@@ -568,20 +572,38 @@ class ProcessHandler:
             current = copy.deepcopy(self.startup_current_readiness)
             now = time.time()
             fresh = snapshot_is_fresh(current, context, now)
-            observation_current = snapshot_context_is_current(current, context, now)
+            observation_current = snapshot_context_matches(current, context)
             services = copy.deepcopy(self.startup_current_services)
             if not fresh:
                 if observation_current:
-                    services = {
-                        name: services.get(
-                            name,
-                            {
+                    evidence = current.get("services")
+                    previous_services = services
+                    services = {}
+                    for name in context["expected_services"]:
+                        row = evidence.get(name) if isinstance(evidence, dict) else None
+                        details = previous_services.get(name)
+                        pending = (
+                            isinstance(details, dict)
+                            and isinstance(details.get("health_details"), dict)
+                            and details["health_details"].get("pending") is True
+                        )
+                        if isinstance(details, dict) and snapshot_service_is_fresh(
+                            row, now
+                        ):
+                            services[name] = details
+                        elif pending:
+                            pending_details = copy.deepcopy(details)
+                            pending_details["state"] = "pending"
+                            pending_details["reason"] = (
+                                pending_details.get("reason")
+                                or "Current readiness has not been verified; recheck readiness."
+                            )
+                            services[name] = pending_details
+                        else:
+                            services[name] = {
                                 "state": "pending",
                                 "reason": "Current readiness has not been verified; recheck readiness.",
-                            },
-                        )
-                        for name in context["expected_services"]
-                    }
+                            }
                 else:
                     services = {
                         name: {
@@ -972,6 +994,24 @@ class ProcessHandler:
                 for name, details in status["services"].items()
                 if details.get("state") != "ready" and name not in launch_failures
             }
+            for name, details in status["services"].items():
+                health_details = details.get("health_details")
+                if (
+                    isinstance(health_details, dict)
+                    and health_details.get("pending") is True
+                ):
+                    last_pending[name] = details.get("reason") or (
+                        "Current application health probe is still running."
+                    )
+            current_readiness = status.get("current_readiness")
+            if (
+                isinstance(current_readiness, dict)
+                and current_readiness.get("state") == "unknown"
+                and not last_pending
+            ):
+                last_pending[STARTUP_READINESS_FAILURE_KEY] = (
+                    STARTUP_READINESS_UNVERIFIED_REASON
+                )
             if not last_pending:
                 stable_since = stable_since or time.monotonic()
                 if time.monotonic() - stable_since >= max(
