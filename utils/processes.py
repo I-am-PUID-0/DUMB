@@ -2247,11 +2247,35 @@ class ProcessHandler:
                         self.media_protection_manager.handle_unexpected_exit(
                             process_name, reason
                         )
-                    self._maybe_schedule_restart(
-                        process_name, reason, expected_process=process_obj
+                    self._schedule_restart_from_reaper(
+                        process_name, reason, process_obj
                     )
             except ChildProcessError:
                 continue
+
+    def _schedule_restart_from_reaper(self, process_name, reason, process_obj):
+        """Keep restart policy locks out of the synchronous SIGCHLD handler."""
+
+        def schedule():
+            try:
+                self._maybe_schedule_restart(
+                    process_name, reason, expected_process=process_obj
+                )
+            except Exception as error:
+                self.logger.error(
+                    "Could not schedule auto-restart for %s: %s",
+                    process_name,
+                    redact_sensitive_log_data(str(error)),
+                )
+
+        try:
+            threading.Thread(target=schedule, daemon=True).start()
+        except RuntimeError as error:
+            self.logger.error(
+                "Could not start auto-restart scheduler for %s: %s",
+                process_name,
+                redact_sensitive_log_data(str(error)),
+            )
 
     def wait(self, process_name):
         if self.shutting_down:
@@ -2552,7 +2576,11 @@ class ProcessHandler:
                     )
                     if verify_expected_process:
                         with self.process_registry_lock:
-                            if self.process_names.get(internal_name) is not process:
+                            registered_process = self.process_names.get(internal_name)
+                            if (
+                                registered_process is not None
+                                and registered_process is not process
+                            ):
                                 return (
                                     False,
                                     "The managed service process changed before forced shutdown.",

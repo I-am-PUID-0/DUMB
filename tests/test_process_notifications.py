@@ -389,12 +389,38 @@ class ProcessNotificationTests(unittest.TestCase):
     @patch("utils.processes.notify_event")
     def test_unplanned_exit_still_reports_and_considers_restart(self, notify_event):
         handler = self._handler_with_process()
+        scheduler_called = threading.Event()
+        reaper_finished = threading.Event()
+        scheduler_threads = []
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        def schedule_restart(*_args, **_kwargs):
+            scheduler_threads.append(threading.get_ident())
+            with handler.auto_restart_lock:
+                scheduler_called.set()
 
+        handler._maybe_schedule_restart = Mock(side_effect=schedule_restart)
+        handler.auto_restart_lock.acquire()
+
+        def reap():
+            try:
+                with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
+                    handler.reap_zombies(None, None)
+            finally:
+                reaper_finished.set()
+
+        reaper = threading.Thread(target=reap)
+        reaper.start()
+        try:
+            self.assertTrue(reaper_finished.wait(timeout=1))
+        finally:
+            handler.auto_restart_lock.release()
+        reaper.join(timeout=2)
+
+        self.assertFalse(reaper.is_alive())
         notify_event.assert_called_once()
         self.assertEqual(notify_event.call_args.args[0], "service.stopped.unexpectedly")
+        self.assertTrue(scheduler_called.wait(timeout=2))
+        self.assertNotEqual(scheduler_threads, [reaper.ident])
         handler._maybe_schedule_restart.assert_called_once()
 
     @patch("utils.processes.notify_event")
@@ -702,6 +728,109 @@ class ProcessNotificationTests(unittest.TestCase):
         )
         self.assertIn("Example", handler.process_names)
         handler._update_running_processes_file.assert_not_called()
+
+    def test_verified_stop_kills_original_group_after_launcher_is_reaped(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._signal_process_group = Mock(side_effect=[1234, 1234])
+        handler._process_group_alive = Mock(side_effect=[True, False])
+        handler._update_running_processes_file = Mock()
+
+        group_checks = []
+
+        def launcher_reaped(_process_group):
+            group_checks.append(True)
+            if len(group_checks) == 1:
+                with handler.process_registry_lock:
+                    handler.process_names.pop("Example", None)
+                    handler.processes.pop(process.pid, None)
+            return len(group_checks) <= 2
+
+        handler._process_group_alive.side_effect = launcher_reaped
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch("utils.processes.time.monotonic", side_effect=[0, 1, 2]),
+            patch("utils.processes.time.sleep"),
+        ):
+            result = handler.stop_process(
+                "Example",
+                disable_restart=False,
+                expected_process=process,
+                verify_expected_process=True,
+            )
+
+        self.assertIs(result, True)
+        handler._signal_process_group.assert_has_calls(
+            [
+                call(process, signal.SIGTERM),
+                call(process, signal.SIGKILL, process_group=1234),
+            ]
+        )
+        self.assertNotIn("Example", handler.process_names)
+
+    def test_verified_stop_refuses_to_signal_registered_replacement_group(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        replacement = Mock(pid=5678)
+        process.poll.return_value = 0
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._signal_process_group = Mock(return_value=1234)
+        handler._update_running_processes_file = Mock()
+
+        def replacement_registered(_process_group):
+            with handler.process_registry_lock:
+                handler.process_names["Example"] = replacement
+            return True
+
+        handler._process_group_alive = Mock(side_effect=replacement_registered)
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning",
+                return_value=True,
+            ),
+            patch("utils.processes.time.monotonic", side_effect=[0, 1]),
+            patch("utils.processes.time.sleep"),
+        ):
+            result = handler.stop_process(
+                "Example",
+                disable_restart=False,
+                expected_process=process,
+                verify_expected_process=True,
+            )
+
+        self.assertEqual(
+            result,
+            (False, "The managed service process changed before forced shutdown."),
+        )
+        handler._signal_process_group.assert_called_once_with(process, signal.SIGTERM)
+        self.assertIs(handler.process_names["Example"], replacement)
 
     def test_stop_converts_internal_exception_into_explicit_failure(self):
         handler = self._handler_with_process()
@@ -1545,11 +1674,20 @@ class ProcessNotificationTests(unittest.TestCase):
         scheduled_processes = []
 
         def verify_scheduling_runs_after_unlock(*_args, expected_process=None):
-            acquired = handler.process_registry_lock.acquire(timeout=1)
-            schedule_lock_available.append(acquired)
+            helper_result = []
+
+            def acquire_from_another_thread():
+                acquired = handler.process_registry_lock.acquire(timeout=1)
+                helper_result.append(acquired)
+                if acquired:
+                    handler.process_registry_lock.release()
+
+            helper = threading.Thread(target=acquire_from_another_thread)
+            helper.start()
+            helper.join(timeout=2)
+            self.assertFalse(helper.is_alive())
+            schedule_lock_available.append(helper_result == [True])
             scheduled_processes.append(expected_process)
-            if acquired:
-                handler.process_registry_lock.release()
 
         handler._maybe_schedule_restart = Mock(
             side_effect=verify_scheduling_runs_after_unlock
