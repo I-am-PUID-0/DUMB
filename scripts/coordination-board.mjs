@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { request } from './community.mjs';
-import { bases, owner, configuration, discover, record, progress } from './coordination.mjs';
+import { bases, owner, configuration, discover, record, progress, references } from './coordination.mjs';
 
 const selections = {
   Coordination: ['Planning', 'Claimed', 'Draft', 'Review', 'Overlap', 'Needs issue', 'Recheck', 'Inactive'],
@@ -165,6 +165,8 @@ function progressPatch(group, current, maintainer) {
     if (status !== before || status === after) return { 'Progress origin': 'Manual' };
     origin = status === base ? '' : base + '>' + status;
   }
+  const withdrawal = /^withdraw:(In progress|In review)>(Todo|Backlog|In progress)$/.exec(origin);
+  if (withdrawal && status === withdrawal[1]) origin = withdrawal[2] + '>' + status;
   const step = progress(group, origin, status, maintainer);
   if (step) return { Status: step.status, 'Progress origin': step.marker };
   if (origin.includes('>') && !origin.endsWith('>' + status)) return { 'Progress origin': 'Manual' };
@@ -200,6 +202,30 @@ function staleEvidence(item) {
   return fields.filter(v => ['Verification', 'Maintainer review'].includes(v.field.name) &&
     v.name !== 'Pending' && v.updatedAt && revision?.updatedAt && v.updatedAt <= revision.updatedAt)
     .map(v => v.field.name);
+}
+
+// Keep evidence for *all* previously linked revisions until the issue is
+// delivered. Never silently truncate a handoff to the most recent PR.
+function handoffs(previous, active) {
+  const refs = new Set([previous, active].filter(v => v && v !== 'None').flatMap(v => v.split(', ')));
+  const history = [...refs].join(', ');
+  return history.length > 850 || history.includes('(truncated)') ? 'Manual check' : history;
+}
+
+export async function handoffState(refs, id, config, get) {
+  let unresolved = false;
+  for (const value of refs.split(', ')) {
+    const [repo, number] = value.split('#');
+    if (!Object.hasOwn(bases, repo) || !/^[1-9]\d*$/.test(number)) return 'unresolved';
+    const pr = await get('repos/' + owner + '/' + repo + '/pulls/' + number);
+    if (pr.merged === true) return true;
+    if (pr.state === 'open') {
+      // A confirmed detached open PR is not a merge. A reattached or
+      // owner-pinned PR requires fresh discovery before any rollback.
+      if (references({ repo, body: pr.body }).has(id) || config.plan[id]?.prs.includes(value)) unresolved = true;
+    } else if (pr.state !== 'closed' || pr.merged !== false) unresolved = true;
+  }
+  return unresolved ? 'unresolved' : false;
 }
 
 export async function reconcile(api, board, source, config, { apply, report, merged }) {
@@ -289,13 +315,27 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     // active display so a subsequent withdrawal cannot undo a merge.
     const handoff = current['Handoff PRs'] || current['Active PRs'];
     if (!issue.pull_request && group.prs.length && !delivered) {
-      patch['Handoff PRs'] = record(group)['Active PRs'];
+      patch['Handoff PRs'] = handoffs(handoff, record(group)['Active PRs']);
     }
-    const abandoning = !issue.pull_request && !delivered && !group.prs.length && !group.active.size &&
-      handoff && handoff !== 'None' && patch.Status;
-    if (abandoning && await merged(handoff)) {
-      delete patch.Status;
-      patch['Progress origin'] = 'Manual';
+    const withdrawal = /^withdraw:(In progress|In review)>(Todo|Backlog|In progress)$/.exec(current['Progress origin'] || '');
+    const interrupted = withdrawal && withdrawal[2] === current.Status && !issue.pull_request && handoff;
+    if (interrupted) {
+      const outcome = delivered || await merged(handoff, id);
+      if (outcome === 'unresolved') continue;
+      if (outcome) {
+        patch.Status = delivered ? 'In review' : withdrawal[1];
+        patch['Progress origin'] = 'Manual';
+      } else patch['Progress origin'] = '';
+    }
+    const abandoning = !interrupted && !issue.pull_request && !delivered && !group.prs.length &&
+      !group.active.size && handoff && handoff !== 'None' && patch.Status;
+    if (abandoning) {
+      const outcome = await merged(handoff, id);
+      if (outcome === 'unresolved') continue;
+      if (outcome) {
+        delete patch.Status;
+        patch['Progress origin'] = 'Manual';
+      }
     }
     if (group.prs.some(pr => pr.unavailable)) {
       delete patch.Status;
@@ -303,15 +343,20 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
-    if (!edits.length && !retiring && (!config.validate || await config.validate(group))) confirm(group, current);
+    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
+        (!config.validate || await config.validate(group))) {
+      const latest = await fresh(item.id);
+      if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
+    }
     if (!edits.length || !apply) continue;
     // The last field makes a retirement visible only after progress recovery.
     const order = name => ({ 'Progress origin': 2, Status: 1, 'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
     edits.sort(([a], [b]) => order(a) - order(b));
-    if (patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
-    if (patch.Status) {
+    if (!interrupted && patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
+    if (patch.Status && !interrupted) {
       const saved = current['Progress origin']?.replace(/^pending:/, '').split('>')[0] || current.Status;
-      edits.unshift(['Progress origin', 'pending:' + saved + '>' + current.Status + '>' + patch.Status]);
+      const intent = abandoning ? 'withdraw:' : 'pending:' + saved + '>';
+      edits.unshift(['Progress origin', intent + current.Status + '>' + patch.Status]);
       if (!edits.some(([name], i) => i > 0 && name === 'Progress origin')) {
         edits.push(['Progress origin', patch['Progress origin'] || '']);
       }
@@ -340,7 +385,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
           (name === 'Status' && ((config.validate && !await config.validate(group)) ||
-            (abandoning && await merged(handoff))))) {
+            (abandoning && await merged(handoff, id))))) {
         complete = false;
         report(id + ': card changed; refresh on next sync');
         break;
@@ -348,8 +393,9 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       await write(item.id, name, value);
       if (value === '') delete expected[name];
       else expected[name] = value;
-      if (name === 'Status' && abandoning && await merged(handoff)) {
-        // The PR may have merged between the prior lookup and the write.
+      if (name === 'Status' && abandoning && await merged(handoff, id)) {
+        // The persistent withdraw marker remains until the subsequent
+        // acknowledgement. A failed compensating write is recoverable.
         const after = await fresh(item.id);
         if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
           await write(item.id, 'Status', current.Status);
@@ -396,15 +442,7 @@ if (import.meta.main) {
       ' (' + (response.errors?.[0]?.type || 'unknown') + ')');
     return response.data;
   };
-  const merged = async refs => {
-    for (const value of refs.split(', ')) {
-      const [repo, number] = value.split('#');
-      if (!Object.hasOwn(bases, repo) || !/^[1-9]\d*$/.test(number)) return true;
-      const pr = await request('repos/' + owner + '/' + repo + '/pulls/' + number, { token });
-      if (pr.state !== 'closed' || pr.merged) return true;
-    }
-    return false;
-  };
+  const merged = (refs, id) => handoffState(refs, id, config, path => request(path, { token }));
   config.throttle = () => new Promise(resolve => setTimeout(resolve, 900));
   config.validate = async group => {
     for (const item of [group.issue, ...group.prs]) {

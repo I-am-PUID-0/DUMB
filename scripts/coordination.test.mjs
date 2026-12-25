@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assemble, ciResult, configuration, claims, discover, progress, record, references } from './coordination.mjs';
-import { authorize, changes, reconcile, setup } from './coordination-board.mjs';
+import { authorize, changes, handoffState, reconcile, setup } from './coordination-board.mjs';
 
 const config = configuration({ GITHUB_REPOSITORY_OWNER_ID: '1', COORDINATION_ACTORS: '2,3' });
 const actor = { type: 'User', id: 2, login: 'example' };
@@ -437,4 +437,65 @@ test('a claim outlasting its PR retains the handoff and guards a merge during re
   let reads = 0;
   await reconcile(api, board, data(), config, { ...options, merged: async () => ++reads === 3 });
   assert.equal(valueOf(item, 'Status'), 'In progress');
+});
+
+test('merged companions survive partial withdrawal; detached PRs are not merges', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.prs.push({ ...pr, repo: 'dmbdb', number: 27, node_id: 'second' });
+  await reconcile(api, board, data(g), config, options);
+  g.prs.shift();
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Active PRs'), 'dmbdb#27');
+  assert.equal(valueOf(item, 'Handoff PRs'), 'DUMB#15, dmbdb#27');
+  const lookup = async path => ({ merged: path.endsWith('/15'), state: 'closed' });
+  await reconcile(api, board, data(), config, { ...options, merged: (refs, id) => handoffState(refs, id, config, lookup) });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+  const open = body => handoffState('DUMB#15', 'DUMB#12', config, async () => ({ state: 'open', merged: false, body }));
+  assert.equal(await open('Refs #33'), false);
+  assert.equal(await open('Refs #12'), 'unresolved');
+});
+
+test('an interrupted compensation can restore only the marked withdrawn status', async () => {
+  for (const delivered of [true, false]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    await reconcile(api, board, data(group()), config, options);
+    let reads = 0;
+    const stopped = (q, args) => {
+      if (args.input?.fieldId === 'status' && args.input.value.singleSelectOptionId === 'In progress') throw Error('lost response');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stopped, board, data(), config, { ...options, merged: async () => ++reads === 3 }), /lost response/);
+    assert.equal(valueOf(item, 'Status'), 'Todo');
+    assert.equal(valueOf(item, 'Progress origin'), 'withdraw:In progress>Todo');
+    const next = delivered ? { ...issue, labels: [{ name: 'Merged to dev' }] } : issue;
+    await reconcile(api, board, { issues: [next], groups: new Map() }, config, { ...options, merged: async () => true });
+    assert.equal(valueOf(item, 'Status'), delivered ? 'In review' : 'In progress');
+    assert.equal(valueOf(item, 'Progress origin'), 'Manual');
+  }
+});
+
+test('a changed no-edit destination cannot retire the old card', async () => {
+  const { api, item, project, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  await reconcile(api, board, data(g), config, options);
+  const old = structuredClone(item);
+  old.id = 'prior';
+  old.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  project.items.nodes.push(old);
+  writes.length = 0;
+  const altered = async (q, args) => {
+    if (q.startsWith('query Item')) {
+      if (args.id === 'prior') return { node: old };
+      const node = structuredClone(item);
+      node.fieldValues.nodes.find(v => v.field.name === 'Contributor').text = 'other';
+      return { node };
+    }
+    return api(q, args);
+  };
+  await reconcile(altered, board, { ...data(g), snapshots: new Map([['pr', pr]]) }, config, options);
+  assert.deepEqual(writes, []);
 });
