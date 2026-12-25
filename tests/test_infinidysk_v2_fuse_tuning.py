@@ -546,7 +546,13 @@ class ExclusionTests(unittest.TestCase):
         from utils.processes import ProcessHandler
 
         handler = SimpleNamespace(
-            shutting_down=False, logger=Mock(), _signal_process_group=Mock()
+            shutting_down=False,
+            logger=Mock(),
+            _signal_process_group=Mock(),
+            process_names={},
+            process_registry_lock=threading.RLock(),
+            subprocess_loggers={},
+            _prefixed_name=Mock(return_value="InfiniDysk"),
         )
         with (
             patch("utils.processes.CONFIG_MANAGER") as config,

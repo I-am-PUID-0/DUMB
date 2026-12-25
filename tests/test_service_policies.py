@@ -515,6 +515,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         original = Mock()
         handler.shutting_down = False
         handler.process_names = {"Sonarr": original}
+        handler.subprocess_loggers = {}
         handler.process_registry_lock = threading.RLock()
         handler._prefixed_name = Mock(return_value="Sonarr")
         handler._signal_process_group = Mock()
@@ -560,6 +561,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         replacement = Mock()
         handler.shutting_down = False
         handler.process_names = {"Sonarr": original}
+        handler.subprocess_loggers = {}
         handler.process_registry_lock = threading.RLock()
         handler._prefixed_name = Mock(return_value="Sonarr")
         handler._signal_process_group = Mock()

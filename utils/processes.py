@@ -1952,7 +1952,7 @@ class ProcessHandler:
                     process, instance_name, process_name
                 )
                 with self.process_registry_lock:
-                    self.subprocess_loggers[process.pid] = subprocess_logger
+                    self.subprocess_loggers[process] = subprocess_logger
 
             self.logger.info(f"{process_name} process started with PID: {process.pid}")
 
@@ -2123,7 +2123,7 @@ class ProcessHandler:
                     internal_name = process_info.get("internal_name", process_name)
                     process_obj = process_info.get("process_obj")
                     managed_service = bool(process_info.get("managed_service"))
-                    subprocess_logger = self.subprocess_loggers.pop(pid, None)
+                    subprocess_logger = self.subprocess_loggers.pop(process_obj, None)
                     proxy = self._native_compatibility_proxies.pop(internal_name, None)
                     if self.process_names.get(internal_name) is process_obj:
                         del self.process_names[internal_name]
@@ -2198,7 +2198,7 @@ class ProcessHandler:
             self.logger.error(f"Error while waiting for process {process_name}: {e}")
         finally:
             with self.process_registry_lock:
-                subprocess_logger = self.subprocess_loggers.pop(process.pid, None)
+                subprocess_logger = self.subprocess_loggers.pop(process, None)
                 process_info = self.processes.get(process.pid)
                 if process_info and process_info.get("process_obj") is process:
                     del self.processes[process.pid]
@@ -2308,7 +2308,7 @@ class ProcessHandler:
             process = self.process_names.get(internal_name)
             original_process = process
             original_logger = (
-                self.subprocess_loggers.get(original_process.pid)
+                self.subprocess_loggers.get(original_process)
                 if original_process is not None
                 else None
             )
@@ -2327,11 +2327,8 @@ class ProcessHandler:
             with self.process_registry_lock:
                 if self.process_names.get(internal_name) is original_process:
                     return
-                if (
-                    self.subprocess_loggers.get(original_process.pid)
-                    is original_logger
-                ):
-                    self.subprocess_loggers.pop(original_process.pid, None)
+                if self.subprocess_loggers.get(original_process) is original_logger:
+                    self.subprocess_loggers.pop(original_process, None)
                     logger_to_stop = original_logger
             if logger_to_stop is not None:
                 logger_to_stop.stop_logging_stdout(timeout=0)
@@ -2384,7 +2381,7 @@ class ProcessHandler:
                 if process is not original_process:
                     cleanup_original_logger_if_orphaned()
                 with self.process_registry_lock:
-                    subprocess_logger = self.subprocess_loggers.get(process.pid)
+                    subprocess_logger = self.subprocess_loggers.get(process)
                 intentional_pid = process.pid
                 self._intentional_stop_pids.add(intentional_pid)
                 policy_name = process_name
@@ -2511,10 +2508,9 @@ class ProcessHandler:
                 with self.process_registry_lock:
                     if (
                         subprocess_logger is not None
-                        and self.subprocess_loggers.get(process.pid)
-                        is subprocess_logger
+                        and self.subprocess_loggers.get(process) is subprocess_logger
                     ):
-                        self.subprocess_loggers.pop(process.pid, None)
+                        self.subprocess_loggers.pop(process, None)
                         logger_to_stop = subprocess_logger
                     owns_registry_entry = (
                         self.process_names.get(internal_name) is process
