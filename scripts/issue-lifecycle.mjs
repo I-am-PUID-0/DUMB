@@ -185,13 +185,22 @@ function votingEligible(issue) {
 }
 
 function completeClassification(issue, read, endpoint, request, mode) {
-  // Never infer from a title on replay. A confirmed Feature can still
+  // Never infer from a title on replay. A confirmed type can still
   // recover if its first label write failed after a successful type write.
   const expected = mode === 'intake' && process.env.GITHUB_RUN_ATTEMPT === '1'
     ? classification(issue) : null;
-  const nativeFeature = row => votingEligible(row) && row.issueType?.name === 'Feature' &&
-    !labelsOf(row).has('enhancement') && mayAddLabel(row, 'enhancement');
-  if (!nativeFeature(issue) && !expected?.label && !expected?.type) return issue;
+  const typedLabel = row => {
+    if (row?.state !== 'OPEN') return;
+    if (row.issueType?.name === 'Feature' && votingEligible(row) &&
+        !labelsOf(row).has('enhancement') && mayAddLabel(row, 'enhancement')) return 'enhancement';
+    // A failed intake can leave Bug set but no label. Do not re-infer
+    // type, add voting eligibility, or modify active or reopened triage.
+    if (mode === 'intake' && row.issueType?.name === 'Bug' && !row.labels.nodes.length &&
+        [undefined, 'Backlog', 'Todo'].includes(row.status?.name) && !row.timelineItems.nodes.length &&
+        mayAddLabel(row, 'bug')) return 'bug';
+  };
+  const repair = typedLabel(issue);
+  if (!repair && !expected?.label && !expected?.type) return issue;
   // Assignment can race triage. Recheck before each write and send only
   // the missing type or an additive label, never a full set of labels.
   let current = read().issue;
@@ -201,8 +210,8 @@ function completeClassification(issue, read, endpoint, request, mode) {
     current = read().issue;
   }
   if (current?.title !== issue.title) return current;
-  const label = nativeFeature(current) ? 'enhancement' : expected?.label && classification(current)?.label;
-  if (label && (label === expected?.label || (nativeFeature(issue) && nativeFeature(current)))) {
+  const label = typedLabel(current) || (expected?.label && classification(current)?.label);
+  if (label && (label === expected?.label || label === repair)) {
     request(endpoint + '/labels', '-f', 'labels[]=' + label);
     current = read().issue;
   }

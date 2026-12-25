@@ -489,3 +489,27 @@ test('never restore an intentionally removed voting label or guess from incomple
   assert.equal(writes.length, 8);
   assert.ok(writes.every(([path]) => path.endsWith('/assignees')));
 });
+
+test('Bug intake retries only an unfinished label write and never hints or overrides removal', t => {
+  const current = { ...issue('Todo'), title: '[BUG] setup choice' };
+  const { comments, writes, request } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  process.env.GITHUB_RUN_ATTEMPT = '1';
+  const apply = (endpoint, ...args) => {
+    if (args[1] === 'PATCH') current.issueType = { name: 'Bug' };
+    if (endpoint.endsWith('/labels')) {
+      if (process.env.GITHUB_RUN_ATTEMPT === '1') throw Error('interrupted');
+    }
+    return request(endpoint, ...args);
+  };
+  assert.throws(() => update('intake', 12, undefined, apply), /interrupted/);
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  update('intake', 12, undefined, apply);
+  assert.deepEqual(current.labels.nodes, [{ name: 'bug' }]);
+  current.labels.nodes = [];
+  current.removedLabels.nodes.push({ label: { name: 'bug' } });
+  update('intake', 12, undefined, apply);
+  assert.equal(writes.filter(([path]) => path.endsWith('/labels')).length, 1);
+  assert.equal(writes.filter(([, value]) => value === 'type=Bug').length, 1);
+  assert.deepEqual(comments, []);
+});

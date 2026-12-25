@@ -42,25 +42,27 @@ the clean revision you intend to submit. If blocked, keep the PR in draft and
 explain the environment, checks that passed, failure and help needed. Refresh
 the evidence after each push or rebase. A pending approval is not a test result.
 
-Use the PR template even from a CLI. Include a non-closing `Refs #123` line
-(or `Refs I-am-PUID-0/DUMB#123` for a backend issue), then one line per field:
-`Scope:`, `Companions:` (PR links or why none), `Tested SHA:` (full output of
-`git rev-parse HEAD`), `Checks:` (commands and results), and `Blockers:`
-(what failed, was skipped or remains to verify; otherwise `None`). Separate
-local evidence from hosted checks. Do not copy a green result from another
-revision. Leave completion trailers to maintainers.
-
-Use plain, visible handoff lines, not hidden comments or sample blocks.
-Use the exact gate keys below on one `Checks:` line. Replace each example
-result with one of `pass`, `fail`, `skipped`, `blocked` or `pending`. Separate
-entries with semicolons; use each key once. Drafts can use a focused key,
-for example `Checks: focused: pass`. Put exact commands, counts and environment
-details below, not inside the result tokens. Missing, duplicate or free-form
-results are unassessed. This is self-reported metadata, never proof of a pass.
+Start the PR description with **six consecutive plain-text lines** in this
+order, even when using a CLI. Replace the examples, including the issue number;
+do not include a heading, blank line, Markdown fence, HTML or backticks in the
+header. Add free-form details **after** Blockers.
 
 ```text
+Refs I-am-PUID-0/DUMB#123
+Scope: Display the new setup state without changing other states
+Companions: None because the API already returns this state
+Tested SHA: FULL_COMMIT_SHA
 Checks: make verify: pass
+Blockers: None
 ```
+
+Use a local `Refs #123` or a full ecosystem reference as shown. State the
+affected behavior and boundaries, companion PR links or why none are needed,
+and the full tested commit from `git rev-parse HEAD`. Use the exact check keys
+above once each with `pass`, `fail`, `skipped`, `blocked` or `pending`. Separate
+entries with semicolons. Drafts can instead use `Checks: focused: pass`. List
+gaps in Blockers or write `None`. Include actual commands, counts, environment
+and separate hosted evidence below. Leave completion trailers to maintainers.
 
 The **Contribution evidence (advisory)** Actions summary flags missing details
 and highlights sensitive changes for manual review. The workflow normally loads the reviewer
