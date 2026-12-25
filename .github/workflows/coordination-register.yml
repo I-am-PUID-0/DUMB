@@ -1,0 +1,65 @@
+name: Coordination register
+on:
+  pull_request:
+    paths:
+      - scripts/coordination*.mjs
+      - .github/workflows/coordination-register.yml
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview, add the register fields and views, or reconcile existing fields
+        type: choice
+        options: [preview, setup, sync]
+        default: preview
+
+permissions: {}
+
+# Never supersede a pending delivery job. Pull requests cannot occupy this queue.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.run_id || 'dumb-delivery-board' }}
+  queue: max
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - run: node --test scripts/coordination.test.mjs
+
+  register:
+    needs: verify
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner))
+    concurrency:
+      group: dumb-delivery-issues
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Reconcile invited contributors from public issue and pull request metadata
+        env:
+          MODE: ${{ inputs.mode || 'sync' }}
+          COORDINATION_ACTORS: ${{ vars.COORDINATION_ACTORS }}
+          COORDINATION_PLAN: ${{ vars.COORDINATION_PLAN }}
+          PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
+        run: node scripts/coordination-board.mjs "$MODE"

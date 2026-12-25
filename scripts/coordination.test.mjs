@@ -1,0 +1,501 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { assemble, ciResult, configuration, claims, discover, progress, record, references } from './coordination.mjs';
+import { authorize, changes, handoffState, reconcile, setup } from './coordination-board.mjs';
+
+const config = configuration({ GITHUB_REPOSITORY_OWNER_ID: '1', COORDINATION_ACTORS: '2,3' });
+const actor = { type: 'User', id: 2, login: 'example' };
+const issue = { repo: 'DUMB', number: 12, node_id: 'issue', discussion: [], user: actor, labels: [] };
+const pr = { ...issue, number: 15, node_id: 'pr', pull_request: true, body: 'Refs #12',
+  head: { sha: 'a'.repeat(40) }, files: ['setup.js'], ci: 'action_required', draft: true };
+const group = () => assemble([issue], [pr], config).get('DUMB#12');
+
+test('untrusted events, missing participant configuration and rerun identities cannot write', () => {
+  const env = { GITHUB_REPOSITORY: 'I-am-PUID-0/DUMB', GITHUB_REF: 'refs/heads/dev', GITHUB_EVENT_NAME: 'workflow_dispatch',
+    GITHUB_ACTOR_ID: '1', GITHUB_REPOSITORY_OWNER_ID: '1', GITHUB_ACTOR: 'I-am-PUID-0', GITHUB_TRIGGERING_ACTOR: 'I-am-PUID-0' };
+  authorize('setup', env);
+  for (const override of [{ GITHUB_EVENT_NAME: 'pull_request' }, { GITHUB_EVENT_NAME: 'schedule' },
+    { GITHUB_ACTOR_ID: '2' }, { GITHUB_REF: 'refs/heads/topic' }, { GITHUB_TRIGGERING_ACTOR: 'other' }]) {
+    assert.throws(() => authorize('setup', { ...env, ...override }), /trusted/);
+  }
+  authorize('sync', { ...env, GITHUB_EVENT_NAME: 'schedule' });
+  assert.throws(() => configuration({ COORDINATION_ACTORS: 'anyone' }), /numeric/);
+});
+
+test('one explicit reference per primary item; no implicit closing keywords or foreign repositories', () => {
+  assert.deepEqual([...references({ ...pr, body: 'Fixes #9\nRefs other/repo#1\nRefs I-am-PUID-0/dmbdb#31. Companion #42' })], ['dmbdb#31']);
+  assert.deepEqual([...assemble([issue], [{ ...pr, body: 'Refs #12\nRefs #5' }], config).keys()], ['DUMB#15']);
+  const other = { ...actor, id: 3, login: 'other' };
+  assert.equal(record(assemble([issue], [{ ...pr, user: other }], config).get('DUMB#15')).Coordination, 'Needs issue');
+});
+
+test('invited contributors claim themselves only, cannot release each other or impersonate approval', () => {
+  const comments = [{ user: actor, body: 'Claim: checklist state\nComponent: setup\nRisk: Low\nMaintainer review: Accepted' },
+    { user: { ...actor, id: 3 }, body: 'Release claim' }, { user: { ...actor, id: 5 }, body: 'Claim: all' }];
+  const open = claims(comments, config.actors);
+  assert.deepEqual([...open.keys()], [2]);
+  assert.deepEqual(open.get(2), { user: actor, scope: 'checklist state', component: 'setup' });
+  assert.equal(claims([...comments, { user: actor, body: 'Release claim' }], config.actors).size, 0);
+});
+
+test('companion PRs share an issue; overlaps across scopes are visible without locking entire repos', () => {
+  const docs = { ...pr, repo: 'DUMB_docs', number: 2, files: ['guide.md'], body: 'Refs I-am-PUID-0/DUMB#12' };
+  const second = { ...issue, number: 42 };
+  const rows = assemble([issue, second], [pr, docs, { ...docs, number: 3, body: 'Refs I-am-PUID-0/DUMB#42' }], config);
+  assert.equal(rows.size, 2);
+  const data = record(rows.get('DUMB#12'));
+  assert.equal(data['Active PRs'], 'DUMB#15, DUMB_docs#2');
+  assert.equal(data['Potential overlap'], 'DUMB#42');
+  assert.equal(data.Coordination, 'Overlap');
+  assert.equal(data.Risk, 'High');
+});
+
+test('trusted plan can pair two unlinked PRs without implying an issue or authorization', () => {
+  const plan = { 'DUMB#15': { prs: ['DUMB#15', 'dmbdb#8'], risk: 'Medium', component: 'Setup', scope: 'Sample' } };
+  const other = { ...pr, repo: 'dmbdb', number: 8, files: ['components/Auth.vue'] };
+  const rows = assemble([], [other, pr], { ...config, plan });
+  assert.equal(rows.size, 1);
+  const entry = rows.get('DUMB#15');
+  assert.equal(record(entry).Risk, 'Critical');
+  assert.equal(record(entry).Coordination, 'Needs issue');
+  assert.equal(progress(entry, '', 'Todo', '1'), undefined);
+});
+
+test('draft, review, abandonment, owner override and delivery are distinct', () => {
+  const g = group();
+  assert.deepEqual(progress(g, '', 'Todo', '1'), { status: 'In progress', marker: 'Todo>In progress' });
+  g.prs = [{ ...pr, draft: false }];
+  assert.deepEqual(progress(g, 'Todo>In progress', 'In progress', '1'), { status: 'In review', marker: 'Todo>In review' });
+  for (const state of ['Backlog', 'Done', 'Merged to dev', 'Available in dev image']) {
+    assert.equal(progress(g, 'Todo>In progress', state, '1'), undefined);
+  }
+  assert.equal(progress(g, '', 'Todo', '2'), undefined);
+  g.prs = [];
+  assert.deepEqual(progress(g, 'Todo>In review', 'In review', '1'), { status: 'Todo', marker: '' });
+  g.issue = { ...issue, labels: [{ name: 'Merged to dev' }] };
+  assert.equal(progress(g, 'Todo>In review', 'In review', '1'), undefined);
+});
+
+test('never infers approval from CI; revisions invalidate stale manual evidence but do not lower risk', () => {
+  const g = group();
+  const current = { ...changes(g, {}, '1'), Risk: 'Critical', Verification: 'Passed', 'Maintainer review': 'Accepted' };
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': current.Revision, Verification: 'Passed', 'Maintainer review': 'Accepted' });
+  assert.deepEqual(changes(g, current, '1'), {});
+  g.prs = [{ ...pr, head: { sha: 'b'.repeat(40) }, ci: 'success' }];
+  const patch = changes(g, current, '1');
+  assert.equal(patch.Verification, 'Pending');
+  assert.equal(patch['Maintainer review'], 'Pending');
+  assert.equal(patch.Risk, undefined);
+  assert.equal(patch.Component, undefined);
+  assert.equal(changes(g, { ...current, Component: 'Custom' }, '1').Component, undefined);
+});
+
+test('discovery ignores uninvited forks and marks incomplete comparisons explicitly', async () => {
+  const foreign = { ...pr, user: { type: 'User', id: 900 } };
+  const empty = await discover(config, async path => path.includes('/pulls?') ? [foreign] : []);
+  assert.equal(empty.groups.size, 0);
+  const changed = await discover(config, async path => {
+    if (path.includes('/pulls?')) return [pr];
+    if (path.endsWith('pulls/15')) return { ...pr, head: { sha: 'b'.repeat(40) } };
+    return [];
+  });
+  assert.equal(record(changed.groups.get('DUMB#15')).Coordination, 'Recheck');
+});
+
+function mock() {
+  const conn = () => ({ nodes: [], pageInfo: { hasNextPage: false } });
+  const project = { id: 'p', public: true, viewerCanUpdate: true, fields: conn(), views: conn(), items: conn() };
+  project.fields.nodes.push({ id: 'title', name: 'Title', dataType: 'TITLE' },
+    { id: 'status', name: 'Status', dataType: 'SINGLE_SELECT',
+      options: ['Todo', 'Backlog', 'In progress', 'In review', 'Done'].map(name => ({ id: name, name })) });
+  const writes = [];
+  const item = { id: 'card', project: { id: 'p' }, content: { id: 'issue', state: 'OPEN' },
+    fieldValues: { ...conn(), nodes: [{ field: { name: 'Status' }, name: 'Todo' }] } };
+  project.items.nodes.push(item);
+  const api = async (query, { input }) => {
+    const op = query.split('(')[0];
+    if (op === 'query Registry') return { user: { projectV2: structuredClone(project) } };
+    if (op === 'query Rows') return { node: structuredClone(project) };
+    if (op === 'query Item') return { node: structuredClone(item) };
+    writes.push(input);
+    if (op === 'mutation Field') {
+      project.fields.nodes.push({ ...input, id: input.name, options: input.singleSelectOptions?.map(o => ({ ...o, id: o.name })) });
+    } else if (op === 'mutation View') {
+      const view = { ...input, id: input.name, number: 1 };
+      project.views.nodes.push(view);
+      return { createProjectV2View: { projectV2View: view } };
+    } else if (op === 'mutation Filter') {
+      project.views.nodes.find(v => v.id === input.viewId).filter = input.filter;
+    } else if (op === 'mutation Clear') {
+      item.fieldValues.nodes = item.fieldValues.nodes.filter(f => f.field.name !== input.fieldId);
+    } else if (op === 'mutation Update') {
+      const name = project.fields.nodes.find(f => f.id === input.fieldId).name;
+      item.fieldValues.nodes = item.fieldValues.nodes.filter(f => f.field.name !== name);
+      item.fieldValues.nodes.push({ field: { name }, text: input.value.text ?? input.value.singleSelectOptionId });
+    } else assert.fail('Unexpected operation ' + op);
+  };
+  return { api, writes, project, item };
+}
+
+test('setup is additive, preview is read-only and a second reconciliation converges', async () => {
+  const { api, writes, project } = mock();
+  const report = () => {};
+  const board = await setup(api, true, report);
+  assert.equal(project.views.nodes.length, 2);
+  writes.length = 0;
+  await setup(api, true, report);
+  const source = { issues: [issue], groups: new Map([['DUMB#12', group()]]) };
+  await reconcile(api, board, source, config, { apply: false, report });
+  assert.equal(writes.length, 0);
+  await reconcile(api, board, source, config, { apply: true, report });
+  assert.ok(writes.length > 0);
+  assert.ok(writes.every(w => w.fieldId !== 'Assignees' && w.value.singleSelectOptionId !== 'Done'));
+  writes.length = 0;
+  await reconcile(api, board, source, config, { apply: true, report });
+  assert.deepEqual(writes, []);
+});
+
+test('a replacement claim refreshes only autogenerated text and invalidates stale acceptance', () => {
+  const register = scope => assemble([{ ...issue, discussion: [{ user: actor, body: 'Claim: ' + scope }] }], [], config).get('DUMB#12');
+  const current = { ...changes(register('first'), {}, '1'), Verification: 'Passed', 'Maintainer review': 'Accepted' };
+  const second = changes(register('second'), current, '1');
+  assert.equal(second['Work scope'], 'second');
+  assert.equal(second.Verification, 'Pending');
+  assert.equal(second['Maintainer review'], 'Pending');
+  current.Component = 'Manual';
+  assert.equal(changes(register('third'), current, '1').Component, undefined);
+  assert.equal(claims([{ user: actor, body: 'Claim: https://example.org @somebody' }], config.actors).size, 0);
+});
+
+test('a released claim restores only the progress managed by this sync', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const args = { apply: true, report() {}, merged: async () => false };
+  await reconcile(api, board, { issues: [issue], groups: new Map([['DUMB#12', group()]]) }, config, args);
+  writes.length = 0;
+  const restore = async (merged = false) => reconcile(api, board, { issues: [issue], groups: new Map() },
+    config, { ...args, merged: async () => merged });
+  item.isArchived = true;
+  await restore();
+  assert.deepEqual(writes, []);
+  item.isArchived = false;
+  // Confirm the restoration and marker clearing were requested.
+  await restore();
+  assert.ok(writes.some(w => w.fieldId === 'status' && w.value.singleSelectOptionId === 'Todo'));
+});
+
+test('changed source or merged work never rolls back to the inbox', async () => {
+  const { api, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const args = { apply: true, report() {}, merged: async () => true };
+  const source = { issues: [issue], groups: new Map([['DUMB#12', group()]]) };
+  writes.length = 0;
+  await reconcile(api, board, source, { ...config, validate: async () => false }, args);
+  assert.deepEqual(writes, []);
+  await reconcile(api, board, source, config, args);
+  writes.length = 0;
+  await reconcile(api, board, { issues: [issue], groups: new Map() }, config, args);
+  assert.ok(!writes.some(w => w.fieldId === 'status'));
+});
+
+test('revision identity covers all head and base SHAs without growing with PR count', () => {
+  for (const count of [10, 11]) {
+    const g = group();
+    g.prs = Array.from({ length: count }, (_, i) => ({ ...pr, number: 20 + i, base: { sha: 'a'.repeat(40) } }));
+    const initial = record(g);
+    assert.equal(initial.Revision.length, 64);
+    assert.ok(initial['Active PRs'].includes('DUMB#' + (19 + count)));
+    for (const field of ['base', 'head']) {
+      g.prs.at(-1)[field] = { sha: 'd'.repeat(40) };
+      assert.notEqual(record(g).Revision, initial.Revision);
+      g.prs.at(-1)[field] = { sha: 'a'.repeat(40) };
+    }
+  }
+});
+
+const options = { apply: true, report() {}, merged: async () => false };
+const valueOf = (item, name) => item.fieldValues.nodes.find(v => v.field.name === name)?.text;
+const data = g => ({ issues: [issue], groups: g ? new Map([['DUMB#12', g]]) : new Map() });
+
+test('interrupted scope writes retain automation ownership without overwriting manual edits', async () => {
+  for (const populated of [true, false]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    if (populated) await reconcile(api, board, data(group()), config, options);
+    const g = group();
+    g.plan = { scope: 'new scope', acceptance: 'new criteria', component: 'services' };
+    const stop = (q, args) => {
+      if (args.input?.fieldId === 'Acceptance criteria') throw Error('offline');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
+    assert.equal(valueOf(item, 'Work scope'), 'new scope');
+    item.fieldValues.nodes.find(v => v.field.name === 'Component').text = 'operator';
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Component'), 'operator');
+    assert.equal(valueOf(item, 'Acceptance criteria'), 'new criteria');
+    g.plan.scope = 'next scope';
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Work scope'), 'next scope');
+  }
+});
+
+test('interrupted status transitions can finish and restore on abandonment', async () => {
+  for (const failure of ['status', 'Progress origin']) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const g = group();
+    g.prs = [{ ...pr, draft: false }];
+    const stop = (q, args) => {
+      if (args.input?.fieldId === failure && !args.input.value.text?.startsWith('pending:')) throw Error('offline');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stop, board, data(g), config, options), /offline/);
+    await reconcile(api, board, data(g), config, options);
+    assert.equal(valueOf(item, 'Status'), 'In review');
+    const ambiguous = failure === 'Progress origin';
+    assert.equal(valueOf(item, 'Progress origin'), ambiguous ? 'Manual' : 'Todo>In review');
+    await reconcile(api, board, data(), config, options);
+    assert.equal(valueOf(item, 'Status'), ambiguous ? 'In review' : 'Todo');
+    assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+    assert.equal(valueOf(item, 'Progress origin'), ambiguous ? 'Manual' : undefined);
+    const plan = { risk: 'High', scope: 'revisit', prs: [] };
+    const reopened = assemble([issue], [], { ...config, plan: { 'DUMB#12': plan } });
+    await reconcile(api, board, { issues: [issue], groups: reopened }, config, options);
+    assert.equal(valueOf(item, 'Coordination'), 'Planning');
+    assert.equal(valueOf(item, 'Work scope'), 'revisit');
+  }
+});
+
+test('retire a superseded standalone PR without touching project status', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  const groups = assemble([], [pr], config);
+  await reconcile(api, board, { issues: [], groups }, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  writes.length = 0;
+  const source = { ...data(), snapshots: new Map([['pr', pr]]) };
+  await reconcile(api, board, source, { ...config, validate: async () => false }, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  await reconcile(api, board, source, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+  assert.ok(writes.every(w => w.fieldId !== 'status'));
+});
+
+test('a concurrent edit stops subsequent writes; evidence predating a revision expires', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const racing = async (q, args) => {
+    const result = await api(q, args);
+    if (args.input?.fieldId === 'Verification') item.fieldValues.nodes.push({ field: { name: 'Component' }, text: 'Manual' });
+    return result;
+  };
+  await reconcile(racing, board, data(group()), config, options);
+  assert.equal(valueOf(item, 'Component'), 'Manual');
+  assert.equal(valueOf(item, 'Revision'), undefined);
+  await reconcile(api, board, data(group()), config, options);
+  for (const entry of item.fieldValues.nodes) {
+    if (entry.field.name === 'Revision') entry.updatedAt = '2026-01-02T12:00:00Z';
+    if (entry.field.name === 'Maintainer review') {
+      delete entry.text;
+      entry.name = 'Accepted';
+      entry.updatedAt = '2026-01-01T12:00:00Z';
+    }
+  }
+  await reconcile(api, board, data(group()), config, options);
+  assert.equal(valueOf(item, 'Maintainer review'), 'Pending');
+});
+
+test('a maintainer can restore the previous automatic scope', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.plan = { scope: 'alpha' };
+  await reconcile(api, board, data(g), config, options);
+  g.plan.scope = 'beta';
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Work scope'), 'beta');
+  item.fieldValues.nodes.find(v => v.field.name === 'Work scope').text = 'alpha';
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Work scope'), 'alpha');
+});
+
+test('an old decision saved after the new revision cannot carry over', () => {
+  const g = group();
+  const current = changes(g, {}, '1');
+  const old = current.Revision;
+  g.prs = [{ ...pr, head: { sha: '1'.repeat(40) } }];
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': old, Verification: 'Passed', 'Maintainer review': 'Accepted' });
+  const patch = changes(g, current, '1');
+  assert.equal(patch.Verification, 'Pending');
+  assert.equal(patch['Maintainer review'], 'Pending');
+});
+
+test('different base, PR or missing attribution never attests to the current head', () => {
+  const change = { ...pr, base: { sha: 'base', ref: 'dev', repo: { id: 5 } }, head: { sha: 'head', ref: 'topic', repo: { id: 8 } } };
+  const run = { event: 'pull_request', head_sha: 'head', head_branch: 'topic', head_repository: { id: 8 },
+    pull_requests: [change], conclusion: 'success' };
+  assert.equal(ciResult([run], change), 'success');
+  for (const entry of [{ number: 16 }, { base: { ...change.base, sha: 'other' } }, { base: { ...change.base, ref: 'master' } }]) {
+    assert.equal(ciResult([{ ...run, pull_requests: [{ ...change, ...entry }] }], change), 'Unattributed');
+  }
+  assert.equal(ciResult([{ ...run, pull_requests: [] }], change), 'Unattributed');
+});
+
+test('an unavailable PR does not leave its earlier coordination stage visible', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  await reconcile(api, board, data(g), config, options);
+  g.prs = [{ ...pr, unavailable: true }];
+  await reconcile(api, board, data(g), { ...config, validate: async () => false }, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Recheck');
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+});
+
+test('a tracking issue inherits a placeholder plan even when a claim already exists', () => {
+  const plan = { 'DUMB#15': { prs: ['DUMB#15', 'dmbdb#19'], risk: 'Critical', scope: 'approved scope',
+    component: 'API', acceptance: 'required', dependencies: 'dashboard' } };
+  const linked = { ...issue, discussion: [{ user: actor, body: 'Claim: proposed scope' }] };
+  const companion = { ...pr, repo: 'dmbdb', number: 19, body: '', files: ['index.md'] };
+  for (const changes of [[pr, companion], [companion, pr]]) {
+    const groups = assemble([linked], changes, { ...config, plan });
+    assert.equal(groups.size, 1);
+    assert.deepEqual(groups.get('DUMB#12').plan, plan['DUMB#15']);
+    const details = record(groups.get('DUMB#12'));
+    assert.equal(details.Risk, 'Critical');
+    assert.equal(details['Work scope'], 'approved scope');
+  }
+});
+
+test('only confirmed out-of-scope standalone PRs retire after leaving discovery', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  await reconcile(api, board, { issues: [], groups: assemble([], [pr], config) }, config, options);
+  const source = await discover(config, async path => {
+    if (path.endsWith('/pulls/15')) return { ...pr, state: 'open', base: { ref: 'master' } };
+    return [];
+  });
+  await reconcile(api, board, { ...source, orphan: async () => { throw Error('offline'); } }, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  await reconcile(api, board, source, config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Inactive');
+});
+
+test('a second manual acceptance edit invalidates review even with unchanged ownership', () => {
+  const g = group();
+  const current = { ...changes(g, {}, '1'), 'Acceptance criteria': 'first' };
+  Object.assign(current, changes(g, current, '1'));
+  Object.assign(current, { 'Reviewed revision': current.Revision, 'Maintainer review': 'Accepted', Verification: 'Passed' });
+  current['Acceptance criteria'] = 'second';
+  const patch = changes(g, current, '1');
+  assert.notEqual(patch.Revision, current.Revision);
+  assert.equal(patch['Maintainer review'], 'Pending');
+  assert.equal(patch.Verification, 'Pending');
+});
+
+test('retirement retains the PR identity if a merge interrupts restoration', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(group()), config, options);
+  let reads = 0;
+  await reconcile(api, board, data(), config, { ...options, merged: async () => ++reads > 1 });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+  assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
+  await reconcile(api, board, data(), config, { ...options, merged: async () => true });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+});
+
+test('incomplete discussions preserve standalone cards and never synthesize missing claims', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  await reconcile(api, board, { issues: [], groups: assemble([], [pr], config) }, config, options);
+  writes.length = 0;
+  for (const user of [actor, { ...actor, id: 3, login: 'different' }]) {
+    const tracking = { ...issue, incomplete: true, user };
+    const groups = assemble([tracking], [pr], config);
+    assert.deepEqual([...groups.keys()], ['DUMB#12']);
+    await reconcile(api, board, { issues: [tracking], groups, snapshots: new Map([['pr', pr]]) }, config, options);
+  }
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  assert.deepEqual(writes, []);
+});
+
+test('a claim outlasting its PR retains the handoff and guards a merge during restoration', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(group()), config, options);
+  const claim = { ...issue, discussion: [{ user: actor, body: 'Claim: group' }] };
+  await reconcile(api, board, { issues: [claim], groups: assemble([claim], [], config) }, config, options);
+  assert.equal(valueOf(item, 'Active PRs'), 'None');
+  assert.equal(valueOf(item, 'Handoff PRs'), 'DUMB#15');
+  let reads = 0;
+  await reconcile(api, board, data(), config, { ...options, merged: async () => ++reads === 3 });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+});
+
+test('merged companions survive partial withdrawal; detached PRs are not merges', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.prs.push({ ...pr, repo: 'dmbdb', number: 27, node_id: 'second' });
+  await reconcile(api, board, data(g), config, options);
+  g.prs.shift();
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Active PRs'), 'dmbdb#27');
+  assert.equal(valueOf(item, 'Handoff PRs'), 'DUMB#15, dmbdb#27');
+  const lookup = async path => ({ merged: path.endsWith('/15'), state: 'closed' });
+  await reconcile(api, board, data(), config, { ...options, merged: (refs, id) => handoffState(refs, id, config, lookup) });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+  const open = body => handoffState('DUMB#15', 'DUMB#12', config, async () => ({ state: 'open', merged: false, body }));
+  assert.equal(await open('Refs #33'), false);
+  assert.equal(await open('Refs #12'), 'unresolved');
+});
+
+test('an interrupted compensation can restore only the marked withdrawn status', async () => {
+  for (const delivered of [true, false]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    await reconcile(api, board, data(group()), config, options);
+    let reads = 0;
+    const stopped = (q, args) => {
+      if (args.input?.fieldId === 'status' && args.input.value.singleSelectOptionId === 'In progress') throw Error('lost response');
+      return api(q, args);
+    };
+    await assert.rejects(reconcile(stopped, board, data(), config, { ...options, merged: async () => ++reads === 3 }), /lost response/);
+    assert.equal(valueOf(item, 'Status'), 'Todo');
+    assert.equal(valueOf(item, 'Progress origin'), 'withdraw:In progress>Todo');
+    const next = delivered ? { ...issue, labels: [{ name: 'Merged to dev' }] } : issue;
+    await reconcile(api, board, { issues: [next], groups: new Map() }, config, { ...options, merged: async () => true });
+    assert.equal(valueOf(item, 'Status'), delivered ? 'In review' : 'In progress');
+    assert.equal(valueOf(item, 'Progress origin'), 'Manual');
+  }
+});
+
+test('a changed no-edit destination cannot retire the old card', async () => {
+  const { api, item, project, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  await reconcile(api, board, data(g), config, options);
+  const old = structuredClone(item);
+  old.id = 'prior';
+  old.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  project.items.nodes.push(old);
+  writes.length = 0;
+  const altered = async (q, args) => {
+    if (q.startsWith('query Item')) {
+      if (args.id === 'prior') return { node: old };
+      const node = structuredClone(item);
+      node.fieldValues.nodes.find(v => v.field.name === 'Contributor').text = 'other';
+      return { node };
+    }
+    return api(q, args);
+  };
+  await reconcile(altered, board, { ...data(g), snapshots: new Map([['pr', pr]]) }, config, options);
+  assert.deepEqual(writes, []);
+});

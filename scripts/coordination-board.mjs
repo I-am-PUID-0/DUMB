@@ -1,0 +1,459 @@
+// Trusted owner-side reconciliation. Read metadata; never load or run a proposed revision.
+import { isDeepStrictEqual } from 'node:util';
+import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
+import { request } from './community.mjs';
+import { bases, owner, configuration, discover, record, progress, references } from './coordination.mjs';
+
+const selections = {
+  Coordination: ['Planning', 'Claimed', 'Draft', 'Review', 'Overlap', 'Needs issue', 'Recheck', 'Inactive'],
+  Risk: ['Low', 'Medium', 'High', 'Critical'],
+  Verification: ['Pending', 'Partial', 'Passed', 'Failed'],
+  'Maintainer review': ['Pending', 'Changes requested', 'Accepted'],
+};
+const textFields = ['Contributor', 'Component', 'Work scope', 'Affected repositories',
+  'Acceptance criteria', 'Dependencies', 'Active PRs', 'Revision', 'Potential overlap',
+  'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision', 'Handoff PRs'];
+const views = [
+  ['Coordination', 'is:open has:contributor -coordination:Inactive',
+    ['Title', 'Contributor', 'Component', 'Work scope', 'Coordination', 'Status', 'Risk',
+      'Affected repositories', 'Active PRs', 'Potential overlap', 'Dependencies', 'Acceptance criteria']],
+  ['Review queue', 'is:open has:contributor -coordination:Inactive,Planning,Claimed',
+    ['Title', 'Contributor', 'Risk', 'Verification', 'Maintainer review', 'Hosted CI',
+      'Coordination', 'Active PRs', 'Revision', 'Reviewed revision', 'Acceptance criteria', 'Potential overlap']],
+];
+const colors = { Low: 'GREEN', Medium: 'YELLOW', High: 'ORANGE', Critical: 'RED',
+  Failed: 'RED', Passed: 'GREEN', Accepted: 'GREEN', Overlap: 'ORANGE', 'Changes requested': 'RED' };
+const metadata = `query Registry($login:String!){
+  user(login:$login){projectV2(number:7){
+    id viewerCanUpdate public
+    fields(first:100){pageInfo{hasNextPage} nodes{
+      ...on ProjectV2FieldCommon{id name dataType}
+      ...on ProjectV2SingleSelectField{options{id name}}
+    }}
+    views(first:100){pageInfo{hasNextPage} nodes{id name filter number}}
+  }}
+}`;
+const createField = `mutation Field($input:CreateProjectV2FieldInput!){
+  createProjectV2Field(input:$input){projectV2Field{...on ProjectV2FieldCommon{id}}}
+}`;
+const createView = `mutation View($input:CreateProjectV2ViewInput!){
+  createProjectV2View(input:$input){projectV2View{id name number}}
+}`;
+const filterView = `mutation Filter($input:UpdateProjectV2ViewInput!){
+  updateProjectV2View(input:$input){projectV2View{id name number filter}}
+}`;
+const rowData = `id isArchived updatedAt
+  content{__typename ...on Issue{id number state repository{nameWithOwner}}
+    ...on PullRequest{id number state repository{nameWithOwner}}}
+  fieldValues(first:60){pageInfo{hasNextPage} nodes{
+    ...on ProjectV2ItemFieldTextValue{text updatedAt field{...on ProjectV2FieldCommon{name}}}
+    ...on ProjectV2ItemFieldSingleSelectValue{name updatedAt field{...on ProjectV2FieldCommon{name}}}
+  }}`;
+const pageQuery = `query Rows($project:ID!,$after:String){
+  node(id:$project){...on ProjectV2{items(first:30,after:$after,archivedStates:[NOT_ARCHIVED,ARCHIVED],query:"is:open"){
+    nodes{${rowData}} pageInfo{hasNextPage endCursor}
+  }}}
+}`;
+const readItem = `query Item($id:ID!){node(id:$id){...on ProjectV2Item{project{id} ${rowData}}}}`;
+const add = `mutation Add($input:AddProjectV2ItemByIdInput!){
+  addProjectV2ItemById(input:$input){item{id}}
+}`;
+const change = `mutation Update($input:UpdateProjectV2ItemFieldValueInput!){
+  updateProjectV2ItemFieldValue(input:$input){projectV2Item{id}}
+}`;
+const clear = `mutation Clear($input:ClearProjectV2ItemFieldValueInput!){
+  clearProjectV2ItemFieldValue(input:$input){projectV2Item{id}}
+}`;
+
+export async function setup(api, provision, report) {
+  const read = async () => {
+    const data = await api(metadata, { login: owner });
+    const board = data.user?.projectV2;
+    if (!board?.public || !board.viewerCanUpdate || board.fields.pageInfo.hasNextPage ||
+        board.views.pageInfo.hasNextPage) throw Error('Expected editable public project 7 with complete metadata');
+    return board;
+  };
+  let board = await read();
+  for (const name of [...textFields, ...Object.keys(selections)]) {
+    const dataType = selections[name] ? 'SINGLE_SELECT' : 'TEXT';
+    const field = board.fields.nodes.find(f => f.name === name);
+    if (field) {
+      if (field.dataType !== dataType || selections[name]?.some(v => !field.options.some(o => o.name === v))) {
+        throw Error('Unexpected project field definition: ' + name);
+      }
+    } else if (provision) {
+      const singleSelectOptions = selections[name]?.map(value => ({
+        name: value, description: '', color: colors[value] || 'GRAY',
+      }));
+      await api(createField, { input: { projectId: board.id, name, dataType, singleSelectOptions } });
+      report('Created ' + name);
+    } else {
+      throw Error('Run owner setup first: ' + name);
+    }
+  }
+  if (provision) board = await read();
+  const fields = Object.fromEntries(board.fields.nodes.filter(f => f.name).map(f => [f.name, f]));
+  for (const [name, filter, visible] of views) {
+    let view = board.views.nodes.find(v => v.name === name);
+    if (!view && provision) {
+      const visibleFieldIds = visible.map(n => fields[n].id);
+      const result = await api(createView, { input: { projectId: board.id, name,
+        layout: 'TABLE_LAYOUT', configuration: { visibleFieldIds } } });
+      view = result.createProjectV2View.projectV2View;
+    }
+    if (view && !view.filter && provision) {
+      await api(filterView, { input: { viewId: view.id, filter } });
+    }
+    if (view) report(name + ': https://github.com/users/' + owner + '/projects/7/views/' + view.number);
+  }
+  return { project: board.id, fields };
+}
+
+function values(item) {
+  if (item.fieldValues.pageInfo.hasNextPage) throw Error('Incomplete card');
+  return Object.fromEntries(item.fieldValues.nodes.filter(v => v.field?.name).map(v => [v.field.name, v.text ?? v.name]));
+}
+
+async function existing(api, project) {
+  const rows = new Map();
+  let after = null;
+  const cursors = new Set();
+  do {
+    const { node } = await api(pageQuery, { project, after });
+    for (const item of node.items.nodes) {
+      if (item.content?.id) rows.set(item.content.id, item);
+    }
+    const { hasNextPage, endCursor } = node.items.pageInfo;
+    if (hasNextPage && (!endCursor || cursors.has(endCursor))) throw Error('Invalid project pagination');
+    after = hasNextPage ? endCursor : null;
+    cursors.add(after);
+  } while (after);
+  return rows;
+}
+
+const manual = ['Component', 'Work scope', 'Acceptance criteria', 'Dependencies'];
+const digest = value => createHash('sha256').update(value || '').digest('hex').slice(0, 24);
+
+// Record both expected values before a field update. After an interruption
+// we recognize either value until the scope fields have all been written.
+function scopeIntent(current, desired) {
+  let saved;
+  try { saved = JSON.parse(current['Scope fingerprint'] || '[]'); } catch { saved = null; }
+  const intent = manual.map((name, index) => {
+    const was = digest(current[name]), next = digest(desired[name]);
+    const previous = saved?.[index];
+    if (!Array.isArray(saved) || (saved.length === 0 ? current[name] :
+        !Array.isArray(previous) || !previous.includes(was))) {
+      delete desired[name];
+      return null;
+    }
+    if (was === next) return [next];
+    return [was, next];
+  });
+  return JSON.stringify(intent);
+}
+
+function progressPatch(group, current, maintainer) {
+  let origin = current['Progress origin'] || '';
+  const status = current.Status;
+  const pending = /^pending:(Todo|Backlog|In progress)>(Todo|Backlog|In progress|In review)>(Todo|Backlog|In progress|In review)$/.exec(origin);
+  if (pending) {
+    const [, base, before, after] = pending;
+    // If the final acknowledgement was lost we cannot tell an automated
+    // change from a human moving to the same target. Keep human ownership.
+    if (status !== before || status === after) return { 'Progress origin': 'Manual' };
+    origin = status === base ? '' : base + '>' + status;
+  }
+  const withdrawal = /^withdraw:(In progress|In review)>(Todo|Backlog|In progress)$/.exec(origin);
+  if (withdrawal && status === withdrawal[1]) origin = withdrawal[2] + '>' + status;
+  const step = progress(group, origin, status, maintainer);
+  if (step) return { Status: step.status, 'Progress origin': step.marker };
+  if (origin.includes('>') && !origin.endsWith('>' + status)) return { 'Progress origin': 'Manual' };
+  return pending ? { 'Progress origin': origin } : {};
+}
+
+export function changes(group, current, maintainer, stale = []) {
+  const desired = record(group);
+  const result = {};
+  const intent = scopeIntent(current, desired);
+  // Include the effective manual values, not merely the ownership bits.
+  const criteria = manual.map(name => desired[name] ?? current[name] ?? '');
+  desired.Revision = createHash('sha256').update(JSON.stringify([desired.Revision, criteria])).digest('hex');
+  const revised = current.Revision !== desired.Revision || current.Contributor !== desired.Contributor ||
+    intent !== current['Scope fingerprint'];
+  for (const name of ['Verification', 'Maintainer review']) {
+    const positive = ['Accepted', 'Passed'].includes(current[name]);
+    if (revised || stale.includes(name) || !current[name] ||
+        (positive && current['Reviewed revision'] !== desired.Revision)) result[name] = 'Pending';
+  }
+  if (current['Scope fingerprint'] !== intent || JSON.parse(intent).some(pair => pair?.length === 2)) result['Scope fingerprint'] = intent;
+  for (const [name, value] of Object.entries(desired)) {
+    if (name === 'Risk' && selections.Risk.indexOf(current.Risk) > selections.Risk.indexOf(value)) continue;
+    if (current[name] !== value) result[name] = value;
+  }
+  return { ...result, ...progressPatch(group, current, maintainer) };
+}
+
+// Only evidence recorded after the currently displayed revision counts.
+function staleEvidence(item) {
+  const fields = item?.fieldValues.nodes.filter(v => v.field?.name) || [];
+  const revision = fields.find(v => v.field.name === 'Revision');
+  return fields.filter(v => ['Verification', 'Maintainer review'].includes(v.field.name) &&
+    v.name !== 'Pending' && v.updatedAt && revision?.updatedAt && v.updatedAt <= revision.updatedAt)
+    .map(v => v.field.name);
+}
+
+// Keep evidence for *all* previously linked revisions until the issue is
+// delivered. Never silently truncate a handoff to the most recent PR.
+function handoffs(previous, active) {
+  const refs = new Set([previous, active].filter(v => v && v !== 'None').flatMap(v => v.split(', ')));
+  const history = [...refs].join(', ');
+  return history.length > 850 || history.includes('(truncated)') ? 'Manual check' : history;
+}
+
+export async function handoffState(refs, id, config, get) {
+  let unresolved = false;
+  for (const value of refs.split(', ')) {
+    const [repo, number] = value.split('#');
+    if (!Object.hasOwn(bases, repo) || !/^[1-9]\d*$/.test(number)) return 'unresolved';
+    const pr = await get('repos/' + owner + '/' + repo + '/pulls/' + number);
+    if (pr.merged === true) return true;
+    if (pr.state === 'open') {
+      // A confirmed detached open PR is not a merge. A reattached or
+      // owner-pinned PR requires fresh discovery before any rollback.
+      if (references({ repo, body: pr.body }).has(id) || config.plan[id]?.prs.includes(value)) unresolved = true;
+    } else if (pr.state !== 'closed' || pr.merged !== false) unresolved = true;
+  }
+  return unresolved ? 'unresolved' : false;
+}
+
+export async function reconcile(api, board, source, config, { apply, report, merged }) {
+  const { project, fields } = board;
+  const rows = await existing(api, project);
+  const fresh = async id => {
+    const { node } = await api(readItem, { id });
+    if (node?.project?.id !== project || node.isArchived || node.content?.state !== 'OPEN') return;
+    return node;
+  };
+  const write = async (itemId, name, value) => {
+    const field = fields[name];
+    if (!field?.id) throw Error('No field: ' + name);
+    const input = { projectId: project, itemId, fieldId: field.id };
+    if (value === '') {
+      await api(clear, { input });
+      return;
+    }
+    if (field.dataType === 'SINGLE_SELECT') {
+      const option = field.options.find(o => o.name === value);
+      if (!option || (name === 'Status' && !['In progress', 'In review', 'Todo', 'Backlog'].includes(value))) {
+        throw Error('Unrecognized or unsafe project status');
+      }
+      input.value = { singleSelectOptionId: option.id };
+    } else {
+      if (field.dataType !== 'TEXT' || value.length > 900) throw Error('Invalid text for ' + name);
+      input.value = { text: value };
+    }
+    await api(change, { input });
+  };
+
+  // Retire orphaned cards (including standalone PRs that acquired a tracking
+  // issue), but only if this register actually managed them.
+  const anchors = new Set([...source.groups.values()].map(g => g.issue.node_id));
+  for (const item of rows.values()) {
+    if (item.isArchived || anchors.has(item.content.id) || !values(item)['Scope fingerprint']) continue;
+    const found = source.issues.find(i => i.node_id === item.content.id);
+    const repo = item.content.repository?.nameWithOwner;
+    if (!found && (item.content.__typename !== 'PullRequest' ||
+        !Object.keys(bases).some(r => repo === owner + '/' + r))) continue;
+    let issue = found || source.snapshots?.get(item.content.id);
+    if (!issue && source.orphan) {
+      try { issue = await source.orphan(repo.split('/')[1], item.content.number, item.content.id); }
+      catch { report('Standalone PR lookup unavailable; preserving card'); }
+    }
+    if (!issue || issue.unavailable) continue;
+    source.groups.set(issue.repo + '#' + issue.number, { issue, retiring: true, prs: [], active: new Map(), collisions: new Set() });
+  }
+  // Destinations run first. Keep an old standalone card visible until the
+  // destination is confirmed active, even when a discussion cannot be read.
+  const pending = new Set();
+  for (const group of source.groups.values()) {
+    for (const pr of group.prs) if (pr.node_id !== group.issue.node_id) pending.add(pr.node_id);
+  }
+  const confirm = (group, fields) => {
+    if (!fields.Contributor || !fields.Coordination || ['Inactive', 'Recheck'].includes(fields.Coordination)) return;
+    const visible = (fields['Active PRs'] || '').split(', ');
+    for (const pr of group.prs) if (visible.includes(pr.repo + '#' + pr.number)) pending.delete(pr.node_id);
+  };
+  for (const [id, group] of source.groups) {
+    const issue = group.issue;
+    if (group.retiring && pending.has(issue.node_id)) {
+      report(id + ': preserving card until tracking issue is ready');
+      continue;
+    }
+    if (issue.incomplete) {
+      report(id + ': discussion unavailable or too long; confirm claims manually');
+      continue;
+    }
+    let item = rows.get(issue.node_id);
+    if (item?.isArchived) continue;
+    if (!item && apply) {
+      const result = await api(add, { input: { projectId: project, contentId: issue.node_id } });
+      item = await fresh(result.addProjectV2ItemById.item.id);
+      if (!item || item.content.id !== issue.node_id) throw Error('Unconfirmed new project item');
+    }
+    const current = item ? values(item) : {};
+    const delivered = ['Merged to dev', 'Available in dev image'].includes(current.Status) ||
+      issue.labels.some(l => ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name));
+    const retiring = group.retiring || delivered;
+    const patch = retiring ? {
+      ...(!delivered && !issue.pull_request ? progressPatch(group, current, config.maintainer) : {}),
+      Contributor: '', 'Active PRs': 'None', Revision: 'Inactive', 'Hosted CI': 'Not run',
+      Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
+    } : changes(group, current, config.maintainer, staleEvidence(item));
+    // A claim can outlast its PR. Keep the last handoff independently of the
+    // active display so a subsequent withdrawal cannot undo a merge.
+    const handoff = current['Handoff PRs'] || current['Active PRs'];
+    if (!issue.pull_request && group.prs.length && !delivered) {
+      patch['Handoff PRs'] = handoffs(handoff, record(group)['Active PRs']);
+    }
+    const withdrawal = /^withdraw:(In progress|In review)>(Todo|Backlog|In progress)$/.exec(current['Progress origin'] || '');
+    const interrupted = withdrawal && withdrawal[2] === current.Status && !issue.pull_request && handoff;
+    if (interrupted) {
+      const outcome = delivered || await merged(handoff, id);
+      if (outcome === 'unresolved') continue;
+      if (outcome) {
+        patch.Status = delivered ? 'In review' : withdrawal[1];
+        patch['Progress origin'] = 'Manual';
+      } else patch['Progress origin'] = '';
+    }
+    const abandoning = !interrupted && !issue.pull_request && !delivered && !group.prs.length &&
+      !group.active.size && handoff && handoff !== 'None' && patch.Status;
+    if (abandoning) {
+      const outcome = await merged(handoff, id);
+      if (outcome === 'unresolved') continue;
+      if (outcome) {
+        delete patch.Status;
+        patch['Progress origin'] = 'Manual';
+      }
+    }
+    if (group.prs.some(pr => pr.unavailable)) {
+      delete patch.Status;
+      delete patch['Progress origin'];
+    }
+    const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
+    report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
+    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
+        (!config.validate || await config.validate(group))) {
+      const latest = await fresh(item.id);
+      if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
+    }
+    if (!edits.length || !apply) continue;
+    // The last field makes a retirement visible only after progress recovery.
+    const order = name => ({ 'Progress origin': 2, Status: 1, 'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
+    edits.sort(([a], [b]) => order(a) - order(b));
+    if (!interrupted && patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
+    if (patch.Status && !interrupted) {
+      const saved = current['Progress origin']?.replace(/^pending:/, '').split('>')[0] || current.Status;
+      const intent = abandoning ? 'withdraw:' : 'pending:' + saved + '>';
+      edits.unshift(['Progress origin', intent + current.Status + '>' + patch.Status]);
+      if (!edits.some(([name], i) => i > 0 && name === 'Progress origin')) {
+        edits.push(['Progress origin', patch['Progress origin'] || '']);
+      }
+    }
+    if (patch['Scope fingerprint'] && JSON.parse(patch['Scope fingerprint']).some(pair => pair?.length === 2)) {
+      const settled = JSON.stringify(JSON.parse(patch['Scope fingerprint']).map(pair => pair && [pair.at(-1)]));
+      const at = edits.findIndex(([name]) => ['Revision', 'Coordination', 'Status'].includes(name));
+      edits.splice(at < 0 ? edits.length : at, 0, ['Scope fingerprint', settled]);
+    }
+    if (config.validate && !await config.validate(group)) {
+      if (group.prs.some(pr => pr.unavailable) && !retiring) {
+        const latest = await fresh(item.id);
+        if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) {
+          await write(item.id, 'Coordination', 'Recheck');
+        }
+      }
+      report(id + ': source changed; refresh on next sync');
+      continue;
+    }
+    const expected = { ...current };
+    let complete = true;
+    for (const [name, value] of edits) {
+      // No atomic compare-and-set exists. Re-read before every write,
+      // taking our own completed operations into account.
+      if (config.throttle) await config.throttle();
+      const latest = await fresh(item.id);
+      if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
+          (name === 'Status' && ((config.validate && !await config.validate(group)) ||
+            (abandoning && await merged(handoff, id))))) {
+        complete = false;
+        report(id + ': card changed; refresh on next sync');
+        break;
+      }
+      await write(item.id, name, value);
+      if (value === '') delete expected[name];
+      else expected[name] = value;
+      if (name === 'Status' && abandoning && await merged(handoff, id)) {
+        // The persistent withdraw marker remains until the subsequent
+        // acknowledgement. A failed compensating write is recoverable.
+        const after = await fresh(item.id);
+        if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
+          await write(item.id, 'Status', current.Status);
+        }
+        complete = false;
+        break;
+      }
+    }
+    if (complete && !retiring && group.prs.some(pr => pending.has(pr.node_id))) {
+      const after = await fresh(item.id);
+      if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) confirm(group, expected);
+    }
+  }
+}
+
+export function authorize(mode, env) {
+  if (!['preview', 'setup', 'sync'].includes(mode) || env.GITHUB_REPOSITORY !== owner + '/DUMB' ||
+      env.GITHUB_REF !== 'refs/heads/dev' || !(env.GITHUB_EVENT_NAME === 'schedule' && mode === 'sync' ||
+      env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_ACTOR_ID === env.GITHUB_REPOSITORY_OWNER_ID &&
+      env.GITHUB_ACTOR === env.GITHUB_TRIGGERING_ACTOR && env.GITHUB_ACTOR === owner)) {
+    throw Error('Expected a trusted owner dispatch or scheduled dev reconciliation');
+  }
+}
+
+if (import.meta.main) {
+  const env = process.env;
+  const mode = process.argv[2];
+  authorize(mode, env);
+  const token = env.PROJECT_VOTES_TOKEN;
+  if (!token) throw Error('Missing project credential');
+  const config = configuration(env);
+  const report = line => {
+    console.log(line);
+    if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, line + '\n\n');
+  };
+  const api = async (query, variables) => {
+    // Initial setup writes many independent fields. Keep well below GitHub's
+    // secondary content-creation limit and let an interrupted run resume.
+    if (query.startsWith('mutation') && !query.startsWith('mutation Update(')) {
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }
+    const response = await request('graphql', { token, method: 'POST', body: { query, variables } });
+    if (response.errors?.length || !response.data) throw Error('Project operation failed: ' + query.split('(')[0] +
+      ' (' + (response.errors?.[0]?.type || 'unknown') + ')');
+    return response.data;
+  };
+  const merged = (refs, id) => handoffState(refs, id, config, path => request(path, { token }));
+  config.throttle = () => new Promise(resolve => setTimeout(resolve, 900));
+  config.validate = async group => {
+    for (const item of [group.issue, ...group.prs]) {
+      const kind = item.pull_request ? 'pulls' : 'issues';
+      const latest = await request('repos/' + owner + '/' + item.repo + '/' + kind + '/' + item.number, { token });
+      if (latest.node_id !== item.node_id || latest.state !== 'open' || latest.updated_at !== item.updated_at ||
+          latest.head?.sha !== item.head?.sha || latest.base?.sha !== item.base?.sha) return false;
+    }
+    return true;
+  };
+  const source = await discover(config);
+  const board = await setup(api, mode === 'setup', report);
+  await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged });
+}
