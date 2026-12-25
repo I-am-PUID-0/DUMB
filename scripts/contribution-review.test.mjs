@@ -102,3 +102,9 @@ test('explicit success words and complete gate tokens are accepted on both chann
   }
   assert.match(assess(fixture('DUMB', 'make verify-lite').pull_request, []).gaps.join(), /full gate/);
 });
+
+test('a nonstandard comment end does not hide later handoff lines', () => {
+  const pr = fixture().pull_request;
+  pr.body = '<!-- test notes --!>\n' + pr.body;
+  assert.deepEqual(assess(pr, []).gaps, []);
+});

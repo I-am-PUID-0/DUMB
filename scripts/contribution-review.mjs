@@ -19,12 +19,12 @@ function evidenceText(body) {
   const output = [];
   let comment = false;
   let ticks = 0;
-  for (const part of body.split(/(\x60+|<!--|-->|\n)/)) {
+  for (const part of body.split(/(\x60+|<!--|--!?>|\n)/)) {
     if (part === '\n') {
       ticks = 0;
       output.push(part);
     } else if (comment) {
-      if (part === '-->') comment = false;
+      if (part === '-->' || part === '--!>') comment = false;
     } else if (!ticks && part === '<!--') {
       comment = true;
       output.push(' ');
