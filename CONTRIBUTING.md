@@ -51,10 +51,11 @@ local evidence from hosted checks. Do not copy a green result from another
 revision. Leave completion trailers to maintainers.
 
 The **Contribution evidence (advisory)** Actions summary flags missing details
-and highlights sensitive changes for manual review. It reads the base branch's
-policy, not the proposed code. It cannot prove a local test ran or authorize
-execution, merging or publication. Maintainers independently check the issue,
-changed files and CI. Fork checks may require approval before they start.
+and highlights sensitive changes for manual review. The workflow normally loads the reviewer
+from the base branch. Review workflow changes themselves before relying on
+their output. This summary cannot prove a local test ran or authorize a
+merge. Maintainers independently check issues, changed files and CI. Fork
+checks may require approval before they start.
 
 ## Opening issues
 

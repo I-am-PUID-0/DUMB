@@ -13,9 +13,40 @@ const closing = /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?\s*(?:(?:[\w
 const release = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/|\.?release-please|dockerfile|.*(?:publish|release|deploy|signing))/i;
 const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migration|restore|permissions|security|keychain|proxy|websocket|startup|processes|lifecycle|updater)/i;
 
+// Treat comments as separators, except when quoted as inline code. Keep
+// line boundaries for the handoff fields and backtick-wrapped commands.
+function evidenceText(body) {
+  const output = [];
+  let comment = false;
+  let ticks = 0;
+  for (const part of body.split(/(\x60+|<!--|-->|\n)/)) {
+    if (part === '\n') {
+      ticks = 0;
+      output.push(part);
+    } else if (comment) {
+      if (part === '-->') comment = false;
+    } else if (!ticks && part === '<!--') {
+      comment = true;
+      output.push(' ');
+    } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
+      ticks = ticks ? 0 : part.length;
+    } else {
+      output.push(part);
+    }
+  }
+  return output.join('');
+}
+
+function mentionsCommand(checks, command) {
+  // The command list is fixed above. Match complete arguments so site/dev
+  // cannot also count as the release audit of site.
+  const pattern = command.replaceAll('.', '\\.').replaceAll(' ', '[ \\t]+');
+  return new RegExp('(?:^|[\\s;/])' + pattern + '(?=$|[\\s;,():]|[.]$)').test(checks);
+}
+
 export function assess(pr, paths) {
   const [base, gate] = projects.get(pr.base.repo.name);
-  const body = (pr.body || '').replaceAll('\x60', '').replace(/<!--[\s\S]*?-->/g, ' ');
+  const body = evidenceText(pr.body || '');
   const field = name => {
     const values = body.split(/\r?\n/).filter(line => line.toLowerCase().startsWith(name + ':'));
     if (values.length !== 1) return '';
@@ -39,8 +70,8 @@ export function assess(pr, paths) {
   const blockers = field('blockers');
   if (!checks) gaps.push('List commands and results in Checks.');
   if (!blockers) gaps.push('Describe failed or skipped checks in Blockers, or state None.');
-  const incomplete = gate.some(command => !checks.includes(command)) ||
-    !/\b(passed|pass|ok|failed|blocked|skipped|pending|not run)\b/i.test(checks);
+  const incomplete = gate.some(command => !mentionsCommand(checks, command)) ||
+    !/\b(passed|pass|ok|succeeded|success|successful|exit 0|failed|blocked|skipped|pending|not run)\b/i.test(checks);
   if (!pr.draft && incomplete) gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
   if (!pr.draft && (blockers.toLowerCase() !== 'none' || /\b(?:failed|pending|blocked|skipped|not run)\b/i.test(checks))) {
     advice.push('Reconcile validation gaps with the maintainer. Return to draft if verification is incomplete.');
