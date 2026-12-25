@@ -24,6 +24,10 @@ jobs:
       github.event_name == 'pull_request' && !github.event.pull_request.draft &&
       github.repository == 'I-am-PUID-0/DUMB' && github.event.pull_request.user.login == github.repository_owner &&
       github.event.pull_request.head.repo.full_name == github.repository
+    # Use the same native issue queue as registration, merge and publication.
+    concurrency:
+      group: dumb-delivery-issues
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
