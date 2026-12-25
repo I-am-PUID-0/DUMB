@@ -10,15 +10,44 @@ const title = 'DUMB coordination v1';
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const root = repo => 'repos/' + owner + '/' + repo;
 
-async function github(path, token, target) {
-  const response = await fetch('https://api.github.com/' + path, {
-    redirect: 'error', signal: AbortSignal.timeout(20000),
-    headers: { Accept: 'application/vnd.github+json', ...(token && { Authorization: 'Bearer ' + token }),
-      ...(target && { 'Content-Type': 'application/json' }) },
-    ...(target && { method: 'PATCH', body: JSON.stringify({ status: target }) }),
-  });
-  if (!response.ok) throw Error('GitHub request failed (' + response.status + ')');
-  return response.json();
+// Prefer the job's built-in token: anonymous requests share the hosted
+// runner's IP quota. A repository token may be denied access to public
+// companion metadata. Only those reads get one anonymous fallback.
+export function localClient(repo, token, send = fetch) {
+  if (!['dmbdb', 'DUMB_docs'].includes(repo) || !token) throw Error('Expected local issue credentials');
+  async function request(path, status) {
+    const [, source, family] = /^repos\/I-am-PUID-0\/(DUMB|dmbdb|DUMB_docs)\/(actions|branches|check-runs|issues|pulls)\//.exec(path) || [];
+    const write = status !== undefined;
+    if (!family || path.includes('..') || (write && (source !== repo || !statuses.has(status) ||
+        !/^issues\/[1-9]\d*$/.test(path.slice(root(repo).length + 1))))) throw Error('Unexpected coordination request');
+    const method = write ? 'PATCH' : 'GET';
+    const context = 'GitHub ' + method + ' ' + family;
+    const attempt = async authenticated => {
+      try {
+        return await send('https://api.github.com/' + path, {
+          method, redirect: 'error', signal: AbortSignal.timeout(20000),
+          headers: { Accept: 'application/vnd.github+json', ...(authenticated && { Authorization: 'Bearer ' + token }),
+            ...(write && { 'Content-Type': 'application/json' }) },
+          ...(write && { body: JSON.stringify({ status }) }),
+        });
+      } catch {
+        throw Error(context + ' request failed');
+      }
+    };
+    let response = await attempt(true);
+    if (!write && source !== repo && [403, 404].includes(response.status)) {
+      await response.body?.cancel();
+      response = await attempt(false);
+    }
+    if (!response.ok) {
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      const quota = /^\d+$/.test(remaining) ? ', remaining=' + remaining : '';
+      throw Error(context + ' failed (' + response.status + quota + ')');
+    }
+    try { return await response.json(); }
+    catch { throw Error(context + ' returned invalid JSON'); }
+  }
+  return { get: path => request(path), patch: (path, status) => request(path, status) };
 }
 
 // One bounded annotation avoids per-step annotation limits. All URLs below
@@ -29,7 +58,7 @@ export function publish(rows, log = console.log) {
   log('::notice title=' + title + '::coord-v1:' + message);
 }
 
-export async function readBatch(repo, get = github, now = Date.now()) {
+export async function readBatch(repo, get, now = Date.now()) {
   if (!Object.hasOwn(branches, repo)) throw Error('Unexpected source');
   const branch = branches[repo];
   const jobName = repo === 'DUMB' ? 'register' : 'status';
@@ -142,10 +171,9 @@ export function destination(env) {
 if (import.meta.main) {
   const env = process.env;
   const repo = destination(env);
-  const rows = await readBatch('DUMB');
-  const changes = await applyBatch(repo, rows,
-    path => github(path, path.startsWith(root(repo) + '/') ? env.ISSUES_TOKEN : undefined),
-    (path, status) => github(path, env.ISSUES_TOKEN, status));
+  const { get, patch } = localClient(repo, env.ISSUES_TOKEN);
+  const rows = await readBatch('DUMB', get);
+  const changes = await applyBatch(repo, rows, get, patch);
   publish(changes);
   console.log('Confirmed issue transitions: ' + changes.length);
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyBatch, destination, proposal, publish, readBatch } from './coordination-status.mjs';
+import { applyBatch, localClient, destination, proposal, publish, readBatch } from './coordination-status.mjs';
 
 const now = Date.parse('2026-05-05T20:45:00Z');
 const user = { login: 'example', id: 2, type: 'User' };
@@ -100,4 +100,49 @@ test('ignore cross-repo, duplicate, stale, delivered or unsafe proposals', async
   for (const delta of [{ draft: false }, { state: 'closed' }, { user: { id: 4 } }, { head: { sha: 'new' } }]) {
     await reject([row], issue, { ...pr, ...delta });
   }
+});
+
+test('public companion metadata uses authenticated GET first and retries only 403/404 anonymously', async () => {
+  for (const status of [200, 403, 404]) {
+    const calls = [];
+    const { get } = localClient('dmbdb', 'fixture', async (url, init) => {
+      calls.push({ url, auth: init.headers.Authorization, method: init.method, redirect: init.redirect });
+      return Response.json({ ok: true }, { status: calls.length === 1 ? status : 200 });
+    });
+    const url = 'https://api.github.com/repos/I-am-PUID-0/DUMB/actions/workflows/coordination-register.yml/runs';
+    assert.deepEqual(await get(url.slice('https://api.github.com/'.length)), { ok: true });
+    assert.deepEqual(calls, [
+      { url, auth: 'Bearer fixture', method: 'GET', redirect: 'error' },
+      ...(status === 200 ? [] : [{ url, auth: undefined, method: 'GET', redirect: 'error' }]),
+    ]);
+  }
+});
+
+test('no anonymous fallback on local requests or other errors; never retry a write', async () => {
+  for (const [method, code, target] of [
+    ['GET', 403, path], ['GET', 404, path], ['GET', 401, 'repos/I-am-PUID-0/DUMB/branches/dev'],
+    ['GET', 503, 'repos/I-am-PUID-0/DUMB/pulls/1'], ['PATCH', 403, path], ['PATCH', 404, path],
+  ]) {
+    const calls = [];
+    const { get, patch } = localClient('dmbdb', 'fixture', async (_, init) => {
+      calls.push(init);
+      return new Response('do not reveal', { status: code, headers: { 'x-ratelimit-remaining': '0' } });
+    });
+    await assert.rejects(method === 'GET' ? get(target) : patch(target, 'In progress'), error =>
+      error.message === 'GitHub ' + method + ' ' + target.split('/')[3] + ' failed (' + code + ', remaining=0)');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].headers.Authorization, 'Bearer fixture');
+    assert.equal(calls[0].method, method);
+    if (method === 'PATCH') assert.deepEqual(JSON.parse(calls[0].body), { status: 'In progress' });
+    await assert.rejects(patch('repos/I-am-PUID-0/DUMB/issues/15', 'In progress'), /Unexpected/);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('annotation and failure diagnostics contain no response text or tokens', async () => {
+  const { get } = localClient('dmbdb', 'fixture', async () => new Response('private text', { status: 403 }));
+  await assert.rejects(get('repos/I-am-PUID-0/DUMB/check-runs/1/annotations'), /^Error: GitHub GET check-runs failed \(403\)$/);
+  const { patch } = localClient('dmbdb', 'fixture', async () => { throw Error('private text'); });
+  await assert.rejects(patch(path, 'In review'), /^Error: GitHub PATCH issues request failed$/);
+  publish([], line => assert.equal(line, '::notice title=DUMB coordination v1::coord-v1:W10'));
 });
