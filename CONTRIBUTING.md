@@ -51,10 +51,16 @@ local evidence from hosted checks. Do not copy a green result from another
 revision. Leave completion trailers to maintainers.
 
 Use plain, visible handoff lines, not hidden comments or sample blocks.
-In `Checks:` write the actual command followed by `passed`, `failed`, `skipped`,
-`blocked`, `pending` or `exit N` (the numeric result). Separate runs with
-semicolons. The advisory looks for explicit terms, not arbitrary prose.
-It checks field presence, not the truth of a result or issue reference.
+Use the exact gate keys below on one `Checks:` line. Replace each example
+result with one of `pass`, `fail`, `skipped`, `blocked` or `pending`. Separate
+entries with semicolons; use each key once. Drafts can use a focused key,
+for example `Checks: focused: pass`. Put exact commands, counts and environment
+details below, not inside the result tokens. Missing, duplicate or free-form
+results are unassessed. This is self-reported metadata, never proof of a pass.
+
+```text
+Checks: make verify: pass
+```
 
 The **Contribution evidence (advisory)** Actions summary flags missing details
 and highlights sensitive changes for manual review. The workflow normally loads the reviewer

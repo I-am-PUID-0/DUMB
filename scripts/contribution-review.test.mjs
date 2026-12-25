@@ -5,7 +5,7 @@ import { assess, inspect as runInspection, summary } from './contribution-review
 const context = { GITHUB_REPOSITORY: 'I-am-PUID-0/DUMB', GITHUB_REF: 'refs/pull/24/merge' };
 const inspect = (event, get, env = context) => runInspection(event, get, env);
 
-function fixture(repo = 'DUMB', command = 'make verify') {
+function fixture(repo = 'DUMB', command = 'make verify: pass') {
   const repository = { name: repo, owner: { login: 'I-am-PUID-0' }, full_name: 'I-am-PUID-0/' + repo };
   const sha = 'b'.repeat(40);
   return { repository, number: 24, pull_request: {
@@ -13,18 +13,19 @@ function fixture(repo = 'DUMB', command = 'make verify') {
     base: { sha: 'a'.repeat(40), ref: repo === 'DUMB_docs' ? 'master' : 'dev', repo: repository },
     user: { login: 'example' }, title: 'fix: update plan', draft: false, changed_files: 1,
     body: ['Refs I-am-PUID-0/DUMB#12', 'Scope: saved setup', 'Companions: None – backend only',
-      'Tested SHA: ' + sha, 'Checks: ' + command + ' passed', 'Blockers: None'].join('\n'),
+      'Tested SHA: ' + sha, 'Checks: ' + command, 'Blockers: None'].join('\n'),
   } };
 }
 
+const docsChecks = 'unittest discover: pass; build_docs.py: pass; audit_seo.py site: pass; audit_seo.py site/dev: pass; audit_reader_paths.py: pass';
+
 test('handoff format works with all three gates; no pass is inferred', () => {
-  for (const event of [fixture(), fixture('dmbdb', 'pnpm verify'), fixture('DUMB_docs',
-    'unittest discover; build_docs.py; audit_seo.py site; audit_seo.py site/dev; audit_reader_paths.py')]) {
+  for (const event of [fixture(), fixture('dmbdb', 'pnpm verify: pass'), fixture('DUMB_docs', docsChecks)]) {
     const pr = event.pull_request;
     pr.body = pr.body.replaceAll('\n', '\r\n');
     assert.deepEqual(assess(pr, ['README.md']).gaps, []);
     assert.match(summary(pr, []), /not verified passes/);
-    assert.match(assess({ ...pr, body: pr.body.replace('passed', '') }, []).gaps.join(), /full gate/);
+    assert.match(assess({ ...pr, body: pr.body.replace(': pass', '') }, []).gaps.join(), /Unassessed/);
   }
 });
 
@@ -80,7 +81,7 @@ test('do not assess stale, superseded, truncated or mismatched data', async () =
 
 test('template comments neither count as evidence nor join unrelated text', () => {
   const pr = fixture().pull_request;
-  pr.body = 'Re<!-- ignored -->fs #12\nScope: <!-- explain -->\n<!--\nChecks: make verify passed\n-->';
+  pr.body = 'Re<!-- ignored -->fs #12\nScope: <!-- explain -->\n<!--\nChecks: make verify: pass\n-->';
   const gaps = assess(pr, []).gaps.join();
   assert.match(gaps, /Refs/);
   assert.match(gaps, /Scope/);
@@ -94,35 +95,10 @@ test('inline code delimiters do not consume later fields or HTML instructions', 
   assert.deepEqual(assess(pr, []).gaps, []);
 });
 
-test('explicit success words and complete gate tokens are accepted on both channels', () => {
-  const pr = fixture('DUMB_docs',
-    'python -m unittest discover; scripts/build_docs.py; scripts/audit_seo.py site; scripts/audit_seo.py site/dev --development; scripts/audit_reader_paths.py site').pull_request;
-  for (const word of ['succeeded', 'success', 'successful', 'OK', 'exit 0']) {
-    assert.deepEqual(assess({ ...pr, body: pr.body.replace('passed', word) }, []).gaps, []);
-  }
-  for (const missing of ['scripts/audit_seo.py site;', 'scripts/audit_seo.py site/dev --development;']) {
-    assert.match(assess({ ...pr, body: pr.body.replace(missing, '') }, []).gaps.join(), /full gate/);
-  }
-  assert.match(assess(fixture('DUMB', 'make verify-lite').pull_request, []).gaps.join(), /full gate/);
-});
-
 test('a nonstandard comment end does not hide later handoff lines', () => {
   const pr = fixture().pull_request;
   pr.body = '<!-- test notes --!>\n' + pr.body;
   assert.deepEqual(assess(pr, []).gaps, []);
-});
-
-test('a nonzero exit is a reported result but cannot be hidden by a later success', () => {
-  for (const [result, expected] of [
-    ['exit 0', false], ['exit 1', true], ['exit code 127', true],
-    ['(exit 1); focused tests (exit 0)', true],
-  ]) {
-    const pr = fixture().pull_request;
-    pr.body = pr.body.replace('passed', result);
-    const { gaps, advice } = assess(pr, []);
-    assert.deepEqual(gaps, []);
-    assert.equal(advice.some(line => line.includes('validation gaps')), expected);
-  }
 });
 
 test('reject a mismatched event file before sending any request', async () => {
@@ -140,43 +116,51 @@ test('unclosed inline notes do not swallow later fields', () => {
   assert.deepEqual(assess(pr, []).gaps, []);
 });
 
-test('trailing slashes are optional for directories without conflating SEO targets', () => {
-  const pr = fixture('DUMB_docs',
-    'unittest discover; build_docs.py; audit_seo.py site/; audit_seo.py site/dev/; audit_reader_paths.py').pull_request;
-  assert.deepEqual(assess(pr, []).gaps, []);
-  pr.body = pr.body.replace('audit_seo.py site/;', '');
-  assert.match(assess(pr, []).gaps.join(), /full gate/);
-});
-
-test('parse both command exit values and diagnostic separators', () => {
-  for (const [result, failed] of [['exit: 1; unit tests passed', true], ['exit code=2', true],
-    ['exit: 0', false], ['exit status: 0', false]]) {
-    const pr = fixture().pull_request;
-    const { gaps, advice } = assess({ ...pr, body: pr.body.replace('passed', result) }, []);
-    assert.deepEqual(gaps, []);
-    assert.equal(advice.some(item => item.includes('validation gaps')), failed);
-  }
-});
-
 test('a closed inline comment can hide multiline fields without hiding following evidence', () => {
   const pr = fixture().pull_request;
   for (const end of ['-->', '--!>']) {
-    const body = pr.body.replace('Checks: make verify passed', 'Risk: no <!-- note\nChecks: make verify passed\n' + end);
+    const body = pr.body.replace('Checks: make verify: pass', 'Risk: no <!-- note\nChecks: make verify: pass\n' + end);
     const result = assess({ ...pr, body }, []);
     assert.match(result.gaps.join(), /List commands/);
     assert.doesNotMatch(result.gaps.join(), /Blockers/);
   }
 });
 
-test('accept template success wording and report negations even alongside success', () => {
-  const pr = fixture('dmbdb', 'pnpm verify').pull_request;
-  for (const [word, failed] of [
-    ['passes', false], ['did not pass', true], ["didn't pass", true],
-    ['not successful', true], ['never passed; focused tests passed', true],
-    ['failed; rerun passes', true], ['fails', true], ['not run', true],
-  ]) {
-    const { gaps, advice } = assess({ ...pr, body: pr.body.replace('passed', word) }, []);
-    assert.deepEqual(gaps, []);
-    assert.equal(advice.some(line => line.includes('validation gaps')), failed);
+test('a fenced sample is not a handoff; visible inline commands are accepted', () => {
+  const pr = fixture().pull_request;
+  for (const fence of ['\x60\x60\x60', '~~~', '  \x60\x60\x60\x60']) {
+    const sample = fence + 'text\n' + pr.body + '\n' + fence;
+    const hidden = { ...pr, body: sample };
+    assert.match(assess(hidden, []).gaps.join(), /Refs/);
+    assert.doesNotMatch(summary(hidden, []), /Expected metadata present/);
+    assert.deepEqual(assess({ ...pr, body: sample + '\n' + pr.body }, []).gaps, []);
+  }
+});
+
+test('unknown or negated outcomes, duplicate keys and incomplete commands are unassessed', () => {
+  for (const checks of ['make verify: not yet passed', 'make verify did not pass', 'make verify: exit: 1',
+    'make verify passes', 'make verify: 0', 'make verify: fail; make verify: pass',
+    'make verify-lite: pass', 'make verify; focused: pass', 'make verify: pass; pending']) {
+    const pr = fixture('DUMB', checks).pull_request;
+    assert.match(assess(pr, []).gaps.join(), /Unassessed/);
+    assert.doesNotMatch(summary(pr, []), /Expected metadata present/);
+  }
+});
+
+test('every gate has its own result; development and release SEO checks remain distinct', () => {
+  const checks = docsChecks.replaceAll('site:', 'site/:').replaceAll('site/dev:', 'site/dev/:');
+  assert.deepEqual(assess(fixture('DUMB_docs', checks).pull_request, []).gaps, []);
+  for (const bad of [docsChecks.replaceAll(': pass;', ';'), checks.replace('audit_seo.py site/: pass; ', ''),
+    checks.replace('audit_seo.py site/dev/: pass; ', ''), 'unittest discover, build_docs.py, audit_seo.py site, audit_seo.py site/dev, audit_reader_paths.py: pass']) {
+    assert.match(assess(fixture('DUMB_docs', bad).pull_request, []).gaps.join(), /Unassessed/);
+  }
+});
+
+test('one non-passing command cannot be hidden by another passing command', () => {
+  for (const token of ['pass', 'fail', 'blocked', 'skipped', 'pending']) {
+    const pr = fixture('dmbdb', 'pnpm verify: ' + token + '; focused: pass').pull_request;
+    const result = assess(pr, []);
+    assert.deepEqual(result.gaps, []);
+    assert.equal(result.advice.some(line => line.includes('validation gaps')), token !== 'pass');
   }
 });

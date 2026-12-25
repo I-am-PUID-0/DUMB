@@ -43,17 +43,23 @@ function evidenceText(body) {
   return output.join('');
 }
 
-function mentionsCommand(checks, command) {
-  // The command list is fixed above. Match complete arguments so site/dev
-  // cannot also count as the release audit of site.
-  const pattern = command.replaceAll('.', '\\.').replaceAll(' ', '[ \\t]+');
-  const trailingSlash = command.startsWith('audit_seo.py ') ? '/?' : '';
-  return new RegExp('(?:^|[\\s;/])' + pattern + trailingSlash + '(?=$|[\\s;,():]|[.]$)').test(checks);
+function withoutExamples(body) {
+  let fence;
+  return body.split(/\r?\n/).map(line => {
+    const marker = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
+    if (!fence) {
+      if (!marker) return line;
+      fence = marker[1];
+    } else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
+      fence = null;
+    }
+    return '';
+  }).join('\n');
 }
 
 export function assess(pr, paths) {
   const [base, gate] = projects.get(pr.base.repo.name);
-  const body = evidenceText(pr.body || '');
+  const body = evidenceText(withoutExamples(pr.body || ''));
   const field = name => {
     const values = body.split(/\r?\n/).filter(line => line.toLowerCase().startsWith(name + ':'));
     if (values.length !== 1) return '';
@@ -77,15 +83,20 @@ export function assess(pr, paths) {
   const blockers = field('blockers');
   if (!checks) gaps.push('List commands and results in Checks.');
   if (!blockers) gaps.push('Describe failed or skipped checks in Blockers, or state None.');
-  // Classify explicit result tokens only. Failure signals take precedence
-  // over a later success; prose and self-reports are not test attestation.
-  const exits = [...checks.matchAll(/\bexit(?:[ \t]+(?:code|status))?(?:[ \t]*[:=][ \t]*|[ \t]+)([+-]?\d+)\b/gi)];
-  const negative = /\b(?:fail(?:s|ed|ing|ure)?|pending|blocked|skipped|not run|unsuccessful|(?:not|never|[a-z]+n['’]t)\s+(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|successful|ok))\b/i.test(checks);
-  const reported = negative || exits.length > 0 || /\b(?:pass(?:es|ed)?|ok|succeeded|success|successful)\b/i.test(checks);
-  if (!pr.draft && (!reported || gate.some(command => !mentionsCommand(checks, command)))) {
-    gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
+  // Never infer outcomes from prose. Each key needs one explicit result.
+  const results = new Map();
+  let malformed = false;
+  for (const entry of checks.split(';')) {
+    const pair = /^([^:;]+):[ \t]*(pass|fail|blocked|pending|skipped)$/i.exec(entry.trim());
+    const key = pair?.[1].trim().replace(/^(audit_seo\.py site(?:\/dev)?)\/$/, '$1');
+    if (!key || results.has(key)) malformed = true;
+    else results.set(key, pair[2].toLowerCase());
   }
-  if (negative || exits.some(match => Number(match[1]) !== 0) || (!pr.draft && blockers.toLowerCase() !== 'none')) {
+  if (malformed || (!pr.draft && gate.some(command => !results.has(command)))) {
+    gaps.push('Unassessed checks. Use one command: result per entry; full gate keys: ' + gate.join('; ') + '.');
+  }
+  if (malformed || [...results.values()].some(result => result !== 'pass') ||
+      (!pr.draft && blockers.toLowerCase() !== 'none')) {
     advice.push('Reconcile validation gaps with the maintainer. Keep unverified work in draft.');
   }
   if (pr.draft) advice.push('Draft: focused results are useful; refresh all evidence before marking ready.');

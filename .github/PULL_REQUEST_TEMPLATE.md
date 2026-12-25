@@ -38,9 +38,9 @@ Companions: <!-- Related backend, dashboard or docs PRs and order, or explain wh
 
 Tested SHA: <!-- Full commit tested, from git rev-parse HEAD. -->
 
-Checks: <!-- Replace with commands and results, including make verify. -->
+Checks: <!-- make verify: pass -->
 
-<!-- Use passed, failed, skipped, blocked, pending or exit N per command; separate runs with semicolons. -->
+<!-- Use one result per key: pass, fail, blocked, skipped or pending. Put commands and counts below. -->
 
 Blockers: <!-- Failures, skips, environment limits and help needed; otherwise None. -->
 
