@@ -57,6 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 0
           fetch-tags: true
@@ -70,6 +71,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+          package-manager-cache: false
 
       - name: Install the pinned dev release calculator
         if: github.ref_name == 'dev'
@@ -99,11 +101,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           VERSION=$(grep -E '^version *= *' pyproject.toml | head -n 1 | cut -d '"' -f2)
-          REPO_OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          REPO_NAME=$(basename "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
-          BRANCH_NAME=$(echo "${{ github.ref_name }}" | tr '/' '-')
+          REPO_OWNER_LOWER=${GITHUB_REPOSITORY_OWNER,,}
+          REPO_NAME=${GITHUB_REPOSITORY#*/}
+          REPO_NAME=${REPO_NAME,,}
+          BRANCH_NAME=${GITHUB_REF_NAME//\//-}
           DEV_VERSION=""
-          if [ "${{ github.ref_name }}" = "dev" ]; then
+          if [ "$GITHUB_REF_NAME" = "dev" ]; then
             test -n "$CALCULATED_VERSION"
             test -n "$CALCULATED_DEV_VERSION"
             VERSION="$CALCULATED_VERSION"
@@ -143,6 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.sha }}
       - name: Resolve immutable frontend source
         id: frontend
@@ -241,6 +245,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.sha }}
 
       - name: Login (Docker Hub)
@@ -321,6 +326,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ github.sha }}
 
       - name: Login (Docker Hub)
@@ -400,6 +406,8 @@ jobs:
       DOCKER_PASS:      ${{ secrets.DOCKER_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Determine Docker tags
         id: determine_tags
@@ -427,9 +435,12 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Create multi-arch manifest on Docker Hub
+        env:
+          AMD64_DIGEST: ${{ needs.build-amd64-digest.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.build-arm64-digest.outputs.digest }}
         run: |
-          AMD="docker.io/${{ env.DOCKER_USER }}/${{ env.REPO_NAME }}@${{ needs.build-amd64-digest.outputs.digest }}"
-          ARM="docker.io/${{ env.DOCKER_USER }}/${{ env.REPO_NAME }}@${{ needs.build-arm64-digest.outputs.digest }}"
+          AMD="docker.io/$DOCKER_USER/$REPO_NAME@$AMD64_DIGEST"
+          ARM="docker.io/$DOCKER_USER/$REPO_NAME@$ARM64_DIGEST"
 
           # Version tag
           docker buildx imagetools create \
@@ -526,8 +537,8 @@ jobs:
           BACKEND_SHA: ${{ github.sha }}
         run: |
           echo "## Build Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Build Version:** \`${{ env.VERSION }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Git Branch:** \`${{ github.ref_name }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Build Version:** \`$VERSION\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Git Branch:** \`$GITHUB_REF_NAME\`" >> $GITHUB_STEP_SUMMARY
           echo "**Docker Tags:**" >> $GITHUB_STEP_SUMMARY
           echo "\`${DOCKER_TAGS_ALL}\`" >> $GITHUB_STEP_SUMMARY
           printf "\n**Backend commit:** \`%s\`\n**Frontend repository:** \`I-am-PUID-0/dmbdb\`\n**Frontend source:** \`%s\`\n**Frontend ref:** \`%s\`\n**Frontend commit:** \`%s\`\n**Frontend package version:** \`%s\`\n" \
@@ -725,16 +736,18 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check if Release Exists
         id: check_release
         run: |
-            if gh release view "${{ env.VERSION }}" --repo ${{ github.repository }}; then
-              echo "Release already exists for version ${{ env.VERSION }}"
+            if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY"; then
+              echo "Release already exists for version $VERSION"
               echo "release_exists=true" >> $GITHUB_ENV
               echo "release_exists=true" >> $GITHUB_OUTPUT
             else
-              echo "Release does not exist for version ${{ env.VERSION }}"
+              echo "Release does not exist for version $VERSION"
               echo "release_exists=false" >> $GITHUB_ENV
               echo "release_exists=false" >> $GITHUB_OUTPUT
             fi
@@ -745,22 +758,26 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
             RELEASE_NOTES=$(sed -n '/^## \[[0-9]\+\.[0-9]\+\.[0-9]\+\](/,$p' CHANGELOG.md | sed -n '1!{/^## \[/q;p}')
-            gh release create ${{ env.VERSION }} \
-              --repo ${{ github.repository }} \
+            gh release create "$VERSION" \
+              --repo "$GITHUB_REPOSITORY" \
               --target "${GITHUB_SHA}" \
-              --title "Release ${{ env.VERSION }}" \
+              --title "Release $VERSION" \
               --notes "$RELEASE_NOTES" \
               --draft=false \
               --prerelease=false
 
       - name: Add Job Summary for Release
+        env:
+          RELEASE_EXISTS: ${{ steps.check_release.outputs.release_exists }}
         run: |
           echo "## Release Summary" >> $GITHUB_STEP_SUMMARY
-          echo "**Release Version:** \`${{ env.VERSION }}\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Release Status:** ${{ steps.check_release.outputs.release_exists == 'false' && '✅ Created' || '⚠️ Skipped (Already Exists)' }}" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ steps.check_release.outputs.release_exists }}" == "false" ]; then
+          echo "**Release Version:** \`$VERSION\`" >> $GITHUB_STEP_SUMMARY
+          if [ "$RELEASE_EXISTS" = "false" ]; then
+            echo "**Release Status:** ✅ Created" >> "$GITHUB_STEP_SUMMARY"
             echo "**Release Notes:**" >> $GITHUB_STEP_SUMMARY
             sed -n '/^## \[[0-9]\+\.[0-9]\+\.[0-9]\+\](/,$p' CHANGELOG.md | sed -n '1!{/^## \[/q;p}' >> $GITHUB_STEP_SUMMARY
+          else
+            echo "**Release Status:** ⚠️ Skipped (Already Exists)" >> "$GITHUB_STEP_SUMMARY"
           fi
 
   announce:
@@ -854,6 +871,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: "Remove 'autorelease: pending' label from all merged PRs"
         env:

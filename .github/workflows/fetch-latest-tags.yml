@@ -5,19 +5,16 @@ on:
     - cron: "0 */3 * * *"
   workflow_dispatch:
 
-permissions:
-  actions: write
-  contents: read
+permissions: {}
 
 jobs:
   check-latest-tags:
+    permissions:
+      actions: write
     runs-on: ubuntu-latest
     outputs:
       update_found: ${{ steps.compare_tags.outputs.update_found }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
       - name: Restore previous tags from cache
         id: cache-latest-tags
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -25,7 +22,7 @@ jobs:
           path: latest-tags.txt
           key: latest-tags-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: |
-            latest-tags-${{ github.ref_name }}
+            latest-tags-${{ github.ref_name }}-
 
       - name: Fetch latest release tags
         run: |
@@ -80,23 +77,27 @@ jobs:
         continue-on-error: true
         run: |
           echo "Fetching list of cache keys..."
-          cacheKeys=$(gh cache list --ref $BRANCH --limit 100 --json key,id --jq '.[] | select(.key | startswith("latest-tags-${{ github.ref_name }}")) | .id')
+          set -eo pipefail
+          prefix="latest-tags-$GITHUB_REF_NAME-"
+          cacheKeys=$(gh cache list --ref "$GITHUB_REF" --limit 100 --json key,id | \
+            jq -r --arg prefix "$prefix" '.[] | select(.key | startswith($prefix)) | .id')
 
-          echo "Deleting caches matching latest-tags-${{ github.ref_name }}..."
+          echo "Deleting caches matching $prefix..."
           for cacheKey in $cacheKeys; do
-              gh cache delete $cacheKey || true
+            gh cache delete "$cacheKey" || true
           done
           echo "Cleanup complete."
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref }}
 
   trigger-docker-ci:
     needs: check-latest-tags
+    permissions:
+      actions: write
     runs-on: ubuntu-latest
     if: ${{ needs.check-latest-tags.outputs.update_found == 'true' }}
-    steps:      
+    steps:
       - name: Trigger Docker CI if new versions found
         uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855 # v1.3.3
         with:
