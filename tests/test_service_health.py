@@ -1,4 +1,5 @@
 import json
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
@@ -28,6 +29,7 @@ class FakeResponse:
         self.status_code = status_code
         self.raw = FakeRaw(body.encode("utf-8"))
         self.headers = {"content-type": content_type}
+        self.closed = False
 
     def __enter__(self):
         return self
@@ -35,12 +37,15 @@ class FakeResponse:
     def __exit__(self, *args):
         return False
 
+    def close(self):
+        self.closed = True
+
 
 class ServiceHealthMonitorTests(unittest.TestCase):
     def setUp(self):
         self.monitor = ServiceHealthMonitor(cache_ttl_seconds=0)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_nzbdav_plain_healthy_response(self, request):
         request.return_value = FakeResponse(body="Healthy")
 
@@ -57,7 +62,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["details"]["endpoint"], "/health")
         request.assert_called_once()
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_concurrent_checks_share_one_inflight_probe(self, request):
         started = threading.Event()
         release_probe = threading.Event()
@@ -117,7 +122,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_forced_check_claims_fresh_flight_and_coalesces_later_callers(
         self, request
     ):
@@ -187,7 +192,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_failed_probe_is_shared_but_next_check_retries(self, request):
         class ProbeFailure(probe_requests.RequestException):
             pass
@@ -370,7 +375,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     release_probe.set()
                 self.assertEqual(owner.result(timeout=2)["status"], "healthy")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_forced_probe_does_not_join_another_forced_flight(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=10, timeout_seconds=0.25)
         first_started = threading.Event()
@@ -423,7 +428,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_failed_old_probe_cannot_remove_replacement_flight(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
         old_started = threading.Event()
@@ -495,7 +500,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_global_invalidation_replaces_probe_and_blocks_old_cache_write(
         self, request
     ):
@@ -571,7 +576,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_unrelated_targeted_invalidation_preserves_inflight_probe(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=0)
         started = threading.Event()
@@ -632,7 +637,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(request.call_count, 1)
         self.assertEqual([result["status"] for result in results], ["healthy"] * 8)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_invalidate_starts_a_new_probe_while_old_probe_finishes(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
         old_started = threading.Event()
@@ -708,7 +713,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_force_check_starts_a_new_probe_while_old_probe_finishes(self, request):
         monitor = ServiceHealthMonitor(cache_ttl_seconds=10)
         old_started = threading.Event()
@@ -762,7 +767,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         self.assertEqual(request.call_count, 2)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_native_ping_identity_is_healthy(self, request):
         for body in ("Emby Server", "\r\nEmby Server\r\n", "emby SERVER"):
             with self.subTest(body=body):
@@ -782,10 +787,10 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                     auth=None,
                     allow_redirects=False,
                     stream=True,
-                    timeout=(1.25, 1.25),
+                    timeout=(1.25, 2.5),
                 )
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_identity_requires_whole_raw_response(self, request):
         for body, content_type in (
             ("Emby Server failed", "text/plain"),
@@ -804,7 +809,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 self.assertIsNotNone(result["reason"])
                 self.assertIn("reported_status", result["details"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_identity_cannot_override_http_failure_or_redirect_status(
         self, request
     ):
@@ -822,7 +827,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 self.assertEqual(result["details"]["http_status"], code)
                 self.assertEqual(result["details"]["supported"], code != 404)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_reported_states_and_component_severity_remain_authoritative(
         self, request
     ):
@@ -880,7 +885,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                         [{"name": "database", "status": "unhealthy"}],
                     )
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_identity_is_not_a_generic_healthy_state(self, request):
         for key, config in (
             ("jellyfin", {"port": 8096}),
@@ -896,7 +901,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["status"], "healthy")
         self.assertEqual(result["details"]["endpoint"], "/health")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_timeout_remains_unhealthy(self, request):
         # Full discovery uses a minimal requests stub. Model a timeout through
         # the same RequestException interface caught by the monitor.
@@ -910,7 +915,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["details"]["error_type"], "Timeout")
         self.assertIn("did not respond", result["reason"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_emby_identity_does_not_bypass_response_size_limit(self, request):
         request.return_value = FakeResponse(
             body="Emby Server" + " " * MAX_RESPONSE_BYTES
@@ -920,7 +925,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertTrue(result["details"]["response_truncated"])
         self.assertIn("safe size limit", result["reason"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_trickling_response_cannot_exceed_total_probe_deadline(self, request):
         class TricklingRaw:
             def __init__(self):
@@ -947,7 +952,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIn("time limit", result["reason"])
         self.assertGreater(response.raw.read_count, 0)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_blocked_body_read_uses_only_remaining_deadline(self, request):
         class TimeoutSocket:
             def __init__(self):
@@ -1038,7 +1043,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["details"]["error_type"], "_ProbeDeadlineExceeded")
         self.assertLess(elapsed, 0.35)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_mediastorm_uses_application_health_endpoint(self, request):
         request.return_value = FakeResponse(body="OK")
 
@@ -1056,7 +1061,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         _, url = request.call_args.args
         self.assertEqual(url, "http://127.0.0.1:7777/health")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_aiostreams_uses_database_aware_health_endpoint(self, request):
         request.return_value = FakeResponse(
             body=json.dumps({"success": True}),
@@ -1073,7 +1078,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         _, url = request.call_args.args
         self.assertEqual(url, "http://127.0.0.1:3006/api/v1/health")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_aiostreams_unexpected_health_payload_is_degraded(self, request):
         request.return_value = FakeResponse(
             body=json.dumps({"status": "ok"}),
@@ -1085,7 +1090,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["status"], "degraded")
         self.assertEqual(result["details"]["validation"], "missing success")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_nzbdav_migration_response_is_starting_not_unhealthy(self, request):
         request.return_value = FakeResponse(
             status_code=503,
@@ -1105,7 +1110,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIn("migrating", result["reason"])
         self.assertEqual(result["details"]["http_status"], 503)
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_structured_degraded_health_preserves_component_statuses(self, request):
         request.return_value = FakeResponse(
             body=json.dumps(
@@ -1137,7 +1142,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
             ],
         )
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_unhealthy_application_response_is_restart_worthy(self, request):
         request.return_value = FakeResponse(
             status_code=503,
@@ -1155,7 +1160,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertFalse(result["healthy"])
         self.assertIn("Unhealthy", result["reason"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_unknown_reported_state_is_visible_as_degraded(self, request):
         request.return_value = FakeResponse(
             body=json.dumps({"status": "maintenance_window"}),
@@ -1172,7 +1177,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertTrue(result["healthy"])
         self.assertIn("maintenance_window", result["reason"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_missing_optional_endpoint_degrades_without_triggering_restart(
         self, request
     ):
@@ -1188,7 +1193,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertTrue(result["healthy"])
         self.assertFalse(result["details"]["supported"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_plex_identity_xml_marker_is_healthy(self, request):
         request.return_value = FakeResponse(
             body=(
@@ -1209,7 +1214,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIsNone(result["reason"])
         self.assertNotIn("reported_status", result["details"])
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_plex_identity_without_marker_remains_degraded(self, request):
         request.return_value = FakeResponse(
             body="<html><body>Unexpected response</body></html>",
@@ -1226,7 +1231,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertTrue(result["healthy"])
         self.assertEqual(result["details"]["validation"], "identity marker missing")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_pgadmin_ping_response_is_healthy(self, request):
         request.return_value = FakeResponse(body="PING")
 
@@ -1241,7 +1246,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIsNone(result["reason"])
         self.assertEqual(result["details"]["reported_status"], "PING")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_navidrome_ping_endpoint_is_healthy(self, request):
         request.return_value = FakeResponse(body=".")
 
@@ -1258,7 +1263,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
             "healthy",
         )
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_rclone_uses_local_rc_endpoint_and_post(self, request):
         request.return_value = FakeResponse(
             body=json.dumps({"version": "v1.74.4"}),
@@ -1287,7 +1292,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(url, "http://127.0.0.1:5572/core/version")
         self.assertEqual(request.call_args.args[0], "POST")
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_rclone_without_rc_server_has_no_application_probe(self, request):
         result = self.monitor.check(
             "rclone",
@@ -1305,7 +1310,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertIsNone(result)
         request.assert_not_called()
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_rclone_explicitly_disabled_rc_has_no_application_probe(self, request):
         disabled_commands = (
             ["rclone", "mount", "remote:", "/mnt/remote", "--rc=false"],
@@ -1322,7 +1327,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         request.assert_not_called()
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_rclone_explicitly_enabled_rc_uses_application_probe(self, request):
         request.return_value = FakeResponse(
             body=json.dumps({"version": "v1.74.4"}),
@@ -1347,7 +1352,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         self.assertEqual(result["status"], "healthy")
         request.assert_called_once()
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_probe_results_are_cached_per_process_identity(self, request):
         request.return_value = FakeResponse(body="Healthy")
         monitor = ServiceHealthMonitor(cache_ttl_seconds=60)
@@ -1405,7 +1410,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
         )
 
 
-class ClydeReadinessTests(unittest.TestCase):
+class CliDebridReadinessTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -1437,10 +1442,10 @@ class ClydeReadinessTests(unittest.TestCase):
         }
         self.monitor = ServiceHealthMonitor(cache_ttl_seconds=0)
 
-    @patch("utils.service_health.requests.request")
-    def test_current_clyde_login_page_confirms_local_app_readiness(self, request):
+    @patch("utils.service_health._request_health_http")
+    def test_cli_debrid_login_page_confirms_local_app_readiness(self, request):
         request.return_value = FakeResponse(
-            body="<!doctype html><html><title>Clyde login</title></html>",
+            body="<!doctype html><html><title>CLI Debrid login</title></html>",
             content_type="text/html",
         )
         result = self.monitor.check("cli_debrid", "CLI Debrid", self.config)
@@ -1453,11 +1458,136 @@ class ClydeReadinessTests(unittest.TestCase):
             auth=None,
             allow_redirects=False,
             stream=True,
-            timeout=(1.25, 1.25),
+            timeout=(1.25, 2.5),
         )
 
-    @patch("utils.service_health.requests.request")
-    def test_current_clyde_parent_alive_without_http_app_is_unhealthy(self, request):
+    @patch("utils.service_health._request_health_http")
+    def test_cli_debrid_accepts_headers_within_previous_timeout(self, request):
+        clock = [0.0]
+
+        def delayed_headers(*_args, **kwargs):
+            self.assertEqual(kwargs["timeout"], (1.25, 2.5))
+            clock[0] = 1.5
+            return FakeResponse(
+                body="<!doctype html><html><title>CLI Debrid login</title></html>",
+                content_type="text/html",
+            )
+
+        request.side_effect = delayed_headers
+        with patch("utils.service_health.time.monotonic", side_effect=lambda: clock[0]):
+            result = self.monitor.check("cli_debrid", "CLI Debrid", self.config)
+
+        self.assertEqual(result["status"], "healthy")
+        self.assertTrue(result["healthy"])
+        request.assert_called_once()
+
+    @patch("utils.service_health._request_health_http")
+    def test_cli_debrid_rejects_headers_arriving_after_total_deadline(self, request):
+        clock = [0.0]
+
+        def late_headers(*_args, **kwargs):
+            self.assertEqual(kwargs["timeout"], (1.25, 2.5))
+            clock[0] = 2.6
+            return FakeResponse(
+                body="<!doctype html><html><title>CLI Debrid login</title></html>",
+                content_type="text/html",
+            )
+
+        request.side_effect = late_headers
+        with patch("utils.service_health.time.monotonic", side_effect=lambda: clock[0]):
+            result = self.monitor.check("cli_debrid", "CLI Debrid", self.config)
+
+        self.assertEqual(result["status"], "unhealthy")
+        self.assertFalse(result["healthy"])
+        self.assertIn("time limit", result["reason"])
+        request.assert_called_once()
+
+    @patch(
+        "utils.service_health.threading.Timer.start",
+        side_effect=RuntimeError("thread limit"),
+    )
+    def test_header_watchdog_start_failure_is_unhealthy(self, _timer_start):
+        monitor = ServiceHealthMonitor(timeout_seconds=0.25)
+
+        result = monitor._probe_http(
+            "Example",
+            {"name": "health", "method": "GET", "port": 1, "path": "/health"},
+        )
+
+        self.assertEqual("unhealthy", result["status"])
+        self.assertFalse(result["healthy"])
+
+    @patch(
+        "utils.service_health.threading.Timer.start",
+        side_effect=RuntimeError("thread limit"),
+    )
+    @patch("utils.service_health._request_health_http")
+    def test_body_watchdog_start_failure_is_unhealthy(self, request, _timer_start):
+        response = FakeResponse(status_code=503, body="not ready")
+        request.return_value = response
+
+        result = self.monitor.check("emby", "Emby", {"port": 8096})
+
+        self.assertEqual("unhealthy", result["status"])
+        self.assertFalse(result["healthy"])
+        self.assertEqual("_ProbeDeadlineExceeded", result["details"]["error_type"])
+        self.assertIn("time limit", result["reason"])
+        self.assertTrue(response.closed)
+
+    def test_http_header_trickle_is_interrupted_at_absolute_deadline(self):
+        monitor = ServiceHealthMonitor(cache_ttl_seconds=0, timeout_seconds=0.35)
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(2)
+        port = listener.getsockname()[1]
+        peer_finished = threading.Event()
+
+        def trickle_headers():
+            try:
+                connection, _address = listener.accept()
+                with connection:
+                    connection.settimeout(1)
+                    request = bytearray()
+                    while b"\r\n\r\n" not in request:
+                        chunk = connection.recv(4096)
+                        if not chunk:
+                            return
+                        request.extend(chunk)
+                    connection.sendall(b"HTTP/1.1 200 OK\r\n")
+                    connection.sendall(b"Content-Type: text/plain\r\n")
+                    connection.sendall(b"X-Health: ")
+                    for _ in range(30):
+                        connection.sendall(b"x")
+                        time.sleep(0.03)
+            except OSError:
+                pass
+            finally:
+                peer_finished.set()
+                listener.close()
+
+        peer = threading.Thread(target=trickle_headers, daemon=True)
+        peer.start()
+        started = time.monotonic()
+        result = monitor._probe_http(
+            "Example",
+            {
+                "method": "GET",
+                "port": port,
+                "path": "/health",
+                "name": "Example health",
+            },
+        )
+        elapsed = time.monotonic() - started
+        peer.join(timeout=1)
+
+        self.assertEqual(result["status"], "unhealthy")
+        self.assertIn("time limit", result["reason"])
+        self.assertTrue(peer_finished.is_set())
+        self.assertLess(elapsed, 0.8)
+
+    @patch("utils.service_health._request_health_http")
+    def test_cli_debrid_parent_alive_without_http_app_is_unhealthy(self, request):
         request.side_effect = probe_requests.RequestException("connection refused")
         result = self.monitor.check(
             "cli_debrid", "CLI Debrid", self.config, process_identity=123
@@ -1467,8 +1597,8 @@ class ClydeReadinessTests(unittest.TestCase):
         self.assertIn("did not respond", result["reason"])
         self.assertEqual(result["details"]["endpoint"], "/auth/login")
 
-    @patch("utils.service_health.requests.request")
-    def test_clyde_login_redirects_and_auth_policy_degrade_without_login_or_restart(
+    @patch("utils.service_health._request_health_http")
+    def test_cli_debrid_login_redirects_and_auth_policy_degrade_without_login_or_restart(
         self, request
     ):
         for code in (302, 401, 403):
@@ -1481,8 +1611,8 @@ class ClydeReadinessTests(unittest.TestCase):
                 self.assertIsNone(request.call_args.kwargs["auth"])
                 self.assertFalse(request.call_args.kwargs["allow_redirects"])
 
-    @patch("utils.service_health.requests.request")
-    def test_custom_clyde_commands_and_forks_keep_pid_only_health(self, request):
+    @patch("utils.service_health._request_health_http")
+    def test_custom_cli_debrid_commands_and_forks_keep_pid_only_health(self, request):
         for changes in (
             {"repo_owner": "example-maintainer"},
             {"repo_name": "different-source"},
@@ -1496,7 +1626,7 @@ class ClydeReadinessTests(unittest.TestCase):
                 self.assertIsNone(result)
         request.assert_not_called()
 
-    @patch("utils.service_health.requests.request")
+    @patch("utils.service_health._request_health_http")
     def test_legacy_cli_without_current_native_contract_keeps_pid_only_health(
         self, request
     ):

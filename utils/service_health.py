@@ -14,13 +14,133 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3 import PoolManager
+from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.exceptions import ReadTimeoutError
 
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_COMPONENTS = 12
+
+
+class _DeadlineHTTPConnectionPool(HTTPConnectionPool):
+    """HTTP pool that can interrupt a response whose headers trickle forever."""
+
+    def __init__(self, *args, request_deadline_seconds=2.5, **kwargs):
+        self.request_deadline_seconds = request_deadline_seconds
+        super().__init__(*args, **kwargs)
+
+    def _make_request(self, conn, method, url, *args, **kwargs):
+        deadline = time.monotonic() + self.request_deadline_seconds
+        expired = threading.Event()
+        request_state_lock = threading.Lock()
+        request_finished = False
+
+        def interrupt_request():
+            nonlocal request_finished
+            with request_state_lock:
+                if request_finished:
+                    return
+                expired.set()
+                request_finished = True
+            sock = getattr(conn, "sock", None)
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            conn.close()
+
+        watchdog = threading.Timer(self.request_deadline_seconds, interrupt_request)
+        watchdog.daemon = True
+        try:
+            watchdog.start()
+        except Exception as error:
+            # A failed timer must not escape through ProcessHandler's generic
+            # probe fallback, which treats unexpected probe errors as degraded
+            # and healthy for compatibility.
+            raise ReadTimeoutError(
+                self, url, "Could not enforce the health probe deadline"
+            ) from error
+        try:
+            response = super()._make_request(conn, method, url, *args, **kwargs)
+            with request_state_lock:
+                deadline_expired = expired.is_set() or time.monotonic() >= deadline
+                request_finished = True
+            if deadline_expired:
+                response.close()
+                raise ReadTimeoutError(self, url, "Health probe exceeded its deadline")
+            return response
+        except Exception as error:
+            with request_state_lock:
+                deadline_expired = expired.is_set() or time.monotonic() >= deadline
+                request_finished = True
+            if deadline_expired:
+                raise ReadTimeoutError(
+                    self, url, "Health probe exceeded its deadline"
+                ) from error
+            raise
+        finally:
+            with request_state_lock:
+                request_finished = True
+            watchdog.cancel()
+
+
+class _HealthDeadlinePoolManager(PoolManager):
+    def __init__(self, *args, request_deadline_seconds=2.5, **kwargs):
+        self.request_deadline_seconds = request_deadline_seconds
+        super().__init__(*args, **kwargs)
+        self.pool_classes_by_scheme = self.pool_classes_by_scheme.copy()
+        self.pool_classes_by_scheme["http"] = _DeadlineHTTPConnectionPool
+
+    def _new_pool(self, scheme, host, port, request_context=None):
+        if scheme == "http":
+            context = (request_context or self.connection_pool_kw).copy()
+            context["request_deadline_seconds"] = self.request_deadline_seconds
+            return super()._new_pool(scheme, host, port, context)
+        return super()._new_pool(scheme, host, port, request_context)
+
+
+class _HealthDeadlineHTTPAdapter(HTTPAdapter):
+    def __init__(self, request_deadline_seconds):
+        self.request_deadline_seconds = request_deadline_seconds
+        super().__init__(max_retries=0)
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        self._pool_connections = connections
+        self._pool_maxsize = maxsize
+        self._pool_block = block
+        self.poolmanager = _HealthDeadlinePoolManager(
+            num_pools=connections,
+            maxsize=maxsize,
+            block=block,
+            request_deadline_seconds=self.request_deadline_seconds,
+            **pool_kwargs,
+        )
+
+
+@contextmanager
+def _request_health_http(method, url, **kwargs):
+    """Keep loopback HTTP headers within the probe's absolute time budget."""
+    timeout = kwargs.get("timeout")
+    if isinstance(timeout, tuple):
+        request_deadline_seconds = timeout[1]
+    else:
+        request_deadline_seconds = timeout
+    with requests.Session() as session:
+        session.trust_env = False
+        session.mount("http://", _HealthDeadlineHTTPAdapter(request_deadline_seconds))
+        with session.request(method, url, **kwargs) as response:
+            yield response
 
 
 class _ProbeDeadlineExceeded(TimeoutError):
@@ -441,7 +561,9 @@ class ServiceHealthMonitor:
                 # The scoped supervisor can survive a failed primary app. Probe
                 # only its public local login page, never providers or content.
                 spec = HttpProbe(
-                    "Clyde application readiness", "/auth/login", required_text="<html"
+                    "CLI Debrid application readiness",
+                    "/auth/login",
+                    required_text="<html",
                 )
         if config_key == "infinidysk":
             from utils.infinidysk_v2_topology import is_v2
@@ -567,16 +689,19 @@ class ServiceHealthMonitor:
         }
         url = f"http://127.0.0.1:{probe['port']}{probe['path']}"
         try:
-            with requests.request(
+            with _request_health_http(
                 probe["method"],
                 url,
                 auth=probe.get("auth"),
                 allow_redirects=False,
                 stream=True,
-                # Bound connection establishment and response headers together
-                # so the streamed body still has room inside the same budget.
-                timeout=(self.timeout_seconds / 2, self.timeout_seconds / 2),
+                # Preserve the former response-header inactivity allowance.
+                # The absolute deadline still rejects expired responses, and
+                # the body reader bounds streamed reads against that deadline.
+                timeout=(self.timeout_seconds / 2, self.timeout_seconds),
             ) as response:
+                if time.monotonic() >= deadline:
+                    raise _ProbeDeadlineExceeded
                 body = self._read_bounded_body(response, deadline)
                 details["http_status"] = response.status_code
                 details["latency_ms"] = round((time.monotonic() - started) * 1000)
@@ -598,12 +723,16 @@ class ServiceHealthMonitor:
             )
         except requests.RequestException as error:
             details["latency_ms"] = round((time.monotonic() - started) * 1000)
-            details["error_type"] = type(error).__name__
-            return _result(
-                "unhealthy",
-                f"{process_name} application health endpoint did not respond",
-                details,
+            expired = time.monotonic() >= deadline
+            details["error_type"] = (
+                _ProbeDeadlineExceeded.__name__ if expired else type(error).__name__
             )
+            reason = (
+                f"{process_name} application health response exceeded its time limit"
+                if expired
+                else f"{process_name} application health endpoint did not respond"
+            )
+            return _result("unhealthy", reason, details)
 
         text = body.decode("utf-8", errors="replace").strip()
         payload: Any = text
@@ -713,7 +842,11 @@ class ServiceHealthMonitor:
 
         watchdog = threading.Timer(max(0, deadline - time.monotonic()), interrupt_read)
         watchdog.daemon = True
-        watchdog.start()
+        try:
+            watchdog.start()
+        except Exception as error:
+            interrupt_read()
+            raise _ProbeDeadlineExceeded from error
         try:
             while len(body) <= MAX_RESPONSE_BYTES:
                 remaining = deadline - time.monotonic()

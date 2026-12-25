@@ -7271,35 +7271,54 @@ class Update:
         ready_since = None
         last_reason = "Service did not become ready."
         fresh_probe_attempted = False
+
+        def deadline_error(state):
+            if state == "ready":
+                if ready_since is not None:
+                    return (
+                        "Service did not remain healthy for the required "
+                        "stabilization interval before the activation deadline."
+                    )
+                return "Service became ready after the activation deadline."
+            return last_reason
+
         while time.monotonic() < deadline:
-            readiness = self.process_handler.get_service_readiness(process_name)
+            if not fresh_probe_attempted:
+                monitor = getattr(self.process_handler, "service_health_monitor", None)
+                probe_timeout = getattr(monitor, "timeout_seconds", 2.5)
+                if not isinstance(probe_timeout, (int, float)):
+                    probe_timeout = 2.5
+                # The application probe is bounded by the monitor deadline,
+                # and callers may wait one additional second for its result.
+                # Do not start that synchronous work when it cannot finish
+                # within this update's remaining activation budget.
+                probe_budget = max(0.0, float(probe_timeout)) + 1.0
+                if deadline - time.monotonic() <= probe_budget:
+                    return False, (
+                        "A fresh health sample could not complete before "
+                        "the activation deadline."
+                    )
+                # Update activation owns the first independent health sample.
+                # Joining an unrelated in-flight monitor request can spend the
+                # entire activation window before the updater gets this chance.
+                fresh_probe_attempted = True
+                readiness = self.process_handler.get_service_readiness(
+                    process_name, force_probe=True
+                )
+            else:
+                readiness = self.process_handler.get_service_readiness(process_name)
             last_reason = readiness.get("reason") or last_reason
-            if time.monotonic() >= deadline:
-                return False, last_reason
             state = readiness.get("state")
             health_details = readiness.get("health_details")
+            if time.monotonic() >= deadline:
+                return False, deadline_error(state)
             if (
                 isinstance(health_details, dict)
                 and health_details.get("pending") is True
             ):
-                # A pending sample cannot extend a previously observed stable
-                # interval, even if the fresh probe below succeeds immediately.
+                # A pending sample cannot count as healthy or bridge a
+                # previously observed stable interval.
                 ready_since = None
-                # The shared flight may belong to a monitor request that began
-                # before this replacement was ready. Claim one atomic fresh
-                # probe so an unrelated pending flight cannot consume the
-                # activation deadline. A second pending response remains
-                # unverified and is never promoted to healthy.
-                if not fresh_probe_attempted:
-                    fresh_probe_attempted = True
-                    readiness = self.process_handler.get_service_readiness(
-                        process_name, force_probe=True
-                    )
-                    last_reason = readiness.get("reason") or last_reason
-                    if time.monotonic() >= deadline:
-                        return False, last_reason
-                    state = readiness.get("state")
-                    health_details = readiness.get("health_details")
                 if (
                     isinstance(health_details, dict)
                     and health_details.get("pending") is True
@@ -7309,7 +7328,7 @@ class Update:
                     time.sleep(2)
                     continue
             if time.monotonic() >= deadline:
-                return False, last_reason
+                return False, deadline_error(state)
             # Application probes are expected to be unhealthy briefly while a
             # newly launched process binds its port and initializes its data.
             # get_service_readiness() deliberately represents that condition

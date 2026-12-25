@@ -38,6 +38,7 @@ from utils.startup_readiness import (
 from utils.service_lifecycle import ServiceLifecycleBusy
 import copy
 import math
+import queue
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -181,9 +182,10 @@ class ProcessHandler:
         if cls._instance is None:
             cls._instance = super(ProcessHandler, cls).__new__(cls)
             cls._instance.init_attributes(*args, **kwargs)
+            cls._instance._start_reaper_worker()
             signal.signal(signal.SIGTERM, cls._instance.shutdown)
             signal.signal(signal.SIGINT, cls._instance.shutdown)
-            signal.signal(signal.SIGCHLD, cls._instance.reap_zombies)
+            signal.signal(signal.SIGCHLD, cls._instance._request_reap)
         return cls._instance
 
     def init_attributes(self, logger):
@@ -196,6 +198,9 @@ class ProcessHandler:
         self._global_stdout = ""
         self._global_stderr = ""
         self._global_returncode = None
+        self._reaper_requests = queue.SimpleQueue()
+        self._reaper_shutdown_token = object()
+        self._reaper_thread = None
         self._thread_state = threading.local()
         self.shutting_down = False
         self.setup_tracker = set()
@@ -203,7 +208,14 @@ class ProcessHandler:
         self.auto_restart_state = {}
         self.auto_restart_lock = threading.Lock()
         self._restart_transition_locks = {}
+        self._restart_schedule_lock = threading.Lock()
+        self._restart_schedule_inflight = {}
         self.process_registry_lock = threading.RLock()
+        self._service_start_attempt_lock = threading.Lock()
+        self._service_start_attempt_condition = threading.Condition(
+            self._service_start_attempt_lock
+        )
+        self._service_start_attempts = {}
         self._service_lifecycle_lock = threading.Lock()
         self._service_start_inflight = 0
         self._service_reset_in_progress = False
@@ -791,8 +803,11 @@ class ProcessHandler:
                     roster_verified=context["roster_verified"],
                 ),
             }
-            if has_pending:
-                # The aggregate is never ready while a probe is still pending.
+            if force and has_pending:
+                # An explicit recheck must not reuse the proof it was asked to
+                # replace. Background scans may retain fresh same-process proof;
+                # the current-readiness calculator already returns unknown when
+                # that background scan has no complete evidence to retain.
                 current["state"] = "unknown"
             with self.startup_lock:
                 if self._startup_context() != context or self.shutting_down:
@@ -1157,27 +1172,43 @@ class ProcessHandler:
         env=None,
         prepared_only=False,
     ):
-        """Admit a managed process start unless service cleanup owns lifecycle."""
-        with self._service_lifecycle_lock:
-            if self._service_reset_in_progress:
-                return (
-                    False,
-                    "A service removal is cleaning managed files; process starts are temporarily blocked.",
-                )
-            self._service_start_inflight += 1
-        try:
-            return self._start_process_with_admission(
-                process_name,
-                config_dir=config_dir,
-                command=command,
-                instance_name=instance_name,
-                suppress_logging=suppress_logging,
-                env=env,
-                prepared_only=prepared_only,
-            )
-        finally:
+        """Admit and serialize a managed process start for its service."""
+        internal_name = self._prefixed_name(process_name)
+        transition_lock = self._restart_transition_lock_for(internal_name)
+        # Serialize starts with restart decisions from preflight through registry
+        # insertion. Restart workers re-enter this lock in the same thread.
+        with transition_lock:
             with self._service_lifecycle_lock:
-                self._service_start_inflight -= 1
+                if self._service_reset_in_progress:
+                    return (
+                        False,
+                        "A service removal is cleaning managed files; process starts are temporarily blocked.",
+                    )
+                self._service_start_inflight += 1
+            with self._service_start_attempt_condition:
+                self._service_start_attempts[internal_name] = (
+                    self._service_start_attempts.get(internal_name, 0) + 1
+                )
+            try:
+                return self._start_process_with_admission(
+                    process_name,
+                    config_dir=config_dir,
+                    command=command,
+                    instance_name=instance_name,
+                    suppress_logging=suppress_logging,
+                    env=env,
+                    prepared_only=prepared_only,
+                )
+            finally:
+                with self._service_start_attempt_condition:
+                    remaining = self._service_start_attempts.get(internal_name, 0) - 1
+                    if remaining > 0:
+                        self._service_start_attempts[internal_name] = remaining
+                    else:
+                        self._service_start_attempts.pop(internal_name, None)
+                    self._service_start_attempt_condition.notify_all()
+                with self._service_lifecycle_lock:
+                    self._service_start_inflight -= 1
 
     @contextmanager
     def service_start_guard(self, process_name):
@@ -2218,6 +2249,49 @@ class ProcessHandler:
 
         return True, None
 
+    def _request_reap(self, signum, frame):
+        """Wake the reaper without acquiring locks from the SIGCHLD handler."""
+        # SimpleQueue.put() is reentrant in CPython, so a signal interrupting a
+        # thread that is already using the queue cannot deadlock the handler.
+        self._reaper_requests.put(None)
+
+    def _start_reaper_worker(self):
+        if self._reaper_thread is not None and self._reaper_thread.is_alive():
+            return
+        self._reaper_thread = threading.Thread(
+            target=self._reaper_worker,
+            name="dumb-child-reaper",
+            daemon=True,
+        )
+        self._reaper_thread.start()
+
+    def _reaper_worker(self):
+        while True:
+            request = self._reaper_requests.get()
+            if request is self._reaper_shutdown_token:
+                return
+
+            # One wakeup scans all tracked children. Coalesce queued wakeups so
+            # a burst of exits does not cause repeated full registry scans.
+            should_stop = False
+            while True:
+                try:
+                    request = self._reaper_requests.get_nowait()
+                except queue.Empty:
+                    break
+                if request is self._reaper_shutdown_token:
+                    should_stop = True
+
+            try:
+                self.reap_zombies(None, None)
+            except Exception as error:
+                self.logger.error(
+                    "Child reaper worker failed: %s",
+                    redact_sensitive_log_data(str(error)),
+                )
+            if should_stop:
+                return
+
     def reap_zombies(self, signum, frame):
         # Only reap children launched and tracked by ProcessHandler.  Other
         # helpers (for example pg_isready during startup stabilization) are
@@ -2312,10 +2386,101 @@ class ProcessHandler:
             threading.Thread(target=schedule, daemon=True).start()
         except RuntimeError as error:
             self.logger.error(
-                "Could not start auto-restart scheduler for %s: %s",
+                "Could not start auto-restart scheduler for %s; running the decision inline: %s",
                 process_name,
                 redact_sensitive_log_data(str(error)),
             )
+            # This runs on the reaper worker, not inside the SIGCHLD handler.
+            # Preserve the restart request under thread exhaustion; the rare
+            # fallback may delay further reaping, but cannot silently lose it.
+            schedule()
+
+    def _schedule_restart_from_monitor(
+        self, process_name, reason, expected_process=_UNSET_PROCESS
+    ):
+        """Keep a slow service transition from blocking checks for other services."""
+        internal_name = self._prefixed_name(process_name)
+        if expected_process is not _UNSET_PROCESS:
+            with self.process_registry_lock:
+                if self.process_names.get(internal_name) is not expected_process:
+                    return
+            with self.auto_restart_lock:
+                expected_health_generation = self._get_restart_state(process_name).get(
+                    "healthcheck_generation", 0
+                )
+        else:
+            expected_health_generation = None
+
+        request = (
+            process_name,
+            reason,
+            expected_process,
+            expected_health_generation,
+        )
+        with self._restart_schedule_lock:
+            entry = self._restart_schedule_inflight.get(internal_name)
+            if entry is not None:
+                entry["request"] = request
+                entry["version"] += 1
+                return
+            entry = {"request": request, "version": 0}
+            self._restart_schedule_inflight[internal_name] = entry
+
+        def schedule():
+            try:
+                while True:
+                    with self._restart_schedule_lock:
+                        if (
+                            self._restart_schedule_inflight.get(internal_name)
+                            is not entry
+                        ):
+                            return
+                        current_request = entry["request"]
+                        version = entry["version"]
+                    name, current_reason, process, generation = current_request
+                    try:
+                        self._maybe_schedule_restart(
+                            name,
+                            current_reason,
+                            expected_process=process,
+                            expected_health_generation=generation,
+                        )
+                    except Exception as error:
+                        self.logger.error(
+                            "Could not schedule health-based restart for %s (%s).",
+                            name,
+                            type(error).__name__,
+                        )
+                    with self._restart_schedule_lock:
+                        if (
+                            self._restart_schedule_inflight.get(internal_name)
+                            is not entry
+                        ):
+                            return
+                        if entry["version"] == version:
+                            self._restart_schedule_inflight.pop(internal_name, None)
+                            return
+            finally:
+                with self._restart_schedule_lock:
+                    if self._restart_schedule_inflight.get(internal_name) is entry:
+                        self._restart_schedule_inflight.pop(internal_name, None)
+
+        try:
+            threading.Thread(
+                target=schedule,
+                daemon=True,
+                name=f"health-restart-decision-{process_name}",
+            ).start()
+        except RuntimeError as error:
+            self.logger.error(
+                "Could not start health-based restart scheduler for %s; running the decision inline: %s",
+                process_name,
+                redact_sensitive_log_data(str(error)),
+            )
+            # The health monitor blocks only when thread creation has already
+            # failed. Running inline preserves the coalesced request instead of
+            # discarding the service's restart decision.
+            schedule()
 
     def wait(self, process_name):
         if self.shutting_down:
@@ -3164,7 +3329,7 @@ class ProcessHandler:
                         if not current:
                             continue
                         if should_restart and reason:
-                            self._maybe_schedule_restart(
+                            self._schedule_restart_from_monitor(
                                 process_name, reason, expected_process=process
                             )
                     except Exception as error:
@@ -3227,6 +3392,8 @@ class ProcessHandler:
                 "last_exit_time": None,
                 "last_exit_reason": None,
                 "last_healthcheck_time": None,
+                "healthcheck_generation": 0,
+                "last_healthy_generation": 0,
                 "unhealthy_count": 0,
                 "readiness_state": "pending",
                 "ready_at": None,
@@ -3357,6 +3524,21 @@ class ProcessHandler:
             should_restart = self._record_healthcheck_result(
                 process_name, healthy, reason, policy
             )
+            with self.auto_restart_lock:
+                state = self._get_restart_state(process_name)
+                state["healthcheck_generation"] = (
+                    state.get("healthcheck_generation", 0) + 1
+                )
+                if healthy is True:
+                    state["last_healthy_generation"] = state["healthcheck_generation"]
+                    # Invalidate a delayed restart immediately after a verified
+                    # recovery. A later unhealthy sample must earn a new
+                    # threshold decision instead of reviving this request.
+                    if state.get("pending") and state.get("pending_process") is process:
+                        state["pending"] = False
+                        state["pending_process"] = None
+                        state["pending_token"] = None
+                        state["next_restart_time"] = None
             self._set_last_healthcheck_time(process_name)
             return True, should_restart
 
@@ -3456,7 +3638,7 @@ class ProcessHandler:
         """Return the per-service lock that serializes restart and replacement."""
         with self.auto_restart_lock:
             return self._restart_transition_locks.setdefault(
-                internal_name, threading.Lock()
+                internal_name, threading.RLock()
             )
 
     def mark_silo_startup_failure(self, process_name, reason):
@@ -3489,7 +3671,11 @@ class ProcessHandler:
         return True
 
     def _maybe_schedule_restart(
-        self, process_name, reason, expected_process=_UNSET_PROCESS
+        self,
+        process_name,
+        reason,
+        expected_process=_UNSET_PROCESS,
+        expected_health_generation=None,
     ):
         from utils.installation_backup import installation_backup_blocker
 
@@ -3517,16 +3703,31 @@ class ProcessHandler:
         if key == "silo":
             from utils.silo_lifecycle import assert_silo_launch_allowed
 
-            try:
-                assert_silo_launch_allowed(config)
-            except (OSError, ValueError):
-                self.mark_silo_startup_failure(process_name, reason)
-                return
-            with self.auto_restart_lock:
-                ready = self._get_restart_state(process_name).get("ready_at")
-            if ready is None:
-                self.mark_silo_startup_failure(process_name, reason)
-                return
+            # A replacement records its Silo starting receipt before it is
+            # added to process_names. Fence the deferred exit callback across
+            # that admission window, and also reject it after registration if
+            # the process identity has already changed.
+            with self._service_start_attempt_condition:
+                while self._service_start_attempts.get(internal_name, 0):
+                    self._service_start_attempt_condition.wait()
+                with self.process_registry_lock:
+                    current_process = self.process_names.get(internal_name)
+                if (
+                    expected_process is not _UNSET_PROCESS
+                    and current_process is not None
+                    and current_process is not expected_process
+                ):
+                    return
+                try:
+                    assert_silo_launch_allowed(config)
+                except (OSError, ValueError):
+                    self.mark_silo_startup_failure(process_name, reason)
+                    return
+                with self.auto_restart_lock:
+                    ready = self._get_restart_state(process_name).get("ready_at")
+                if ready is None:
+                    self.mark_silo_startup_failure(process_name, reason)
+                    return
 
         now = time.time()
         transition_lock = self._restart_transition_lock_for(internal_name)
@@ -3545,6 +3746,12 @@ class ProcessHandler:
 
             with self.auto_restart_lock:
                 state = self._get_restart_state(process_name)
+                if expected_health_generation is not None and (
+                    state.get("readiness_state") != "unhealthy"
+                    or state.get("last_healthy_generation", 0)
+                    > expected_health_generation
+                ):
+                    return
                 window_seconds = policy.get("window_seconds", 300)
                 recent = [
                     t for t in state["recent_attempts"] if now - t < window_seconds
@@ -3599,6 +3806,16 @@ class ProcessHandler:
                 with self.auto_restart_lock:
                     state = self._get_restart_state(process_name)
                     if state.get("pending_token") != request_token:
+                        return
+                    if expected_health_generation is not None and (
+                        state.get("readiness_state") != "unhealthy"
+                        or state.get("last_healthy_generation", 0)
+                        > expected_health_generation
+                    ):
+                        state["pending"] = False
+                        state["pending_process"] = None
+                        state["pending_token"] = None
+                        state["next_restart_time"] = None
                         return
                 if (
                     self.shutting_down

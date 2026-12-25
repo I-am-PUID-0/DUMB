@@ -365,7 +365,9 @@ class SiloLifecycleTests(unittest.TestCase):
             ] + [b""]
             response.__enter__ = Mock(return_value=response)
             response.__exit__ = Mock(return_value=False)
-            with patch("utils.service_health.requests.request", return_value=response):
+            with patch(
+                "utils.service_health._request_health_http", return_value=response
+            ):
                 result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                     "silo", "Silo Server", {"port": 8070}
                 )

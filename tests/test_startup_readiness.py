@@ -168,7 +168,7 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         status = self.handler._startup_status_view()
         current = self.handler.startup_current_readiness
         self.assertTrue(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "unknown")
+        self.assertEqual(status["current_readiness"]["state"], "degraded")
         self.assertEqual(current["services"]["Example"], previous_identity)
         self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
         self.assertEqual(
@@ -177,13 +177,37 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(status["services"]["Other"]["state"], "failed")
         self.assertFalse(status["startup_history_dismissible"])
         saved = json.loads(Path(self.handler.startup_state_path).read_text())
-        self.assertEqual(saved["current_readiness"]["state"], "unknown")
+        self.assertEqual(saved["current_readiness"]["state"], "degraded")
         self.assertEqual(
             saved["current_readiness"]["services"]["Example"], previous_identity
         )
         self.assertEqual(
             saved["current_readiness"]["services"]["Other"]["state"], "failed"
         )
+
+    def test_pending_probe_preserves_fresh_same_process_startup_proof(self):
+        self.handler.complete_startup({})
+        previous_identity = copy.deepcopy(
+            self.handler.startup_current_readiness["services"]["Example"]
+        )
+        self.handler.get_service_readiness = Mock(
+            return_value={
+                "state": "starting",
+                "reason": "Application health probe is still running.",
+                "health_details": {"probe": "application", "pending": True},
+            }
+        )
+
+        self.assertTrue(self.handler._refresh_startup_readiness())
+        status = self.handler._startup_status_view()
+
+        self.assertTrue(status["current_readiness"]["fresh"])
+        self.assertEqual(status["current_readiness"]["state"], "ready")
+        self.assertEqual(
+            self.handler.startup_current_readiness["services"]["Example"],
+            previous_identity,
+        )
+        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
 
     def test_status_view_expires_only_stale_retained_service_row(self):
         self.configuration["other"] = {"enabled": True, "process_name": "Other"}

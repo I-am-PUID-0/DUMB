@@ -757,15 +757,19 @@ class UpdateNotificationTests(unittest.TestCase):
             updater.process_handler.get_service_readiness.call_count,
             2,
         )
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
         updater._mark_update_service_ready.assert_called_once_with("Example")
 
-    def test_update_health_reports_late_ordinary_probe_failure_reason(self):
+    def test_update_health_reports_late_probe_failure_reason(self):
         updater = self._updater()
         updater._mark_update_service_ready = Mock()
         updater.process_handler = Mock()
         clock = [0.0]
 
-        def late_failure(_process_name):
+        def late_failure(_process_name, force_probe=False):
+            self.assertTrue(force_probe)
             clock[0] = 6.0
             return {"state": "failed", "reason": "Database migration failed."}
 
@@ -786,6 +790,9 @@ class UpdateNotificationTests(unittest.TestCase):
 
         self.assertFalse(healthy)
         self.assertEqual(error, "Database migration failed.")
+        updater.process_handler.get_service_readiness.assert_called_once_with(
+            "Example", force_probe=True
+        )
         updater._mark_update_service_ready.assert_not_called()
 
     def test_update_health_reports_late_forced_probe_failure_reason(self):
@@ -832,7 +839,8 @@ class UpdateNotificationTests(unittest.TestCase):
         updater.process_handler = Mock()
         clock = [0.0]
 
-        def late_success(_process_name):
+        def late_success(_process_name, force_probe=False):
+            self.assertTrue(force_probe)
             clock[0] = 6.0
             return {"state": "ready", "health_status": "healthy", "reason": None}
 
@@ -852,8 +860,34 @@ class UpdateNotificationTests(unittest.TestCase):
             healthy, error = updater._wait_for_update_health("Example")
 
         self.assertFalse(healthy)
-        self.assertEqual(error, "Service did not become ready.")
+        self.assertEqual(error, "Service became ready after the activation deadline.")
         updater._mark_update_service_ready.assert_not_called()
+
+    def test_update_health_skips_probe_that_cannot_fit_activation_deadline(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.service_health_monitor.timeout_seconds = 5.0
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+
+        with (patch("utils.auto_update.CONFIG_MANAGER", config_manager),):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertEqual(
+            error,
+            "A fresh health sample could not complete before the activation deadline.",
+        )
+        updater.process_handler.get_service_readiness.assert_not_called()
+        updater._mark_update_service_ready.assert_not_called()
+        updater._mark_update_downtime_started.assert_not_called()
 
     def test_pending_probe_preserves_update_stabilization_and_downtime(self):
         updater = self._updater()
@@ -1011,7 +1045,9 @@ class UpdateNotificationTests(unittest.TestCase):
 
         self.assertFalse(healthy)
         self.assertEqual(error, "Process exited during startup.")
-        updater.process_handler.get_service_readiness.assert_called_once_with("Example")
+        updater.process_handler.get_service_readiness.assert_called_once_with(
+            "Example", force_probe=True
+        )
 
     def test_manual_update_check_records_missing_configuration(self):
         updater = self._updater()

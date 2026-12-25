@@ -424,6 +424,66 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._maybe_schedule_restart.assert_called_once()
 
     @patch("utils.processes.notify_event")
+    def test_sigchld_callback_does_not_block_on_registry_during_shutdown(
+        self, notify_event
+    ):
+        handler = self._handler_with_process()
+        handler.shutting_down = True
+        handler.auto_restart_lock.acquire()
+        registry_held = threading.Event()
+        callback_returned = threading.Event()
+        child_reaped = threading.Event()
+        waitpid_calls = []
+
+        def monitor_result():
+            with handler.process_registry_lock:
+                registry_held.set()
+                if handler.auto_restart_lock.acquire(timeout=2):
+                    handler.auto_restart_lock.release()
+
+        def waitpid(pid, _options):
+            waitpid_calls.append(pid)
+            child_reaped.set()
+            return pid, 0
+
+        monitor = threading.Thread(target=monitor_result)
+        handler._start_reaper_worker()
+        try:
+            with patch("utils.processes.os.waitpid", side_effect=waitpid):
+                monitor.start()
+                self.assertTrue(registry_held.wait(timeout=1))
+
+                callback = threading.Thread(
+                    target=lambda: (
+                        handler._request_reap(None, None),
+                        callback_returned.set(),
+                    )
+                )
+                callback.start()
+                self.assertTrue(
+                    callback_returned.wait(timeout=0.25),
+                    "SIGCHLD callback blocked while the registry lock was held",
+                )
+
+                handler.auto_restart_lock.release()
+                monitor.join(timeout=1)
+                callback.join(timeout=1)
+                self.assertFalse(monitor.is_alive())
+                self.assertFalse(callback.is_alive())
+                self.assertTrue(child_reaped.wait(timeout=1))
+                self.assertEqual(waitpid_calls, [1234])
+                self.assertNotIn(1234, handler.processes)
+                notify_event.assert_not_called()
+        finally:
+            if handler.auto_restart_lock.locked():
+                handler.auto_restart_lock.release()
+            if monitor.is_alive():
+                monitor.join(timeout=1)
+            handler._reaper_requests.put(handler._reaper_shutdown_token)
+            if handler._reaper_thread is not None:
+                handler._reaper_thread.join(timeout=1)
+
+    @patch("utils.processes.notify_event")
     def test_unexpected_exit_reaps_and_stops_process_logger(self, notify_event):
         handler = self._handler_with_process()
         process = handler.process_names["Example"]
@@ -1398,6 +1458,482 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertEqual(state["unhealthy_count"], 2)
         self.assertIsNone(state["last_healthcheck_time"])
 
+    def test_old_silo_exit_waits_for_successor_start_admission(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "max_restarts": 3,
+                "window_seconds": 300,
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=("silo", {}))
+        old_process = Mock()
+        successor = Mock()
+        handler.process_names["Silo"] = old_process
+        handler.mark_silo_startup_failure = Mock()
+        start_entered = threading.Event()
+        finish_start = threading.Event()
+
+        def start_successor(*_args, **_kwargs):
+            start_entered.set()
+            self.assertTrue(finish_start.wait(timeout=2))
+            with handler.process_registry_lock:
+                handler.process_names["Silo"] = successor
+            return True, None
+
+        handler._start_process_with_admission = Mock(side_effect=start_successor)
+        start_thread = threading.Thread(target=handler.start_process, args=("Silo",))
+        restart_done = threading.Event()
+
+        def schedule_old_exit():
+            try:
+                handler._maybe_schedule_restart(
+                    "Silo", "old child exited", expected_process=old_process
+                )
+            finally:
+                restart_done.set()
+
+        restart_thread = threading.Thread(target=schedule_old_exit)
+        with patch(
+            "utils.silo_lifecycle.assert_silo_launch_allowed",
+            side_effect=ValueError("successor receipt is starting"),
+        ) as assert_launch:
+            start_thread.start()
+            self.assertTrue(start_entered.wait(timeout=2))
+            restart_thread.start()
+            self.assertFalse(restart_done.wait(timeout=0.05))
+            finish_start.set()
+            start_thread.join(timeout=2)
+            restart_thread.join(timeout=2)
+
+        self.assertFalse(start_thread.is_alive())
+        self.assertFalse(restart_thread.is_alive())
+        assert_launch.assert_not_called()
+        handler.mark_silo_startup_failure.assert_not_called()
+        self.assertNotIn("Silo", handler._service_start_attempts)
+
+    def test_silo_start_after_restart_preflight_is_serialized(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "max_restarts": 3,
+                "window_seconds": 300,
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=("silo", {}))
+        old_process = Mock()
+        successor = Mock()
+        handler.process_names["Silo"] = old_process
+        handler._get_restart_state("Silo")["ready_at"] = 1.0
+        handler.mark_silo_startup_failure = Mock()
+        callback_at_lock = threading.Event()
+        release_callback = threading.Event()
+        start_entered = threading.Event()
+        finish_start = threading.Event()
+        real_lock_for = handler._restart_transition_lock_for
+
+        def pause_old_callback_before_transition_lock(name):
+            if threading.current_thread().name == "old-silo-exit":
+                callback_at_lock.set()
+                self.assertTrue(release_callback.wait(timeout=2))
+            return real_lock_for(name)
+
+        handler._restart_transition_lock_for = pause_old_callback_before_transition_lock
+
+        def start_successor(*_args, **_kwargs):
+            start_entered.set()
+            self.assertTrue(finish_start.wait(timeout=2))
+            with handler.process_registry_lock:
+                handler.process_names["Silo"] = successor
+            return True, None
+
+        handler._start_process_with_admission = Mock(side_effect=start_successor)
+        callback = threading.Thread(
+            target=handler._maybe_schedule_restart,
+            name="old-silo-exit",
+            args=("Silo", "old child exited"),
+            kwargs={"expected_process": old_process},
+        )
+        start_thread = threading.Thread(target=handler.start_process, args=("Silo",))
+        callback.start()
+        self.assertTrue(callback_at_lock.wait(timeout=2))
+        start_thread.start()
+        self.assertTrue(start_entered.wait(timeout=2))
+        release_callback.set()
+        finish_start.set()
+        callback.join(timeout=2)
+        start_thread.join(timeout=2)
+
+        self.assertFalse(callback.is_alive())
+        self.assertFalse(start_thread.is_alive())
+        self.assertIs(handler.process_names["Silo"], successor)
+        handler.mark_silo_startup_failure.assert_not_called()
+        self.assertFalse(handler._get_restart_state("Silo")["pending"])
+
+    def test_managed_starts_for_same_service_do_not_overlap(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        second_entered = threading.Event()
+        active = 0
+        maximum_active = 0
+        active_lock = threading.Lock()
+        call_count = 0
+
+        def admitted_start(*_args, **_kwargs):
+            nonlocal active, maximum_active, call_count
+            with active_lock:
+                call_count += 1
+                call_number = call_count
+                active += 1
+                maximum_active = max(maximum_active, active)
+            if call_number == 1:
+                first_entered.set()
+                self.assertTrue(release_first.wait(timeout=2))
+            else:
+                second_entered.set()
+            with active_lock:
+                active -= 1
+            return True, None
+
+        handler._start_process_with_admission = Mock(side_effect=admitted_start)
+        first = threading.Thread(target=handler.start_process, args=("Silo",))
+        second = threading.Thread(target=handler.start_process, args=("Silo",))
+        first.start()
+        self.assertTrue(first_entered.wait(timeout=2))
+        second.start()
+        self.assertFalse(second_entered.wait(timeout=0.05))
+        release_first.set()
+        first.join(timeout=2)
+        second.join(timeout=2)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertTrue(second_entered.is_set())
+        self.assertEqual(maximum_active, 1)
+
+    def test_failed_service_start_releases_silo_exit_waiter(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler._start_process_with_admission = Mock(
+            side_effect=RuntimeError("setup failed before receipt")
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "setup failed before receipt"):
+            handler.start_process("Silo")
+
+        self.assertNotIn("Silo", handler._service_start_attempts)
+        self.assertTrue(handler._service_start_attempt_condition.acquire(timeout=0.1))
+        handler._service_start_attempt_condition.release()
+
+    def test_restart_scheduler_does_not_drop_successor_process_request(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        first_process = Mock()
+        successor = Mock()
+        handler.process_names["Example"] = first_process
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        successor_scheduled = threading.Event()
+        first_finished = threading.Event()
+
+        def schedule(_name, _reason, *, expected_process, **_kwargs):
+            if expected_process is first_process:
+                first_entered.set()
+                self.assertTrue(release_first.wait(timeout=2))
+                first_finished.set()
+            elif expected_process is successor:
+                successor_scheduled.set()
+
+        handler._maybe_schedule_restart = Mock(side_effect=schedule)
+        handler._schedule_restart_from_monitor(
+            "Example", "first failure", expected_process=first_process
+        )
+        self.assertTrue(first_entered.wait(timeout=2))
+        with handler.process_registry_lock:
+            handler.process_names["Example"] = successor
+        handler._schedule_restart_from_monitor(
+            "Example", "successor failure", expected_process=successor
+        )
+        self.assertFalse(successor_scheduled.is_set())
+        release_first.set()
+        self.assertTrue(first_finished.wait(timeout=2))
+        self.assertTrue(successor_scheduled.wait(timeout=2))
+        scheduled = [
+            call.kwargs["expected_process"]
+            for call in handler._maybe_schedule_restart.call_args_list
+        ]
+        self.assertCountEqual(scheduled, [first_process, successor])
+
+    def test_reaper_restart_decision_runs_inline_if_thread_creation_fails(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        process = Mock()
+        handler._maybe_schedule_restart = Mock()
+
+        with patch(
+            "utils.processes.threading.Thread.start",
+            side_effect=RuntimeError("thread limit"),
+        ):
+            handler._schedule_restart_from_reaper("Example", "unexpected exit", process)
+
+        handler._maybe_schedule_restart.assert_called_once_with(
+            "Example", "unexpected exit", expected_process=process
+        )
+
+    def test_monitor_restart_decision_runs_inline_if_thread_creation_fails(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler._maybe_schedule_restart = Mock()
+
+        with patch(
+            "utils.processes.threading.Thread.start",
+            side_effect=RuntimeError("thread limit"),
+        ):
+            handler._schedule_restart_from_monitor("Example", "probe failed")
+
+        handler._maybe_schedule_restart.assert_called_once()
+        self.assertEqual({}, handler._restart_schedule_inflight)
+
+    def test_waiting_restart_is_discarded_after_newer_healthy_result(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        process = Mock()
+        handler.process_names["Example"] = process
+        policy = {
+            "enabled": True,
+            "unhealthy_threshold": 1,
+            "max_restarts": 3,
+            "window_seconds": 300,
+            "backoff_seconds": [0],
+        }
+        handler._get_service_restart_policy = Mock(return_value=policy)
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        current, should_restart = handler._record_healthcheck_result_for_process(
+            "Example", process, False, "probe failed", policy
+        )
+        self.assertTrue(current)
+        self.assertTrue(should_restart)
+        state = handler._get_restart_state("Example")
+        failed_generation = state["healthcheck_generation"]
+        transition_lock = handler._restart_transition_lock_for("Example")
+        transition_lock.acquire()
+        scheduler_finished = threading.Event()
+
+        def schedule_failed_verdict():
+            try:
+                handler._maybe_schedule_restart(
+                    "Example",
+                    "probe failed",
+                    expected_process=process,
+                    expected_health_generation=failed_generation,
+                )
+            finally:
+                scheduler_finished.set()
+
+        scheduler = threading.Thread(target=schedule_failed_verdict)
+        try:
+            with patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=False,
+            ):
+                scheduler.start()
+                self.assertFalse(scheduler_finished.wait(timeout=0.05))
+                current, should_restart = (
+                    handler._record_healthcheck_result_for_process(
+                        "Example", process, True, None, policy
+                    )
+                )
+                self.assertTrue(current)
+                self.assertFalse(should_restart)
+                self.assertEqual(state["readiness_state"], "ready")
+                transition_lock.release()
+                scheduler.join(timeout=2)
+        finally:
+            if transition_lock.locked():
+                transition_lock.release()
+
+        self.assertTrue(scheduler_finished.is_set())
+        self.assertFalse(scheduler.is_alive())
+        self.assertFalse(state["pending"])
+        self.assertEqual(state["healthcheck_generation"], failed_generation + 1)
+
+    def test_pending_restart_is_canceled_when_service_recovers_during_backoff(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        process = Mock()
+        handler.process_names["Example"] = process
+        policy = {
+            "enabled": True,
+            "unhealthy_threshold": 1,
+            "max_restarts": 3,
+            "window_seconds": 300,
+            "backoff_seconds": [1],
+        }
+        handler._get_service_restart_policy = Mock(return_value=policy)
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler.stop_process = Mock(return_value=(True, None))
+        handler.start_process = Mock(return_value=(True, None))
+        current, should_restart = handler._record_healthcheck_result_for_process(
+            "Example", process, False, "probe failed", policy
+        )
+        self.assertTrue(current)
+        self.assertTrue(should_restart)
+        state = handler._get_restart_state("Example")
+        failure_generation = state["healthcheck_generation"]
+        delay_entered = threading.Event()
+        release_delay = threading.Event()
+
+        def wait_for_backoff(_seconds):
+            delay_entered.set()
+            self.assertTrue(release_delay.wait(timeout=2))
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=False,
+            ),
+            patch("utils.processes.time.sleep", side_effect=wait_for_backoff),
+        ):
+            handler._maybe_schedule_restart(
+                "Example",
+                "probe failed",
+                expected_process=process,
+                expected_health_generation=failure_generation,
+            )
+            self.assertTrue(delay_entered.wait(timeout=2))
+            current, should_restart = handler._record_healthcheck_result_for_process(
+                "Example", process, True, None, policy
+            )
+            self.assertTrue(current)
+            self.assertFalse(should_restart)
+            worker = next(
+                thread
+                for thread in threading.enumerate()
+                if thread.name == "auto-restart-Example"
+            )
+            release_delay.set()
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+
+        handler.stop_process.assert_not_called()
+        handler.start_process.assert_not_called()
+        self.assertFalse(state["pending"])
+        self.assertEqual(state["readiness_state"], "ready")
+        self.assertEqual(state["healthcheck_generation"], failure_generation + 1)
+
+    def test_pending_restart_survives_new_unhealthy_sample_during_backoff(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        process = Mock()
+        handler.process_names["Example"] = process
+        policy = {
+            "enabled": True,
+            "unhealthy_threshold": 1,
+            "max_restarts": 3,
+            "window_seconds": 300,
+            "backoff_seconds": [1],
+        }
+        handler._get_service_restart_policy = Mock(return_value=policy)
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, {}))
+        handler.stop_process = Mock(return_value=(True, None))
+        handler.start_process = Mock(return_value=(True, None))
+
+        current, should_restart = handler._record_healthcheck_result_for_process(
+            "Example", process, False, "first probe failed", policy
+        )
+        self.assertTrue(current)
+        self.assertTrue(should_restart)
+        state = handler._get_restart_state("Example")
+        first_failure_generation = state["healthcheck_generation"]
+        delay_entered = threading.Event()
+        release_delay = threading.Event()
+        worker = None
+        existing_threads = set(threading.enumerate())
+
+        def wait_for_backoff(_seconds):
+            delay_entered.set()
+            self.assertTrue(release_delay.wait(timeout=2))
+
+        try:
+            with (
+                patch(
+                    "utils.installation_backup.installation_backup_blocker",
+                    return_value=False,
+                ),
+                patch("utils.processes.time.sleep", side_effect=wait_for_backoff),
+            ):
+                handler._maybe_schedule_restart(
+                    "Example",
+                    "first probe failed",
+                    expected_process=process,
+                    expected_health_generation=first_failure_generation,
+                )
+                self.assertTrue(delay_entered.wait(timeout=2))
+
+                current, should_restart = (
+                    handler._record_healthcheck_result_for_process(
+                        "Example", process, False, "still unhealthy", policy
+                    )
+                )
+                self.assertTrue(current)
+                self.assertTrue(should_restart)
+                second_failure_generation = state["healthcheck_generation"]
+                self.assertGreater(second_failure_generation, first_failure_generation)
+                self.assertEqual(state["readiness_state"], "unhealthy")
+                self.assertTrue(state["pending"])
+
+                # The monitor may submit the newer unhealthy verdict while the
+                # first delayed decision still owns the pending restart.
+                handler._maybe_schedule_restart(
+                    "Example",
+                    "still unhealthy",
+                    expected_process=process,
+                    expected_health_generation=second_failure_generation,
+                )
+
+                worker = next(
+                    thread
+                    for thread in threading.enumerate()
+                    if thread.name == "auto-restart-Example"
+                    and thread not in existing_threads
+                )
+                release_delay.set()
+                worker.join(timeout=2)
+                self.assertFalse(worker.is_alive())
+        finally:
+            release_delay.set()
+            if worker is not None and worker.is_alive():
+                worker.join(timeout=2)
+
+        handler.stop_process.assert_called_once()
+        handler.start_process.assert_called_once_with("Example")
+        self.assertFalse(state["pending"])
+        self.assertTrue(state["awaiting_recovery"])
+        self.assertEqual(state["readiness_state"], "starting")
+
     def test_auto_restart_does_not_schedule_during_stack_startup(self):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
@@ -1554,6 +2090,75 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertEqual(observed_grace_periods, [300])
 
+    def test_auto_restart_monitor_checks_other_services_while_transition_waits(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        for process_name, pid in (("SlowStop", 111), ("Other", 222)):
+            process = Mock()
+            process.pid = pid
+            process.poll.return_value = None
+            handler.process_names[process_name] = process
+        handler.startup_complete_event.set()
+        handler.wait_for_startup_complete = Mock(return_value=True)
+        handler._get_auto_restart_config = Mock(
+            return_value={"enabled": True, "grace_period_seconds": 0}
+        )
+        handler._get_service_restart_policy = Mock(
+            return_value={
+                "enabled": True,
+                "restart_on_unhealthy": True,
+                "grace_period_seconds": 0,
+            }
+        )
+        handler._is_restart_disabled = Mock(return_value=False)
+        handler._is_ready_for_healthcheck = Mock(return_value=True)
+        handler._is_healthcheck_due = Mock(return_value=True)
+        handler._record_healthcheck_result_for_process = Mock(return_value=(True, True))
+        transition_lock = handler._restart_transition_lock_for("SlowStop")
+        transition_lock.acquire()
+        schedule_entered = threading.Event()
+        other_checked = threading.Event()
+        slow_schedule_finished = threading.Event()
+        other_schedule_finished = threading.Event()
+
+        def health_check(process_name, _pid):
+            if process_name == "Other":
+                self.assertTrue(schedule_entered.wait(timeout=1))
+                other_checked.set()
+            return False, "unhealthy", False
+
+        def schedule_restart(process_name, _reason, **_kwargs):
+            if process_name == "SlowStop":
+                schedule_entered.set()
+                with transition_lock:
+                    pass
+                slow_schedule_finished.set()
+            else:
+                other_schedule_finished.set()
+
+        handler._check_process_health = Mock(side_effect=health_check)
+        handler._maybe_schedule_restart = Mock(side_effect=schedule_restart)
+
+        def stop_after_pass(_seconds):
+            handler.shutting_down = True
+
+        try:
+            with patch("utils.processes.time.sleep", side_effect=stop_after_pass):
+                handler.start_auto_restart_monitor()
+                handler.auto_restart_thread.join(timeout=1)
+
+            self.assertFalse(handler.auto_restart_thread.is_alive())
+            self.assertTrue(other_checked.is_set())
+            self.assertTrue(transition_lock.locked())
+        finally:
+            transition_lock.release()
+        self.assertTrue(slow_schedule_finished.wait(timeout=1))
+        self.assertTrue(other_schedule_finished.wait(timeout=1))
+        self.assertEqual(
+            [call.args[0] for call in handler._maybe_schedule_restart.call_args_list],
+            ["SlowStop", "Other"],
+        )
+
     def test_auto_restart_monitor_continues_after_health_check_exception(self):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
@@ -1670,29 +2275,17 @@ class ProcessNotificationTests(unittest.TestCase):
 
         handler._record_healthcheck_result = Mock(side_effect=block_verdict_recording)
         handler._set_last_healthcheck_time = Mock()
-        schedule_lock_available = []
-        scheduled_processes = []
-
-        def verify_scheduling_runs_after_unlock(*_args, expected_process=None):
-            helper_result = []
-
-            def acquire_from_another_thread():
-                acquired = handler.process_registry_lock.acquire(timeout=1)
-                helper_result.append(acquired)
-                if acquired:
-                    handler.process_registry_lock.release()
-
-            helper = threading.Thread(target=acquire_from_another_thread)
-            helper.start()
-            helper.join(timeout=2)
-            self.assertFalse(helper.is_alive())
-            schedule_lock_available.append(helper_result == [True])
-            scheduled_processes.append(expected_process)
-
-        handler._maybe_schedule_restart = Mock(
-            side_effect=verify_scheduling_runs_after_unlock
-        )
+        handler._maybe_schedule_restart = Mock()
         replacement_registered = threading.Event()
+        original_schedule = handler._schedule_restart_from_monitor
+
+        def schedule_after_replacement(*args, **kwargs):
+            self.assertTrue(replacement_registered.wait(timeout=2))
+            original_schedule(*args, **kwargs)
+
+        handler._schedule_restart_from_monitor = Mock(
+            side_effect=schedule_after_replacement
+        )
 
         def register_replacement():
             with handler.process_registry_lock:
@@ -1727,11 +2320,10 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertFalse(handler.auto_restart_thread.is_alive())
         self.assertTrue(replacement_registered.is_set())
         self.assertIs(handler.process_names["Example"], replacement)
-        self.assertEqual(schedule_lock_available, [True])
-        self.assertEqual(scheduled_processes, [original])
-        handler._maybe_schedule_restart.assert_called_once_with(
+        handler._schedule_restart_from_monitor.assert_called_once_with(
             "Example", "original process failed", expected_process=original
         )
+        handler._maybe_schedule_restart.assert_not_called()
         handler._record_healthcheck_result.assert_called_once_with(
             "Example",
             False,

@@ -593,7 +593,7 @@ class AudiobookshelfServiceTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         with patch(
-            "utils.service_health.requests.request", return_value=response
+            "utils.service_health._request_health_http", return_value=response
         ) as request:
             result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                 "audiobookshelf", "Audiobookshelf", {"port": 13379}

@@ -317,6 +317,10 @@ class RecoveryBootTests(unittest.TestCase):
             ),
             method_namespace,
         )
+        handler._prefixed_name = lambda name: name
+        handler._restart_transition_lock_for = lambda _name: threading.RLock()
+        handler._service_start_attempt_condition = threading.Condition()
+        handler._service_start_attempts = {}
         handler._start_process_with_admission = MethodType(
             method_namespace["_start_process_with_admission"], handler
         )

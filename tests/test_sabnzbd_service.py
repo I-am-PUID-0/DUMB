@@ -509,7 +509,7 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
                 response.__enter__ = Mock(return_value=response)
                 response.__exit__ = Mock(return_value=False)
                 with patch(
-                    "utils.service_health.requests.request", return_value=response
+                    "utils.service_health._request_health_http", return_value=response
                 ) as request:
                     result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                         "sabnzbd", "SABnzbd", {"port": 18085}
