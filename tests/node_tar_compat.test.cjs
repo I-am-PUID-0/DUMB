@@ -31,6 +31,53 @@ function cli(root, cwd, script, ...args) {
   });
 }
 
+test('installer replaces both tar 7 bundles and keeps the tar 8 library usable on repeat', t => {
+  const root = scratch(t);
+  const source = path.join(root, 'source');
+  const main = './dist/commonjs/index.min.js';
+  const bundles = ['npm', 'pnpm/dist'].map(tool => path.join(root, tool, 'node_modules/tar'));
+  const previous = process.umask(0o077);
+  try {
+    fs.mkdirSync(path.join(source, 'dist/commonjs'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'package.json'), JSON.stringify({
+      name: 'tar', version: '8.2.1', main, exports: { '.': { require: { default: main } } },
+    }));
+    fs.writeFileSync(path.join(source, 'LICENSE.md'), 'fixture');
+    fs.writeFileSync(path.join(source, main), 'module.exports = { library: () => "upstream" };');
+    for (const target of bundles) {
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(path.join(target, 'package.json'), '{"name":"tar","version":"7.5.22"}');
+      fs.writeFileSync(path.join(target, 'obsolete.js'), '');
+    }
+
+    for (let pass = 0; pass < 2; pass++) {
+      install(source, root);
+      for (const target of bundles) {
+        const pkg = JSON.parse(fs.readFileSync(path.join(target, 'package.json')));
+        assert.equal(pkg.version, '8.2.1');
+        assert.equal(pkg.main, './node_tar_compat.cjs');
+        assert.equal(pkg.exports['.'].require.default, pkg.main);
+        assert.equal(fs.existsSync(path.join(target, 'obsolete.js')), false);
+        for (const name of ['', 'dist', 'dist/commonjs', main, pkg.main, 'LICENSE.md', 'package.json']) {
+          const stat = fs.statSync(path.join(target, name));
+          assert.equal(stat.mode & 0o777, stat.isDirectory() ? 0o755 : 0o644, name);
+        }
+        // A fresh module cache on each pass exercises the real package exports.
+        execFileSync(process.execPath, ['-e', `
+          const assert = require('node:assert/strict');
+          const tar = require('tar');
+          assert.equal(tar.library(), 'upstream');
+          assert.equal(typeof tar.c, 'function');
+          assert.equal(typeof tar.x, 'function');
+          assert.equal(typeof tar.t, 'function');
+        `], { cwd: path.resolve(target, '../..'), timeout: 5000 });
+      }
+    }
+  } finally {
+    process.umask(previous);
+  }
+});
+
 test('installer preserves newer releases, rejects unexpected bundles and never follows a linked target', t => {
   const root = scratch(t);
   const target = path.join(root, 'npm/node_modules/tar');

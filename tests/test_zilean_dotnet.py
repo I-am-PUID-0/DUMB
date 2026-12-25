@@ -2,6 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from defusedxml import ElementTree as ET
+
 from utils.zilean_dotnet import prepare_zilean_for_net10, retarget_zilean_to_net10
 
 
@@ -135,6 +137,68 @@ class ZileanDotnetTests(unittest.TestCase):
                     self.assertEqual(content.count(f'Include="{name}"'), 1)
                     self.assertIn(f'Include="{name}" Version="{version}"', content)
                 self.assertIn("<CentralPackageTransitivePinningEnabled>true", content)
+
+    def test_package_attributes_are_unordered_and_comments_are_not_declarations(self):
+        server = "Microsoft.AspNetCore.Components.WebAssembly.Server"
+        for wasm, yaml, expected in (
+            ("10.0.17", "18.1.3", ("10.0.17", "18.1.3")),
+            ("9.0.0", "16.3.0", ("10.0.16", "18.1.2")),
+        ):
+            with (
+                self.subTest(wasm=wasm, yaml=yaml),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                Path(root, "Directory.Build.props").write_text(
+                    "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+                    "</PropertyGroup></Project>",
+                    encoding="utf-8",
+                )
+                packages = Path(root, "Directory.Packages.props")
+                packages.write_text(
+                    "<Project><ItemGroup>"
+                    '<!-- <PackageVersion Include="YamlDotNet" Version="1.0.0" /> -->'
+                    f'<PackageVersion Version="{wasm}" Include="{server}" />'
+                    f"<PackageVersion Version='{yaml}'\n Include='YamlDotNet' />"
+                    "</ItemGroup></Project>",
+                    encoding="utf-8",
+                )
+                prepare_zilean_for_net10(root)
+                parsed = ET.parse(packages)
+                for name, version in zip((server, "YamlDotNet"), expected):
+                    matches = parsed.findall(f".//PackageVersion[@Include='{name}']")
+                    self.assertEqual(
+                        [entry.get("Version") for entry in matches], [version]
+                    )
+                self.assertIn(
+                    '<!-- <PackageVersion Include="YamlDotNet" Version="1.0.0" /> -->',
+                    packages.read_text(),
+                )
+                self.assertEqual(prepare_zilean_for_net10(root), [])
+
+    def test_conditional_versions_and_child_metadata_are_updated_in_place(self):
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "Directory.Build.props").write_text(
+                "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+                "</PropertyGroup></Project>",
+                encoding="utf-8",
+            )
+            packages = Path(root, "Directory.Packages.props")
+            packages.write_text(
+                '<Project><ItemGroup><PackageVersion Include="YamlDotNet" Condition="A">'
+                "<Version>16.3.0</Version></PackageVersion>"
+                '<PackageVersion Condition="B" Version="18.2.0" Include="YamlDotNet" />'
+                "</ItemGroup></Project>",
+                encoding="utf-8",
+            )
+            prepare_zilean_for_net10(root)
+            entries = ET.parse(packages).findall(
+                ".//PackageVersion[@Include='YamlDotNet']"
+            )
+            self.assertEqual([e.get("Condition") for e in entries], ["A", "B"])
+            self.assertEqual(entries[0].findtext("Version"), "18.1.2")
+            self.assertIsNone(entries[0].get("Version"))
+            self.assertEqual(entries[1].get("Version"), "18.2.0")
+            self.assertEqual(prepare_zilean_for_net10(root), [])
 
     def test_prepare_preserves_newer_fork_dependency(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -74,6 +74,11 @@ esac
                 self.assertIn("golang.org/x/net v0.64.0", requirements)
                 self.assertIn("github.com/klauspost/compress v1.20.3", requirements)
 
+    def test_rclone_default_is_a_concrete_release_for_the_build_cache(self):
+        self.assertRegex(
+            (ROOT / "Dockerfile").read_text(), r"(?m)^ARG RCLONE_TAG=\d+\.\d+\.\d+$"
+        )
+
     def test_rclone_preserves_release_identity_and_rejects_unexpected_tags(self):
         for release in ("latest", "1.76.1", "v1.76.1"):
             run = self.run_helper("rclone", release)

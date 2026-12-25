@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG RCLONE_TAG=latest
+# Keep manual builds reproducible. CI resolves and passes the current release.
+ARG RCLONE_TAG=1.76.1
 ARG GO_VERSION=1.27.5
 ARG DUMB_DOCS_REF=master
 
@@ -184,6 +185,10 @@ COPY --from=dotnet-sdk /usr/share/dotnet /usr/share/dotnet
 FROM dotnet-build-base AS zilean-builder
 ARG TARGETARCH
 ARG ZILEAN_TAG
+# This stage runs before the controller venv is available. Use the same
+# pure-Python XML parser wheel and hash as poetry.lock, only in the builder.
+ADD --checksum=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61 \
+    https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl /tmp/defusedxml.whl
 COPY utils/zilean_dotnet.py /tmp/zilean_dotnet.py
 WORKDIR /tmp
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
@@ -191,7 +196,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     curl -L https://github.com/iPromKnight/zilean/archive/refs/tags/${ZILEAN_TAG}.zip -o zilean.zip && \
     unzip zilean.zip && mv zilean-* /zilean && echo ${ZILEAN_TAG} > /zilean/version.txt && \
     # Use the same compatibility transform as runtime release/branch installs.
-    python3 /tmp/zilean_dotnet.py /zilean && \
+    PYTHONPATH=/tmp/defusedxml.whl python3.11 -S /tmp/zilean_dotnet.py /zilean && \
     cd /zilean && dotnet restore -a ${TARGETARCH} && \
     cd /zilean/src/Zilean.ApiService && dotnet publish -c Release --no-restore -a ${TARGETARCH} -o /zilean/app/ && \
     cd /zilean/src/Zilean.Scraper && dotnet publish -c Release --no-restore -a ${TARGETARCH} -o /zilean/app/ && \
