@@ -1,0 +1,195 @@
+// Collect public metadata only. No fork checkout, artifacts, titles or PR-supplied URLs.
+import { createHash } from 'node:crypto';
+import { request } from './community.mjs';
+
+export const owner = 'I-am-PUID-0';
+export const bases = { DUMB: 'dev', dmbdb: 'dev', DUMB_docs: 'master' };
+const limits = { Low: 0, Medium: 1, High: 2, Critical: 3 };
+const key = item => item.repo + '#' + item.number;
+const ref = /^(DUMB|dmbdb|DUMB_docs)#[1-9]\d*$/;
+
+export function configuration(env) {
+  const actors = new Set([env.GITHUB_REPOSITORY_OWNER_ID, ...(env.COORDINATION_ACTORS || '').split(',')].filter(Boolean));
+  if (!actors.size || [...actors].some(id => !/^[1-9]\d*$/.test(id))) throw Error('Expected numeric participant IDs');
+  const plan = JSON.parse(env.COORDINATION_PLAN || '{}');
+  for (const [anchor, entry] of Object.entries(plan)) {
+    if (!ref.test(anchor) || !Object.hasOwn(limits, entry.risk) ||
+        !['scope', 'component', 'acceptance', 'dependencies'].every(k => typeof entry[k] === 'string' && entry[k].trim()) ||
+        !Array.isArray(entry.prs) || !entry.prs.every(p => ref.test(p))) throw Error('Invalid coordination plan');
+  }
+  return { actors, plan, maintainer: env.GITHUB_REPOSITORY_OWNER_ID };
+}
+
+export function references(pr) {
+  const links = new Set();
+  for (const line of (pr.body || '').split(/\r?\n/)) {
+    const match = /^Refs:?\s+(?:I-am-PUID-0\/(DUMB|dmbdb|DUMB_docs))?#([1-9]\d*)\b/i.exec(line);
+    if (match) {
+      const repo = match[1] ? Object.keys(bases).find(r => r.toLowerCase() === match[1].toLowerCase()) : pr.repo;
+      links.add(repo + '#' + match[2]);
+    }
+  }
+  return links;
+}
+
+function text(value) {
+  // Prevent spreadsheet formulas, links, mentions, hidden controls and Markdown.
+  return value?.replace(/\S*(?:https?:|www\.|@|\.\w{2,})\S*/gi, ' ')
+    .replace(/[^a-zA-Z0-9_() /,:#-]/g, ' ').trim().replace(/^-+/, '').trim().slice(0, 180);
+}
+
+export function claims(comments, actors) {
+  const active = new Map();
+  for (const row of comments) {
+    if (!actors.has(String(row.user.id)) || row.user.type !== 'User') continue;
+    const lines = (row.body || '').trim().split(/\r?\n/);
+    if (/^Release claim$/i.test(lines[0]) && lines.length === 1) active.delete(row.user.id);
+    const match = /^Claim: (.+)$/i.exec(lines[0]);
+    if (!match || !text(match[1])) continue;
+    const data = { user: row.user, scope: text(match[1]) };
+    for (const line of lines.slice(1)) {
+      const pair = /^(Component|Repositories|Acceptance|Dependencies): (.+)$/i.exec(line);
+      if (pair) data[pair[1].toLowerCase()] = text(pair[2]);
+    }
+    active.set(row.user.id, data);
+  }
+  return active;
+}
+
+function riskOf(pr) {
+  if (pr.files.length >= 100 || !pr.files.length) return 'Critical';
+  if (pr.files.some(f => /auth|oauth|oidc|credential|security|secret|\.github\/workflows|migration|backup|permission|token/i.test(f))) return 'Critical';
+  if (pr.files.some(f => /setup|start|arrangement|config|process|health|docker|install|updat|proxy|lifecycle|release/i.test(f))) return 'High';
+  return pr.files.every(f => /\.md$/i.test(f)) ? 'Low' : 'Medium';
+}
+
+const higher = (a, b) => limits[a] >= limits[b] ? a : b;
+
+export function assemble(issues, prs, config) {
+  const groups = new Map(), assignments = new Map();
+  for (const [anchor, entry] of Object.entries(config.plan)) {
+    for (const id of entry.prs) {
+      if (assignments.has(id)) throw Error('A PR cannot have multiple primary work items');
+      assignments.set(id, anchor);
+    }
+  }
+  for (const issue of issues) {
+    const plan = config.plan[key(issue)];
+    const active = claims(issue.discussion, config.actors);
+    if (plan || active.size) groups.set(key(issue), { issue, plan, active, prs: [] });
+  }
+  for (const pr of prs) {
+    const pinned = assignments.get(key(pr));
+    const ids = pinned ? [pinned] : [...references(pr)];
+    // Unrelated references do not let someone take over another person's work.
+    const anchor = issues.find(issue => ids.length === 1 && ids.includes(key(issue)) &&
+      (issue.user.id === pr.user.id || String(pr.user.id) === config.maintainer ||
+       groups.get(key(issue))?.active.has(pr.user.id) || pinned));
+    const track = anchor || (pinned && prs.find(p => key(p) === pinned)) || pr;
+    const id = key(track);
+    if (!groups.has(id)) groups.set(id, { issue: track, plan: config.plan[id], active: new Map(), prs: [] });
+    groups.get(id).prs.push(pr);
+  }
+
+  const byPath = new Map();
+  for (const [id, group] of groups) {
+    group.collisions = new Set();
+    for (const pr of group.prs) {
+      for (const file of pr.files) {
+        const path = pr.repo + '/' + file;
+        if (!byPath.has(path)) byPath.set(path, new Set());
+        byPath.get(path).add(id);
+      }
+    }
+  }
+  for (const matches of byPath.values()) {
+    for (const id of matches) for (const other of matches) {
+      if (id !== other) groups.get(id).collisions.add(other);
+    }
+  }
+  return groups;
+}
+
+export function record(group) {
+  const { issue, plan, active, prs, collisions } = group;
+  const people = [...active.values()].map(c => c.user).concat(prs.map(p => p.user));
+  const first = [...active.values()][0];
+  const risk = prs.reduce((r, p) => higher(r, riskOf(p)), plan?.risk || (prs.length ? 'Low' : 'High'));
+  const repos = new Set([issue.repo, ...prs.map(p => p.repo), ...(first?.repositories || '').split(/[, ]+/).filter(r => Object.hasOwn(bases, r))]);
+  const contributors = [...new Set(people.map(u => u.login))].sort();
+  const drafts = prs.some(p => p.draft);
+  const revision = prs.map(p => key(p) + ':' + p.head.sha + '/' + p.base?.sha).sort();
+  if (active.size) {
+    const claims = [...active.values()].map(c => [c.user.id, c.scope, c.component, c.repositories,
+      c.acceptance, c.dependencies]).sort((a, b) => a[0] - b[0]);
+    revision.push('claims:' + createHash('sha256').update(JSON.stringify(claims)).digest('hex').slice(0, 20));
+  }
+  const stage = issue.pull_request ? 'Needs issue' : contributors.length > 1 || collisions.size ? 'Overlap' :
+    drafts ? 'Draft' : prs.length ? 'Review' : active.size ? 'Claimed' : 'Planning';
+  return {
+    Contributor: contributors.join(', ') || 'Unclaimed',
+    Coordination: stage,
+    'Work scope': plan?.scope || first?.scope || key(issue),
+    Component: plan?.component || first?.component || issue.repo,
+    'Affected repositories': [...repos].sort().join(', '),
+    'Acceptance criteria': plan?.acceptance || first?.acceptance || 'Confirm on the tracking issue',
+    Dependencies: plan?.dependencies || first?.dependencies || 'Check before starting',
+    Risk: risk,
+    'Active PRs': prs.map(key).join(', ') || 'None',
+    'Potential overlap': [...collisions].sort().join(', ') || (contributors.length > 1 ? 'Multiple contributors' : 'None'),
+    'Hosted CI': prs.map(p => key(p) + ': ' + p.ci).join('; ') || 'Not run',
+    Revision: revision.join(' ') || 'No active PR',
+  };
+}
+
+// Only the issue author's own invited work may advance their open issue.
+// An owner-managed delivery stage, manual move or mixed authorship always wins.
+export function progress(group, previous, current, maintainer) {
+  const { issue, active, prs } = group;
+  if (issue.pull_request || String(issue.user.id) === maintainer || !current ||
+      issue.labels.some(l => ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name))) return;
+  const prior = /^(Todo|Backlog|In progress)>(In progress|In review)$/.exec(previous || '');
+  if (previous && (!prior || prior[2] !== current)) return;
+  if (!prior && !['Todo', 'Backlog', 'In progress'].includes(current)) return;
+  if (prs.some(p => p.user.id !== issue.user.id) || [...active.keys()].some(id => id !== issue.user.id)) return;
+  const base = prior?.[1] || current;
+  const next = prs.length && prs.every(p => !p.draft) ? 'In review' :
+    prs.length || active.size ? 'In progress' : base;
+  if (current !== next) return { status: next, marker: next === base ? '' : base + '>' + next };
+}
+
+async function collect(get, path) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const rows = await get(path + (path.includes('?') ? '&' : '?') + 'per_page=100&page=' + page);
+    if (!Array.isArray(rows)) throw Error('Expected a list');
+    all.push(...rows);
+    if (rows.length < 100) return all;
+  }
+}
+
+export async function discover(config, get = path => request(path, { token: process.env.PROJECT_VOTES_TOKEN })) {
+  const issues = [], prs = [];
+  for (const [repo, branch] of Object.entries(bases)) {
+    const root = 'repos/' + owner + '/' + repo;
+    for (const issue of await collect(get, root + '/issues?state=open')) {
+      if (issue.pull_request) continue;
+      const discussion = issue.comments ? await collect(get, root + '/issues/' + issue.number + '/comments') : [];
+      issues.push({ ...issue, repo, discussion });
+    }
+    for (const pr of await collect(get, root + '/pulls?state=open&base=' + branch)) {
+      if (!config.actors.has(String(pr.user.id)) || pr.user.type !== 'User') continue;
+      const url = root + '/pulls/' + pr.number;
+      const files = await collect(get, url + '/files');
+      const latest = await get(url);
+      if (pr.head.sha !== latest.head.sha || latest.base?.sha !== pr.base?.sha || latest.state !== 'open' || latest.base.ref !== branch) throw Error('PR changed during collection');
+      if (files.length !== latest.changed_files) throw Error('Incomplete file list');
+      const workflow = repo === 'DUMB_docs' ? 'deploy.yml' : 'ci.yml';
+      const runs = await get(root + '/actions/workflows/' + workflow + '/runs?event=pull_request&head_sha=' + latest.head.sha);
+      const run = runs.workflow_runs.find(r => r.head_repository?.id === latest.head.repo?.id && r.head_branch === latest.head.ref);
+      prs.push({ ...latest, pull_request: true, repo, files: files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean)),
+        ci: run?.conclusion || run?.status || 'Not run' });
+    }
+  }
+  return { issues, groups: assemble(issues, prs, config) };
+}
