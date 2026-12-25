@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -690,6 +691,29 @@ class ServiceHealthMonitor:
                 restore_timeout = sock.gettimeout()
             except (AttributeError, OSError):
                 can_bound_read = False
+
+        deadline_expired = threading.Event()
+
+        def interrupt_read():
+            deadline_expired.set()
+            shutdown = getattr(sock, "shutdown", None)
+            if callable(shutdown):
+                try:
+                    shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            close = getattr(response, "close", None)
+            if not callable(close):
+                close = getattr(raw, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+
+        watchdog = threading.Timer(max(0, deadline - time.monotonic()), interrupt_read)
+        watchdog.daemon = True
+        watchdog.start()
         try:
             while len(body) <= MAX_RESPONSE_BYTES:
                 remaining = deadline - time.monotonic()
@@ -703,13 +727,18 @@ class ServiceHealthMonitor:
                 try:
                     chunk = response.raw.read(1, decode_content=True)
                 except Exception as error:
+                    if deadline_expired.is_set() or time.monotonic() >= deadline:
+                        raise _ProbeDeadlineExceeded from error
                     raise requests.ConnectionError(
                         "Health response body could not be read"
                     ) from error
                 if not chunk:
                     break
                 body.extend(chunk)
+            if deadline_expired.is_set() or time.monotonic() >= deadline:
+                raise _ProbeDeadlineExceeded
         finally:
+            watchdog.cancel()
             if can_bound_read:
                 try:
                     sock.settimeout(restore_timeout)

@@ -1,4 +1,5 @@
 import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import tempfile
 import threading
@@ -941,7 +942,7 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         result = monitor.check("emby", "Emby", {"port": 8096})
 
-        self.assertEqual(result["status"], "unhealthy")
+        self.assertEqual(result["status"], "unhealthy", result)
         self.assertEqual(result["details"]["error_type"], "_ProbeDeadlineExceeded")
         self.assertIn("time limit", result["reason"])
         self.assertGreater(response.raw.read_count, 0)
@@ -983,10 +984,59 @@ class ServiceHealthMonitorTests(unittest.TestCase):
 
         elapsed = time.monotonic() - started
         self.assertEqual("unhealthy", result["status"])
-        self.assertEqual("ConnectionError", result["details"]["error_type"])
+        self.assertEqual("_ProbeDeadlineExceeded", result["details"]["error_type"])
         self.assertGreater(response.raw._connection.sock.read_timeout, 0)
         self.assertLess(elapsed, 0.4)
         self.assertEqual(10, response.raw._connection.sock.timeout)
+
+    def test_chunk_framing_trickle_cannot_exceed_total_probe_deadline(self):
+        class TricklingChunkHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.flush()
+                chunk_header = b"0" * 130 + b"5\r\n"
+                try:
+                    for byte in chunk_header:
+                        self.wfile.write(bytes((byte,)))
+                        self.wfile.flush()
+                        time.sleep(0.003)
+                    self.wfile.write(b"hello\r\n0\r\n\r\n")
+                    self.wfile.flush()
+                except OSError:
+                    # The deadline watchdog closes a response whose framing
+                    # bytes keep arriving beyond the caller's total budget.
+                    pass
+
+            def log_message(self, _format, *_args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), TricklingChunkHandler)
+        server.daemon_threads = True
+        server.block_on_close = False
+        server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+        server_thread.start()
+        monitor = ServiceHealthMonitor(timeout_seconds=0.25)
+        started = time.monotonic()
+        try:
+            result = monitor.check(
+                "mediastorm",
+                "MediaStorm",
+                {"port": server.server_address[1]},
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join(timeout=1)
+
+        self.assertEqual(result["status"], "unhealthy", result)
+        self.assertEqual(result["details"]["error_type"], "_ProbeDeadlineExceeded")
+        self.assertLess(elapsed, 0.35)
 
     @patch("utils.service_health.requests.request")
     def test_mediastorm_uses_application_health_endpoint(self, request):
