@@ -248,6 +248,29 @@ For full guidance, see:
 
 - <https://dumbarr.com/contributing>
 
+### Coordinating issue status
+
+The [register](https://github.com/users/I-am-PUID-0/projects/7/views/8)
+tracks work independently of approval and delivery. Its trusted DUMB workflow
+uses the project credential described below for the board. Each repository
+sets **only its own** issue statuses with its built-in Actions token. No
+additional secret or contributor permission is needed. Keep the project
+credential in DUMB; never give it repository write access.
+
+Dashboard and docs status workflows check the latest trusted register run
+for pending transitions. They recheck issue and PR metadata before applying
+a change. The next register sync checks the receipt. If the source changed,
+wait for the next sync rather than replaying an old run. Owner dispatches
+must use the default branch. Use a fresh run, not a rerun.
+
+After an interrupted status update, compare the issue with the project and
+check whether a maintainer moved it. Ambiguous changes stay manual. Only
+for a verified draft originally promoted from Todo to In progress, the
+owner can return progress tracking to automation: dispatch **Coordination
+register** in **sync** mode with `resume_progress` set to the issue key and
+exact current REST `updated_at`, e.g. `dmbdb#123@2026-01-01T12:00:00Z`.
+This restores the progress marker; it does not move the issue.
+
 ### Community and maintenance checks
 
 Open issues with the `enhancement` label in DUMB and dmbdb appear in

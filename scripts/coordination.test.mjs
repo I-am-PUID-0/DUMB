@@ -637,3 +637,38 @@ test('owner handback pins one manually corrected draft without changing native s
   await run('DUMB#12@revision');
   assert.equal(valueOf(item, 'Progress origin'), 'Todo>In progress');
 });
+
+test('a merge during withdrawal restores native eligibility even before a delayed board mirror', async () => {
+  for (const mergedAt of [3, 4]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    await reconcile(api, board, data(group()), config, options);
+    let checks = 0, native = 'In progress';
+    const writer = () => async (before, target) => {
+      assert.equal(native, before);
+      native = target;
+      return true; // Deliberately never update the project mirror.
+    };
+    await reconcileBoard(api, board, data(), config, { ...options, writer, merged: async () => ++checks >= mergedAt });
+    assert.equal(native, 'In progress');
+    assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
+  }
+});
+
+test('withdrawal of a claim-only companion can be acknowledged before a new claim', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const ticket = { ...issue, repo: 'dmbdb', status: { name: 'Todo' }, updated_at: 'second' };
+  const origin = 'pending:Todo>In progress>Todo';
+  const receipts = async () => [{ id: ticket.node_id, updated: 'second', after: 'Todo', origin }];
+  await api('mutation Update(', { input: { fieldId: 'Progress origin', value: { text: origin } } });
+  const active = () => ({ issues: [ticket], groups: assemble([ticket], [], config) });
+  const out = [];
+  const args = { ...options, enqueue: proposal => out.push(proposal), receipts };
+  ticket.discussion = [{ user: actor, body: 'Claim: first' }];
+  await reconcileBoard(api, board, active(), config, args);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].after, 'In progress');
+  const lookup = async () => ({ state: 'open', merged: false, body: 'Refs #44' });
+  assert.equal(await handoffState('dmbdb#15', 'dmbdb#12', config, lookup), 'manual');
+});

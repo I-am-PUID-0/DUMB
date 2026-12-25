@@ -214,7 +214,7 @@ function handoffs(previous, active) {
 }
 
 export async function handoffState(refs, id, config, get) {
-  let unresolved = false;
+  let unresolved = false, detached = false;
   for (const value of refs.split(', ')) {
     const [repo, number] = value.split('#');
     if (!Object.hasOwn(bases, repo) || !/^[1-9]\d*$/.test(number)) return 'unresolved';
@@ -224,9 +224,12 @@ export async function handoffState(refs, id, config, get) {
       // A confirmed detached open PR is not a merge. A reattached or
       // owner-pinned PR requires fresh discovery before any rollback.
       if (references({ repo, body: pr.body }).has(id) || config.plan[id]?.prs.includes(value)) unresolved = true;
+      else if (!id.startsWith('DUMB#')) detached = true;
     } else if (pr.state !== 'closed' || pr.merged !== false) unresolved = true;
   }
-  return unresolved ? 'unresolved' : false;
+  // Companion writers cannot safely withdraw an open, detached PR from
+  // a delayed snapshot. Keep native status under maintainer control.
+  return unresolved ? 'unresolved' : detached ? 'manual' : false;
 }
 
 // A Projects-only credential cannot change the native issue. GitHub silently
@@ -261,7 +264,7 @@ export function statusWriter(env, send = request) {
 async function acknowledged(issue, current, receipts) {
   if (!receipts || issue.repo === 'DUMB' || issue.pull_request) return;
   const origin = current['Progress origin'];
-  const pending = /^pending:(Todo|Backlog|In progress)>(Todo|Backlog|In progress|In review)>(In progress|In review)$/.exec(origin);
+  const pending = /^pending:(Todo|Backlog|In progress)>(Todo|Backlog|In progress|In review)>(Todo|Backlog|In progress|In review)$/.exec(origin);
   if (!pending || current.Status !== pending[3] || issue.status?.name !== current.Status || !issue.updated_at) return;
   const rows = await receipts(issue.repo);
   if (rows.some(row => row.id === issue.node_id && row.origin === origin &&
@@ -385,7 +388,10 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     if (interrupted) {
       const outcome = delivered || await merged(handoff, id);
       if (outcome === 'unresolved') continue;
-      if (outcome) {
+      if (outcome === 'manual') {
+        delete patch.Status;
+        patch['Progress origin'] = 'Manual';
+      } else if (outcome) {
         patch.Status = delivered ? 'In review' : withdrawal[1];
         patch['Progress origin'] = 'Manual';
       } else patch['Progress origin'] = '';
@@ -396,6 +402,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const outcome = await merged(handoff, id);
       if (outcome === 'unresolved') continue;
       if (outcome) {
+        if (outcome === 'manual') report(id + ': detached companion PR; confirm withdrawal manually');
         delete patch.Status;
         patch['Progress origin'] = 'Manual';
       }
@@ -478,7 +485,16 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           complete = false;
           break;
         }
-        if (!await transition(move, current.Status, value, id)) {
+        const updated = await transition(move, current.Status, value, id);
+        // A queued delivery job reads the issue, not the Project mirror.
+        // Restore eligibility immediately if a merge raced withdrawal, even
+        // when the write response was lost or the board has not caught up.
+        if (abandoning && await merged(handoff, id)) {
+          await transition(move, value, current.Status, id);
+          complete = false;
+          break;
+        }
+        if (!updated) {
           complete = false;
           report(id + ': native status not confirmed; refresh on next sync');
           break;
@@ -501,17 +517,15 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           }
           if (!isDeepStrictEqual(now, { ...expected, Status: current.Status })) break;
         }
-        if (!confirmed) {
-          report(id + ': card changed or sync delayed; check for manual ownership on the next run');
+        if (abandoning && await merged(handoff, id)) {
+          // The state can change during the mirror wait. The writer itself
+          // rechecks native identity, exact prior status and delivery labels.
+          await transition(move, value, current.Status, id);
           complete = false;
           break;
         }
-        if (abandoning && await merged(handoff, id)) {
-          // Leave the withdraw intent until compensation can be verified.
-          const after = await fresh(item.id);
-          if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
-            await transition(move, value, current.Status, id);
-          }
+        if (!confirmed) {
+          report(id + ': card changed or sync delayed; check for manual ownership on the next run');
           complete = false;
           break;
         }
