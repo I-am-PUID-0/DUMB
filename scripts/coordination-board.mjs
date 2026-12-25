@@ -13,7 +13,7 @@ const selections = {
 };
 const textFields = ['Contributor', 'Component', 'Work scope', 'Affected repositories',
   'Acceptance criteria', 'Dependencies', 'Active PRs', 'Revision', 'Potential overlap',
-  'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision'];
+  'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision', 'Handoff PRs'];
 const views = [
   ['Coordination', 'is:open has:contributor -coordination:Inactive',
     ['Title', 'Contributor', 'Component', 'Work scope', 'Coordination', 'Status', 'Risk',
@@ -248,8 +248,23 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     if (!issue || issue.unavailable) continue;
     source.groups.set(issue.repo + '#' + issue.number, { issue, retiring: true, prs: [], active: new Map(), collisions: new Set() });
   }
+  // Destinations run first. Keep an old standalone card visible until the
+  // destination is confirmed active, even when a discussion cannot be read.
+  const pending = new Set();
+  for (const group of source.groups.values()) {
+    for (const pr of group.prs) if (pr.node_id !== group.issue.node_id) pending.add(pr.node_id);
+  }
+  const confirm = (group, fields) => {
+    if (!fields.Contributor || !fields.Coordination || ['Inactive', 'Recheck'].includes(fields.Coordination)) return;
+    const visible = (fields['Active PRs'] || '').split(', ');
+    for (const pr of group.prs) if (visible.includes(pr.repo + '#' + pr.number)) pending.delete(pr.node_id);
+  };
   for (const [id, group] of source.groups) {
     const issue = group.issue;
+    if (group.retiring && pending.has(issue.node_id)) {
+      report(id + ': preserving card until tracking issue is ready');
+      continue;
+    }
     if (issue.incomplete) {
       report(id + ': discussion unavailable or too long; confirm claims manually');
       continue;
@@ -270,9 +285,15 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       Contributor: '', 'Active PRs': 'None', Revision: 'Inactive', 'Hosted CI': 'Not run',
       Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
     } : changes(group, current, config.maintainer, staleEvidence(item));
+    // A claim can outlast its PR. Keep the last handoff independently of the
+    // active display so a subsequent withdrawal cannot undo a merge.
+    const handoff = current['Handoff PRs'] || current['Active PRs'];
+    if (!issue.pull_request && group.prs.length && !delivered) {
+      patch['Handoff PRs'] = record(group)['Active PRs'];
+    }
     const abandoning = !issue.pull_request && !delivered && !group.prs.length && !group.active.size &&
-      current['Active PRs'] && current['Active PRs'] !== 'None';
-    if (abandoning && await merged(current['Active PRs'])) {
+      handoff && handoff !== 'None' && patch.Status;
+    if (abandoning && await merged(handoff)) {
       delete patch.Status;
       patch['Progress origin'] = 'Manual';
     }
@@ -282,6 +303,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
+    if (!edits.length && !retiring && (!config.validate || await config.validate(group))) confirm(group, current);
     if (!edits.length || !apply) continue;
     // The last field makes a retirement visible only after progress recovery.
     const order = name => ({ 'Progress origin': 2, Status: 1, 'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
@@ -310,6 +332,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       continue;
     }
     const expected = { ...current };
+    let complete = true;
     for (const [name, value] of edits) {
       // No atomic compare-and-set exists. Re-read before every write,
       // taking our own completed operations into account.
@@ -317,13 +340,27 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
           (name === 'Status' && ((config.validate && !await config.validate(group)) ||
-            (abandoning && await merged(current['Active PRs']))))) {
+            (abandoning && await merged(handoff))))) {
+        complete = false;
         report(id + ': card changed; refresh on next sync');
         break;
       }
       await write(item.id, name, value);
       if (value === '') delete expected[name];
       else expected[name] = value;
+      if (name === 'Status' && abandoning && await merged(handoff)) {
+        // The PR may have merged between the prior lookup and the write.
+        const after = await fresh(item.id);
+        if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) {
+          await write(item.id, 'Status', current.Status);
+        }
+        complete = false;
+        break;
+      }
+    }
+    if (complete && !retiring && group.prs.some(pr => pending.has(pr.node_id))) {
+      const after = await fresh(item.id);
+      if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) confirm(group, expected);
     }
   }
 }

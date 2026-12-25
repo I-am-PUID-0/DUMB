@@ -85,7 +85,9 @@ export function assemble(issues, prs, config) {
     const ids = pinned && !placeholder ? [pinned] : [...references(placeholder || pr)];
     // Unrelated references do not let someone take over another person's work.
     const anchor = issues.find(issue => ids.length === 1 && ids.includes(key(issue)) &&
-      (issue.user.id === pr.user.id || String(pr.user.id) === config.maintainer ||
+      // Incomplete discussion means association is unknown. Defer this group,
+      // rather than invent a new standalone claim or retiring the prior one.
+      (issue.incomplete || issue.user.id === pr.user.id || String(pr.user.id) === config.maintainer ||
        groups.get(key(issue))?.active.has(pr.user.id) || (pinned && !placeholder)));
     const track = anchor || placeholder || pr;
     const id = key(track);

@@ -409,3 +409,32 @@ test('retirement retains the PR identity if a merge interrupts restoration', asy
   await reconcile(api, board, data(), config, { ...options, merged: async () => true });
   assert.equal(valueOf(item, 'Status'), 'In progress');
 });
+
+test('incomplete discussions preserve standalone cards and never synthesize missing claims', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  item.content = { id: 'pr', __typename: 'PullRequest', state: 'OPEN', repository: { nameWithOwner: 'I-am-PUID-0/DUMB' }, number: 15 };
+  await reconcile(api, board, { issues: [], groups: assemble([], [pr], config) }, config, options);
+  writes.length = 0;
+  for (const user of [actor, { ...actor, id: 3, login: 'different' }]) {
+    const tracking = { ...issue, incomplete: true, user };
+    const groups = assemble([tracking], [pr], config);
+    assert.deepEqual([...groups.keys()], ['DUMB#12']);
+    await reconcile(api, board, { issues: [tracking], groups, snapshots: new Map([['pr', pr]]) }, config, options);
+  }
+  assert.equal(valueOf(item, 'Coordination'), 'Needs issue');
+  assert.deepEqual(writes, []);
+});
+
+test('a claim outlasting its PR retains the handoff and guards a merge during restoration', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(group()), config, options);
+  const claim = { ...issue, discussion: [{ user: actor, body: 'Claim: group' }] };
+  await reconcile(api, board, { issues: [claim], groups: assemble([claim], [], config) }, config, options);
+  assert.equal(valueOf(item, 'Active PRs'), 'None');
+  assert.equal(valueOf(item, 'Handoff PRs'), 'DUMB#15');
+  let reads = 0;
+  await reconcile(api, board, data(), config, { ...options, merged: async () => ++reads === 3 });
+  assert.equal(valueOf(item, 'Status'), 'In progress');
+});
