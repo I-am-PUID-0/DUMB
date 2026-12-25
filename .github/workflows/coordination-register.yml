@@ -13,6 +13,10 @@ on:
         type: choice
         options: [preview, setup, sync]
         default: preview
+      resume_progress:
+        description: 'Optional sync recovery: restore Todo ownership of a corrected draft (repo#number@issue_updated_at)'
+        type: string
+        required: false
 
 permissions: {}
 
@@ -34,7 +38,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - run: node --test scripts/coordination.test.mjs
+      - run: node --test scripts/coordination*.test.mjs
 
   register:
     needs: verify
@@ -59,10 +63,10 @@ jobs:
           node-version: '24'
       - name: Reconcile invited contributors from public issue and pull request metadata
         env:
+          RESUME_PROGRESS: ${{ inputs.resume_progress }}
           MODE: ${{ inputs.mode || 'sync' }}
           COORDINATION_ACTORS: ${{ vars.COORDINATION_ACTORS }}
           COORDINATION_PLAN: ${{ vars.COORDINATION_PLAN }}
           DUMB_ISSUES_TOKEN: ${{ github.token }}
-          COMPANION_ISSUES_TOKEN: ${{ secrets.COORDINATION_ISSUES_TOKEN }}
           PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
         run: node scripts/coordination-board.mjs "$MODE"

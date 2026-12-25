@@ -527,14 +527,10 @@ test('only repository issue writers may change safe native states, never a proje
   assert.throws(() => writer({ ...issue, number: '../9' }), /Invalid/);
   await assert.rejects(writer(issue)('Todo', 'Done'), /Unsafe/);
   assert.equal(calls.length, 0);
-  for (const row of [issue, companion, { ...issue, repo: 'DUMB_docs' }]) {
-    calls = [];
-    const move = statusWriter({ ...env, COMPANION_ISSUES_TOKEN: 'companion' }, send)(row);
-    assert.equal(await move('Todo', 'In progress'), true);
-    assert.equal(calls.length, 3);
-    assert.deepEqual(calls[1], ['repos/I-am-PUID-0/' + row.repo + '/issues/12',
-      row.repo === 'DUMB' ? 'local' : 'companion', 'PATCH', { status: 'In progress' }]);
-  }
+  assert.equal(writer({ ...issue, repo: 'DUMB_docs' }), undefined);
+  assert.equal(await writer(issue)('Todo', 'In progress'), true);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[1], ['repos/I-am-PUID-0/DUMB/issues/12', 'local', 'PATCH', { status: 'In progress' }]);
 });
 
 test('no writes to stale, closed, unrelated or delivered issues; recheck after a mutation', async () => {
@@ -594,4 +590,50 @@ test('a writer exception keeps the active card and retry marker, without reporti
   assert.doesNotMatch(logs.join(), /upstream message/);
   assert.equal(valueOf(item, 'Active PRs'), 'DUMB#15');
   assert.equal(valueOf(item, 'Progress origin'), 'pending:Todo>Todo>In progress');
+});
+
+test('companion moves require the local writer and an exact acknowledgement before automation owns progress', async () => {
+  for (const valid of [false, true]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const ticket = { ...issue, repo: 'dmbdb', status: { name: 'Todo' }, updated_at: 'first' };
+    const peer = { ...pr, repo: 'dmbdb', base: { sha: 'b' } };
+    const source = { issues: [ticket], groups: assemble([ticket], [peer], config) };
+    const out = [], inbox = [];
+    const args = { ...options, writer: assert.fail, enqueue: order => out.push(order), receipts: async () => inbox };
+    await reconcileBoard(api, board, source, config, { ...args, apply: false });
+    assert.equal(out.length, 0);
+    await reconcileBoard(api, board, source, config, args);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].repo, 'dmbdb');
+    assert.equal(out[0].after, 'In progress');
+    assert.equal(valueOf(item, 'Progress origin'), out[0].origin);
+    assert.equal(valueOf(item, 'Active PRs'), 'dmbdb#15');
+    await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: 'In progress' } } });
+    ticket.status.name = 'In progress';
+    ticket.updated_at = 'second';
+    inbox.push({ id: ticket.node_id, updated: valid ? 'second' : 'first', after: 'In progress', origin: out[0].origin });
+    await reconcileBoard(api, board, source, config, args);
+    assert.equal(valueOf(item, 'Progress origin'), valid ? 'Todo>In progress' : 'Manual');
+    peer.draft = false;
+    await reconcileBoard(api, board, source, config, args);
+    assert.equal(out.length, valid ? 2 : 1);
+    if (valid) assert.equal(out[1].after, 'In review');
+  }
+});
+
+test('owner handback pins one manually corrected draft without changing native status', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const g = group();
+  g.issue = { ...issue, updated_at: 'revision', status: { name: 'In progress' } };
+  await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: 'In progress' } } });
+  await api('mutation Update(', { input: { fieldId: 'Progress origin', value: { text: 'Manual' } } });
+  const run = resume => reconcileBoard(api, board, data(g), { ...config, resume }, { ...options, writer: assert.fail });
+  for (const value of ['', 'DUMB#12@older', 'dmbdb#12@revision']) {
+    await run(value);
+    assert.equal(valueOf(item, 'Progress origin'), 'Manual');
+  }
+  await run('DUMB#12@revision');
+  assert.equal(valueOf(item, 'Progress origin'), 'Todo>In progress');
 });
