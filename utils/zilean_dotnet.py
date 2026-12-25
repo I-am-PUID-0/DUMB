@@ -9,6 +9,8 @@ from pathlib import Path
 ZILEAN_TARGET_FRAMEWORK = "net10.0"
 KUBERNETES_CLIENT_MIN_VERSION = "17.0.14"
 OPENTELEMETRY_MIN_VERSION = "1.15.3"
+WASM_SERVER_MIN_VERSION = "10.0.16"
+YAMLDOTNET_MIN_VERSION = "18.1.2"
 _PROJECT_FILE_SUFFIXES = {".csproj", ".props", ".targets"}
 _TARGET_FRAMEWORK_ELEMENT = re.compile(
     r"(<TargetFrameworks?>)(.*?)(</TargetFrameworks?>)", re.DOTALL
@@ -137,14 +139,16 @@ def prepare_zilean_for_net10(source_dir: str | Path) -> list[Path]:
             updated[: project_tag.end()] + property_group + updated[project_tag.end() :]
         )
 
-    updated = _ensure_package_version(
-        updated, "KubernetesClient", KUBERNETES_CLIENT_MIN_VERSION
-    )
-    for package in (
-        "OpenTelemetry.Api",
-        "OpenTelemetry.Exporter.OpenTelemetryProtocol",
+    # Central transitive pinning also lifts the YAML parser pulled in by
+    # KubernetesClient without adding an unnecessary direct dependency.
+    for package, minimum in (
+        ("KubernetesClient", KUBERNETES_CLIENT_MIN_VERSION),
+        ("OpenTelemetry.Api", OPENTELEMETRY_MIN_VERSION),
+        ("OpenTelemetry.Exporter.OpenTelemetryProtocol", OPENTELEMETRY_MIN_VERSION),
+        ("Microsoft.AspNetCore.Components.WebAssembly.Server", WASM_SERVER_MIN_VERSION),
+        ("YamlDotNet", YAMLDOTNET_MIN_VERSION),
     ):
-        updated = _ensure_package_version(updated, package, OPENTELEMETRY_MIN_VERSION)
+        updated = _ensure_package_version(updated, package, minimum)
 
     if updated != content:
         packages_path.write_text(updated, encoding="utf-8")

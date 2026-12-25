@@ -13391,12 +13391,10 @@ def setup_python_environment(process_handler, key, config_dir):
                 success, error = _run_setup_process(
                     "clyde_engine_build",
                     [
-                        "go",
-                        "-C",
+                        "/bin/bash",
+                        str(Path(__file__).with_name("build_mount_helper.sh")),
+                        "clyde",
                         str(engine_root),
-                        "build",
-                        "-trimpath",
-                        "-ldflags=-s -w",
                         "-o",
                         str(engine_bin),
                         "./cmd/clid-engine",

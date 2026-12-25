@@ -98,6 +98,44 @@ class ZileanDotnetTests(unittest.TestCase):
             )
             self.assertIn("<CentralPackageTransitivePinningEnabled>true", content)
 
+    def test_prepare_floors_server_and_transitive_yaml_once(self):
+        server = "Microsoft.AspNetCore.Components.WebAssembly.Server"
+        for wasm, yaml, expected_wasm, expected_yaml in (
+            ("9.0.0", None, "10.0.16", "18.1.2"),  # upstream Zilean 3.5.0
+            ("10.0.15", "16.3.0", "10.0.16", "18.1.2"),
+            ("10.0.17", "18.1.3", "10.0.17", "18.1.3"),
+        ):
+            with (
+                self.subTest(wasm=wasm, yaml=yaml),
+                tempfile.TemporaryDirectory() as root,
+            ):
+                Path(root, "Directory.Build.props").write_text(
+                    "<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework>"
+                    "</PropertyGroup></Project>",
+                    encoding="utf-8",
+                )
+                packages = Path(root, "Directory.Packages.props")
+                entries = f'<PackageVersion Include="{server}" Version="{wasm}" />'
+                if yaml:
+                    entries += (
+                        f'<PackageVersion Include="YamlDotNet" Version="{yaml}" />'
+                    )
+                packages.write_text(
+                    f"<Project><ItemGroup>{entries}</ItemGroup></Project>",
+                    encoding="utf-8",
+                )
+
+                prepare_zilean_for_net10(root)
+                self.assertEqual(prepare_zilean_for_net10(root), [])
+                content = packages.read_text()
+                for name, version in (
+                    (server, expected_wasm),
+                    ("YamlDotNet", expected_yaml),
+                ):
+                    self.assertEqual(content.count(f'Include="{name}"'), 1)
+                    self.assertIn(f'Include="{name}" Version="{version}"', content)
+                self.assertIn("<CentralPackageTransitivePinningEnabled>true", content)
+
     def test_prepare_preserves_newer_fork_dependency(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             Path(temp_dir, "Directory.Build.props").write_text(
