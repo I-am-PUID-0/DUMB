@@ -3,6 +3,7 @@ name: CI
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     branches:
       - dev
       - master
@@ -10,27 +11,54 @@ on:
     branches:
       - dev
       - master
-    paths:
-      - "api/**"
-      - "utils/**"
-      - "tests/**"
-      - "scripts/**"
-      - "Makefile"
-      - "pyproject.toml"
-      - "poetry.lock"
-      - ".github/workflows/**"
-      - ".github/.release-please-manifest.json"
-      - ".github/release-please-config.json"
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only supersede initial runs of the same PR, never trusted runs or re-runs.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.ref || github.run_id }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  route:
+    name: Select CI coverage
+    runs-on: ubuntu-latest
+    outputs:
+      profile: ${{ steps.select.outputs.profile }}
+    steps:
+      - name: Checkout merge and both parents
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Classify the checked-out changes
+        id: select
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FORCE_FULL: ${{ github.run_attempt > 1 || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          # Read policy from the base; workflow edits still require independent
+          # review. Reruns reuse possibly stale labels, so always request full.
+          # Manual dispatch validates its selected ref, not a PR merge ref.
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == dev ]] &&
+             git diff --quiet HEAD^1 HEAD -- scripts/ci-routing.mjs &&
+             git show HEAD^1:scripts/ci-routing.mjs >"$RUNNER_TEMP/ci-routing.mjs"; then
+            node "$RUNNER_TEMP/ci-routing.mjs"
+          else
+            echo 'profile=full' >> "$GITHUB_OUTPUT"
+            echo 'Using full CI for non-dev PRs, trusted runs or changed/missing routing policy.'
+          fi
+
   python-checks:
+    # Both required status checks must report, even if planning fails.
+    needs: route
+    if: always()
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
     env:
@@ -43,8 +71,30 @@ jobs:
           - "3.12"
 
     steps:
+      - name: Validate coverage plan
+        env:
+          PLAN_RESULT: ${{ needs.route.result }}
+          PROFILE: ${{ needs.route.outputs.profile }}
+          FORCE_FULL: ${{ github.run_attempt > 1 || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          set -euo pipefail
+          if [[ "$PROFILE" != full && "$FORCE_FULL" == true ]]; then
+            echo "::error::A reduced run cannot be reused. Re-run all jobs for full coverage."
+            exit 1
+          fi
+          [[ "$PLAN_RESULT" == success ]]
+          case "$PROFILE" in
+            full) ;;
+            quick)
+              [[ "$GITHUB_EVENT_NAME" == pull_request && "$GITHUB_BASE_REF" == dev && "$FORCE_FULL" == false ]]
+              ;;
+            *) exit 1 ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 #v7.1.0
@@ -80,18 +130,22 @@ jobs:
         run: poetry run python -m compileall -q api utils tests scripts
 
       - name: Install test system dependencies
+        if: needs.route.outputs.profile != 'quick'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tini gpgv gnupg ffmpeg php-cli
           /usr/bin/ffmpeg -version
 
       - name: PHP conversion compatibility
+        if: needs.route.outputs.profile != 'quick'
         run: php scripts/chaptarr_php_time/test_contract.php
 
       - name: Unit tests
+        if: needs.route.outputs.profile != 'quick'
         run: poetry run python -m unittest discover -s tests
 
       - name: Root Audiobookshelf build ownership regressions
+        if: needs.route.outputs.profile != 'quick'
         run: |
           root_test_python="$(poetry env info --executable)"
           sudo env PYTHONDONTWRITEBYTECODE=1 \
@@ -111,7 +165,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Node
@@ -119,13 +172,11 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Test change routing and report proposed coverage
-        env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          node --test scripts/ci-routing.test.mjs
-          node scripts/ci-routing.mjs
+      - name: Test the workflow and routing contract
+        run: node --test scripts/ci-routing.test.mjs
+
+      - name: Community automation regressions
+        run: node --test scripts/community.test.mjs
 
       - name: Install the pinned release calculator
         run: npm ci --prefix scripts/dev-version --ignore-scripts
@@ -145,17 +196,33 @@ jobs:
   ci-gate:
     name: CI gate
     if: always()
-    needs: [python-checks, dev-version-checks]
+    needs: [route, python-checks, dev-version-checks]
     runs-on: ubuntu-latest
     steps:
       - name: Require every validation job to succeed
         env:
+          ATTEMPT: ${{ github.run_attempt }}
+          PROFILE: ${{ needs.route.outputs.profile }}
+          PLAN_RESULT: ${{ needs.route.result }}
           PYTHON_CHECKS_RESULT: ${{ needs.python-checks.result }}
           DEV_VERSION_CHECKS_RESULT: ${{ needs.dev-version-checks.result }}
         run: |
           {
             echo '### Actual CI outcomes'
+            echo "- Coverage profile: $PROFILE ($PLAN_RESULT)"
             echo "- Python 3.11 and 3.12: $PYTHON_CHECKS_RESULT"
             echo "- Dev version automation: $DEV_VERSION_CHECKS_RESULT"
-          } >> "$GITHUB_STEP_SUMMARY"
-          [[ "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]
+          } >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || echo "::warning::Could not write the CI summary."
+          # A failed-job retry can retain successful prerequisites (including
+          # a reduced plan). Recheck the attempt independently in this gate.
+          case "$PROFILE" in
+            full) ;;
+            quick)
+              if [[ "$ATTEMPT" != 1 ]]; then
+                echo "::error::Re-run all jobs; the previous coverage plan was reduced."
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$PLAN_RESULT" == success && "$PYTHON_CHECKS_RESULT" == success && "$DEV_VERSION_CHECKS_RESULT" == success ]]
