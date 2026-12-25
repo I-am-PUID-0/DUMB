@@ -7273,9 +7273,9 @@ class Update:
         fresh_probe_attempted = False
         while time.monotonic() < deadline:
             readiness = self.process_handler.get_service_readiness(process_name)
+            last_reason = readiness.get("reason") or last_reason
             if time.monotonic() >= deadline:
                 return False, last_reason
-            last_reason = readiness.get("reason") or last_reason
             state = readiness.get("state")
             health_details = readiness.get("health_details")
             if (
@@ -7295,9 +7295,9 @@ class Update:
                     readiness = self.process_handler.get_service_readiness(
                         process_name, force_probe=True
                     )
+                    last_reason = readiness.get("reason") or last_reason
                     if time.monotonic() >= deadline:
                         return False, last_reason
-                    last_reason = readiness.get("reason") or last_reason
                     state = readiness.get("state")
                     health_details = readiness.get("health_details")
                 if (

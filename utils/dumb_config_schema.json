@@ -211,6 +211,7 @@
             },
             "activation_health_timeout_seconds": {
               "type": "integer",
+              "description": "Total wall-clock activation budget. Each readiness probe must finish before this deadline; a healthy result received after it is not accepted.",
               "minimum": 5,
               "maximum": 1800
             },
