@@ -440,3 +440,29 @@ test('no voting reminders for closed issues, bug conflicts, removed labels, or u
   }
   assert.deepEqual([comments, writes], [[], []]);
 });
+
+test('a failed Feature label write recovers on rerun without inferring again or repeating the hint', t => {
+  const current = { ...issue('Todo'), title: 'feat(ui): status' };
+  const { comments, writes, request } = publication(t, current);
+  process.env.GITHUB_EVENT_NAME = 'issues';
+  process.env.GITHUB_RUN_ATTEMPT = '1';
+  let typed = 0;
+  const apply = (endpoint, ...args) => {
+    if (args[1] === 'PATCH') {
+      current.issueType = { name: 'Feature' };
+      typed++;
+    } else if (endpoint.endsWith('/labels')) {
+      if (process.env.GITHUB_RUN_ATTEMPT === '1') throw Error('interrupted');
+      if (!current.labels.nodes.length) current.labels.nodes.push({ name: 'enhancement' });
+    }
+    return request(endpoint, ...args);
+  };
+  assert.throws(() => update('intake', 12, undefined, apply), /interrupted/);
+  assert.equal(comments.length, 0);
+  process.env.GITHUB_RUN_ATTEMPT = '2';
+  update('intake', 12, undefined, apply);
+  update('typed', 12, undefined, apply);
+  assert.equal(typed, 1);
+  assert.equal(writes.filter(([path]) => path.endsWith('/labels')).length, 1);
+  assert.equal(comments.length, 1);
+});

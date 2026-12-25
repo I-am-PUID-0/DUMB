@@ -108,3 +108,16 @@ test('a nonstandard comment end does not hide later handoff lines', () => {
   pr.body = '<!-- test notes --!>\n' + pr.body;
   assert.deepEqual(assess(pr, []).gaps, []);
 });
+
+test('a nonzero exit is a reported result but cannot be hidden by a later success', () => {
+  for (const [result, expected] of [
+    ['exit 0', false], ['exit 1', true], ['exit code 127', true],
+    ['(exit 1); focused tests (exit 0)', true],
+  ]) {
+    const pr = fixture().pull_request;
+    pr.body = pr.body.replace('passed', result);
+    const { gaps, advice } = assess(pr, []);
+    assert.deepEqual(gaps, []);
+    assert.equal(advice.some(line => line.includes('validation gaps')), expected);
+  }
+});

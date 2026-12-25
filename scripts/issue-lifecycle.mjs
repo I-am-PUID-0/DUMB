@@ -176,8 +176,10 @@ function votingEligible(issue) {
 }
 
 function completeClassification(issue, read, endpoint, request, mode) {
-  if (process.env.GITHUB_EVENT_NAME !== 'issues' || process.env.GITHUB_RUN_ATTEMPT !== '1') return issue;
-  const expected = mode === 'intake' ? classification(issue) : null;
+  // Never infer from a title on replay. A confirmed Feature can still
+  // recover if its first label write failed after a successful type write.
+  const expected = mode === 'intake' && process.env.GITHUB_RUN_ATTEMPT === '1'
+    ? classification(issue) : null;
   const nativeFeature = row => votingEligible(row) && row.issueType?.name === 'Feature' &&
     !labelsOf(row).has('enhancement');
   if (!nativeFeature(issue) && !expected?.label && !expected?.type) return issue;

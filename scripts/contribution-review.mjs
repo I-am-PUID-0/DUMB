@@ -71,9 +71,9 @@ export function assess(pr, paths) {
   if (!checks) gaps.push('List commands and results in Checks.');
   if (!blockers) gaps.push('Describe failed or skipped checks in Blockers, or state None.');
   const incomplete = gate.some(command => !mentionsCommand(checks, command)) ||
-    !/\b(passed|pass|ok|succeeded|success|successful|exit 0|failed|blocked|skipped|pending|not run)\b/i.test(checks);
+    !/\b(passed|pass|ok|succeeded|success|successful|exit(?: code)?[ \t]+-?\d+|failed|blocked|skipped|pending|not run)\b/i.test(checks);
   if (!pr.draft && incomplete) gaps.push('Report the full gate (' + gate.join(', ') + ') and result or explain the blocker before handoff.');
-  if (!pr.draft && (blockers.toLowerCase() !== 'none' || /\b(?:failed|pending|blocked|skipped|not run)\b/i.test(checks))) {
+  if (!pr.draft && (blockers.toLowerCase() !== 'none' || /\b(?:failed|pending|blocked|skipped|not run|exit(?: code)?[ \t]+-?0*[1-9]\d*)\b/i.test(checks))) {
     advice.push('Reconcile validation gaps with the maintainer. Return to draft if verification is incomplete.');
   }
   if (pr.draft) advice.push('Draft: focused results are useful; refresh all evidence before marking ready.');

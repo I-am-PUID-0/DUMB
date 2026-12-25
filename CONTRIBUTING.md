@@ -62,7 +62,9 @@ checks may require approval before they start.
 Prefer the repository issue forms. If you open an issue from a CLI, start the
 title with `[BUG]`, `[FEATURE]` or `[HELP]`. Unambiguous `fix:`, `feat:` and `perf(scope):`
 titles also work. On first intake, missing bug or feature metadata and the
-question label for help requests can be added without replacing existing triage.
+question label for help requests can be added after checking existing triage.
+GitHub cannot atomically reserve an empty issue type. If you change a type
+during intake, confirm the final type and adjust the voting label as needed.
 Setting the Feature type also adds the enhancement label when safe. Newly
 labelled enhancements get one voting reminder, not a new assignment. Bug
 conflicts are left for the maintainer.
