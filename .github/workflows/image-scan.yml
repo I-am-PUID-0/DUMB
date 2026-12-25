@@ -16,6 +16,8 @@ concurrency:
 jobs:
   scan:
     name: Scan ${{ matrix.channel }} (${{ matrix.arch }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -24,6 +26,12 @@ jobs:
         channel: [latest, dev]
         arch: [amd64, arm64]
     steps:
+      - name: Load the inventory verification policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/verify_pip_inventory.py
       - name: Verify Trivy and scan for fixable high or critical vulnerabilities
         env:
           CHANNEL: ${{ matrix.channel }}
@@ -56,15 +64,25 @@ jobs:
           echo "Scanning $CHANNEL linux/$ARCH: $image"
           printf 'Scanned reference for %s linux/%s: %s\n' "$CHANNEL" "$ARCH" "$image" >>"$GITHUB_STEP_SUMMARY"
 
-          # Reproduce privately without the output redirection to review findings.
-          ./trivy image --cache-dir "$tmp/cache" --image-src remote --platform "linux/$ARCH" \
-            --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --timeout 30m \
-            --exit-code 3 "$image" >/dev/null 2>&1 || {
-              status=$?
-              if [[ $status == 3 ]]; then
-                echo 'Image findings require private review.'
-              else
-                echo 'Image or database scan failed. No clean result is available.'
-              fi
-              exit "$status"
-            }
+          # Keep the unfiltered result private. A confirmed pip vendor BOM
+          # attribution is eligible for a second scan, never an automatic pass.
+          scan=(./trivy image --cache-dir "$tmp/cache" --image-src remote --platform "linux/$ARCH"
+                --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --timeout 30m --exit-code 3)
+          status=0
+          "${scan[@]}" --format json --list-all-pkgs --output "$tmp/full.json" "$image" >/dev/null 2>&1 || status=$?
+          if [[ "$status" == 3 ]] && python3 "$GITHUB_WORKSPACE/scripts/verify_pip_inventory.py" \
+              "$tmp/full.json" "$image" >"$tmp/boms"; then
+            extra=(--skip-db-update --skip-java-db-update)
+            while IFS= read -r bom; do extra+=(--skip-files "$bom"); done <"$tmp/boms"
+            status=0
+            "${scan[@]}" "${extra[@]}" "$image" >/dev/null 2>&1 || status=$?
+            if [[ "$status" == 0 ]]; then
+              echo 'Verified vendor-only metadata attribution; installed-package rescan passed.'
+            fi
+          fi
+          if [[ "$status" == 3 ]]; then
+            echo 'Image findings require private review.'
+          elif [[ "$status" != 0 ]]; then
+            echo 'Image or database scan failed. No clean result is available.'
+          fi
+          exit "$status"
