@@ -266,15 +266,19 @@ must use the default branch. Use a fresh run, not a rerun.
 To pause a coordination move, add the **manual status** label to the issue
 first. Each local writer checks it before writing. A project-only edit to
 Progress origin cannot revoke an already published proposal: the companion
-cannot read the project and may act until a newer register run supersedes
-the proposal or its 55-minute window expires. Keep the label until a new
-sync completes and any local status run finishes. This affects coordination,
+cannot read the project. It accepts only the latest successful proposal
+at load time, up to 55 minutes old. A new register run or expiry prevents
+new loads but does not cancel an already running job. The local writer
+rechecks the issue label immediately before writing. Keep the label until
+a new sync completes and any local status run finishes. This affects coordination,
 not release handling. Detached open PRs require manual withdrawal.
 
 A failed row is reported separately and cannot erase another issue's
 confirmed receipt. The register checks up to eight recent companion runs
 within four hours, including runs before a later no-op. A receipt must
 still match the exact issue revision, transition and current board state.
+An unreadable historical run does not discard other receipts. If a match
+cannot be established during an incomplete scan, the intent stays pending.
 
 After an interrupted status update, compare the issue with the project and
 check whether a maintainer moved it. Ambiguous changes stay manual. Only

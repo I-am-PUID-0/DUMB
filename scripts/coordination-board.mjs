@@ -266,11 +266,31 @@ async function acknowledged(issue, current, receipts) {
   const origin = current['Progress origin'];
   const pending = /^pending:(Todo|Backlog|In progress)>(Todo|Backlog|In progress|In review)>(Todo|Backlog|In progress|In review)$/.exec(origin);
   if (!pending || current.Status !== pending[3] || issue.status?.name !== current.Status || !issue.updated_at) return;
-  const rows = await receipts(issue.repo);
-  if (rows.some(row => row.id === issue.node_id && row.origin === origin &&
+  const { rows, incomplete } = await receipts(issue.repo);
+  if (rows.some(row => row?.id === issue.node_id && row.origin === origin &&
       row.updated === issue.updated_at && row.after === current.Status)) {
     return pending[1] === current.Status ? '' : pending[1] + '>' + current.Status;
   }
+  // Distinguish an incomplete scan from a confirmed absence of proof.
+  if (incomplete) return null;
+}
+
+export function receiptReader(get, report) {
+  const inbox = new Map();
+  return async repo => {
+    if (!inbox.has(repo)) {
+      const history = { rows: [], incomplete: false };
+      const unavailable = () => { history.incomplete = true; };
+      try {
+        history.rows = await readBatch(repo, get, Date.now(), unavailable);
+      } catch {
+        unavailable();
+      }
+      if (history.incomplete) report(repo + ': incomplete receipt scan; deferring unconfirmed transitions');
+      inbox.set(repo, history);
+    }
+    return inbox.get(repo);
+  };
 }
 
 export async function reconcile(api, board, source, config, { apply, report, merged, writer, enqueue, receipts }) {
@@ -370,13 +390,14 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       [...group.active.keys()].every(actor => actor === issue.user.id) &&
       String(issue.user.id) !== config.maintainer && config.actors.has(String(issue.user.id));
     const accepted = resume ? 'Todo>In progress' : delivered ? undefined : await acknowledged(issue, current, receipts);
-    const effective = accepted === undefined ? current : { ...current, 'Progress origin': accepted };
+    if (accepted === null && retiring) continue;
+    const effective = accepted == null ? current : { ...current, 'Progress origin': accepted };
     const patch = retiring ? {
       ...(!delivered && !issue.pull_request ? progressPatch(group, effective, config.maintainer) : {}),
       Contributor: '', 'Active PRs': 'None', Revision: 'Inactive', 'Hosted CI': 'Not run',
       Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
     } : changes(group, effective, config.maintainer, staleEvidence(item));
-    if (accepted !== undefined) patch['Progress origin'] ??= accepted;
+    if (accepted != null) patch['Progress origin'] ??= accepted;
     // A claim can outlast its PR. Keep the last handoff independently of the
     // active display so a subsequent withdrawal cannot undo a merge.
     const handoff = current['Handoff PRs'] || current['Active PRs'];
@@ -407,7 +428,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         patch['Progress origin'] = 'Manual';
       }
     }
-    if (group.prs.some(pr => pr.unavailable) || issue.labels.some(l => l.name.toLowerCase() === 'manual status')) {
+    if (accepted === null || group.prs.some(pr => pr.unavailable) ||
+        issue.labels.some(l => l.name.toLowerCase() === 'manual status')) {
       delete patch.Status;
       delete patch['Progress origin'];
     }
@@ -587,13 +609,7 @@ if (import.meta.main) {
   const source = await discover(config);
   const board = await setup(api, mode === 'setup', report);
   const outgoing = [];
-  const inbox = new Map();
-  const receipts = async repo => {
-    if (!inbox.has(repo)) {
-      inbox.set(repo, await readBatch(repo, path => request(path, { token })));
-    }
-    return inbox.get(repo);
-  };
+  const receipts = receiptReader(path => request(path, { token }), report);
   await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged,
     writer: statusWriter(env), enqueue: item => outgoing.push(item), receipts });
   if (mode !== 'preview') publish(outgoing);

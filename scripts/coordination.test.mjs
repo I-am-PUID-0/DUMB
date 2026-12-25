@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assemble, ciResult, configuration, claims, discover, progress, record, references } from './coordination.mjs';
-import { authorize, changes, handoffState, reconcile as reconcileBoard, setup, statusWriter } from './coordination-board.mjs';
+import { authorize, changes, handoffState, reconcile as reconcileBoard, setup, statusWriter, receiptReader } from './coordination-board.mjs';
 
 // Emulate GitHub mirroring a successful native issue mutation to the board.
 // Route it through the mock's fault injection just like other field writes.
@@ -601,7 +601,7 @@ test('companion moves require the local writer and an exact acknowledgement befo
     const peer = { ...pr, repo: 'dmbdb', base: { sha: 'b' } };
     const source = { issues: [ticket], groups: assemble([ticket], [peer], config) };
     const out = [], inbox = [];
-    const args = { ...options, writer: assert.fail, enqueue: order => out.push(order), receipts: async () => inbox };
+    const args = { ...options, writer: assert.fail, enqueue: order => out.push(order), receipts: async () => ({ rows: inbox }) };
     await reconcileBoard(api, board, source, config, { ...args, apply: false });
     assert.equal(out.length, 0);
     await reconcileBoard(api, board, source, config, args);
@@ -613,6 +613,12 @@ test('companion moves require the local writer and an exact acknowledgement befo
     await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: 'In progress' } } });
     ticket.status.name = 'In progress';
     ticket.updated_at = 'second';
+    const reports = [];
+    const receipts = receiptReader(async () => { throw Error('untrusted upstream text'); }, message => reports.push(message));
+    await reconcileBoard(api, board, source, config, { ...args, receipts });
+    assert.equal(valueOf(item, 'Progress origin'), out[0].origin);
+    assert.equal(reports.length, 1);
+    assert.doesNotMatch(reports[0], /upstream text/);
     inbox.push({ id: ticket.node_id, updated: valid ? 'second' : 'first', after: 'In progress', origin: out[0].origin });
     await reconcileBoard(api, board, source, config, args);
     assert.equal(valueOf(item, 'Progress origin'), valid ? 'Todo>In progress' : 'Manual');
@@ -661,7 +667,7 @@ test('withdrawal of a claim-only companion can be acknowledged before a new clai
   const board = await setup(api, true, () => {});
   const ticket = { ...issue, repo: 'dmbdb', status: { name: 'Todo' }, updated_at: 'second' };
   const origin = 'pending:Todo>In progress>Todo';
-  const receipts = async () => [{ id: ticket.node_id, updated: 'second', after: 'Todo', origin }];
+  const receipts = async () => ({ rows: [{ id: ticket.node_id, updated: 'second', after: 'Todo', origin }] });
   await api('mutation Update(', { input: { fieldId: 'Progress origin', value: { text: origin } } });
   const active = () => ({ issues: [ticket], groups: assemble([ticket], [], config) });
   const out = [];

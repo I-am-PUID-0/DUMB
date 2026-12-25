@@ -169,6 +169,20 @@ test('a newer no-op cannot hide a trusted earlier receipt, and no older proposal
     assert.fail('Unexpected URL');
   };
   assert.deepEqual(await readBatch('dmbdb', get, now), [receipt]);
+  for (const failure of ['runs/7/attempts/1/jobs', 'check-runs/8', 'check-runs/8/annotations?per_page=100']) {
+    let unavailable = 0;
+    const partial = async url => {
+      if (url.endsWith(failure)) throw Error('transient');
+      return get(url);
+    };
+    assert.deepEqual(await readBatch('dmbdb', partial, now, () => unavailable++), [receipt]);
+    assert.equal(unavailable, 1);
+  }
+  const failed = async url => {
+    if (url.endsWith('/jobs')) throw Error('proposal unavailable');
+    return f.get(url);
+  };
+  await assert.rejects(readBatch('DUMB', failed, now), /proposal unavailable/);
   earlier.run_attempt = 2;
   assert.deepEqual(await readBatch('dmbdb', get, now), []);
   const superseded = async path => path.includes('workflow') ?

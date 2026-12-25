@@ -58,7 +58,7 @@ export function publish(rows, log = console.log) {
   log('::notice title=' + title + '::coord-v1:' + message);
 }
 
-export async function readBatch(repo, get, now = Date.now()) {
+export async function readBatch(repo, get, now = Date.now(), unavailable = () => {}) {
   if (!Object.hasOwn(branches, repo)) throw Error('Unexpected source');
   const branch = branches[repo];
   const jobName = repo === 'DUMB' ? 'register' : 'status';
@@ -77,7 +77,14 @@ export async function readBatch(repo, get, now = Date.now()) {
   // also requires the precise issue revision, intent and target to match.
   const rows = [];
   for (const run of runs.slice(0, 8)) {
-    rows.push(...await readRun(run, { api, get, branch, file, jobName, now, trusted, repo }));
+    // Only the DUMB register consumes historical acknowledgements. Keep
+    // successful rows even if one older run is unavailable. Never do this
+    // for proposals: a failed current read must not enable an older order.
+    try {
+      rows.push(...await readRun(run, { api, get, branch, file, jobName, now, trusted, repo }));
+    } catch {
+      unavailable();
+    }
   }
   return rows;
 }
