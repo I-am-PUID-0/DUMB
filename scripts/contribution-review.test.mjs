@@ -164,3 +164,16 @@ test('one non-passing command cannot be hidden by another passing command', () =
     assert.equal(result.advice.some(line => line.includes('validation gaps')), token !== 'pass');
   }
 });
+
+test('fences in comments and comments in fences do not hide the following handoff', () => {
+  const pr = fixture().pull_request;
+  for (const fence of ['\x60\x60\x60', '~~~']) {
+    for (const prefix of ['<!--\n' + fence + '\n-->', fence + 'text\n<!--\n' + fence]) {
+      for (const ending of ['\n', '\r\n']) {
+        const body = (prefix + '\n' + pr.body).replaceAll('\n', ending);
+        assert.deepEqual(assess({ ...pr, body }, []).gaps, []);
+        assert.match(summary({ ...pr, body }, []), /Expected metadata present/);
+      }
+    }
+  }
+});

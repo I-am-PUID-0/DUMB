@@ -13,53 +13,48 @@ const closing = /\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?\s*(?:(?:[\w
 const release = /(?:^|\/)(?:\.github\/(?:workflows|actions)\/|\.?release-please|dockerfile|.*(?:publish|release|deploy|signing))/i;
 const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migration|restore|permissions|security|keychain|proxy|websocket|startup|processes|lifecycle|updater)/i;
 
-// Treat comments as separators, except when quoted as inline code. Keep
-// line boundaries for the handoff fields and backtick-wrapped commands.
+// A fence or comment hides its contents, including delimiters of the other
+// kind. This extracts plain handoff fields; it does not render HTML.
 function evidenceText(body) {
-  // A closed comment can span fields. An unmatched inline opener is literal;
-  // do not let it hide the next field. This is not an HTML renderer.
   const lastEnd = Math.max(body.lastIndexOf('-->'), body.lastIndexOf('--!>'));
-  let comment = false, ticks = 0, offset = 0, atStart = true;
-  const output = [];
-  for (const part of body.split(/(\x60+|<!--|--!?>|\n)/)) {
-    if (part === '\n') {
-      atStart = true;
-      ticks = 0;
-      output.push(part);
-    } else if (comment) {
-      if (part === '-->' || part === '--!>') comment = false;
-    } else if (!ticks && part === '<!--' && (atStart || offset < lastEnd)) {
-      comment = true;
-      output.push(' ');
-    } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
-      ticks = ticks ? 0 : part.length;
-      atStart = false;
-    } else {
-      output.push(part);
-      if (part.trim()) atStart = false;
+  let comment = false, fence = '', offset = 0;
+  return body.split('\n').map(line => {
+    const start = offset;
+    offset += line.length + 1;
+    const marker = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line.trimEnd());
+    if (fence) {
+      if (marker && marker[1].startsWith(fence) && !marker[2]) fence = '';
+      return '';
     }
-    offset += part.length;
-  }
-  return output.join('');
-}
-
-function withoutExamples(body) {
-  let fence;
-  return body.split(/\r?\n/).map(line => {
-    const marker = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(line);
-    if (!fence) {
-      if (!marker) return line;
+    if (!comment && marker) {
       fence = marker[1];
-    } else if (marker && marker[1].startsWith(fence) && !marker[2].trim()) {
-      fence = null;
+      return '';
     }
-    return '';
+    // Preserve inline commands and unmatched inline comment openers.
+    let ticks = 0, atStart = true, position = start;
+    const output = [];
+    for (const part of line.split(/(\x60+|<!--|--!?>)/)) {
+      if (comment) {
+        if (part === '-->' || part === '--!>') comment = false;
+      } else if (!ticks && part === '<!--' && (atStart || position < lastEnd)) {
+        comment = true;
+        output.push(' ');
+      } else if (part.startsWith('\x60') && (!ticks || part.length === ticks)) {
+        ticks = ticks ? 0 : part.length;
+        atStart = false;
+      } else {
+        output.push(part);
+        if (part.trim()) atStart = false;
+      }
+      position += part.length;
+    }
+    return output.join('');
   }).join('\n');
 }
 
 export function assess(pr, paths) {
   const [base, gate] = projects.get(pr.base.repo.name);
-  const body = evidenceText(withoutExamples(pr.body || ''));
+  const body = evidenceText(pr.body || '');
   const field = name => {
     const values = body.split(/\r?\n/).filter(line => line.toLowerCase().startsWith(name + ':'));
     if (values.length !== 1) return '';
