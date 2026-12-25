@@ -45,7 +45,10 @@ the evidence after each push or rebase. A pending approval is not a test result.
 Start the PR description with **six consecutive plain-text lines** in this
 order, even when using a CLI. Replace the examples, including the issue number;
 do not include a heading, blank line, Markdown fence, HTML or backticks in the
-header. Add free-form details **after** Blockers.
+header. Normal Unicode text and plain URLs are welcome. Avoid square brackets,
+backslashes, pipes, dollar signs, asterisks, tildes and invisible control
+characters. Use underscores only inside words or keys. Add links with custom
+text, code samples and other free-form details **after** Blockers.
 
 ```text
 Refs I-am-PUID-0/DUMB#123

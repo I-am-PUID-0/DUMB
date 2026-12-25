@@ -131,3 +131,18 @@ test('unfilled placeholders are not scope or companion details; command results 
   assert.ok(waiting.advice.some(line => line.includes('validation gaps')));
   assert.deepEqual(assess(pr, []).gaps, []);
 });
+
+test('reject markup and invisible characters inside the header, never scan later prose for evidence', () => {
+  const pr = fixture().pull_request;
+  const after = '\n](https://example.com/pixel.png)\n\n## Additional detail\n![example](https://example.com/image.png)';
+  const plain = pr.body.replace('saved setup', 'Résumé — análisis de la configuración 漢字')
+    .replace('None – backend only', 'I-am-PUID-0/DUMB_docs#123 https://example.com/path_to/file?a=1&b=2');
+  assert.deepEqual(assess({ ...pr, body: plain + after }, []).gaps, []);
+  for (const bad of ['![saved setup', '[[text]]', '\\', '\x60', '~~text', '_hidden_', '**text', 'a|b',
+    '$', '\u202e', '\u2067', '\u200b', '\ufeff', '\u00ad', '\u0000', '\t', '\u2028', '\u2029']) {
+    const body = pr.body.replace('saved setup', () => bad) + after;
+    assert.match(summary({ ...pr, body }, []), /Unassessed/);
+  }
+  const tail = pr.body.replace('Blockers: None', 'Blockers: None\u200b');
+  assert.match(summary({ ...pr, body: tail }, []), /Unassessed/);
+});

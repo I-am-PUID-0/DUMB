@@ -6,7 +6,8 @@ Checks: make verify: pending
 Blockers: TODO
 
 <!-- Keep those six lines first. Replace NUMBER or use Refs I-am-PUID-0/DUMB#123.
-Use plain text, no Markdown or HTML. Supply the full commit from git rev-parse HEAD.
+Use plain text and bare URLs only. No Markdown, HTML, square brackets or hidden characters.
+Use underscores inside words only. Supply the full commit from git rev-parse HEAD.
 For each key choose pass, fail, blocked, skipped or pending. Drafts may use focused.
 Explain companion work or why none. State blockers or None. Put details below.
 Never use closing keywords. Leave completion trailers to maintainers. -->

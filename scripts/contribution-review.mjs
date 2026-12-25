@@ -17,6 +17,13 @@ const sensitive = /(?:auth|oauth|secret|token|credential|password|backup|migrati
 // search prose, quoted examples or hidden markup for missing information.
 function handoff(text, head, gate, draft) {
   const [refs = '', ...fields] = text.split(/\r?\n/, 6);
+  // Reject structural markup before trimming. An image or emphasis opener
+  // in a field can swallow later lines, even if it closes after this header.
+  const markup = /[\[\]<>\\\x60$|*~\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+  const boundaryUnderscore = /(?<![\p{L}\p{N}\p{M}])_|_(?![\p{L}\p{N}\p{M}])/u;
+  if ([refs, ...fields].some(line => markup.test(line) || boundaryUnderscore.test(line))) {
+    return { gaps: ['Keep all six header lines plain text; put formatted content below Blockers.'], pending: true };
+  }
   const names = ['Scope', 'Companions', 'Tested SHA', 'Checks', 'Blockers'];
   const gaps = [];
   if (!/^Refs (?:I-am-PUID-0\/(?:DUMB|dmbdb|DUMB_docs))?#[1-9]\d*$/i.test(refs.trimEnd())) {
@@ -26,7 +33,7 @@ function handoff(text, head, gate, draft) {
     const line = fields[index] || '';
     const prefix = name + ': ';
     const value = line.startsWith(prefix) ? line.slice(prefix.length).trim() : '';
-    if (!value || /[<>\x60\x00-\x1f]|~~~/.test(value) || /^(?:tbd|tba|todo|pending|unknown|n\/a|not yet|[-.]+)[.!]?$/i.test(value) ||
+    if (!value || /^(?:tbd|tba|todo|pending|unknown|n\/a|not yet|[-.]+)[.!]?$/i.test(value) ||
         (name !== 'Blockers' && /^none[.!]?$/i.test(value))) {
       gaps.push('Use a plain ' + name + ' field on line ' + (index + 2) + '.');
       return '';
