@@ -112,8 +112,10 @@ class MonitoringTests(unittest.TestCase):
         self.assertTrue(m.action("scan_network", "operator")["network"])
         m.auth = lambda: False
         m.wake.set()
-        wait(lambda: m.suspended)
-        self.assertFalse(m.inventory)
+        wait(lambda: m.health["state"] == "suspended")
+        with m.lock:
+            self.assertTrue(m.suspended)
+            self.assertFalse(m.inventory)
         m.configure(PRESETS["disabled"], "operator")
         wait(lambda: m.worker is None)
         self.collector.close.assert_called()
@@ -414,6 +416,81 @@ class MonitoringTests(unittest.TestCase):
             self.monitor.action("purge", "operator", expected_installation_id=old_id)
         self.assertGreater(replacement.history()["total"], 0)
 
+    def test_manual_scan_cannot_outlive_its_authorization(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        for action in ("purge", "disable", "revoke"):
+            self.monitor.auth = lambda: True
+            self.configure()
+
+            def during_scan(*args):
+                if action == "purge":
+                    self.monitor.action("purge", "operator")
+                elif action == "disable":
+                    self.monitor.configure(PRESETS["disabled"], "operator")
+                else:
+                    self.monitor.auth = lambda: False
+                return {"network": [sample()]}
+
+            self.collector.collect.side_effect = during_scan
+            self.monitor.next_manual_scan = 0
+            with self.assertRaises(StorageChanged):
+                self.monitor.action("scan_network", "operator")
+
+    def test_search_uses_displayed_values(self):
+        self.configure()
+        self.data["processes"] = [sample(summary='Café "A"')]
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="processes", q='Café "A"')["total"], 1
+        )
+        self.assertEqual(self.monitor.history(q=r"\u00e9")["total"], 0)
+
+    def test_admission_and_config_audit_context(self):
+        import asyncio
+        from types import SimpleNamespace
+        from utils.security_audit import audit_request
+        from api.routers.config import handle_service_config, ServiceConfigRequest
+
+        self.configure()
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(security=self.monitor)),
+            url=SimpleNamespace(path="/config/service-config"),
+            method="POST",
+            scope={},
+        )
+
+        async def reject(*_):
+            return SimpleNamespace(status_code=409)
+
+        asyncio.run(audit_request(request, reject))
+        request.scope["route"] = SimpleNamespace(name="handle_service_config")
+        from fastapi import HTTPException
+
+        for updates in ({}, {"updates": {"private": "not-recorded"}}):
+
+            async def rejected_config(*_):
+                with patch(
+                    "api.routers.config.find_service_config", return_value=(None, None)
+                ):
+                    with self.assertRaises(HTTPException):
+                        await handle_service_config(
+                            ServiceConfigRequest(service_name="Example", **updates),
+                            logger=Mock(),
+                            current_user="operator",
+                        )
+                return SimpleNamespace(status_code=404)
+
+            asyncio.run(audit_request(request, rejected_config))
+        self.scan()
+        rows = self.monitor.history(section="audit")
+        self.assertNotIn("not-recorded", json.dumps(rows))
+        self.assertTrue(
+            {"admission", "read_service_config", "write_service_config"}
+            <= {r["operation"] for r in rows["items"] if r["outcome"] == "rejected"}
+        )
+
     def test_api_privacy(self):
         environment = patch.dict(
             os.environ, DUMB_AUTH_CONFIG_PATH=str(self.root.parent / "users.json")
@@ -543,7 +620,10 @@ class MonitoringTests(unittest.TestCase):
             (r["actor"], r["provider"])
             for r in self.monitor.history(section="audit", q="audit_proof")["items"]
         }
-        self.assertEqual(actors, {("operator", "local"), ("operator", "oidc")})
+        self.assertIn(("operator", "local"), actors)
+        masked = next(actor for actor, provider in actors if provider == "oidc")
+        self.assertTrue(masked.startswith("identity-"))
+        self.assertNotIn("operator", masked)
         event = dict(
             installation_id=self.monitor.installation_id,
             event_id=str(uuid4()),

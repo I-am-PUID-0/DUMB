@@ -113,7 +113,9 @@ def _accounts(old, root=Path("/etc")):
 
 def _sensitive(config, expanded):
     targets = {
-        "/config/dumb_config.json": ("DUMB", "controller settings"),
+        os.path.abspath(
+            config.get("_controller_config_path") or "/config/dumb_config.json"
+        ): ("DUMB", "controller settings"),
         os.path.abspath(os.getenv("DUMB_AUTH_CONFIG_PATH") or "/config/users.json"): (
             "DUMB",
             "authentication database",

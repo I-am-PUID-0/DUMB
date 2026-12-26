@@ -1362,7 +1362,10 @@ def handle_service_config(
 ):
     service_name = request.service_name
     updates = request.updates
-    annotate(target=service_name)
+    annotate(
+        target=service_name,
+        operation="write_service_config" if updates else "read_service_config",
+    )
     logger.info(f"Handling config for service: {service_name}")
 
     service_config, service_path = find_service_config(

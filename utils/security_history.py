@@ -304,7 +304,9 @@ class History:
                 where.append(key + "=?")
                 values.append(value)
         if q:
-            where.append("instr(lower(payload),lower(?))>0")
+            # Search displayed scalar values, not JSON quoting or escaped Unicode.
+            where.append("""EXISTS (SELECT 1 FROM json_each(records.payload) AS field
+                WHERE instr(lower(CAST(field.value AS TEXT)),lower(?))>0)""")
             values.append(q)
         if since:
             where.append("last_seen>=?")

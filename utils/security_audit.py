@@ -14,13 +14,13 @@ def annotate(**fields):
         context.update(fields)
 
 
-def _identity(value):
+def _identity(value, *, obscure=False):
     # Do not store email addresses, raw identity-provider subjects or free-form
     # inputs as operator names. A short digest still distinguishes those actors.
     from hashlib import sha256
 
     value = str(value)
-    if re.fullmatch(r"[a-zA-Z0-9 _.-]{1,64}", value):
+    if not obscure and re.fullmatch(r"[a-zA-Z0-9 _.-]{1,64}", value):
         return value
     return "identity-" + sha256(value.encode(errors="replace")).hexdigest()[:12]
 
@@ -43,7 +43,11 @@ def audit_row(
         correlation_id=correlation_id,
         operation=operation,
         outcome=outcome,
-        actor=_identity(actor),
+        actor=_identity(
+            actor,
+            obscure=provider == "oidc"
+            or (provider == "unknown" and actor != "unverified"),
+        ),
         provider=provider if provider in {"system", "local", "oidc"} else "unknown",
         target=target,
         service=target,
@@ -79,8 +83,14 @@ async def audit_request(request, call_next):
     finally:
         _context.reset(token)
         route = request.scope.get("route")
-        if route and hasattr(route, "name"):
-            code = getattr(response, "status_code", 500)
+        code = getattr(response, "status_code", 500)
+        if not route and code == 409:
+            # An admission fence can reject a request before routing or auth.
+            # A raw URL can contain private parameters; use a fixed label.
+            await to_thread(
+                manager.enqueue, audit_row("admission", "rejected", **context)
+            )
+        elif route and hasattr(route, "name"):
             outcome = "accepted" if code < 400 else "rejected"
             if path == "/auth/oidc/callback" and response is not None:
                 outcome = (
@@ -88,7 +98,8 @@ async def audit_request(request, call_next):
                     if "oidc_error=" in response.headers.get("location", "")
                     else "redirected"
                 )
-            row = audit_row(route.name, outcome, **context)
+            operation = context.pop("operation", route.name)
+            row = audit_row(operation, outcome, **context)
             if route.name == "disable_auth" and outcome == "accepted":
                 await to_thread(manager.record_suspension, row)
             else:

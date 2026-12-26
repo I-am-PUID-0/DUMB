@@ -250,7 +250,15 @@ class Processes(unittest.TestCase):
         with patch.dict(
             os.environ, {"DUMB_AUTH_CONFIG_PATH": "./alternate/users.json"}
         ):
-            sensitive = collectors._sensitive(PROFILE, False)
+            sensitive = collectors._sensitive(
+                dict(PROFILE, _controller_config_path="./alternate/controller.json"),
+                False,
+            )
+            self.assertEqual(
+                sensitive[os.path.abspath("./alternate/controller.json")],
+                ("DUMB", "controller settings"),
+            )
+            self.assertNotIn("/config/dumb_config.json", sensitive)
         path = self.process(3, 2, "Sonarr", service="TV")
         (path / "fd/60").symlink_to(Path.cwd() / "alternate/users.json")
         source = self.inventory()

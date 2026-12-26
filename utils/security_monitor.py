@@ -51,6 +51,7 @@ def _inputs(policy, listeners_only):
     config = dict(
         CONFIG_MANAGER.config,
         _versions=versions,
+        _controller_config_path=CONFIG_MANAGER.file_path,
         _auth_enabled=True,
         _updating=active,
         _listeners_only=listeners_only,
@@ -697,18 +698,36 @@ class Monitor:
         expected_installation_id=None,
     ):
         if action == "scan_network":
-            self._check_snapshot(expected_installation_id)
-            if not self.policy.enabled or not self.scan_lock.acquire(blocking=False):
-                raise BlockingIOError
+            with self.lock:
+                self._check_snapshot(expected_installation_id)
+                policy = self.policy
+                generation = self.generation
+                if (
+                    not policy.enabled
+                    or self.suspended
+                    or self.stop.is_set()
+                    or not self.scan_lock.acquire(blocking=False)
+                ):
+                    raise BlockingIOError
             try:
                 if time.monotonic() < self.next_manual_scan:
                     raise BlockingIOError
                 self.next_manual_scan = time.monotonic() + 5
-                config, managed = self.inputs(self.policy, False)
+                config, managed = self.inputs(policy, False)
                 result = self.collector.collect({"network"}, config, managed, {})
-                return {"ok": True, **result}
             finally:
                 self.scan_lock.release()
+            with self.lock:
+                self._check_snapshot(expected_installation_id)
+                if (
+                    generation != self.generation
+                    or self.suspended
+                    or not self.policy.enabled
+                    or self.stop.is_set()
+                    or not self.auth()
+                ):
+                    raise StorageChanged
+                return {"ok": True, **result}
         with self.lock, self.admission(), self.store.transaction() as db:
             self._check_snapshot(expected_installation_id)
             if not self.installation_id or (
