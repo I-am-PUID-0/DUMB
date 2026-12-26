@@ -176,9 +176,52 @@ content-hash = "{content_hash}"
         self.pr.update(title="bump something else", body="untrusted")
         self.assertEqual(
             self.classify(),
-            policy.Candidate(12, HEAD, PARENT, (("pyyaml", "6.0.3", "6.0.5"),)),
+            policy.Candidate(
+                12,
+                HEAD,
+                PARENT,
+                (("pyyaml", "6.0.3", "6.0.5"),),
+                (
+                    policy._receipt(
+                        {
+                            self.release["urls"][0]["filename"]: "sha256:"
+                            + self.release["urls"][0]["digests"]["sha256"]
+                        }
+                    ),
+                ),
+            ),
         )
         self.lookup.assert_called_once_with("DUMB_docs", "pyyaml", "6.0.5")
+
+    def test_yank_or_changed_registry_integrity_after_planning_blocks_apply(self):
+        candidate = self.classify()
+
+        def check():
+            policy.recheck_registry("DUMB_docs", candidate.changes, candidate.receipts)
+
+        with patch.object(policy, "registry", self.lookup):
+            check()
+            for target, change in (
+                (self.release["info"], {"yanked": True}),
+                (self.release, {"vulnerabilities": [{}]}),
+                (self.release["urls"][0], {"yanked": True}),
+                (self.release["urls"][0]["digests"], {"sha256": "f" * 64}),
+            ):
+                with patch.dict(target, change), self.assertRaises(policy.Manual):
+                    check()
+            with self.assertRaises(policy.Manual):
+                policy.recheck_registry("DUMB_docs", candidate.changes, [])
+        release = {"name": "vue", "version": "3.0.1", "dist": {"integrity": "sha512-a"}}
+        changes = [("vue", "3.0.0", "3.0.1")]
+        receipts = [policy._receipt({"vue": "sha512-a"})]
+        with patch.object(policy, "registry", return_value=release):
+            policy.recheck_registry("dmbdb", changes, receipts)
+            for change in (
+                {"deprecated": "retired"},
+                {"dist": {"integrity": "sha512-b"}},
+            ):
+                with patch.dict(release, change), self.assertRaises(policy.Manual):
+                    policy.recheck_registry("dmbdb", changes, receipts)
 
     def test_whole_group_must_pass_before_any_registry_lookup(self):
         allowed = ("pyyaml", "6.0.3", "6.0.5")

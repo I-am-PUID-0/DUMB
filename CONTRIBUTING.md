@@ -427,8 +427,13 @@ The owner enables each repository separately with the Actions variable
 to `false`. Cancel any active run separately. The dedicated Actions secret
 `DEPENDABOT_MERGE_TOKEN` needs a fine-grained owner token scoped to the
 participating repositories with Contents and Pull requests read/write.
-Only the final step on a fresh hosted runner receives it. Never put it in
+Without the secret, an enabled run can only report decisions; the next run
+after it is saved can act on a fresh plan. Only the final step on a fresh
+hosted runner receives the secret. Never put it in
 a PR workflow. The dashboard and docs workflows pin this policy to a
 reviewed DUMB commit; update both checkout pins together when adopting a
 new policy. No candidate checkout, review approval or ruleset change is
-part of this process.
+part of this process. GitHub pins the head, not the target, in the merge
+request. The workflow checks both live refs immediately beforehand and
+verifies the resulting parent and tree. Avoid concurrent manual merges;
+a mismatch needs inspection, not an automatic retry or revert.

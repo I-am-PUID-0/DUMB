@@ -15,6 +15,7 @@ from .policy import (
     Manual,
     classify,
     identity,
+    recheck_registry,
     require,
     version_allowed,
 )
@@ -107,6 +108,7 @@ def plan(repo, base, api):
                     parent=candidate.parent,
                     base=base,
                     changes=candidate.changes,
+                    receipts=candidate.receipts,
                 )
             )
             changes = ", ".join(
@@ -177,9 +179,13 @@ def apply(repo, base, decision, api, writer):
         return pr
 
     validate_action(repo, reread(), action, base, api)
-    reread()  # Recheck holds after the slower Actions and review queries.
-    require(current(repo, api.get) == base, "integration branch advanced")
+    recheck_registry(repo, changes, decision["receipts"])
+    # A maintainer can object during the slower CI and registry queries.
+    reasons = checks.review_blockers(repo, reread(), api.graphql)
+    if reasons:
+        raise Manual(reasons[0])
     if action == "rebase":
+        require(current(repo, api.get) == base, "integration branch advanced")
         writer.rebase(root, number, refresh_message(head))
         report(
             f"Requested a Dependabot rebase of #{number}. New CI is required before merge."
@@ -192,6 +198,9 @@ def apply(repo, base, decision, api, writer):
         if len(changes) == 1
         else f"{kind}(deps): update {len(changes)} linked dependencies (#{number})"
     )
+    # Last read observes both live refs together; REST also checks the head
+    # inside the write. Do not substitute the PR's cached base SHA here.
+    checks.require_live_refs(repo, number, head, base, api.graphql)
     merged = writer.squash(root, number, head, title)
     report(f"Squashed #{number} as {merged}.")
     # GitHub's merge API pins the head but not the base. Surface a race; never
@@ -232,6 +241,11 @@ def main():
                     "decision=" + json.dumps(decision, separators=(",", ":")), file=out
                 )
     elif command == "apply":
+        if not env.get("DEPENDABOT_MERGE_TOKEN"):
+            report(
+                "::warning::Waiting for the DEPENDABOT_MERGE_TOKEN Actions secret. No changes made."
+            )
+            return
         apply(
             repo,
             base,

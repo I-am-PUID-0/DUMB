@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 from dataclasses import dataclass
 import re
 
@@ -80,6 +82,7 @@ class Candidate:
     head: str
     parent: str
     changes: tuple[tuple[str, str, str], ...]
+    receipts: tuple[str, ...]
 
 
 class Manual(ValueError):
@@ -168,16 +171,18 @@ def _blob(root, entry, get):
     return raw.decode("utf-8")
 
 
-def _verify_registry(repo, name, version, hashes, lookup):
+def _registry_artifacts(repo, name, version, lookup):
+    """Return only currently usable artifacts, not volatile download metadata."""
     release = lookup(repo, name, version)
     if repo == "dmbdb":
         require(
             release["name"] == name
             and release["version"] == version
             and not release.get("deprecated")
-            and hashes == {release["dist"]["integrity"]},
+            and release["dist"]["integrity"],
             "unverified npm release",
         )
+        return {name: release["dist"]["integrity"]}
     else:
         require(
             release["info"]["version"] == version
@@ -190,9 +195,32 @@ def _verify_registry(repo, name, version, hashes, lookup):
             for f in release["urls"]
             if f["yanked"] is False
         }
+        require(artifacts, "no current PyPI artifacts")
+        return artifacts
+
+
+def _receipt(artifacts):
+    return hashlib.sha256(json.dumps(artifacts, sort_keys=True).encode()).hexdigest()
+
+
+def _verify_registry(repo, name, version, hashes, lookup):
+    artifacts = _registry_artifacts(repo, name, version, lookup)
+    if repo == "dmbdb":
+        require(hashes == {artifacts[name]}, "npm artifact mismatch")
+    else:
         require(
             hashes and hashes.items() <= artifacts.items(), "PyPI artifact mismatch"
         )
+    return _receipt(artifacts)
+
+
+def recheck_registry(repo, changes, receipts):
+    # The writer rechecks yanks, advisories, deprecations and exact evidence.
+    # It never needs a YAML parser, a raw lock file or a list of candidate URLs.
+    require(len(receipts) == len(changes), "incomplete registry evidence")
+    for (name, _, version), expected in zip(changes, receipts, strict=True):
+        fresh = _registry_artifacts(repo, name, version, registry)
+        require(_receipt(fresh) == expected, "registry artifacts changed")
 
 
 def classify(repo, pr, get, lookup=registry):
@@ -239,7 +267,7 @@ def classify(repo, pr, get, lookup=registry):
         all(version_allowed(repo, *c) for c in changes),
         "sensitive, major or unlisted update",
     )
-    for name, _, version in changes:
+    receipts = tuple(
         _verify_registry(
             repo,
             name,
@@ -247,4 +275,6 @@ def classify(repo, pr, get, lookup=registry):
             parser.artifact_hashes(after[lock], name, version),
             lookup,
         )
-    return Candidate(pr["number"], head, parent, tuple(changes))
+        for name, _, version in changes
+    )
+    return Candidate(pr["number"], head, parent, tuple(changes), receipts)

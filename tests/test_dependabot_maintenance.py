@@ -35,6 +35,14 @@ class MaintenanceTests(unittest.TestCase):
             conclusion="success",
         )
         self.api = Mock(get=Mock(side_effect=self.get))
+        self.api.graphql.side_effect = lambda *args: {
+            "repository": {
+                "pullRequest": {
+                    "baseRef": {"name": "master", "target": {"oid": self.base}},
+                    "headRef": {"target": {"oid": self.pull["head"]["sha"]}},
+                }
+            }
+        }
         self.writer = Mock()
         self.writer.get.return_value = {"login": OWNER, "id": OWNER_ID}
         self.writer.squash.return_value = MERGED
@@ -42,7 +50,8 @@ class MaintenanceTests(unittest.TestCase):
             (runner, "report", None),
             (runner.checks, "blockers", []),
             (runner.checks, "review_blockers", []),
-            (runner, "classify", Candidate(12, HEAD, PARENT, CHANGES)),
+            (runner, "recheck_registry", None),
+            (runner, "classify", Candidate(12, HEAD, PARENT, CHANGES, ("receipt",))),
         ]:
             mock = patch.object(target, name, return_value=result)
             mock.start()
@@ -101,7 +110,7 @@ class MaintenanceTests(unittest.TestCase):
 
     def test_stale_only_requests_one_refresh_per_head(self):
         self.parent = STALE
-        runner.classify.return_value = Candidate(12, HEAD, STALE, CHANGES)
+        runner.classify.return_value = Candidate(12, HEAD, STALE, CHANGES, ("receipt",))
         decision = self.plan()
         self.assertEqual(decision["action"], "rebase")
         self.apply(decision)
@@ -171,6 +180,25 @@ class MaintenanceTests(unittest.TestCase):
         with self.assertRaises(Manual):
             self.plan()
 
+    def test_final_registry_reviews_and_both_live_refs_can_stop_merge(self):
+        decision = self.plan()
+        runner.recheck_registry.side_effect = Manual("yanked")
+        with self.assertRaises(Manual):
+            self.apply(decision)
+        runner.recheck_registry.side_effect = None
+        runner.checks.review_blockers.return_value = ["late changes requested"]
+        with self.assertRaises(Manual):
+            self.apply(decision)
+
+        def move_head(*args):
+            self.pull["head"]["sha"] = STALE
+            return []
+
+        runner.checks.review_blockers.side_effect = move_head
+        with self.assertRaises(Manual):
+            self.apply(decision)
+        self.writer.squash.assert_not_called()
+
     def test_unsafe_or_tampered_decision_not_executed(self):
         for change in (
             dict(base=STALE),
@@ -215,6 +243,14 @@ class MaintenanceTests(unittest.TestCase):
                 ):
                     runner.main()
             preview.assert_not_called()
+            with (
+                patch("sys.argv", ["maintenance", "apply"]),
+                patch.dict(os.environ, env, clear=True),
+                patch.object(runner, "apply") as write,
+            ):
+                runner.main()
+                write.assert_not_called()
+                self.assertIn("No changes made", runner.report.call_args.args[0])
             for event in ("schedule", "workflow_dispatch"):
                 with patch.dict(
                     os.environ, {**env, "GITHUB_EVENT_NAME": event}, clear=True

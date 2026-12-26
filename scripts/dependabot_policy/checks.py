@@ -1,5 +1,28 @@
 """Read-only merge evidence. Never load or run code from the candidate PR."""
 
+from .policy import PROJECTS, require
+
+_REFS = """query($repo: String!, $number: Int!) {
+  repository(owner: "I-am-PUID-0", name: $repo) {
+    pullRequest(number: $number) {
+      headRef { target { oid } }
+      baseRef { name target { oid } }
+    }
+  }
+}"""
+
+
+def require_live_refs(repo, number, head, base, graphql):
+    data = graphql(_REFS, {"repo": repo, "number": number})
+    pr = data["repository"]["pullRequest"]
+    require(
+        pr["baseRef"]["name"] == PROJECTS[repo][1]
+        and pr["baseRef"]["target"]["oid"] == base
+        and pr["headRef"]["target"]["oid"] == head,
+        "PR branches advanced before merge",
+    )
+
+
 _REVIEW = """query($repo: String!, $number: Int!) {
   repository(owner: "I-am-PUID-0", name: $repo) {
     pullRequest(number: $number) {
@@ -247,6 +270,20 @@ def blockers(repo: str, pr: dict, get, graphql) -> list[str]:
     if (
         not rules
         or len(rules) >= 100
+        or not any(rule["type"] == "required_status_checks" for rule in rules)
+        or any(
+            rule["type"]
+            not in {
+                "update",
+                "deletion",
+                "non_fast_forward",
+                "required_linear_history",
+                "required_status_checks",
+                "pull_request",
+                "code_scanning",
+            }
+            for rule in rules
+        )
         or any(
             requirement["context"] not in known
             or requirement["integration_id"] != 15368

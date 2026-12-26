@@ -215,6 +215,9 @@ class DependabotChecksTests(unittest.TestCase):
     def test_green_must_be_the_correct_pr_run_and_check(self):
         for change in (
             lambda e: e.pr.update(mergeable_state="blocked"),
+            lambda e: e.responses["rules/branches/dev?per_page=100"].append(
+                {"type": "required_deployments"}
+            ),
             lambda e: e.requirement.update(context="Additional validation"),
             lambda e: e.requirement.update(integration_id=5),
             lambda e: e.runs.pop(),
