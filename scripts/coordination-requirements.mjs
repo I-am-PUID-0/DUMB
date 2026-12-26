@@ -18,20 +18,17 @@ const fingerprint = row => createHash('sha256')
 // old one; decisions are standalone, owner-authored and reference its exact ID.
 // Editing a brief invalidates decisions made before the edit. Never interpret
 // quoted instructions, prose, PR descriptions or board edits as permission.
-export function requirements(issue, maintainer, actors, active = new Map()) {
+export function requirements(issue, maintainer, history = { active: new Map(), changed: 0, source: 0 }) {
   if (issue.pull_request || issue.incomplete || !/^[1-9]\d*$/.test(maintainer || '')) return;
   // Resolve active claims using the same parser as the register. A prior
   // claim becoming active again after a replacement is edited or deleted
   // cannot inherit the decision for that replacement.
+  const { active, changed: claimChanged, source: claimSource } = history;
   const ids = [...active.values()].map(c => c.commentId).sort((a, b) => a - b);
-  let brief, claimChanged = 0, claimSource = 0;
+  let brief;
   for (const row of issue.discussion || []) {
     if (row.user?.type !== 'User' || typeof row.body !== 'string') continue;
     const body = row.body.replaceAll('\r\n', '\n').trimEnd();
-    if (actors?.has(String(row.user.id)) && /^(?:Claim: .+|Release claim)(?:\n|$)/i.test(body.trim())) {
-      claimChanged = Math.max(claimChanged, Date.parse(row.updated_at));
-      if (positive(row.id)) claimSource = Math.max(claimSource, row.id);
-    }
     if (String(row.user.id) !== maintainer) continue;
     const [first] = body.split('\n', 1);
     if (first === title) {
@@ -87,7 +84,8 @@ export function requirementsStatus(group, current, revision, stale) {
   const displayed = current['Requirements status'];
   // A successful withdrawal is itself evidence, even if the checkpoint
   // write then failed. A nonpositive card needs a strictly newer grant.
-  const withdrawn = displayed && ![approved, accepted].includes(displayed);
+  // A blank display with an existing checkpoint is not a new card.
+  const withdrawn = ![approved, accepted].includes(displayed);
   if (!group.active.size || (source && (!/^[1-9]\d*$/.test(source) ||
       !positive(Number(source)) || brief.source < Number(source) ||
       (withdrawn && brief.source === Number(source))))) return published;

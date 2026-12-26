@@ -757,6 +757,34 @@ test('sync publishes a label without mirroring issue text or moving progress; pr
   assert.equal(valueOf(item, 'Requirements status'), undefined);
 });
 
+test('preview never runs recovery writes on a settled card when validation fails', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const g = requirementGroup(undefined, [{ ...pr, unavailable: true, files: [], ci: 'Unavailable' }]);
+  await reconcile(api, board, data(g), config, options);
+  assert.equal(valueOf(item, 'Coordination'), 'Recheck');
+  assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+  writes.length = 0;
+  await reconcileBoard(api, board, data(g), { ...config, validate: async () => false },
+    { ...options, apply: false, writer: assert.fail, enqueue: assert.fail });
+  assert.deepEqual(writes, []);
+});
+
+test('a blank badge after withdrawal cannot restore a checkpointed grant', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const approved = requirementGroup('Approved for development');
+  await reconcile(api, board, data(approved), config, options);
+  assert.equal(valueOf(item, 'Requirements source'), '4');
+  await reconcile(api, board, data({ ...approved, issue: { ...approved.issue, incomplete: true } }), config, options);
+  assert.equal(valueOf(item, 'Requirements status'), 'Pending requirements');
+  item.fieldValues.nodes = item.fieldValues.nodes.filter(v => v.field.name !== 'Requirements status');
+  await reconcile(api, board, data(approved), config, options);
+  assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+  await reconcile(api, board, data(requirementGroup('Approved for development', [], 7)), config, options);
+  assert.equal(valueOf(item, 'Requirements status'), 'Approved for development');
+});
+
 test('a withdrawn decision cannot resurrect a previously observed approval', async () => {
   const { api, item } = mock();
   const board = await setup(api, true, () => {});
@@ -813,6 +841,26 @@ test('a confirmed hold survives a rejected or ambiguous checkpoint even if the h
     assert.equal(valueOf(item, 'Requirements status'), 'Approved for development');
     assert.equal(valueOf(item, 'Verification'), 'Pending');
   }
+});
+
+test('a rejected withdrawal still checkpoints a validated hold without repeating the write', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  const original = requirementGroup('Approved for development');
+  await reconcile(api, board, data(original), config, options);
+  let attempts = 0;
+  const rejectBadge = (query, args) => {
+    if (args.input?.fieldId === 'Requirements status') {
+      attempts++;
+      throw Error('rejected');
+    }
+    return api(query, args);
+  };
+  await reconcile(rejectBadge, board, data(requirementGroup('Changes requested', [], 5)), config, options);
+  assert.equal(attempts, 1);
+  assert.equal(valueOf(item, 'Requirements source'), '5');
+  await reconcile(api, board, data(original), config, options);
+  assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
 });
 
 test('a new clearance never consumes its checkpoint if the badge is rejected', async () => {
@@ -1044,16 +1092,18 @@ test('a late source failure revokes a positive badge without overwriting a concu
   }
 });
 
-// A failed register job would make the whole annotation unusable, even for
-// proposals prepared before the interrupted card. Exercise both sides of it.
-test('requirements read and write failures defer only that card and preserve both companion proposals', async () => {
+// A failed register job would invalidate the entire annotation. Isolate
+// unreadable cards, but keep native proposals when a failed write can be
+// reconciled with the exact prior or intended state of the same card.
+test('requirements failures preserve every companion proposal with a confirmed snapshot', async () => {
   const { publish } = await import('./coordination-status.mjs');
   for (const field of ['Requirements status', 'Requirements source']) {
-    const failures = ['reject-write', 'lost-receipt'];
+    const failures = ['reject-write', 'lost-receipt', 'concurrent-edit', 'lost-confirmation'];
     if (field === 'Requirements source') failures.push('read', 'read-after-add');
     for (const failure of failures) {
       const committed = failure === 'lost-receipt';
       const readFailure = failure.startsWith('read');
+      const defer = readFailure || failure === 'concurrent-edit' || failure === 'lost-confirmation';
       const issues = ['dmbdb', 'dmbdb', 'DUMB_docs'].map((repo, index) => ({
         ...issue, repo, number: index + 1, node_id: 'issue-' + index, status: { name: 'Todo' },
         updated_at: 'first', discussion: requirementGroup().issue.discussion,
@@ -1068,7 +1118,7 @@ test('requirements read and write failures defer only that card and preserve bot
       const out = [], reports = [];
       const args = { ...options, writer: assert.fail, enqueue: row => out.push(row), report: line => reports.push(line) };
       const source = { issues, groups: assemble(issues, [], config) };
-      let attempts = 0, additions = 0;
+      let attempts = 0, additions = 0, rejectedReads = 0;
       target.writes.length = 0;
       const interrupted = async (query, variables) => {
         if (query.startsWith('query Rows')) {
@@ -1082,9 +1132,16 @@ test('requirements read and write failures defer only that card and preserve bot
           return { addProjectV2ItemById: { item: { id: target.item.id } } };
         }
         const card = cards.find(c => c.item.id === (variables.id ?? variables.input?.itemId));
+        if (card === target && attempts && query.startsWith('query Item') && failure === 'lost-confirmation') {
+          rejectedReads++;
+          throw Error('private-response-marker');
+        }
         if (card === target && (readFailure ? query.startsWith('query Item') : variables.input?.fieldId === field)) {
           attempts++;
           if (committed) await card.api(query, variables);
+          if (failure === 'concurrent-edit') {
+            card.item.fieldValues.nodes.push({ field: { name: 'Component' }, text: 'Manual change' });
+          }
           throw Error('private-response-marker');
         }
         return card.api(query, variables);
@@ -1092,8 +1149,11 @@ test('requirements read and write failures defer only that card and preserve bot
       await reconcileBoard(interrupted, board, source, config, args);
       assert.equal(attempts, 1);
       assert.equal(additions, failure === 'read-after-add' ? 1 : 0);
+      assert.equal(rejectedReads, failure === 'lost-confirmation' ? 1 : 0);
       if (readFailure) assert.deepEqual(target.writes, []);
-      assert.equal(valueOf(target.item, 'Progress origin'), undefined);
+      if (failure === 'concurrent-edit') assert.equal(valueOf(target.item, 'Component'), 'Manual change');
+      const origin = defer ? undefined : 'pending:Todo>Todo>In progress';
+      assert.equal(valueOf(target.item, 'Progress origin'), origin);
       assert.equal(valueOf(target.item, field) !== undefined, committed);
       assert.match(reports.join(), readFailure ? /card read unavailable/i : /requirements write unconfirmed/);
       assert.doesNotMatch(reports.join(), /private-response-marker|private-marker/);
@@ -1101,12 +1161,21 @@ test('requirements read and write failures defer only that card and preserve bot
       publish(out, line => notices.push(line));
       assert.equal(notices.length, 1);
       const batch = JSON.parse(Buffer.from(notices[0].split('coord-v1:')[1], 'base64url').toString());
-      assert.deepEqual(batch.map(row => [row.repo, row.number, row.after]), [
-        ['dmbdb', 1, 'In progress'], ['DUMB_docs', 3, 'In progress'],
-      ]);
+      const expected = [['dmbdb', 1, 'In progress'], ['DUMB_docs', 3, 'In progress']];
+      if (!defer) expected.splice(1, 0, ['dmbdb', 2, 'In progress']);
+      assert.deepEqual(batch.map(row => [row.repo, row.number, row.after]), expected);
       assert.doesNotMatch(JSON.stringify(batch), /private-response-marker|private-marker/);
 
-      // A fresh run must rediscover a successful write whose response was lost.
+      // A fresh run must rediscover a successful write whose response was lost
+      // and acknowledge the prior native move rather than proposing it again.
+      if (!defer) {
+        const order = batch.find(row => row.number === 2);
+        assert.equal(order.origin, origin);
+        await target.api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: order.after } } });
+        issues[1].status.name = order.after;
+        issues[1].updated_at = 'second';
+        args.receipts = async () => ({ rows: [{ id: order.id, origin, updated: 'second', after: order.after }] });
+      }
       target.writes.length = 0;
       out.length = 0;
       const retry = { issues: [issues[1]], groups: assemble([issues[1]], [], config) };
@@ -1114,7 +1183,54 @@ test('requirements read and write failures defer only that card and preserve bot
       assert.equal(target.writes.filter(w => w.fieldId === field).length, committed ? 0 : 1);
       assert.equal(valueOf(target.item, 'Requirements status'), 'Requirements published');
       assert.equal(valueOf(target.item, 'Requirements source'), '3');
-      assert.deepEqual(out.map(row => row.number), [2]);
+      if (failure === 'concurrent-edit') assert.equal(valueOf(target.item, 'Component'), 'Manual change');
+      assert.equal(valueOf(target.item, 'Progress origin'), defer ? 'pending:Todo>Todo>In progress' : 'Todo>In progress');
+      assert.deepEqual(out.map(row => row.number), defer ? [2] : []);
     }
+  }
+});
+
+test('a requirements mutation failure cannot consume a matching companion receipt without recording it', async () => {
+  for (const field of ['Requirements source', 'Requirements status']) {
+    const { api, item, writes } = mock();
+    const board = await setup(api, true, () => {});
+    const ticket = { ...issue, repo: 'dmbdb', status: { name: 'Todo' }, updated_at: 'first',
+      discussion: requirementGroup().issue.discussion.slice(0, 1) };
+    const source = () => ({ issues: [ticket], groups: assemble([ticket], [], config) });
+    const out = [], reports = [];
+    const args = { ...options, writer: assert.fail, enqueue: row => out.push(row), report: line => reports.push(line) };
+    await reconcileBoard(api, board, source(), config, args);
+    assert.equal(out.length, 1);
+    const [order] = out;
+    assert.equal(order.after, 'In progress');
+    assert.equal(valueOf(item, 'Progress origin'), order.origin);
+    await api('mutation Update(', { input: { fieldId: 'status', value: { singleSelectOptionId: order.after } } });
+    ticket.status.name = order.after;
+    ticket.updated_at = 'second';
+    ticket.discussion = requirementGroup().issue.discussion;
+    const receipt = { id: order.id, origin: order.origin, updated: 'second', after: order.after };
+    const receipts = async () => ({ rows: [receipt] });
+    let attempts = 0;
+    const interrupted = (query, variables) => {
+      if (variables.input?.fieldId === field) {
+        attempts++;
+        throw Error('private-response-marker');
+      }
+      return api(query, variables);
+    };
+    writes.length = 0;
+    await reconcileBoard(interrupted, board, source(), config, { ...args, receipts });
+    assert.equal(attempts, 1);
+    assert.equal(out.length, 1);
+    assert.equal(valueOf(item, 'Status'), 'In progress');
+    assert.equal(valueOf(item, 'Progress origin'), 'Todo>In progress');
+    assert.equal(writes.filter(w => w.fieldId === 'Progress origin').length, 1);
+    assert.doesNotMatch(reports.join(), /private-response-marker|private-marker/);
+    // Even once the receipt ages out, the saved origin remains authoritative.
+    await reconcileBoard(api, board, source(), config, { ...args, receipts: async () => ({ rows: [] }) });
+    assert.equal(valueOf(item, 'Progress origin'), 'Todo>In progress');
+    assert.equal(valueOf(item, 'Requirements source'), '3');
+    assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+    assert.equal(out.length, 1);
   }
 });

@@ -133,12 +133,14 @@ or comment body. A withdrawal takes effect before progress recovery. If
 the register has withdrawn clearance, confirm the scope and post a fresh
 decision; never clear the checkpoint to restore a prior grant.
 
-For rollback, pause the register and let active writes finish. Clear all
-Requirements status values and hide the column on both views before
-reverting to a version that does not maintain it. Confirm no obsolete
-approvals remain visible. Verify that
-the old version's configuration is current and safe for its logging policy
-before resuming. A code rollback alone cannot revoke a project field.
+For rollback, pause the register and let active writes finish. Withdraw
+active grants with an owner hold on each affected issue and replace any
+positive badges with **Pending requirements**. Preserve both requirements
+fields and their values, including the source checkpoints. Hide both
+columns on both views and confirm no obsolete approvals remain visible.
+Do not resume an older version that logs unprotected configuration. On
+redeployment, preview first, run setup and require a fresh owner decision
+for withdrawn grants. A code rollback alone cannot revoke a project field.
 
 ## Handoff to the maintainer
 

@@ -83,6 +83,18 @@ test('changed publication, decision or claim cannot carry the old clearance forw
   assert.equal(state(brief, approval, comment(12, 'Just discussing', contributor)), 'Approved for development');
 });
 
+test('inactive releases and rejected claims do not advance the clearance checkpoint', () => {
+  const peer = { ...contributor, id: 3 };
+  const noise = [comment(12, 'Release claim', peer), comment(13, 'Release claim', peer),
+    comment(14, 'Claim: https://example.invalid', peer), comment(15, 'Release claim\nquoted', contributor)];
+  const g = group([claim, brief, approval, ...noise]);
+  assert.equal(g.requirements.source, approval.id);
+  assert.equal(project(g)['Requirements status'], 'Approved for development');
+  const released = group([claim, brief, approval, ...noise, comment(16, 'Release claim', contributor)]);
+  assert.equal(released.requirements.source, 16);
+  assert.equal(project(released)['Requirements status'], 'Requirements published');
+});
+
 test('clearance names the reviewed claim, not whatever is active at approval time', () => {
   const replacement = comment(8, 'Claim: revised scope', contributor);
   const reviewed = decide('Approved for development', 11, 10, '8');

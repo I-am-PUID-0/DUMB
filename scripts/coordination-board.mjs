@@ -421,6 +421,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     return node;
   };
   const write = async (itemId, name, value) => {
+    if (!apply) throw Error('Unexpected project mutation during preview');
     const field = fields[name];
     if (!field?.id || name === 'Status') throw Error('Not a writable register field: ' + name);
     const input = { projectId: project, itemId, fieldId: field.id };
@@ -485,16 +486,28 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     const positive = value => ['Approved for development', 'Accepted'].includes(value);
     const sourceOK = () => confirmed(config.validate, group);
     const discussionOK = () => confirmed(config.validateDiscussion, issue);
-    // An ambiguous requirements mutation defers this card without retrying
-    // or dropping other repositories' already verified status proposals.
-    const writeRequirement = async (field, value) => {
+    // Never retry an ambiguous mutation in this run. Continue independent
+    // receipt and progress work only from the exact before or after image.
+    // True means the snapshot is known, not necessarily that the edit landed.
+    const deferred = new Set();
+    const writeRequirement = async (field, value, expected) => {
+      if (deferred.has(field)) return false;
       try {
         await write(item.id, field, value);
-        return true;
       } catch {
+        deferred.add(field);
         report(id + ': requirements write unconfirmed; inspect the card before the next sync');
-        return false;
+        const latest = await fresh(item.id);
+        if (latest?.content.id !== issue.node_id) return false;
+        const actual = values(latest);
+        if (isDeepStrictEqual(actual, expected)) return true;
+        const after = { ...expected, [field]: value };
+        if (!value) delete after[field];
+        if (!isDeepStrictEqual(actual, after)) return false;
       }
+      if (value) expected[field] = value;
+      else delete expected[field];
+      return true;
     };
     // Withdraw an endorsement independently of native status recovery. Compare
     // against our own completed edits, never against a concurrent manual edit.
@@ -504,10 +517,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (latest?.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected)) return false;
-      if (!await writeRequirement(requirementsField, value)) return false;
-      if (value) expected[requirementsField] = value;
-      else delete expected[requirementsField];
-      return true;
+      return writeRequirement(requirementsField, value, expected);
     };
     if (issue.incomplete) {
       // Fail closed without retiring claims or changing progress.
@@ -528,6 +538,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       issue.labels.some(l => ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name));
     const retiring = group.retiring || delivered;
     const unconfirmed = async expected => {
+      if (!apply) return;
       if (positive(expected[requirementsField]) && !await downgrade(expected)) return;
       if (group.prs.some(pr => pr.unavailable) && !retiring) {
         const latest = await fresh(item.id);
@@ -554,7 +565,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           report(id + ': card changed; refresh on next sync');
           continue;
         }
-        report(id + ': withdrew prior requirements endorsement');
+        if (!positive(current[requirementsField])) report(id + ': withdrew prior requirements endorsement');
       }
     }
     // Preserve the highest observed directive even across withdrawal/recovery.
@@ -565,6 +576,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       observed > Number(current[sourceField] || 0);
     // For new grants, commit the positive display first. Until that succeeds
     // the previous checkpoint must not consume an uncommitted approval.
+    // A validated hold must also survive a rejected badge withdrawal.
     if (apply && advanceSource && !positive(target)) {
       if (config.throttle) await config.throttle();
       if (!await sourceOK() || !await discussionOK()) {
@@ -576,8 +588,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         report(id + ': card changed; refresh on next sync');
         continue;
       }
-      if (!await writeRequirement(sourceField, String(observed))) continue;
-      current[sourceField] = String(observed);
+      if (!await writeRequirement(sourceField, String(observed), current)) continue;
     }
     // Explicit one-time handback after the owner corrected a failed board
     // promotion. Only resume an exact, still-active, same-author draft.
@@ -600,6 +611,10 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       patch[requirementsField] = 'Pending requirements';
     } else if ((retiring || issue.pull_request) && current[requirementsField]) patch[requirementsField] = '';
     if (advanceSource && positive(target)) patch[sourceField] = String(observed);
+    if (deferred.size) {
+      delete patch[requirementsField];
+      delete patch[sourceField];
+    }
     if (accepted != null) patch['Progress origin'] ??= accepted;
     // A claim can outlast its PR. Keep the last handoff independently of the
     // active display so a subsequent withdrawal cannot undo a merge.
@@ -646,6 +661,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
+    if (!apply) continue;
     if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id))) {
       if (!await sourceOK()) {
         await unconfirmed(current);
@@ -654,7 +670,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const latest = await fresh(item.id);
       if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
     }
-    if (!edits.length || !apply) continue;
+    if (!edits.length) continue;
     // Publish active PRs even if native status sync stalls. On withdrawal
     // keep the previous handoff visible until recovery is complete.
     const progressFirst = retiring || abandoning || interrupted;
@@ -729,13 +745,21 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           break;
         }
       } else if (name === requirementsField || name === sourceField) {
-        if (!await writeRequirement(name, value)) {
-          // Lost acknowledgement: if the checkpoint actually landed the
-          // fresh-card guard sees a different snapshot and leaves it alone.
-          if (name === sourceField) await downgrade(expected);
+        if (!await writeRequirement(name, value, expected)) {
           complete = false;
           break;
         }
+        // Never consume an unapplied grant or leave a positive badge after
+        // a confirmed checkpoint rejection. A lost acknowledgement with an
+        // exact post-image is already accounted for in expected.
+        if (expected[name] !== (value || undefined)) {
+          if (name === sourceField) await downgrade(expected);
+          if (name === sourceField || positive(value)) {
+            complete = false;
+            break;
+          }
+        }
+        continue;
       } else await write(item.id, name, value);
       if (value === '') delete expected[name];
       else expected[name] = value;

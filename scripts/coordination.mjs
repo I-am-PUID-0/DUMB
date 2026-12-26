@@ -49,12 +49,21 @@ function text(value) {
     .replace(/[^a-zA-Z0-9_() /,:#-]/g, ' ').trim().replace(/^-+/, '').trim().slice(0, 180);
 }
 
-export function claims(comments, actors) {
+function claimState(comments, actors) {
   const active = new Map();
+  let changed = 0, source = 0;
+  // Only an actual transition can invalidate the reviewed set of claims.
+  const observe = row => {
+    changed = Math.max(changed, Date.parse(row.updated_at));
+    if (Number.isSafeInteger(row.id) && row.id > 0) source = Math.max(source, row.id);
+  };
   for (const row of comments) {
-    if (!actors.has(String(row.user.id)) || row.user.type !== 'User') continue;
-    const lines = (row.body || '').trim().split(/\r?\n/);
-    if (/^Release claim$/i.test(lines[0]) && lines.length === 1) active.delete(row.user.id);
+    if (row.user?.type !== 'User' || !actors.has(String(row.user.id)) || typeof row.body !== 'string') continue;
+    const lines = row.body.trim().split(/\r?\n/);
+    if (/^Release claim$/i.test(lines[0]) && lines.length === 1) {
+      if (active.delete(row.user.id)) observe(row);
+      continue;
+    }
     const match = /^Claim: (.+)$/i.exec(lines[0]);
     if (!match || !text(match[1])) continue;
     const data = { user: row.user, scope: text(match[1]) };
@@ -67,8 +76,13 @@ export function claims(comments, actors) {
       if (pair) data[pair[1].toLowerCase()] = text(pair[2]);
     }
     active.set(row.user.id, data);
+    observe(row);
   }
-  return active;
+  return { active, changed, source };
+}
+
+export function claims(comments, actors) {
+  return claimState(comments, actors).active;
 }
 
 function riskOf(pr) {
@@ -90,8 +104,9 @@ export function assemble(issues, prs, config) {
   }
   for (const issue of issues) {
     const plan = config.plan[key(issue)];
-    const active = claims(issue.discussion, config.actors);
-    const brief = requirements(issue, config.maintainer, config.actors, active);
+    const history = claimState(issue.discussion, config.actors);
+    const { active } = history;
+    const brief = requirements(issue, config.maintainer, history);
     if (plan || active.size || brief) {
       groups.set(key(issue), { issue, plan, active, prs: [], requirements: brief });
     }
