@@ -18,8 +18,12 @@ const fingerprint = row => createHash('sha256')
 // old one; decisions are standalone, owner-authored and reference its exact ID.
 // Editing a brief invalidates decisions made before the edit. Never interpret
 // quoted instructions, prose, PR descriptions or board edits as permission.
-export function requirements(issue, maintainer, actors) {
+export function requirements(issue, maintainer, actors, active = new Map()) {
   if (issue.pull_request || issue.incomplete || !/^[1-9]\d*$/.test(maintainer || '')) return;
+  // Resolve active claims using the same parser as the register. A prior
+  // claim becoming active again after a replacement is edited or deleted
+  // cannot inherit the decision for that replacement.
+  const ids = [...active.values()].map(c => c.commentId).sort((a, b) => a - b);
   let brief, claimChanged = 0;
   for (const row of issue.discussion || []) {
     if (row.user?.type !== 'User' || typeof row.body !== 'string') continue;
@@ -40,7 +44,11 @@ export function requirements(issue, maintainer, actors) {
     }
     if (!brief || !first.startsWith(prefix)) continue;
     const decision = first.slice(prefix.length);
-    const exact = body === first + '\nBrief: ' + brief.id;
+    const header = first + '\nBrief: ' + brief.id;
+    const exact = decision === approved
+      ? ids.length > 0 && ids.every(id => positive(id) && id < row.id) &&
+        body === header + '\nClaims: ' + ids.join(',')
+      : body === header;
     if (!exact || ![pending, approved, changes].includes(decision) ||
         !positive(row.id) || row.id <= brief.id || row.created_at !== row.updated_at ||
         !(Date.parse(row.created_at) > brief.updated)) {

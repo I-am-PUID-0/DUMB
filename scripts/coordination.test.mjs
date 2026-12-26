@@ -142,7 +142,9 @@ function mock() {
       project.views.nodes.push(view);
       return { createProjectV2View: { projectV2View: view } };
     } else if (op === 'mutation Filter') {
-      project.views.nodes.find(v => v.id === input.viewId).filter = input.filter;
+      const view = project.views.nodes.find(v => v.id === input.viewId);
+      Object.assign(view, { name: input.name ?? view.name, filter: input.filter });
+      return { updateProjectV2View: { projectV2View: structuredClone(view) } };
     } else if (op === 'mutation Clear') {
       item.fieldValues.nodes = item.fieldValues.nodes.filter(f => f.field.name !== input.fieldId);
     } else if (op === 'mutation Update') {
@@ -722,7 +724,8 @@ function requirementGroup(state, prs = []) {
   });
   const discussion = [message(2, 'Claim: private-marker', actor),
     message(3, '## Maintainer requirements\n\n### Scope\nprivate-marker\n### Acceptance criteria\nSample')];
-  if (state) discussion.push(message(4, 'Requirements decision: ' + state + '\nBrief: 3'));
+  if (state) discussion.push(message(4, 'Requirements decision: ' + state + '\nBrief: 3' +
+    (state === 'Approved for development' ? '\nClaims: 2' : '')));
   const ticket = { ...issue, user: maintainer, discussion };
   return assemble([ticket], prs, config).get('DUMB#12');
 }
@@ -816,8 +819,75 @@ test('a changed discussion cannot publish an approval even if issue and PR times
   const before = requirementGroup();
   await reconcile(api, board, data(before), config, options);
   const g = requirementGroup('Approved for development');
-  await reconcile(api, board, data(g), { ...config,
-    validate: async () => true, validateDiscussion: async () => false,
-  }, options);
-  assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+  const field = item.fieldValues.nodes.find(v => v.field.name === 'Requirements status');
+  Object.assign(field, { name: field.text, updatedAt: '2026-01-01T00:00:03Z' });
+  let checks = 0;
+  for (const valid of [false, true]) {
+    await reconcile(api, board, data(g), { ...config,
+      validate: async () => true, validateDiscussion: async () => { checks++; return valid; },
+    }, options);
+    assert.equal(checks, valid ? 2 : 1);
+    assert.equal(valueOf(item, 'Requirements status'), valid ? 'Approved for development' : 'Requirements published');
+  }
+});
+
+test('rejected final discussion check immediately withdraws stale acceptance on a new head', async () => {
+  const { api, item, writes } = mock();
+  const board = await setup(api, true, () => {});
+  const g = requirementGroup('Approved for development', [{ ...pr, draft: false, ci: 'success' }]);
+  await reconcile(api, board, data(g), config, options);
+  Object.assign(item.fieldValues.nodes.find(v => v.field.name === 'Requirements status'),
+    { name: 'Accepted', text: 'Accepted', updatedAt: '2026-01-01T00:00:09Z' });
+  g.prs[0].head = { sha: 'e'.repeat(40) };
+  let calls = 0;
+  writes.length = 0;
+  await reconcile(api, board, data(g), { ...config, validate: async () => true,
+    validateDiscussion: async () => { calls++; return false; } }, options);
+  assert.equal(calls, 1);
+  assert.equal(valueOf(item, 'Requirements status'), 'Pending requirements');
+  assert.deepEqual(writes.map(w => w.value.singleSelectOptionId), ['Pending requirements']);
+});
+
+test('an owner hold takes precedence over unresolved native withdrawal recovery', async () => {
+  const { api, item } = mock();
+  const board = await setup(api, true, () => {});
+  await reconcile(api, board, data(requirementGroup('Approved for development')), config, options);
+  item.fieldValues.nodes.push(
+    { field: { name: 'Progress origin' }, text: 'withdraw:In progress>Todo' },
+    { field: { name: 'Handoff PRs' }, text: 'DUMB#15' });
+  let checks = 0;
+  await reconcileBoard(api, board, data(requirementGroup('Changes requested')), config, {
+    ...options, writer: assert.fail, merged: async () => { checks++; return 'unresolved'; },
+  });
+  assert.equal(checks, 1);
+  assert.equal(valueOf(item, 'Requirements status'), 'Changes requested');
+  assert.equal(valueOf(item, 'Progress origin'), 'withdraw:In progress>Todo');
+  assert.equal(valueOf(item, 'Status'), 'Todo');
+});
+
+test('a late source failure revokes a positive badge without overwriting a concurrent edit', async () => {
+  for (const race of [false, true]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const g = requirementGroup('Approved for development', [{ ...pr, draft: false, ci: 'success' }]);
+    await reconcile(api, board, data(g), config, options);
+    const set = (name, value) => {
+      const old = item.fieldValues.nodes.find(v => v.field.name === name);
+      if (old) old.text = value;
+      else item.fieldValues.nodes.push({ field: { name }, text: value });
+    };
+    set('Reviewed revision', valueOf(item, 'Revision'));
+    set('Verification', 'Passed');
+    set('Maintainer review', 'Accepted');
+    const status = item.fieldValues.nodes.find(v => v.field.name === 'Requirements status');
+    status.name = status.text;
+    let reads = 0;
+    await reconcile(api, board, data(g), { ...config, validate: async () => {
+      if (++reads === 1) return true;
+      if (race) set('Requirements status', 'Changes requested');
+      return false;
+    } }, options);
+    assert.equal(reads, 2);
+    assert.equal(valueOf(item, 'Requirements status'), race ? 'Changes requested' : 'Pending requirements');
+  }
 });

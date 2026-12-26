@@ -70,18 +70,22 @@ Describe the bounded change and exclusions.
 - State observable results and tests, including failures.
 ```
 
-**Owner decisions:** after checking the current claim and brief, post a
-separate two-line issue comment. Replace the example number with the
-numeric suffix after `#issuecomment-` in the brief's permalink, not the
-issue number. Only the owner account can issue this decision.
+**Owner decisions:** after checking the brief and each active claim, post a
+separate issue comment. Use the numeric suffix after `#issuecomment-`
+in each reviewed comment's permalink, not the issue number or user ID.
+For approval, list all active claim comment numbers in increasing order,
+comma-separated without spaces. Only the owner can issue this decision.
 
 ```text
 Requirements decision: Approved for development
 Brief: 123456
+Claims: 123450
 ```
 
-Use the same format with `Changes requested` or `Pending requirements` to
-hold work. Publish a new brief for changed scope. Do not edit or delete
+To hold work, use only the first two lines, replacing the decision with
+`Changes requested` or `Pending requirements`. Publish a new brief for
+changed scope. Replace a claim with a fresh comment rather than editing
+it in place. An edited claim cannot be cleared. Do not edit or delete
 commands to change a decision. New or edited requirements, changed claims
 and incomplete discussions require fresh confirmation. A comment cannot
 declare acceptance. The maintainer records **Reviewed revision** matching
@@ -92,6 +96,24 @@ The register uses roles rather than repeating account names. Read the
 issue for who claimed a task. Owner-reviewed technical summaries are separate
 from claim text; an issue without a summary points back to the claim. The
 normal issue, delivery and review workflows remain independent.
+
+#### Operating the register
+
+Before deploying this workflow, copy the reviewed `COORDINATION_ACTORS`
+(invited account numbers) and `COORDINATION_PLAN` (technical scope mapping)
+from repository Actions variables into **repository Actions secrets with
+the same names**. Do not paste either value into a log or PR. These are
+settings, not new access tokens. The register reads the encrypted copies
+only; update those when the roster or plan changes. Missing settings stop
+the run before reconciliation. Treat all plan summaries as public content.
+
+After integration, run **Coordination register → setup** on the default
+branch. Check both views, then preview and sync. For rollback, pause the
+register and let active writes finish. Clear all Requirements status values
+and hide the column on both views before reverting to a version that does
+not maintain it. Confirm no obsolete approvals remain visible. Verify that
+the old version's configuration is current and safe for its logging policy
+before resuming. A code rollback alone cannot revoke a project field.
 
 ## Handoff to the maintainer
 

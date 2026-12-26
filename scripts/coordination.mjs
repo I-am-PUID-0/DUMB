@@ -58,6 +58,10 @@ export function claims(comments, actors) {
     const match = /^Claim: (.+)$/i.exec(lines[0]);
     if (!match || !text(match[1])) continue;
     const data = { user: row.user, scope: text(match[1]) };
+    // A permalink identifies immutable scope only for an unedited comment.
+    // Keep this reference internal; never copy it to the project.
+    if (Number.isSafeInteger(row.id) && row.id > 0 && row.created_at === row.updated_at &&
+        Number.isFinite(Date.parse(row.created_at))) data.commentId = row.id;
     for (const line of lines.slice(1)) {
       const pair = /^(Component|Repositories|Acceptance|Dependencies): (.+)$/i.exec(line);
       if (pair) data[pair[1].toLowerCase()] = text(pair[2]);
@@ -87,7 +91,7 @@ export function assemble(issues, prs, config) {
   for (const issue of issues) {
     const plan = config.plan[key(issue)];
     const active = claims(issue.discussion, config.actors);
-    const brief = requirements(issue, config.maintainer, config.actors);
+    const brief = requirements(issue, config.maintainer, config.actors, active);
     if (plan || active.size || brief) {
       groups.set(key(issue), { issue, plan, active, prs: [], requirements: brief });
     }

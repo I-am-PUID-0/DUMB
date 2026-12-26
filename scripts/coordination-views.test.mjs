@@ -35,7 +35,9 @@ function fixture() {
       views.push(view);
       return { createProjectV2View: { projectV2View: view } };
     } else if (op === 'mutation Filter') {
-      views.find(v => v.id === input.viewId).filter = input.filter;
+      const view = views.find(v => v.id === input.viewId);
+      Object.assign(view, { name: input.name ?? view.name, filter: input.filter });
+      return { updateProjectV2View: { projectV2View: structuredClone(view) } };
     } else if (op === 'mutation Columns') {
       assert.deepEqual(Object.keys(input).sort(), ['configuration', 'viewId']);
       assert.deepEqual(Object.keys(input.configuration), ['visibleFieldIds']);
@@ -63,6 +65,52 @@ test('new views include one requirements column and use the five decision labels
   writes.length = 0;
   await run();
   assert.deepEqual(writes, []);
+});
+
+test('an interrupted view install resumes its filter once without duplicating the view', async () => {
+  for (const lostReceipt of [false, true]) {
+    const { api, run, views, writes } = fixture();
+    await assert.rejects(run(true, async (query, args) => {
+      if (query.startsWith('mutation Filter')) {
+        if (lostReceipt) await api(query, args);
+        throw Error('simulated interruption');
+      }
+      return api(query, args);
+    }), /simulated interruption/);
+    assert.equal(views.length, 1);
+    const firstId = views[0].id;
+    writes.length = 0;
+    await run(false);
+    assert.deepEqual(writes, []);
+    await run();
+    assert.deepEqual(views.map(v => v.name), ['Coordination', 'Review queue']);
+    assert.equal(views[0].id, firstId);
+    assert.equal(views[0].filter, 'is:open has:contributor -coordination:Inactive');
+    assert.equal(writes.filter(w => w.viewId === firstId).length, lostReceipt ? 0 : 1);
+    views[0].filter = '';
+    writes.length = 0;
+    await run();
+    assert.equal(views[0].filter, '');
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('a modified or ambiguous staging view cannot silently replace a manual view', async () => {
+  for (const change of [
+    views => { views[0].filter = 'is:closed'; },
+    views => { views[0].configuration.visibleFieldIds.pop(); },
+    views => { views.push({ ...views[0], id: 'custom', name: 'Coordination' }); },
+  ]) {
+    const { api, run, views, writes } = fixture();
+    await assert.rejects(run(true, (query, args) => {
+      if (query.startsWith('mutation Filter')) throw Error('simulated interruption');
+      return api(query, args);
+    }), /simulated interruption/);
+    change(views);
+    writes.length = 0;
+    await assert.rejects(run(), /project view/);
+    assert.deepEqual(writes, []);
+  }
 });
 
 test('non-provisioning sync tolerates an unmigrated board; only setup adds the column', async () => {

@@ -13,7 +13,9 @@ const comment = (id, body, user = maintainer) => ({
 });
 const claim = comment(5, 'Claim: Fixture only\nComponent: private-marker\nRepositories: DUMB, dmbdb\nAcceptance: private-marker\nDependencies: private-marker', contributor);
 const brief = comment(10, '## Maintainer requirements\n\nPublication only.\n\n### Scope\n\nprivate-marker\n\n### Acceptance criteria\n\n- Test a boundary.\n');
-const decide = (value, id = 11, target = 10) => comment(id, 'Requirements decision: ' + value + '\nBrief: ' + target);
+const decide = (value, id = 11, target = 10, ids = '5') => comment(id,
+  'Requirements decision: ' + value + '\nBrief: ' + target +
+  (value === 'Approved for development' ? '\nClaims: ' + ids : ''));
 const approval = decide('Approved for development');
 const ticket = { repo: 'DUMB', number: 12, user: maintainer, labels: [], node_id: 'ticket' };
 const pr = { repo: 'DUMB', user: contributor, number: 42, body: 'Refs #12', pull_request: true,
@@ -79,6 +81,24 @@ test('changed publication, decision or claim cannot carry the old clearance forw
   assert.equal(state(brief, approval, comment(12, 'Claim: unrelated', contributor)), 'Requirements published');
   assert.equal(state(brief, approval, comment(12, 'Release claim', contributor)), 'Requirements published');
   assert.equal(state(brief, approval, comment(12, 'Just discussing', contributor)), 'Approved for development');
+});
+
+test('clearance names the reviewed claim, not whatever is active at approval time', () => {
+  const replacement = comment(8, 'Claim: revised scope', contributor);
+  const reviewed = decide('Approved for development', 11, 10, '8');
+  // The contributor replaced the claim after the owner read it but before posting.
+  assert.equal(state(replacement, brief, approval), 'Requirements published');
+  assert.equal(state(replacement, brief, reviewed), 'Approved for development');
+  assert.equal(state(brief, reviewed), 'Requirements published'); // deleted B
+  for (const body of ['Discussion only', 'Claim: edited in place']) {
+    for (const updated_at of [time(9), time(12)]) {
+      assert.equal(state({ ...replacement, body, updated_at }, brief, reviewed), 'Requirements published');
+    }
+  }
+  const peer = comment(7, 'Claim: second participant', { ...contributor, id: 3 });
+  assert.equal(state(peer, brief, approval), 'Requirements published');
+  assert.equal(state(peer, brief, decide('Approved for development', 11, 10, '5,7')), 'Approved for development');
+  assert.equal(state(brief, comment(11, 'Requirements decision: Approved for development\nBrief: 10')), 'Requirements published');
 });
 
 test('acceptance requires exact manual evidence and current ready PRs, not a green badge or text', () => {
