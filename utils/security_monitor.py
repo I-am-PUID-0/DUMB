@@ -435,17 +435,19 @@ class Monitor:
         if not self.scan_lock.acquire(blocking=not manual):
             raise BlockingIOError
         try:
-            try:
-                yield
-            finally:
-                self.scan_lock.release()
+            with self.lock:
+                if generation != self.generation:
+                    raise BlockingIOError
+            yield
         except GuestScopeLost:
-            # Even a brief loss must end the old observations. Release the
-            # collector first; never invalidate a newer policy or sample.
+            # Invalidate before another scan can commit a recovered sample.
+            # _set_scope never waits for the collector while holding state.
             with self.lock:
                 if generation == self.generation:
                     self._set_scope(False)
             raise
+        finally:
+            self.scan_lock.release()
 
     def tick(self):
         started = time.monotonic()
@@ -637,9 +639,16 @@ class Monitor:
             previous = self.reference.get(section, [])
         old = {r["key"]: r for r in previous}
         seen = {}
+
+        def subject(row):
+            return row["service"], row.get("guest_process")
+
         destinations = Counter()
+        previous_destinations = Counter(
+            subject(r) for r in old.values() if r.get("scope") == "public"
+        )
         previous_binds = {
-            (r["service"], r.get("protocol"), r.get("port"))
+            (subject(r), r.get("protocol"), r.get("port"))
             for r in old.values()
             if r.get("direction") == "listener"
             and r.get("endpoint") in {"127.0.0.1", "::1"}
@@ -650,7 +659,7 @@ class Monitor:
             prior = old.get(key)
             identity = None
             if section == "network" and row.get("scope") == "public":
-                destinations[service] += 1
+                destinations[subject(row)] += 1
                 identity = [
                     section,
                     service,
@@ -660,6 +669,8 @@ class Monitor:
                 ]
             elif section == "processes":
                 identity = [section, service, row.get("image_id"), row.get("user")]
+            if identity and "guest_process" in row:
+                identity.append(row["guest_process"])
             if self.policy.history_days:
                 if self.policy.baseline and identity:
                     novel = self.store.learn(db, json.dumps(identity), row, now)
@@ -690,7 +701,8 @@ class Monitor:
             if (
                 section == "network"
                 and prior is None
-                and (service, row.get("protocol"), row.get("port")) in previous_binds
+                and (subject(row), row.get("protocol"), row.get("port"))
+                in previous_binds
                 and row.get("endpoint") in {"0.0.0.0", "::"}
                 and row["direction"] == "listener"
             ):
@@ -706,18 +718,15 @@ class Monitor:
                     now,
                     notices,
                 )
-        for service, count in destinations.items():
-            before = sum(
-                1
-                for r in old.values()
-                if r["service"] == service and r.get("scope") == "public"
-            )
+        for (service, guest_process), count in destinations.items():
+            before = previous_destinations[service, guest_process]
             if before and count >= max(50, before * 5):
                 self._flag(
                     db,
                     dict(
                         service=service,
-                        key=service,
+                        key=guest_process or service,
+                        **({"guest_process": guest_process} if guest_process else {}),
                         rule="connection-burst",
                         severity="medium",
                         summary=f"Public sockets increased from {before} to {count} between samples.",
@@ -801,6 +810,12 @@ class Monitor:
         with self.lock:
             if not self.installation_id:
                 return {"items": [], "total": 0}
+            # A read can be admitted after a backup hold but before the
+            # next worker tick. Never report invalidated rows as current.
+            if self.retirement_pending or (
+                self.guest_active and not lxc_guest_available()
+            ):
+                self._set_scope(False)
             with self.admission(), self.store.transaction() as db:
                 self._expire(db, int(time.time()))
                 return self.store.search(db, **filters)

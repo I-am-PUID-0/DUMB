@@ -346,7 +346,13 @@ class Processes(unittest.TestCase):
         self.assertEqual(wide.rows[3]["service"], "TV")
         self.assertEqual(wide.rows[4]["ownership"], "guest")
         self.assertEqual(wide.rows[4]["rule"], "unknown-process")
+        self.assertNotIn("guest_process", wide.rows[3])
+        self.assertEqual(wide.rows[4]["guest_process"], wide.rows[4]["key"])
+        wide.holders = [("/fixture", 4, None)]
+        [descriptor] = wide.files({"/fixture": ("TV", "configuration")})
+        self.assertEqual(descriptor["guest_process"], wide.rows[4]["key"])
         [listener] = wide.network()
+        self.assertEqual(listener["guest_process"], wide.rows[4]["key"])
         self.assertEqual((listener["pid"], listener["port"]), (4, 0x1234))
         self.assertEqual(listener["rule"], "unexpected-listener")
         (self.proc / "4/status").write_text("NSpid: 4 3\n")

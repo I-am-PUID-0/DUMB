@@ -210,6 +210,55 @@ class MonitoringTests(unittest.TestCase):
             self.collector.close.assert_called_once()
             self.assertTrue(self.monitor.overview()["inventory"]["processes"])
 
+    def test_failed_manual_scan_invalidates_before_unlocking_collector(self):
+        from utils.security_lxc import GuestScopeLost
+
+        m = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+            lock = m.scan_lock
+            observed_at_unlock = []
+
+            def release():
+                observed_at_unlock.append((m.guest_active, bool(m.inventory)))
+                lock.release()
+
+            with (
+                patch.object(m, "scan_lock", wraps=lock) as wrapped,
+                patch.object(self.collector, "collect", side_effect=GuestScopeLost),
+                self.assertRaises(GuestScopeLost),
+            ):
+                wrapped.release.side_effect = release
+                m.action("scan_network", "operator")
+            self.assertEqual(observed_at_unlock, [(False, False)])
+            self.assertFalse(lock.locked())
+            m.tick()
+            self.assertTrue(m.guest_active)
+            self.assertTrue(m.overview()["inventory"]["processes"])
+
+    def test_history_revalidates_guest_and_settles_an_interrupted_retirement(self):
+        m = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        with patch("utils.security_monitor.lxc_guest_available", return_value=False):
+            self.assertEqual(m.history(status="observed")["total"], 0)
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            m.tick()
+            with (
+                patch("utils.security_monitor.lxc_guest_available", return_value=False),
+                patch.object(m, "admission", side_effect=BlockingIOError),
+                self.assertRaises(BlockingIOError),
+            ):
+                m.tick()
+            self.assertTrue(m.retirement_pending)
+            self.assertEqual(m.history(status="observed")["total"], 0)
+            self.assertFalse(m.retirement_pending)
+            self.assertEqual(
+                m.history(section="processes", status="last observed")["total"], 2
+            )
+
     def test_guest_loss_before_commit_retires_history_and_discards_batch(self):
         manager = self.monitor
         self.data["accounts"] = [sample("guest-user")]
@@ -250,10 +299,10 @@ class MonitoringTests(unittest.TestCase):
         self.assertFalse(manager.watch_guest)
         with patch("utils.security_monitor.lxc_guest_available", return_value=True):
             manager.tick()
-        for status in ("observed", "last observed"):
-            self.assertEqual(
-                manager.history(section="processes", status=status)["total"], 1
-            )
+            for status in ("observed", "last observed"):
+                self.assertEqual(
+                    manager.history(section="processes", status=status)["total"], 1
+                )
 
     def test_scope_consent_is_revision_bound_and_legacy_policy_remains_readable(self):
         with patch("utils.security_monitor.lxc_guest_available", return_value=True):
@@ -398,6 +447,49 @@ class MonitoringTests(unittest.TestCase):
         with self.monitor.store.transaction() as db:
             self.monitor.store.prune(db, self.monitor.policy, int(time.time()) + 3602)
         self.assertEqual(self.monitor.history(section="exceptions")["total"], 0)
+
+    def test_guest_process_generation_scopes_exceptions_and_listener_rules(self):
+        self.configure(notify="medium")
+        m = self.monitor
+
+        def listener(generation, endpoint, inode):
+            return sample(
+                f"{generation}:TCP:{inode}",
+                guest_process=generation,
+                service="LXC guest",
+                pid=21,
+                start_ticks=int(generation.split(":")[-1]),
+                direction="listener",
+                protocol="TCP",
+                port=1234,
+                endpoint=endpoint,
+                rule="unexpected-listener",
+                severity="medium",
+            )
+
+        self.data["network"] = [listener("10:21:1", "127.0.0.1", 1)]
+        self.scan()
+        first = m.history(rule="unexpected-listener", section="findings")["items"][0]
+        m.action("suppress", "operator", first["id"], reason="expected", hours=2)
+        exception = m.history(section="exceptions")["items"][0]
+        self.assertEqual(exception["guest_process"], "10:21:1")
+        self.assertEqual(exception["pid"], 21)
+        self.notify.reset_mock()
+        self.scan()
+        self.notify.assert_not_called()
+        # Same label and recycled PID, but a different process generation.
+        self.data["network"] = [listener("10:21:2", "0.0.0.0", 2)]
+        self.scan()
+        self.notify.assert_called_once_with("medium")
+        self.assertEqual(m.history(rule="listener-widened")["total"], 0)
+        self.assertEqual(
+            m.history(section="findings", rule="unexpected-listener")["total"], 2
+        )
+        self.data["network"] = [listener("10:21:2", "127.0.0.1", 3)]
+        self.scan()
+        self.data["network"] = [listener("10:21:2", "0.0.0.0", 4)]
+        self.scan()
+        self.assertEqual(m.history(rule="listener-widened")["total"], 1)
 
     def test_hash_reference_outlives_behavior_reset_and_restart(self):
         self.configure()

@@ -360,6 +360,10 @@ class Inventory:
             summary=f"{exe} ({ownership}, PID {pid})",
             severity="info",
         )
+        if ownership == "guest":
+            # The shared display label isn't an application identity. Keep
+            # the boot/PID/start generation on all evidence from this process.
+            row["guest_process"] = row["key"]
         if self.boot:
             row["started"] = self.boot + ticks / self.hz
         if path:
@@ -580,6 +584,8 @@ class Inventory:
                 summary=f"Open descriptor to {owner} {target}; not evidence of a read",
                 severity="info",
             )
+            if "guest_process" in row:
+                result["guest_process"] = row["guest_process"]
             if row["service"] not in {"DUMB", owner}:
                 _flag(
                     result,
@@ -708,6 +714,8 @@ class Inventory:
                 summary=f"{proto} {state} {endpoint} port {port}",
                 severity="info",
             )
+            if "guest_process" in process:
+                row["guest_process"] = process["guest_process"]
             if direction == "listener":
                 ports = _ports(settings)
                 if process["ownership"] in {"unrecognized", "guest"} or (

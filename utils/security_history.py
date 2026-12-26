@@ -33,6 +33,14 @@ def _require_private(info, directory=False):
         raise PermissionError("Unsafe security storage")
 
 
+def _exception_key(row):
+    # Preserve existing service-wide exceptions for attributed applications.
+    subject = [row["service"], row["rule"]]
+    if "guest_process" in row:
+        subject.append(row["guest_process"])
+    return json.dumps(subject)
+
+
 class StorageChanged(Exception):
     """Stale policy or different installation; never retarget a pending write."""
 
@@ -392,7 +400,7 @@ class History:
         ):
             return
         service = row["service"]
-        exception = json.dumps([service, row["rule"]])
+        exception = _exception_key(row)
         if db.execute(
             """SELECT 1 FROM records WHERE section='exceptions' AND key=?
                          AND json_extract(payload,'$.expires')>?""",
@@ -513,7 +521,15 @@ class History:
         if action == "suppress":
             if not 3 <= len(reason.strip()) <= 120 or not hours:
                 raise ValueError("Missing reason or expiry")
-            key = json.dumps([row["service"], row["rule"]])
+            finding = self.row(row)
+            key = _exception_key(finding)
+            scope = {}
+            if "guest_process" in finding:
+                scope = {
+                    field: finding[field]
+                    for field in ("guest_process", "pid", "start_ticks")
+                    if field in finding
+                }
             db.execute(
                 "DELETE FROM records WHERE section='exceptions' AND key=?", (key,)
             )
@@ -531,6 +547,7 @@ class History:
                     "key": key,
                     "rule": row["rule"],
                     "service": row["service"],
+                    **scope,
                     "summary": reason,
                     "severity": "info",
                     "expires": now + 3600 * hours,
