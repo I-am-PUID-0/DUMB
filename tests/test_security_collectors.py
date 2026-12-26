@@ -325,6 +325,50 @@ class Processes(unittest.TestCase):
             self.assertEqual(len(source.scan(True, {})), 2)
             self.assertIn("process limit reached", source.partial)
 
+    def test_guest_consent_covers_other_units_but_not_nested_pid_namespaces(self):
+        self.process(3, 2, "Sonarr", service="TV", group="/system.slice/dumb.service")
+        self.process(4, 1, "idle", group="/system.slice/fixture.service")
+        self.process(5, 1, "nested", group="/nested")
+        for pid in range(1, 6):
+            with (self.proc / str(pid) / "status").open("a") as status:
+                status.write(f"NSpid: {pid}" + (" 1" if pid == 5 else "") + "\n")
+        self.endpoint(4, 44, status="0A", local="0100007F:1234", peer="00000000:0000")
+        self.endpoint(5, 55, status="0A", local="0100007F:1235", peer="00000000:0000")
+        with patch("utils.security_inventory.lxc_guest_available", return_value=True):
+            narrow = self.inventory(docker=False)
+            narrow.scan(True, {})
+            self.assertEqual(set(narrow.rows), {2, 3})
+            wide = Inventory(
+                {**PROFILE, "_lxc_guest": True}, self.managed, self.proc, 2, False
+            )
+        wide.scan(True, {})
+        self.assertEqual(set(wide.rows), {1, 2, 3, 4})
+        self.assertEqual(wide.rows[3]["service"], "TV")
+        self.assertEqual(wide.rows[4]["ownership"], "guest")
+        self.assertEqual(wide.rows[4]["rule"], "unknown-process")
+        [listener] = wide.network()
+        self.assertEqual((listener["pid"], listener["port"]), (4, 0x1234))
+        self.assertEqual(listener["rule"], "unexpected-listener")
+        (self.proc / "4/status").write_text("NSpid: 4 3\n")
+        self.assertFalse(wide.network())
+
+    def test_scope_loss_does_not_return_guest_accounts(self):
+        source = self.inventory(docker=False)
+        source.lxc_guest = source.container = True
+        with (
+            patch.object(collectors, "Inventory", return_value=source),
+            patch.object(
+                collectors,
+                "_accounts",
+                return_value=([{"user": "fixture"}], "Available"),
+            ),
+            patch.object(collectors, "lxc_guest_available", return_value=False),
+        ):
+            with self.assertRaises(BlockingIOError):
+                collectors.Collector().collect(
+                    {"accounts"}, {"_lxc_guest": True}, {}, {}
+                )
+
     def test_posture_and_private_account_boundary(self):
         source = self.inventory(docker=False)
         with (

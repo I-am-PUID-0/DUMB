@@ -10,6 +10,7 @@ import time
 from utils.security_audit import audit_row
 from uuid import uuid4
 from utils.security_history import History, StorageChanged
+from utils.security_lxc import lxc_guest_available
 from utils.security_policy import PRESETS, Policy, RANK, SECTIONS
 
 # Imported at controller bootstrap, before managed children inherit os.environ.
@@ -56,6 +57,7 @@ def _inputs(policy, listeners_only):
         _updating=active,
         _listeners_only=listeners_only,
         _integrity_expanded=policy.expanded,
+        _lxc_guest=policy.lxc_guest,
     )
     return config, get_process_handler().processes.copy()
 
@@ -131,11 +133,13 @@ class Monitor:
         self.installation_id = None
         self.lock = RLock()
         self.scan_lock = Lock()
+        self.watch_guest = False
         self.wake = Event()
         self.stop = Event()
         self.worker = None
         self.reference = {}
         self.inventory = {}
+        self.guest_active = False
         self.coverage = {}
         self.due = {}
         self.record_ids = {}
@@ -248,6 +252,7 @@ class Monitor:
         self.generation += 1
         self.integrity_retry = 0
         self.watch_pending = False
+        self.guest_active = False
         self.inventory.clear()
         self.record_ids.clear()
         self.coverage.clear()
@@ -270,6 +275,8 @@ class Monitor:
         notices = set()
         with self.lock, self.admission():
             self._check_snapshot(expected_installation_id, expected_revision)
+            if policy.lxc_guest and not lxc_guest_available():
+                raise ValueError("The dedicated LXC boundary is unavailable")
             with self.store.transaction() as db:
                 revision = str(uuid4())
                 db.execute(
@@ -296,10 +303,7 @@ class Monitor:
                             )
                         }
                     )
-                db.execute(
-                    "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-                    (policy.model_dump_json(),),
-                )
+                self.store.save_policy(db, policy, revision)
                 installation_id = db.execute(
                     "SELECT value FROM metadata WHERE key='installation_id'"
                 ).fetchone()[0]
@@ -397,9 +401,15 @@ class Monitor:
         cpu = time.thread_time()
         with self.lock:
             policy = self.policy
-            generation = self.generation
             if not policy.enabled:
                 return
+            guest = policy.lxc_guest and lxc_guest_available()
+            if guest != self.guest_active:
+                # A snapshot from a broader scope must not survive a lost
+                # boundary or be joined to a narrower sample after recovery.
+                self._clear()
+                self.guest_active = guest
+            generation = self.generation
             due = {
                 s
                 for s in SECTIONS
@@ -414,6 +424,11 @@ class Monitor:
                 **self.reference,
             }
         with self.scan_lock:
+            if self.watch_guest != guest:
+                # Drop old guest watches even if the next integrity scan has
+                # been deferred until a configured maintenance hour.
+                self.collector.close()
+                self.watch_guest = guest
             if not policy.integrity_sec:
                 self.collector.close()
             else:
@@ -434,6 +449,7 @@ class Monitor:
             result = {}
             if due:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
+                config["_lxc_guest"] = guest
                 result = self.collector.collect(due, config, managed, previous)
         now = int(time.time())
         if not due and not self.queue and 0 <= now - self.pruned_at < 60:
@@ -441,6 +457,10 @@ class Monitor:
         notices = set()
         with self.lock:
             if self.stop.is_set() or generation != self.generation or not self.auth():
+                return
+            if guest and not lxc_guest_available():
+                self._clear()
+                self.collector.close()
                 return
             with self.admission(), self.store.transaction() as db:
                 ids = self.record_ids.copy()
@@ -496,6 +516,10 @@ class Monitor:
             self.record_ids = ids
             self.inventory.update(result)
             self.coverage.update(coverage)
+            if policy.lxc_guest and not guest:
+                self.coverage["scope"] = (
+                    "Guest boundary unavailable: controller descendants only"
+                )
             elapsed = time.monotonic() - started
             multiplier = self.health["interval_multiplier"]
             if due:
@@ -669,7 +693,11 @@ class Monitor:
 
     def overview(self):
         with self.lock:
+            available = lxc_guest_available()
             health = dict(self.health)
+            expired = self.guest_active and not available
+            if expired:
+                self.wake.set()
             counts = dict.fromkeys(RANK, 0)
             findings = []
             baseline = {"since": 0, "count": 0}
@@ -709,11 +737,16 @@ class Monitor:
                 )
             return dict(
                 settings=self.policy.model_dump(),
+                lxc_guest_available=available,
                 presets={k: v.model_dump() for k, v in PRESETS.items()},
                 health=health,
                 counts=counts,
-                coverage=dict(self.coverage),
-                inventory=dict(self.inventory),
+                coverage=(
+                    {"scope": "Guest boundary unavailable; refreshing controller scope"}
+                    if expired
+                    else dict(self.coverage)
+                ),
+                inventory={} if expired else dict(self.inventory),
                 findings=findings,
                 baseline=baseline,
                 installation_id=self.installation_id or "",
@@ -760,6 +793,8 @@ class Monitor:
                     raise BlockingIOError
                 self.next_manual_scan = time.monotonic() + 5
                 config, managed = self.inputs(policy, False)
+                guest = policy.lxc_guest and lxc_guest_available()
+                config["_lxc_guest"] = guest
                 result = self.collector.collect({"network"}, config, managed, {})
             finally:
                 self.scan_lock.release()
@@ -767,6 +802,7 @@ class Monitor:
                 self._check_snapshot(expected_installation_id)
                 if (
                     generation != self.generation
+                    or (guest and not lxc_guest_available())
                     or self.suspended
                     or not self.policy.enabled
                     or self.stop.is_set()

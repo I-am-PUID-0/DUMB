@@ -33,6 +33,42 @@ def manager_class():
 
 
 class HelperAssignmentConfigTests(unittest.TestCase):
+    def test_dashboard_pin_is_a_default_not_a_source_override(self):
+        cls = manager_class()
+        defaults_path = ROOT / "utils/dumb_config.json"
+        default_sha = json.loads(defaults_path.read_text())["dumb"]["frontend"][
+            "commit_sha"
+        ]
+        for selection, expected in (
+            ({}, default_sha),
+            ({"repo_owner": "NicoCapalbo", "repo_name": "dmbdb"}, default_sha),
+            ({"branch_enabled": True, "branch": "test-branch"}, ""),
+            ({"release_version_enabled": True, "release_version": "v1.2.3"}, ""),
+            ({"repo_owner": "custom"}, ""),
+            ({"repo_name": "custom"}, ""),
+            ({"commit_sha": ""}, ""),
+            ({"commit_sha": "b" * 40}, "b" * 40),
+            ({"repo_owner": "custom", "commit_sha": "c" * 40}, "c" * 40),
+        ):
+            with (
+                self.subTest(selection=selection),
+                tempfile.TemporaryDirectory() as folder,
+            ):
+                path = Path(folder) / "config.json"
+                path.write_text(json.dumps({"dumb": {"frontend": selection}}))
+                original = path.read_bytes()
+                manager = object.__new__(cls)
+                manager.file_path = str(path)
+                manager.default_config_path = str(defaults_path)
+                for _ in range(2):
+                    manager.update_config_with_defaults()
+                    saved = json.loads(path.read_text())["dumb"]["frontend"]
+                    self.assertEqual(saved["commit_sha"], expected)
+                    for key, value in selection.items():
+                        if key != "repo_owner" or value != "NicoCapalbo":
+                            self.assertEqual(saved[key], value)
+                self.assertEqual(Path(str(path) + ".bak").read_bytes(), original)
+
     def test_dashboard_transfer_preserves_forks_pins_and_original_backup(self):
         cls = manager_class()
         for owner, name, expected in (

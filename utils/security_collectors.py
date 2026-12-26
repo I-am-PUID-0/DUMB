@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import project_path
+from utils.security_lxc import guest_account_file, lxc_guest_available
 from utils.security_inventory import MAX_ROWS, Inventory, label, service_label, services
 
 _HASH_BUDGET_BYTES = 256 * 1024 * 1024
@@ -21,13 +22,28 @@ def _coverage(issues):
     return "Partial: " + "; ".join(sorted(issues)) if issues else "Available"
 
 
-def _accounts(old, root=Path("/etc")):
+@contextmanager
+def _account_source(root, name, guest):
+    if guest:
+        with guest_account_file(name) as fd:
+            yield fd
+        return
+    fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _accounts(old, root=Path("/etc"), *, guest=False):
     rows = []
     issues = set()
     for name in ("passwd", "group"):
         try:
-            fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, errors="replace") as handle:
+            with (
+                _account_source(root, name, guest) as fd,
+                os.fdopen(fd, errors="replace", closefd=False) as handle,
+            ):
                 info = os.fstat(fd)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
                     raise OSError
@@ -613,13 +629,24 @@ class Collector:
         coverage = {}
         result = {"coverage": coverage}
         inventory = Inventory(config, managed)
+        guest = getattr(inventory, "lxc_guest", False)
+        if guest:
+            coverage["scope"] = (
+                "Dedicated LXC: guest processes and local accounts, not the Proxmox host"
+            )
+        elif config.get("_lxc_guest"):
+            coverage["scope"] = (
+                "Guest boundary unavailable: controller descendants only"
+            )
 
         def old(section):
             return {item["key"]: item for item in previous.get(section, [])}
 
         if "accounts" in sections:
             if inventory.container:
-                result["accounts"], coverage["accounts"] = _accounts(old("accounts"))
+                result["accounts"], coverage["accounts"] = _accounts(
+                    old("accounts"), guest=guest
+                )
             else:
                 result["accounts"] = []
                 coverage["accounts"] = (
@@ -661,6 +688,10 @@ class Collector:
                 coverage["posture"] = _coverage(
                     {"external reachability and TLS termination unknown"}
                 )
+        if guest and not lxc_guest_available():
+            # Discard rather than persist a mixed-scope batch.
+            self.close()
+            raise BlockingIOError("Guest scope changed during collection")
         for section in sections:
             if len(result[section]) > MAX_ROWS:
                 result[section] = result[section][:MAX_ROWS]
