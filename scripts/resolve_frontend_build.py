@@ -19,7 +19,7 @@ DEFAULT_REPOSITORY = "I-am-PUID-0/dmbdb"
 # Kept as a compatibility alias for callers that inspect the default API root.
 API_ROOT = f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/"
 REPOSITORY_PART_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-PINNED_FRONTEND_SHA = "93a7c113be7fe4fbada907cd703e5395ccb1a0fa"
+PINNED_FRONTEND_SHA = "7045bf9b23d46c0eb6663a9466547bb008fec5f5"
 SOURCE_CHOICES = {
     "Latest release": "release",
     "dmbdb dev": "dev",

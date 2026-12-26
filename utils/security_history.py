@@ -33,6 +33,14 @@ def _require_private(info, directory=False):
         raise PermissionError("Unsafe security storage")
 
 
+def _exception_key(row):
+    # Preserve existing service-wide exceptions for attributed applications.
+    subject = [row["service"], row["rule"]]
+    if "guest_process" in row:
+        subject.append(row["guest_process"])
+    return json.dumps(subject)
+
+
 class StorageChanged(Exception):
     """Stale policy or different installation; never retarget a pending write."""
 
@@ -233,10 +241,30 @@ class History:
             meta = dict(db.execute("SELECT key,value FROM metadata"))
             self.identity = meta["installation_id"]
             self.revision = meta.get("revision", "initial")
-            return (
-                Policy.model_validate_json(meta.get("policy", "{}")),
-                meta["installation_id"],
+            policy = Policy.model_validate_json(meta.get("policy", "{}"))
+            consent = (
+                policy.enabled
+                and "revision" in meta
+                and meta.get("lxc_guest_revision") == self.revision
             )
+            return policy.model_copy(update={"lxc_guest": consent}), self.identity
+
+    @staticmethod
+    def save_policy(db, policy, revision):
+        # Older Security v1 readers reject unknown policy fields. Store consent
+        # separately, bound to this revision so a policy saved by a downgraded
+        # controller cannot silently re-enable guest scope on the next upgrade.
+        db.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
+            (policy.model_dump_json(exclude={"lxc_guest"}),),
+        )
+        if policy.lxc_guest:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('lxc_guest_revision',?)",
+                (revision,),
+            )
+        else:
+            db.execute("DELETE FROM metadata WHERE key='lxc_guest_revision'")
 
     @staticmethod
     def size(db):
@@ -372,7 +400,7 @@ class History:
         ):
             return
         service = row["service"]
-        exception = json.dumps([service, row["rule"]])
+        exception = _exception_key(row)
         if db.execute(
             """SELECT 1 FROM records WHERE section='exceptions' AND key=?
                          AND json_extract(payload,'$.expires')>?""",
@@ -493,7 +521,15 @@ class History:
         if action == "suppress":
             if not 3 <= len(reason.strip()) <= 120 or not hours:
                 raise ValueError("Missing reason or expiry")
-            key = json.dumps([row["service"], row["rule"]])
+            finding = self.row(row)
+            key = _exception_key(finding)
+            scope = {}
+            if "guest_process" in finding:
+                scope = {
+                    field: finding[field]
+                    for field in ("guest_process", "pid", "start_ticks")
+                    if field in finding
+                }
             db.execute(
                 "DELETE FROM records WHERE section='exceptions' AND key=?", (key,)
             )
@@ -511,6 +547,7 @@ class History:
                     "key": key,
                     "rule": row["rule"],
                     "service": row["service"],
+                    **scope,
                     "summary": reason,
                     "severity": "info",
                     "expires": now + 3600 * hours,

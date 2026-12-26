@@ -292,6 +292,21 @@ class ConfigManager:
                 if canonical != repo:
                     frontend["repo_owner"] = canonical.split("/", 1)[0]
 
+                # A commit takes precedence over branch/release selection. Do
+                # not inject the upstream pin into an older selected source.
+                defaults = default_config.get("dumb", {}).get("frontend", {})
+                if "commit_sha" not in frontend and (
+                    frontend.get("branch_enabled")
+                    or frontend.get("release_version_enabled")
+                    or any(
+                        key in frontend
+                        and str(frontend[key]).strip().casefold()
+                        != str(defaults.get(key)).strip().casefold()
+                        for key in ("repo_owner", "repo_name")
+                    )
+                ):
+                    frontend["commit_sha"] = ""
+
             cli_cfg = existing_config.get("cli_debrid")
             if (
                 isinstance(cli_cfg, dict)

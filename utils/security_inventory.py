@@ -12,6 +12,8 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
+from utils.security_lxc import lxc_guest_available
+
 MAX_ROWS = 2000
 MAX_FDS = 32768
 
@@ -26,7 +28,7 @@ def label(value, fallback="unknown"):
 def service_label(name):
     """Stable public identity; never coalesce distinct private names as 'unknown'."""
     safe = label(name)
-    if safe not in {"unknown", "DUMB", "Linux", "Unrecognized"}:
+    if safe not in {"unknown", "DUMB", "Linux", "Unrecognized", "LXC guest"}:
         return safe
     # '~' cannot appear in a literal label, so a configured name cannot
     # impersonate one of these pseudonyms or a reserved controller identity.
@@ -159,6 +161,7 @@ class Inventory:
         self.request = None
         self.group = ""
         self.container = False
+        self.lxc_guest = False
         self.init_pids = {1}
         self.boot = 0
         self.hz = os.sysconf("SC_CLK_TCK")
@@ -182,7 +185,12 @@ class Inventory:
             if docker is None:
                 docker = Path("/.dockerenv").exists()
             init = self.proc / "1"
-            if not docker or not self.group:
+            if not docker:
+                if config.get("_lxc_guest") is True and lxc_guest_available():
+                    self.container = True
+                    self.lxc_guest = True
+                return
+            if not self.group:
                 return
             if self.pid != 1:
                 parent = _stat(controller)[0]
@@ -206,7 +214,24 @@ class Inventory:
             # Never widen to all visible PIDs on inspection failure.
             pass
 
+    def _belongs(self, directory):
+        if self.lxc_guest:
+            # procfs is rooted at the verified guest namespace. Descendant
+            # containers have multiple NSpid fields and are not in scope.
+            status = _read(directory / "status")
+            for line in status.splitlines():
+                if line.startswith("NSpid:"):
+                    return line.split()[1:] == [directory.name]
+            self.partial.add("guest process namespace unavailable")
+            return False
+        return _read(directory / "cgroup").strip() == self.group
+
     def _members(self):
+        if self.proc == Path("/proc") and os.readlink(self.proc / "self") != str(
+            self.pid
+        ):
+            self.partial.add("unrelated procfs view")
+            return
         if self.container:
             for entry in self.proc.iterdir():
                 if not entry.name.isdecimal():
@@ -215,7 +240,7 @@ class Inventory:
                     if len(self.stats) >= MAX_ROWS:
                         self.partial.add("process limit reached")
                         break
-                    if _read(entry / "cgroup").strip() == self.group:
+                    if self._belongs(entry):
                         self.stats[int(entry.name)] = _stat(entry)
                 except FileNotFoundError:
                     continue
@@ -260,7 +285,7 @@ class Inventory:
                     return "DUMB", "controller"
                 break
             if self.container and pid in self.init_pids:
-                return "DUMB", "init"
+                return ("Linux" if self.lxc_guest else "DUMB"), "init"
             parent, ticks = self.stats[cursor]
             info = self.managed.get(cursor)
             if info:
@@ -283,6 +308,9 @@ class Inventory:
             if parent not in self.stats or self.stats[parent][1] > ticks:
                 break
             cursor = parent
+        if self.lxc_guest and cursor != self.pid:
+            # Observed inside the LXC, not attributed to a DUMB service.
+            return "LXC guest", "guest"
         return "Unrecognized", "unrecognized"
 
     def _process(self, pid):
@@ -332,6 +360,10 @@ class Inventory:
             summary=f"{exe} ({ownership}, PID {pid})",
             severity="info",
         )
+        if ownership == "guest":
+            # The shared display label isn't an application identity. Keep
+            # the boot/PID/start generation on all evidence from this process.
+            row["guest_process"] = row["key"]
         if self.boot:
             row["started"] = self.boot + ticks / self.hz
         if path:
@@ -360,7 +392,7 @@ class Inventory:
             )
             if path.startswith("/") and not deleted and settings:
                 self.executables[name] = path
-        if ownership == "unrecognized":
+        if ownership in {"unrecognized", "guest"}:
             _flag(
                 row,
                 "unknown-process",
@@ -502,7 +534,7 @@ class Inventory:
     def _current(self, pid):
         try:
             directory = self.proc / str(pid)
-            if self.container and _read(directory / "cgroup").strip() != self.group:
+            if self.container and not self._belongs(directory):
                 return False
             return _stat(directory) == self.stats[pid]
         except _ERRORS:
@@ -552,6 +584,8 @@ class Inventory:
                 summary=f"Open descriptor to {owner} {target}; not evidence of a read",
                 severity="info",
             )
+            if "guest_process" in row:
+                result["guest_process"] = row["guest_process"]
             if row["service"] not in {"DUMB", owner}:
                 _flag(
                     result,
@@ -644,7 +678,7 @@ class Inventory:
                 confidence = "observed"
             elif remote[1]:
                 scope = (
-                    "installation"
+                    ("guest" if self.lxc_guest else "installation")
                     if (proto, remote, local) in pairs
                     else _scope(endpoint)
                 )
@@ -680,9 +714,11 @@ class Inventory:
                 summary=f"{proto} {state} {endpoint} port {port}",
                 severity="info",
             )
+            if "guest_process" in process:
+                row["guest_process"] = process["guest_process"]
             if direction == "listener":
                 ports = _ports(settings)
-                if process["ownership"] == "unrecognized" or (
+                if process["ownership"] in {"unrecognized", "guest"} or (
                     ports and port not in ports and kind != "plex"
                 ):
                     _flag(
@@ -701,7 +737,10 @@ class Inventory:
                         "high",
                         "Review interface binding, network mode and firewall. Prefer loopback where possible. This does not prove Internet exposure.",
                     )
-            elif scope == "public" and process["ownership"] == "unrecognized":
+            elif scope == "public" and process["ownership"] in {
+                "unrecognized",
+                "guest",
+            }:
                 _flag(
                     row,
                     "unknown-public-peer",

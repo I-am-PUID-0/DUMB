@@ -80,6 +80,248 @@ class MonitoringTests(unittest.TestCase):
         self.monitor.due.clear()
         self.monitor.tick()
 
+    def test_guest_opt_in_is_separate_from_profile_and_revalidated(self):
+        manager = self.monitor
+        self.assertFalse(parse_policy({"profile": "standard"}).lxc_guest)
+        policy = parse_policy({"profile": "standard", "lxc_guest": True})
+        self.assertEqual(policy.network_sec, 10)
+        self.assertTrue(policy.lxc_guest)
+        for bad in (
+            {"profile": "disabled", "lxc_guest": True},
+            {"profile": "standard", "lxc_guest": 1},
+            {"profile": "minimal", "lxc_guest": True, "network_sec": 12},
+        ):
+            with self.assertRaises(ValueError):
+                parse_policy(bad)
+        with patch("utils.security_monitor.lxc_guest_available", return_value=False):
+            with self.assertRaises(ValueError):
+                manager.configure(policy, "operator")
+            self.assertFalse(self.root.exists())
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            manager.configure(policy, "operator")
+            self.assertTrue(self.create().policy.lxc_guest)
+            self.data["accounts"] = [sample("guest-user", user="example")]
+            self.scan()
+            self.assertTrue(manager.overview()["lxc_guest_available"])
+            self.assertTrue(manager.overview()["inventory"]["accounts"])
+            self.assertTrue(self.collector.collect.call_args.args[1]["_lxc_guest"])
+        with patch("utils.security_monitor.lxc_guest_available", return_value=False):
+            self.assertFalse(manager.overview()["inventory"])
+            self.data["accounts"] = []
+            manager.tick()
+            self.assertFalse(self.collector.collect.call_args.args[1]["_lxc_guest"])
+            self.assertFalse(manager.overview()["inventory"]["accounts"])
+            self.assertIn("unavailable", manager.overview()["coverage"]["scope"])
+            self.assertEqual(
+                manager.history(section="accounts", status="last observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 0
+            )
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.data["accounts"] = [sample("guest-user", user="example")]
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="processes", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="processes", status="last observed")["total"], 2
+            )
+            manager.configure(PRESETS["disabled"], "operator")
+            self.assertFalse(manager.policy.lxc_guest)
+
+    def test_transient_guest_loss_cannot_revive_the_old_snapshot(self):
+        from utils.security_history import StorageChanged
+        from utils.security_lxc import GuestScopeLost
+
+        manager = self.monitor
+        self.data["accounts"] = [sample("guest-user")]
+        with patch(
+            "utils.security_monitor.lxc_guest_available", return_value=True
+        ) as available:
+            self.configure(lxc_guest=True)
+            for origin in ("overview", "scheduled", "manual", "before", "after"):
+                with self.subTest(origin=origin):
+                    manager.tick()
+                    self.assertTrue(manager.overview()["inventory"]["accounts"])
+                    manager.next_manual_scan = 0
+                    if origin == "overview":
+                        available.return_value = False
+                        self.assertFalse(manager.overview()["inventory"])
+                    elif origin == "before":
+                        available.return_value = False
+                        manager.action("scan_network", "operator")
+                        self.assertFalse(
+                            self.collector.collect.call_args.args[1]["_lxc_guest"]
+                        )
+                    elif origin == "after":
+                        available.side_effect = [True, False]
+                        with self.assertRaises(StorageChanged):
+                            manager.action("scan_network", "operator")
+                    else:
+                        with (
+                            patch.object(
+                                self.collector, "collect", side_effect=GuestScopeLost
+                            ),
+                            self.assertRaises(GuestScopeLost),
+                        ):
+                            if origin == "manual":
+                                manager.action("scan_network", "operator")
+                            else:
+                                self.scan()
+                    available.side_effect = None
+                    available.return_value = True
+                    self.assertFalse(manager.overview()["inventory"])
+                    self.assertEqual(manager.history(status="observed")["total"], 0)
+                    self.assertFalse(manager.scan_lock.locked())
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="accounts", status="last observed")["total"], 5
+            )
+
+    def test_busy_collector_does_not_invalidate_guest_scope(self):
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+            with self.monitor.scan_lock, self.assertRaises(BlockingIOError):
+                self.monitor.action("scan_network", "operator")
+            with (
+                patch.object(self.collector, "collect", side_effect=BlockingIOError),
+                self.assertRaises(BlockingIOError),
+            ):
+                self.scan()
+            self.assertTrue(self.monitor.guest_active)
+            self.assertTrue(self.monitor.overview()["inventory"]["processes"])
+            with (
+                self.monitor.scan_lock,
+                patch("utils.security_monitor.lxc_guest_available", return_value=False),
+            ):
+                self.assertFalse(self.monitor.overview()["inventory"])
+                with self.assertRaises(BlockingIOError):
+                    self.monitor.tick()
+            self.collector.close.reset_mock()
+            self.monitor.tick()
+            self.collector.close.assert_called_once()
+            self.assertTrue(self.monitor.overview()["inventory"]["processes"])
+
+    def test_failed_manual_scan_invalidates_before_unlocking_collector(self):
+        from utils.security_lxc import GuestScopeLost
+
+        m = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+            lock = m.scan_lock
+            observed_at_unlock = []
+
+            def release():
+                observed_at_unlock.append((m.guest_active, bool(m.inventory)))
+                lock.release()
+
+            with (
+                patch.object(m, "scan_lock", wraps=lock) as wrapped,
+                patch.object(self.collector, "collect", side_effect=GuestScopeLost),
+                self.assertRaises(GuestScopeLost),
+            ):
+                wrapped.release.side_effect = release
+                m.action("scan_network", "operator")
+            self.assertEqual(observed_at_unlock, [(False, False)])
+            self.assertFalse(lock.locked())
+            m.tick()
+            self.assertTrue(m.guest_active)
+            self.assertTrue(m.overview()["inventory"]["processes"])
+
+    def test_history_revalidates_guest_and_settles_an_interrupted_retirement(self):
+        m = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        with patch("utils.security_monitor.lxc_guest_available", return_value=False):
+            self.assertEqual(m.history(status="observed")["total"], 0)
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            m.tick()
+            with (
+                patch("utils.security_monitor.lxc_guest_available", return_value=False),
+                patch.object(m, "admission", side_effect=BlockingIOError),
+                self.assertRaises(BlockingIOError),
+            ):
+                m.tick()
+            self.assertTrue(m.retirement_pending)
+            self.assertEqual(m.history(status="observed")["total"], 0)
+            self.assertFalse(m.retirement_pending)
+            self.assertEqual(
+                m.history(section="processes", status="last observed")["total"], 2
+            )
+
+    def test_guest_loss_before_commit_retires_history_and_discards_batch(self):
+        manager = self.monitor
+        self.data["accounts"] = [sample("guest-user")]
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        self.data["accounts"] = [sample("uncommitted")]
+        with patch(
+            "utils.security_monitor.lxc_guest_available", side_effect=[True, False]
+        ):
+            self.scan()
+        self.assertFalse(manager.inventory)
+        self.assertFalse(manager.record_ids)
+        self.assertEqual(manager.history(status="observed")["total"], 0)
+        [account] = manager.history(section="accounts")["items"]
+        self.assertEqual(
+            (account["key"], account["status"]), ("guest-user", "last observed")
+        )
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.data["accounts"] = [sample("guest-user")]
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+
+    def test_guest_scope_retirement_retries_after_backup_hold(self):
+        manager = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        with (
+            patch("utils.security_monitor.lxc_guest_available", return_value=False),
+            patch.object(manager, "admission", side_effect=BlockingIOError),
+            self.assertRaises(BlockingIOError),
+        ):
+            manager.tick()
+        self.assertFalse(manager.inventory)
+        self.assertFalse(manager.watch_guest)
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            manager.tick()
+            for status in ("observed", "last observed"):
+                self.assertEqual(
+                    manager.history(section="processes", status=status)["total"], 1
+                )
+
+    def test_scope_consent_is_revision_bound_and_legacy_policy_remains_readable(self):
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+        self.assertTrue(self.create().policy.lxc_guest)
+        with self.monitor.store.transaction() as db:
+            saved = json.loads(
+                db.execute("SELECT value FROM metadata WHERE key='policy'").fetchone()[
+                    0
+                ]
+            )
+            self.assertNotIn("lxc_guest", saved)
+            # A pre-scope controller writes a fresh revision without knowing the
+            # new metadata key. Consent must expire rather than follow the edit.
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='revision'", (str(uuid4()),)
+            )
+        self.assertFalse(self.create().policy.lxc_guest)
+
     def test_disabled_and_presets(self):
         self.scan()
         self.assertFalse(self.root.exists())
@@ -205,6 +447,49 @@ class MonitoringTests(unittest.TestCase):
         with self.monitor.store.transaction() as db:
             self.monitor.store.prune(db, self.monitor.policy, int(time.time()) + 3602)
         self.assertEqual(self.monitor.history(section="exceptions")["total"], 0)
+
+    def test_guest_process_generation_scopes_exceptions_and_listener_rules(self):
+        self.configure(notify="medium")
+        m = self.monitor
+
+        def listener(generation, endpoint, inode):
+            return sample(
+                f"{generation}:TCP:{inode}",
+                guest_process=generation,
+                service="LXC guest",
+                pid=21,
+                start_ticks=int(generation.split(":")[-1]),
+                direction="listener",
+                protocol="TCP",
+                port=1234,
+                endpoint=endpoint,
+                rule="unexpected-listener",
+                severity="medium",
+            )
+
+        self.data["network"] = [listener("10:21:1", "127.0.0.1", 1)]
+        self.scan()
+        first = m.history(rule="unexpected-listener", section="findings")["items"][0]
+        m.action("suppress", "operator", first["id"], reason="expected", hours=2)
+        exception = m.history(section="exceptions")["items"][0]
+        self.assertEqual(exception["guest_process"], "10:21:1")
+        self.assertEqual(exception["pid"], 21)
+        self.notify.reset_mock()
+        self.scan()
+        self.notify.assert_not_called()
+        # Same label and recycled PID, but a different process generation.
+        self.data["network"] = [listener("10:21:2", "0.0.0.0", 2)]
+        self.scan()
+        self.notify.assert_called_once_with("medium")
+        self.assertEqual(m.history(rule="listener-widened")["total"], 0)
+        self.assertEqual(
+            m.history(section="findings", rule="unexpected-listener")["total"], 2
+        )
+        self.data["network"] = [listener("10:21:2", "127.0.0.1", 3)]
+        self.scan()
+        self.data["network"] = [listener("10:21:2", "0.0.0.0", 4)]
+        self.scan()
+        self.assertEqual(m.history(rule="listener-widened")["total"], 1)
 
     def test_hash_reference_outlives_behavior_reset_and_restart(self):
         self.configure()
@@ -342,6 +627,45 @@ class MonitoringTests(unittest.TestCase):
             r["operation"] for r in self.monitor.history(section="audit")["items"]
         }
         self.assertTrue({"restart_service", "disable_auth"} <= operations)
+
+    def test_auth_suspension_retries_guest_retirement_without_audit_or_resume(self):
+        manager = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True, audit=False)
+            self.data["accounts"] = [sample("guest-user")]
+            self.scan()
+        manager.auth = lambda: False
+        self.assertFalse(manager.queue)
+        self.collector.collect.reset_mock()
+        attempts = []
+
+        def end_iteration(_seconds):
+            attempts.append((manager.health["state"], manager.retirement_pending))
+            if len(attempts) >= 3:
+                manager.stop.set()
+
+        with (
+            patch.object(manager.wake, "wait", side_effect=end_iteration),
+            patch.object(
+                manager,
+                "admission",
+                side_effect=[BlockingIOError, nullcontext(), nullcontext()],
+            ),
+            patch.object(
+                manager.store, "prune", side_effect=[sqlite3.OperationalError, None]
+            ),
+        ):
+            manager._run()
+        self.assertEqual(
+            attempts, [("paused", True), ("degraded", True), ("suspended", False)]
+        )
+        self.assertTrue(manager.suspended)
+        self.collector.collect.assert_not_called()
+        self.assertFalse(manager.inventory)
+        self.assertEqual(manager.history(status="observed")["total"], 0)
+        self.assertEqual(
+            manager.history(section="accounts", status="last observed")["total"], 1
+        )
 
     def test_drain_at_shutdown_and_auth_suspension(self):
         self.configure()
