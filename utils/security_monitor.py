@@ -218,13 +218,18 @@ class Monitor:
 
     def _drain(self):
         """Commit rows accepted before suspension or shutdown, never resume collection."""
-        if not self.queue:
+        if not self.queue and not self.retirement_pending:
             return
         with self.admission(), self.store.transaction() as db:
+            # Suspended workers do not tick. Retry this with the audit drain
+            # on every wake, even when the policy does not collect audit rows.
+            if self.retirement_pending:
+                self._retire_observations(db)
             failures = self._flush(
                 db, set(), self.policy.model_copy(update={"notify": "off"})
             )
             self.store.prune(db, self.policy, int(time.time()))
+        self.retirement_pending = False
         self._committed(failures)
 
     def close(self):

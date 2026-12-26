@@ -536,6 +536,45 @@ class MonitoringTests(unittest.TestCase):
         }
         self.assertTrue({"restart_service", "disable_auth"} <= operations)
 
+    def test_auth_suspension_retries_guest_retirement_without_audit_or_resume(self):
+        manager = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True, audit=False)
+            self.data["accounts"] = [sample("guest-user")]
+            self.scan()
+        manager.auth = lambda: False
+        self.assertFalse(manager.queue)
+        self.collector.collect.reset_mock()
+        attempts = []
+
+        def end_iteration(_seconds):
+            attempts.append((manager.health["state"], manager.retirement_pending))
+            if len(attempts) >= 3:
+                manager.stop.set()
+
+        with (
+            patch.object(manager.wake, "wait", side_effect=end_iteration),
+            patch.object(
+                manager,
+                "admission",
+                side_effect=[BlockingIOError, nullcontext(), nullcontext()],
+            ),
+            patch.object(
+                manager.store, "prune", side_effect=[sqlite3.OperationalError, None]
+            ),
+        ):
+            manager._run()
+        self.assertEqual(
+            attempts, [("paused", True), ("degraded", True), ("suspended", False)]
+        )
+        self.assertTrue(manager.suspended)
+        self.collector.collect.assert_not_called()
+        self.assertFalse(manager.inventory)
+        self.assertEqual(manager.history(status="observed")["total"], 0)
+        self.assertEqual(
+            manager.history(section="accounts", status="last observed")["total"], 1
+        )
+
     def test_drain_at_shutdown_and_auth_suspension(self):
         self.configure()
         self.monitor.enqueue(audit_row("restart_service", "accepted", actor="operator"))
