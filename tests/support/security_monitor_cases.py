@@ -458,6 +458,73 @@ class MonitoringTests(unittest.TestCase):
             with self.assertRaises(StorageChanged):
                 self.monitor.action("scan_network", "operator")
 
+    def test_rejection_budget_and_aggregation_protect_admin_history(self):
+        self.configure()
+        m = self.monitor
+        for _ in range(250):
+            m.enqueue(
+                audit_row("login", "rejected", actor="unverified", provider="unknown")
+            )
+        m.enqueue(
+            audit_row("update_config", "accepted", actor="operator", provider="local")
+        )
+        self.scan()
+        records = m.history(section="audit", status="unverified")
+        self.assertEqual(sum(row["count"] for row in records["items"]), 128)
+        self.assertLessEqual(records["total"], 2)
+        self.assertEqual(m.health["dropped"], 122)
+        now = int(time.time())
+        with m.store.transaction() as db:
+            for n in range(400):
+                m.store.audit(
+                    db,
+                    audit_row("reject" + str(n), "rejected", provider="unknown"),
+                    now,
+                )
+            m.store.prune(db, m.policy, now)
+        self.assertEqual(m.history(section="audit", status="unverified")["total"], 256)
+        self.assertEqual(m.history(section="audit", q="update_config")["total"], 1)
+
+    def test_missing_store_is_not_recreated_and_relocated_marker_blocks_boot(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        self.root.rename(self.root.with_name("moved"))
+        with self.assertRaises(StorageChanged):
+            self.monitor.overview()
+        self.assertFalse(self.root.exists())
+        with patch("utils.security_history.relocated", return_value=True):
+            with self.assertRaises(StorageChanged):
+                self.create()
+        self.assertFalse(self.root.exists())
+
+    def test_failed_scope_backs_off_then_relinks_successful_integrity(self):
+        self.data["integrity"] = [sample("target", state="present", signature="same")]
+        self.configure()
+        self.scan()
+        m = self.monitor
+        previous = m.history(section="integrity")["items"][0]
+        normal = self.collector.collect.side_effect
+        self.collector.collect.side_effect = lambda *_: {
+            "integrity": [],
+            "coverage": {"integrity": "Unavailable: local mount scope unknown"},
+        }
+        m.watch_pending = True
+        m.tick()
+        self.assertEqual(m.health["state"], "degraded")
+        self.assertTrue(m.watch_pending)
+        self.collector.collect.reset_mock()
+        m.tick()
+        self.collector.collect.assert_not_called()
+        m.integrity_retry = time.monotonic() - 1
+        self.collector.collect.side_effect = normal
+        m.tick()
+        self.assertEqual(m.health["state"], "monitoring")
+        updated = m.history(section="integrity")
+        self.assertEqual(updated["total"], 1)
+        self.assertEqual(updated["items"][0]["id"], previous["id"])
+        self.assertEqual(updated["items"][0]["count"], 2)
+
     def test_search_uses_displayed_values(self):
         self.configure()
         self.data["processes"] = [sample(summary='Café "A"')]

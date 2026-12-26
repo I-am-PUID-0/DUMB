@@ -799,6 +799,94 @@ class UserManagementSecurityTests(unittest.TestCase):
                 healthy, stat_info.st_uid, stat_info.st_gid, 42
             )
 
+    def test_renamed_security_store_is_not_adopted_at_any_depth(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        for destination in ("renamed", "service/nested/renamed"):
+            with (
+                self.subTest(destination=destination),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                private = root / ".dumb-security"
+                private.mkdir(mode=0o700)
+                (private / marker.SECURITY_MARKER).touch(mode=0o600)
+                (private / "history.sqlite3").write_bytes(b"retained")
+                target = root / destination
+                target.parent.mkdir(parents=True, exist_ok=True)
+                private.rename(target)
+                (root / "ordinary").touch()
+                with (
+                    patch.object(marker, "_relocated", Event()),
+                    patch.object(user_management, "_chown_config_entry_at") as repair,
+                    patch.object(user_management.os, "fchown") as change,
+                ):
+                    ok, error = user_management.chown_startup_directory(
+                        str(root),
+                        os.geteuid(),
+                        os.getegid(),
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                    )
+                    self.assertTrue(ok, error)
+                    self.assertTrue(marker.relocated())
+                    repair.assert_not_called()
+                    change.assert_not_called()
+                    self.assertEqual(
+                        (target / "history.sqlite3").read_bytes(), b"retained"
+                    )
+
+    def test_recursive_ownership_skips_relocated_security_records(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", Event()),
+        ):
+            private = Path(tmp) / "renamed"
+            private.mkdir(mode=0o700)
+            (private / marker.SECURITY_MARKER).touch(mode=0o600)
+            (private / "history.sqlite3").touch(mode=0o600)
+            with patch.object(user_management.os, "chown") as change:
+                ok, error = user_management.chown_recursive(
+                    str(tmp), os.geteuid(), os.getegid()
+                )
+                self.assertTrue(ok, error)
+                self.assertTrue(marker.relocated())
+                self.assertEqual(
+                    user_management.chown_single(
+                        private, os.geteuid() + 1, os.getegid()
+                    ),
+                    (True, None),
+                )
+                change.assert_not_called()
+
+    def test_marker_never_follows_a_symbolic_link_or_accepts_shared_state(self):
+        from utils.security_storage_marker import SECURITY_MARKER, has_security_marker
+
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            marker = directory / SECURITY_MARKER
+            other = directory / "ordinary"
+            other.touch(mode=0o600)
+            fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
+            try:
+                marker.symlink_to(other)
+                self.assertFalse(has_security_marker(fd))
+                marker.unlink()
+                os.link(other, marker)
+                self.assertFalse(has_security_marker(fd))
+                other.unlink()
+                self.assertTrue(has_security_marker(fd))
+                marker.chmod(0o644)
+                self.assertFalse(has_security_marker(fd))
+                marker.chmod(0o600)
+                directory.chmod(0o755)
+                self.assertFalse(has_security_marker(fd))
+            finally:
+                os.close(fd)
+
     def test_startup_leaves_install_cache_to_controller_only(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             cache = Path(temp_dir, ".cache")

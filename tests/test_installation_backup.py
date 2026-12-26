@@ -182,6 +182,26 @@ class ArchiveTests(unittest.TestCase):
         write_archive(handle, self.metadata, self.roots, self.scratch)
         return handle.getvalue()
 
+    def test_renamed_monitor_is_never_archived_as_service_data(self):
+        from utils.security_storage_marker import SECURITY_MARKER
+
+        private = self.source / "app" / "renamed"
+        private.mkdir(parents=True, mode=0o700)
+        (private / SECURITY_MARKER).touch(mode=0o600)
+        history = private / "history.sqlite3"
+        history.write_bytes(b"local only")
+        for target in (self.source, private, history):
+            with self.subTest(target=target):
+                self.roots[0].update(
+                    path=str(target),
+                    identity=identity(target.stat()),
+                    kind="directory" if target.is_dir() else "file",
+                )
+                with self.assertRaisesRegex(
+                    InstallationArchiveError, "private security state"
+                ):
+                    self.archive()
+
     def test_archive_rejects_retained_monitor_child_during_preview(self):
         self.metadata["config_path"] = str(self.source / "dumb_config.json")
         (self.source / ".dumb-security").mkdir(mode=0o700)

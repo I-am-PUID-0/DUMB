@@ -10,6 +10,11 @@ import time
 from uuid import uuid4
 
 from utils.security_policy import Policy, RANK
+from utils.security_storage_marker import (
+    SECURITY_MARKER,
+    has_security_marker,
+    relocated,
+)
 
 DAY = 86400
 
@@ -39,13 +44,39 @@ class History:
 
     @contextmanager
     def transaction(self, *, loading=False):
-        self.root.mkdir(mode=0o700, exist_ok=True)
-        descriptor = os.open(self.root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+        if relocated():
+            raise StorageChanged
+        creating = False
+        if not loading and not self.identity:
+            try:
+                self.root.mkdir(mode=0o700)
+                creating = True
+            except FileExistsError:
+                pass
+        try:
+            descriptor = os.open(
+                self.root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+            )
+        except FileNotFoundError:
+            raise StorageChanged from None
         try:
             _require_private(os.fstat(descriptor), True)
+            if creating:
+                marker = os.open(
+                    SECURITY_MARKER,
+                    os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                    0o600,
+                    dir_fd=descriptor,
+                )
+                os.close(marker)
+            if not has_security_marker(descriptor):
+                raise sqlite3.DatabaseError("Unrecognized security storage")
             fd = os.open(
                 self.path.name,
-                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+                os.O_RDWR
+                | (os.O_CREAT | os.O_EXCL if creating else 0)
+                | os.O_NOFOLLOW
+                | os.O_NONBLOCK,
                 0o600,
                 dir_fd=descriptor,
             )
@@ -54,12 +85,14 @@ class History:
             finally:
                 os.close(fd)
             path = Path(f"/proc/self/fd/{descriptor}") / self.path.name
-            with closing(sqlite3.connect(path, timeout=1)) as db:
+            with closing(
+                sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
+            ) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA trusted_schema=OFF")
                 db.execute("PRAGMA secure_delete=ON")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
-                if version not in (0, 1):
+                if version != (0 if creating else 1):
                     raise sqlite3.DatabaseError("Unsupported security schema")
                 if not version:
                     db.executescript("""
@@ -93,6 +126,8 @@ class History:
                     ):
                         raise StorageChanged
                     if not identity:
+                        if not creating:
+                            raise StorageChanged
                         identity = str(uuid4())
                         db.execute(
                             "INSERT INTO metadata VALUES('installation_id',?)",
@@ -103,6 +138,8 @@ class History:
             os.close(descriptor)
 
     def load(self):
+        if relocated():
+            raise StorageChanged
         if not os.path.lexists(self.root):
             return Policy(), None
         with self.transaction(loading=True) as db:
@@ -141,11 +178,17 @@ class History:
                       AND last_seen<?""",
             (cutoff,),
         )
+        # Anonymous clients must not be able to evict administrator evidence.
+        # Store at most 256 time buckets across all unverified refusals.
+        self.evicted += db.execute("""DELETE FROM records WHERE id IN (
+            SELECT id FROM records WHERE section='audit' AND status='unverified'
+            ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
         if self.size(db) > limit:
             # Evict old observations before findings/audit. Keep active operator
             # exceptions; their count and length are separately limited.
             for condition in (
+                "section='audit' AND status='unverified'",
                 "section NOT IN ('audit','findings','exceptions')",
                 "section!='exceptions'",
             ):
@@ -196,6 +239,19 @@ class History:
                 json.dumps(row, separators=(",", ":")),
             ),
         ).lastrowid
+
+    def audit(self, db, row, now):
+        if row.get("outcome") == "rejected" and row.get("provider") == "unknown":
+            key = f"refused:{row['operation']}:{now//3600}"
+            if db.execute(
+                """UPDATE records SET last_seen=?,count=count+1
+                   WHERE section='audit' AND status='unverified' AND key=?""",
+                (now, key),
+            ).rowcount:
+                return
+            self.add(db, "audit", {**row, "key": key}, now, "unverified")
+        else:
+            self.add(db, "audit", row, now)
 
     def observe(self, db, section, row, now, previous_id=None):
         if (

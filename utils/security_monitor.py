@@ -147,6 +147,7 @@ class Monitor:
         self.pruned_at = 0
         self.next_manual_scan = 0
         self.next_watch_check = 0
+        self.integrity_retry = 0
         self.watch_pending = False
         self.health = dict(
             state="disabled",
@@ -199,7 +200,14 @@ class Monitor:
     def enqueue(self, row):
         with self.lock:
             if self.auditing:
-                if len(self.queue) == self.queue.maxlen:
+                # Reserve queue capacity for authenticated actions.
+                unverified = (
+                    row.get("provider") == "unknown"
+                    and row.get("outcome") == "rejected"
+                )
+                if len(self.queue) == self.queue.maxlen or (
+                    unverified and len(self.queue) >= 128
+                ):
                     self.health["dropped"] += 1
                 else:
                     self.queue.append((int(time.time()), row))
@@ -238,6 +246,7 @@ class Monitor:
 
     def _clear(self):
         self.generation += 1
+        self.integrity_retry = 0
         self.watch_pending = False
         self.inventory.clear()
         self.record_ids.clear()
@@ -259,6 +268,9 @@ class Monitor:
         self, policy, actor, *, expected_installation_id=None, expected_revision=None
     ):
         notices = set()
+        # Refuse stale first-use requests before creating any local state.
+        with self.lock:
+            self._check_snapshot(expected_installation_id, expected_revision)
         with self.lock, self.admission(), self.store.transaction() as db:
             self._check_snapshot(expected_installation_id, expected_revision)
             revision = str(uuid4())
@@ -418,6 +430,8 @@ class Monitor:
                         self.watch_pending = True
                 if self.watch_pending:
                     due.add("integrity")
+                if self.integrity_retry and started < self.integrity_retry:
+                    due.discard("integrity")
             if policy.profile == "minimal" and "processes" in due:
                 due.add("network")
             result = {}
@@ -437,6 +451,10 @@ class Monitor:
                 references = {}
                 for section, rows in result.items():
                     if section in due:
+                        if section == "integrity" and not rows:
+                            # Unavailable mount scope is not evidence of removal.
+                            # Preserve live record links for a successful retry.
+                            continue
                         self._observations(db, section, rows, ids, now, notices)
                         if (
                             section == "accounts"
@@ -472,6 +490,11 @@ class Monitor:
             if result.get("integrity"):
                 self.collector.committed()
                 self.watch_pending = False
+                self.integrity_retry = 0
+            elif "integrity" in due:
+                self.watch_pending = True
+                self.integrity_retry = time.monotonic() + 60
+                self.health["skipped"] += 1
             self.reference.update(references)
             self.record_ids = ids
             self.inventory.update(result)
@@ -495,7 +518,11 @@ class Monitor:
                     cpu_ms=round(1000 * (time.thread_time() - cpu), 2),
                     interval_multiplier=multiplier,
                 )
-            self.health["state"] = "monitoring" if multiplier == 1 else "backoff"
+            self.health["state"] = (
+                "degraded"
+                if self.integrity_retry
+                else ("monitoring" if multiplier == 1 else "backoff")
+            )
         self._dispatch(notices, generation)
 
     def _dispatch(self, notices, generation):
@@ -532,7 +559,7 @@ class Monitor:
                     notification = self.store.finding(db, row, policy, stamp)
                     if notification:
                         notices.add(notification)
-            self.store.add(db, "audit", row, stamp)
+            self.store.audit(db, row, stamp)
         return failures
 
     def _flag(self, db, row, now, notices):
@@ -541,7 +568,10 @@ class Monitor:
             notices.add(notification)
 
     def _observations(self, db, section, rows, ids, now, notices):
-        old = {r["key"]: r for r in self.inventory.get(section, [])}
+        previous = self.inventory.get(section, [])
+        if section == "integrity" and not previous:
+            previous = self.reference.get(section, [])
+        old = {r["key"]: r for r in previous}
         seen = {}
         destinations = Counter()
         previous_binds = {
@@ -709,6 +739,10 @@ class Monitor:
         *,
         expected_installation_id=None,
     ):
+        with self.lock:
+            self._check_snapshot(expected_installation_id)
+            if not self.installation_id:
+                raise ValueError("No security store")
         if action == "scan_network":
             with self.lock:
                 self._check_snapshot(expected_installation_id)

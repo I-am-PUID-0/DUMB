@@ -416,6 +416,52 @@ class Integrity(unittest.TestCase):
             self.assertEqual(digest.call_count, 2)
             self.assertFalse(self.monitor.files_changed())
 
+    def test_partial_commit_cannot_reuse_uninspected_fingerprint(self):
+        runtime = self.path / "runtime"
+        runtime.write_bytes(b"before")
+        self.source.executables["TV"] = str(runtime)
+        original = self.inspect("TV:executable")
+        self.monitor._watcher.close()
+        runtime.write_bytes(b"change")
+        self.monitor._watcher.changed_names.add(b"runtime")
+        real_signature = collectors._signature
+
+        def coarse_signature(info):
+            if info.st_ino == runtime.stat().st_ino:
+                return original["signature"]
+            return real_signature(info)
+
+        with patch.object(collectors, "_signature", side_effect=coarse_signature):
+            with patch.object(collectors, "_excluded_mounts", return_value={runtime}):
+                rows, _ = self.monitor._integrity({}, self.source, self.previous)
+            # Mirror the monitor: an unavailable row cannot replace the last
+            # successful reference, but other rows are successfully committed.
+            self.previous.update(
+                {r["key"]: r for r in rows if r["state"] != "unavailable"}
+            )
+            self.assertEqual(self.previous["TV:executable"], original)
+            self.monitor.committed()
+            self.assertFalse(self.monitor.files_changed())
+            # The next scheduled pass sees the file but lacks budget to hash
+            # it. Neither partial pass may authorize reuse of the old digest.
+            with patch.object(collectors, "_HASH_BUDGET_BYTES", 0):
+                rows, coverage = self.monitor._integrity({}, self.source, self.previous)
+                self.assertIn("hash budget reached", coverage)
+                self.assertNotIn(
+                    "fingerprint", next(r for r in rows if r["key"] == "TV:executable")
+                )
+            self.monitor.committed()
+            self.assertFalse(self.monitor.files_changed())
+            with patch.object(
+                collectors, "_digest", wraps=collectors._digest
+            ) as digest:
+                recovered = self.inspect("TV:executable")
+                digest.assert_called_once()
+                self.assertEqual(recovered["baseline"], original["fingerprint"])
+                self.assertEqual(recovered["rule"], "executable-integrity")
+                self.inspect()
+                digest.assert_called_once()
+
     def test_lost_watch_forces_rehash_until_commit(self):
         original = self.inspect()
         self.monitor._watcher.close()

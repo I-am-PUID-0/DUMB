@@ -1,6 +1,11 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
 from utils.setup_storage import block_setup_storage
+from utils.security_storage_marker import (
+    SECURITY_MARKER,
+    has_security_marker,
+    note_relocated,
+)
 from utils.resource_limits import available_cpu_count
 from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
 from utils.runtime_install_state import validate_runtime_installations
@@ -407,10 +412,27 @@ def _set_user_password(username, hashed_password):
     subprocess.run(["usermod", "-p", hashed_password, username], check=True)
 
 
+def _preserve_monitor_storage(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
+    try:
+        if has_security_marker(fd):
+            note_relocated()
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 def chown_single(path, user_id, group_id):
     try:
         stat_info = os.stat(path, follow_symlinks=False)
         if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
+            return True, None
+        if (
+            stat.S_ISDIR(stat_info.st_mode)
+            and not stat_info.st_mode & 0o077
+            and _preserve_monitor_storage(path)
+        ):
             return True, None
         if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
             raise ValueError(f"Refusing to change shared file ownership: {path}")
@@ -567,6 +589,9 @@ def chown_recursive(
                 if root_abs in mounted_paths and not (
                     allow_mounted_root_descendants and root_abs == root_path
                 ):
+                    dirs[:] = []
+                    continue
+                if SECURITY_MARKER in files and _preserve_monitor_storage(root):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -743,6 +768,15 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
         ):
             if _controller_state_mount_id(directory_fd) != config_mount_id:
                 raise ValueError("Config mount changed during ownership repair.")
+            # A service owning the configuration parent can rename a private
+            # directory. Check the opened object before changing any ownership.
+            if has_security_marker(directory_fd):
+                note_relocated()
+                logger.error(
+                    "Relocated private security state was preserved. Review the monitoring store before restarting."
+                )
+                directories[:] = []
+                continue
             relative_root = os.path.relpath(current_root, directory)
             depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
             if depth > MANAGED_CONFIG_MAX_DEPTH:

@@ -14,6 +14,8 @@ from pathlib import Path
 from utils.runtime_paths import project_path
 from utils.security_inventory import MAX_ROWS, Inventory, label, service_label, services
 
+_HASH_BUDGET_BYTES = 256 * 1024 * 1024
+
 
 def _coverage(issues):
     return "Partial: " + "; ".join(sorted(issues)) if issues else "Available"
@@ -332,11 +334,11 @@ def _file_row(directory, name, row, prior, executable, budget, digests, issues):
             row["fingerprint"] = prior["fingerprint"]
         elif info.st_size <= budget[0]:
             budget[0] -= info.st_size
-            row["fingerprint"] = _digest(directory, name, info)
+            # Only newly computed hashes can satisfy another target's forced
+            # refresh. Its sibling's old fingerprint is not fresh evidence.
+            row["fingerprint"] = digests[signature] = _digest(directory, name, info)
         else:
             issues.add("hash budget reached; metadata only for remaining files")
-        if row.get("fingerprint"):
-            digests[signature] = row["fingerprint"]
     # Never store a digest of credentials. Metadata including inode and nanosecond
     # ctime detects replacements, ownership, permission and content changes.
     if (
@@ -464,11 +466,15 @@ class Collector:
         self._watcher = _Watcher()
         self._dirty_names = set()
         self._watch_lost = False
+        self._verified = {}
+        self._inspected = {}
         self._images = None
         self._recheck = False
 
     def close(self):
         self._watcher.close()
+        self._verified.clear()
+        self._inspected.clear()
         self._images = None
         self._recheck = False
 
@@ -481,7 +487,11 @@ class Collector:
         )
 
     def committed(self):
-        """Acknowledge only invalidations used by the persisted integrity pass."""
+        """Permit reuse only for targets inspected in this committed pass."""
+        # Unavailable, stopped, truncated and over-budget targets retain their
+        # last successful baseline, but must be rehashed on their next scan.
+        # Do not treat their absence as a new event and spin while unavailable.
+        self._verified, self._inspected = self._inspected, {}
         self._dirty_names.clear()
         self._watch_lost = False
 
@@ -516,14 +526,16 @@ class Collector:
         self._watcher.lost = False
         if self._watch_lost:
             issues.add("file watch interrupted; rechecked current targets")
-        self.close()
+        self._watcher.close()
+        self._recheck = False
+        self._inspected.clear()
         self._images = dict(inventory.executables)
         try:
             excluded = _excluded_mounts()
         except (OSError, IndexError):
             return [], "Unavailable: local mount scope unknown"
         rows = []
-        budget = [256 * 1024 * 1024]
+        budget = [_HASH_BUDGET_BYTES]
         digests = {}
         for location, (service, target, executable) in candidates:
             if len(rows) >= 256:
@@ -536,7 +548,9 @@ class Collector:
             # On coarse filesystems a same-size rewrite can preserve all
             # sampled metadata. An observed write invalidates the digest cache.
             if executable and (
-                self._watch_lost or os.fsencode(path.name) in self._dirty_names
+                self._watch_lost
+                or os.fsencode(path.name) in self._dirty_names
+                or self._verified.get(key) != prior.get("fingerprint")
             ):
                 prior = {**prior, "fingerprint": None}
             try:
@@ -558,6 +572,8 @@ class Collector:
             except (OSError, AttributeError, ValueError):
                 issues.add("some targets unavailable or excluded")
                 row.update(state="unavailable")
+            if row.get("fingerprint") and row.get("state") == "present":
+                self._inspected[key] = row["fingerprint"]
             if prior.get("baseline"):
                 row["baseline"] = prior["baseline"]
             if executable and service in updating:
