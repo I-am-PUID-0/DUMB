@@ -13,6 +13,8 @@ from uuid import uuid4
 from utils.security_policy import Policy, RANK
 from utils.security_storage_marker import (
     SECURITY_MARKER,
+    PENDING_MARKER,
+    unpublished,
     has_security_marker,
     relocated,
 )
@@ -42,6 +44,10 @@ class History:
         self.evicted = 0
         self.identity = None
         self.revision = "initial"
+        self.expected = os.environ.get(
+            "DUMB_SECURITY_EXPECTED_INSTALLATION_ID", ""
+        ).strip()
+        self.sync_pending = False
 
     @contextmanager
     def _directory(self, creating):
@@ -78,11 +84,32 @@ class History:
                 ):
                     raise OSError(ctypes.get_errno(), "Cannot publish security store")
                 published = True
-                os.fsync(parent)
             if not os.path.samestat(
                 initial, os.stat(self.root.name, dir_fd=parent, follow_symlinks=False)
             ):
                 raise StorageChanged
+            if creating or self.sync_pending or unpublished(descriptor):
+                # The committed database is already visible. A failed directory
+                # sync is a durability warning, not evidence the rename failed.
+                # Keep the verified state active and retry on the next access.
+                try:
+                    if unpublished(descriptor):
+                        os.rename(
+                            PENDING_MARKER,
+                            SECURITY_MARKER,
+                            src_dir_fd=descriptor,
+                            dst_dir_fd=descriptor,
+                        )
+                    os.fsync(descriptor)
+                    os.fsync(parent)
+                    self.sync_pending = False
+                except OSError:
+                    self.sync_pending = True
+                if not os.path.samestat(
+                    initial,
+                    os.stat(self.root.name, dir_fd=parent, follow_symlinks=False),
+                ):
+                    raise StorageChanged
         finally:
             if descriptor is not None:
                 if creating and not published:
@@ -111,18 +138,18 @@ class History:
         if relocated():
             raise StorageChanged
         creating = not loading and self.identity is None
-        if creating and os.path.lexists(self.root):
+        if creating and (self.expected or os.path.lexists(self.root)):
             raise StorageChanged
         with self._directory(creating) as (descriptor, owned):
             if creating:
                 marker = os.open(
-                    SECURITY_MARKER,
+                    PENDING_MARKER,
                     os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
                     0o600,
                     dir_fd=descriptor,
                 )
                 try:
-                    owned[SECURITY_MARKER] = os.fstat(marker)
+                    owned[PENDING_MARKER] = os.fstat(marker)
                 finally:
                     os.close(marker)
             if not has_security_marker(descriptor):
@@ -179,6 +206,8 @@ class History:
                     )
                     identity = state.get("installation_id")
                     revision = state.get("revision", "initial")
+                    if self.expected and identity != self.expected:
+                        raise StorageChanged
                     if not loading and (
                         self.identity != identity or self.revision != revision
                     ):
@@ -197,6 +226,8 @@ class History:
         if relocated():
             raise StorageChanged
         if not os.path.lexists(self.root):
+            if self.expected:
+                raise StorageChanged
             return Policy(), None
         with self.transaction(loading=True) as db:
             meta = dict(db.execute("SELECT key,value FROM metadata"))
@@ -248,6 +279,8 @@ class History:
                 "section NOT IN ('audit','findings','exceptions')",
                 "section!='exceptions'",
             ):
+                if self.size(db) <= limit:
+                    break
                 while self.size(db) > limit * 0.9:
                     deleted = db.execute(
                         f"""DELETE FROM records WHERE id IN

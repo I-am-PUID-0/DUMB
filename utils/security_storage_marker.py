@@ -5,10 +5,11 @@ import stat
 from threading import Event
 
 SECURITY_MARKER = ".dumb-security-v1"
+PENDING_MARKER = ".dumb-security-initializing-v1"
 _relocated = Event()
 
 
-def has_security_marker(directory_fd):
+def _private_marker(directory_fd, name):
     """Only trust a private controller-owned marker beneath its private parent."""
     parent = os.fstat(directory_fd)
     if (
@@ -18,7 +19,7 @@ def has_security_marker(directory_fd):
     ):
         return False
     try:
-        marker = os.stat(SECURITY_MARKER, dir_fd=directory_fd, follow_symlinks=False)
+        marker = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
     except FileNotFoundError:
         return False
     return (
@@ -29,9 +30,25 @@ def has_security_marker(directory_fd):
     )
 
 
-def note_relocated():
-    """Keep a startup fault latched until the operator restores the store."""
+def has_security_marker(directory_fd):
+    return _private_marker(directory_fd, SECURITY_MARKER) or _private_marker(
+        directory_fd, PENDING_MARKER
+    )
+
+
+def unpublished(directory_fd):
+    """Only a private staging marker qualifies, never the directory name alone."""
+    return _private_marker(directory_fd, PENDING_MARKER) and not _private_marker(
+        directory_fd, SECURITY_MARKER
+    )
+
+
+def note_relocated(directory_fd):
+    """Preserve abandoned staging trees, but only latch established evidence."""
+    if unpublished(directory_fd):
+        return False
     _relocated.set()
+    return True
 
 
 def relocated():

@@ -506,6 +506,109 @@ class MonitoringTests(unittest.TestCase):
             with type(store)(self.root).transaction():
                 self.fail("Never adopt existing state at first use")
 
+    def test_abandoned_first_write_is_protected_but_not_an_active_installation(self):
+        from threading import Event
+        from utils import security_storage_marker as marker, user_management
+
+        # Simulate process loss after SQLite commit and before publication.
+        code = """import os,sys
+from contextlib import nullcontext
+from unittest.mock import patch
+from utils.security_monitor import Monitor
+from utils.security_policy import PRESETS
+m=Monitor(sys.argv[1],admission=nullcontext)
+with patch("utils.security_history.os.fsync",side_effect=lambda fd:os._exit(17)):
+    m.configure(PRESETS["standard"],"operator")
+"""
+        import subprocess, sys
+
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(self.root)], timeout=30, check=False
+        )
+        self.assertEqual(result.returncode, 17)
+        (residue,) = self.root.parent.glob(".security-init-*")
+        self.assertTrue((residue / marker.PENDING_MARKER).exists())
+        with patch.object(marker, "_relocated", Event()):
+            ok, error = user_management.chown_startup_directory(
+                str(self.root.parent),
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertFalse(marker.relocated())
+            restarted = self.create()
+            self.assertFalse(restarted.policy.enabled)
+            restarted.configure(PRESETS["standard"], "operator")
+            self.assertTrue(restarted.installation_id)
+        self.assertTrue((residue / "history.sqlite3").is_file())
+
+    def test_parent_sync_failure_keeps_the_verified_published_policy(self):
+        sync = os.fsync
+
+        def fail_parent(fd):
+            if os.path.samestat(os.fstat(fd), self.root.parent.stat()):
+                raise OSError("parent sync unavailable")
+            sync(fd)
+
+        with patch("utils.security_history.os.fsync", side_effect=fail_parent):
+            self.configure()
+            snapshot = self.monitor.overview()
+            self.assertTrue(snapshot["health"]["storage_sync_pending"])
+            self.assertTrue(snapshot["settings"]["audit"])
+        self.assertFalse(self.monitor.overview()["health"]["storage_sync_pending"])
+        self.monitor.configure(
+            PRESETS["minimal"],
+            "operator",
+            expected_installation_id=snapshot["installation_id"],
+            expected_revision=snapshot["revision"],
+        )
+        self.assertEqual(self.create().policy.profile, "minimal")
+
+    def test_pinned_identity_refuses_missing_and_different_stores(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        with patch.dict(
+            os.environ, DUMB_SECURITY_EXPECTED_INSTALLATION_ID=str(uuid4())
+        ):
+            with self.assertRaises(StorageChanged):
+                self.create()
+        with patch.dict(
+            os.environ,
+            DUMB_SECURITY_EXPECTED_INSTALLATION_ID=self.monitor.installation_id,
+        ):
+            self.assertEqual(
+                self.create().installation_id, self.monitor.installation_id
+            )
+            self.root.rename(self.root.with_name("missing"))
+            with self.assertRaises(StorageChanged):
+                self.create()
+            self.assertFalse(self.root.exists())
+
+    def test_rejection_eviction_stops_at_the_hard_limit(self):
+        self.configure(max_mb=10)
+        store = self.monitor.store
+        now = int(time.time())
+        with store.transaction() as db:
+            store.add(db, "findings", sample(), now)
+            store.audit(db, audit_row("login", "rejected", provider="unknown"), now)
+            with patch.object(
+                store,
+                "size",
+                side_effect=lambda con: (
+                    11
+                    if con.execute(
+                        "SELECT 1 FROM records WHERE status='unverified'"
+                    ).fetchone()
+                    else 9.8
+                )
+                * 1024
+                * 1024,
+            ):
+                store.prune(db, self.monitor.policy, now)
+        self.assertEqual(self.monitor.history(section="findings")["total"], 1)
+
     def test_initialization_never_overwrites_a_destination_created_during_commit(self):
         def replace(*_):
             self.root.mkdir()

@@ -696,6 +696,9 @@ class Monitor:
                         ).fetchone()
                     )
             health["evicted"] = self.store.evicted
+            health["storage_sync_pending"] = self.store.sync_pending
+            if self.store.sync_pending:
+                health["state"] = "degraded"
             health["backlog"] = len(self.queue)
             if self.policy.sensors:
                 last = health["sensor_last_seen"]

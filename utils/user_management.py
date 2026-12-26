@@ -3,6 +3,7 @@ from utils.global_logger import logger
 from utils.setup_storage import block_setup_storage
 from utils.security_storage_marker import (
     SECURITY_MARKER,
+    PENDING_MARKER,
     has_security_marker,
     note_relocated,
 )
@@ -263,7 +264,7 @@ def _repair_private_controller_tree(
         # Boot preflight also invokes this walker before the normal ownership
         # dispatcher. Never interpret relocated evidence as another tool's state.
         if has_security_marker(descriptor):
-            note_relocated()
+            note_relocated(descriptor)
             return
         info = inspect(descriptor, mount_id, relative)
         if silo_receipts and relative:
@@ -425,7 +426,7 @@ def _preserve_monitor_storage(path):
     fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
     try:
         if has_security_marker(fd):
-            note_relocated()
+            note_relocated(fd)
             return True
         return False
     finally:
@@ -600,7 +601,9 @@ def chown_recursive(
                 ):
                     dirs[:] = []
                     continue
-                if SECURITY_MARKER in files and _preserve_monitor_storage(root):
+                if (
+                    SECURITY_MARKER in files or PENDING_MARKER in files
+                ) and _preserve_monitor_storage(root):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -780,10 +783,14 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
             # A service owning the configuration parent can rename a private
             # directory. Check the opened object before changing any ownership.
             if has_security_marker(directory_fd):
-                note_relocated()
-                logger.error(
-                    "Relocated private security state was preserved. Review the monitoring store before restarting."
-                )
+                if note_relocated(directory_fd):
+                    logger.error(
+                        "Relocated private security state was preserved. Review the monitoring store before restarting."
+                    )
+                else:
+                    logger.warning(
+                        "An interrupted security initialization was preserved; it does not supersede the active policy."
+                    )
                 directories[:] = []
                 continue
             relative_root = os.path.relpath(current_root, directory)
