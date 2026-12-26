@@ -51,10 +51,46 @@ def refresh_requirements(record, payload):
                 or (isinstance(choice, str) and choice not in {"", "own"})
             )
         if selected is not None:
+            # The registry is optional by design. Old saved runs may have
+            # captured a selected row as a permanently required baseline.
+            if kind == "external_registry":
+                action["base_required"] = False
             base_required = action.setdefault(
                 "base_required", bool(action.get("required", True))
             )
             action["required"] = base_required or selected
+            if kind == "external_registry":
+                if not selected:
+                    if (
+                        action.get("execution") in {"planned", "waiting_input"}
+                        and action.get("deferred_by_user") is not True
+                        and action.get("verification") not in {"stale", "failed"}
+                        and not action.get("evidence")
+                    ):
+                        action.update(
+                            execution="not_applicable",
+                            verification="not_checked",
+                            missing_inputs=[],
+                            selection_not_applicable=True,
+                        )
+                elif (
+                    action.pop("selection_not_applicable", False)
+                    and action.get("execution") == "not_applicable"
+                ):
+                    action.update(
+                        execution=(
+                            "waiting_input"
+                            if action.get("automation") == "manual"
+                            else "planned"
+                        ),
+                        verification="not_checked",
+                        evidence=None,
+                        missing_inputs=[
+                            key
+                            for key in action.get("input_keys", [])
+                            if not values.get(key)
+                        ],
+                    )
     by_id = {a["id"]: a for a in record.get("actions", [])}
     for action in record.get("actions", []):
         kind = str(action.get("action") or "")
