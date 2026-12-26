@@ -369,6 +369,15 @@ class Processes(unittest.TestCase):
                     {"accounts"}, {"_lxc_guest": True}, {}, {}
                 )
 
+    def test_guest_scope_lost_before_inventory_rejects_narrow_sample(self):
+        source = self.inventory(docker=False)
+        collector = collectors.Collector()
+        self.addCleanup(collector.close)
+        with patch.object(collectors, "Inventory", return_value=source):
+            with self.assertRaises(BlockingIOError):
+                collector.collect({"accounts"}, {"_lxc_guest": True}, {}, {})
+        self.assertTrue(collector.files_changed())
+
     def test_posture_and_private_account_boundary(self):
         source = self.inventory(docker=False)
         with (
@@ -573,6 +582,33 @@ class Integrity(unittest.TestCase):
         executable.write_text("new release")
         self.source.executables["TV"] = str(executable)
         self.assertEqual(self.inspect("TV:executable")["rule"], "executable-integrity")
+
+    def test_transient_guest_scope_loss_reestablishes_integrity_watches(self):
+        self.source.lxc_guest = True
+        self.source.scan = lambda *_: []
+        self.inspect()
+        watcher = self.monitor._watcher
+        had_watches = watcher.fd >= 0
+        self.assertFalse(self.monitor.files_changed())
+        with (
+            patch.object(collectors, "Inventory", return_value=self.source),
+            patch.object(collectors, "lxc_guest_available", side_effect=[False, True]),
+        ):
+            with self.assertRaises(BlockingIOError):
+                self.monitor.collect({"processes"}, {"_lxc_guest": True}, {}, {})
+            self.assertEqual(watcher.fd, -1)
+            # Scope has recovered at the next poll; no scheduler scope change
+            # or new file event will signal that the watches were dropped.
+            self.monitor.collect({"processes"}, {"_lxc_guest": True}, {}, {})
+        self.assertTrue(self.monitor.files_changed())
+        self.monitor._integrity({}, self.source, self.previous)
+        self.assertTrue(self.monitor.files_changed())
+        self.monitor.committed()
+        self.assertFalse(self.monitor.files_changed())
+        if had_watches:
+            self.assertGreaterEqual(watcher.fd, 0)
+            self.app.write_bytes(b"new")
+            self.assertTrue(self.monitor.files_changed())
 
     def test_watcher_loss_causes_resynchronization_and_close(self):
         self.inspect()

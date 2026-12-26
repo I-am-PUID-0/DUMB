@@ -112,9 +112,71 @@ class MonitoringTests(unittest.TestCase):
             self.assertFalse(self.collector.collect.call_args.args[1]["_lxc_guest"])
             self.assertFalse(manager.overview()["inventory"]["accounts"])
             self.assertIn("unavailable", manager.overview()["coverage"]["scope"])
-            self.assertEqual(manager.history(section="accounts")["total"], 1)
+            self.assertEqual(
+                manager.history(section="accounts", status="last observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 0
+            )
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.data["accounts"] = [sample("guest-user", user="example")]
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="processes", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="processes", status="last observed")["total"], 2
+            )
             manager.configure(PRESETS["disabled"], "operator")
             self.assertFalse(manager.policy.lxc_guest)
+
+    def test_guest_loss_before_commit_retires_history_and_discards_batch(self):
+        manager = self.monitor
+        self.data["accounts"] = [sample("guest-user")]
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        self.data["accounts"] = [sample("uncommitted")]
+        with patch(
+            "utils.security_monitor.lxc_guest_available", side_effect=[True, False]
+        ):
+            self.scan()
+        self.assertFalse(manager.inventory)
+        self.assertFalse(manager.record_ids)
+        self.assertEqual(manager.history(status="observed")["total"], 0)
+        [account] = manager.history(section="accounts")["items"]
+        self.assertEqual(
+            (account["key"], account["status"]), ("guest-user", "last observed")
+        )
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.data["accounts"] = [sample("guest-user")]
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+
+    def test_guest_scope_retirement_retries_after_backup_hold(self):
+        manager = self.monitor
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+        with (
+            patch("utils.security_monitor.lxc_guest_available", return_value=False),
+            patch.object(manager, "admission", side_effect=BlockingIOError),
+            self.assertRaises(BlockingIOError),
+        ):
+            manager.tick()
+        self.assertFalse(manager.inventory)
+        self.assertFalse(manager.watch_guest)
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            manager.tick()
+        for status in ("observed", "last observed"):
+            self.assertEqual(
+                manager.history(section="processes", status=status)["total"], 1
+            )
 
     def test_scope_consent_is_revision_bound_and_legacy_policy_remains_readable(self):
         with patch("utils.security_monitor.lxc_guest_available", return_value=True):

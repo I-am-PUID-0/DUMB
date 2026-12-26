@@ -143,6 +143,7 @@ class Monitor:
         self.coverage = {}
         self.due = {}
         self.record_ids = {}
+        self.retirement_pending = False
         self.queue = deque(maxlen=512)
         self.failures = deque(maxlen=5)
         self.rate = deque(maxlen=120)
@@ -179,9 +180,7 @@ class Monitor:
                             "SELECT key,value FROM metadata WHERE key IN ('integrity','accounts')"
                         )
                     }
-                    db.execute(
-                        "UPDATE records SET status='last observed' WHERE status='observed'"
-                    )
+                    self._retire_observations(db)
             self._schedule()
             self.loaded = True
 
@@ -248,7 +247,30 @@ class Monitor:
             self.store.prune(db, self.policy, now)
             self.pruned_at = now
 
-    def _clear(self):
+    @staticmethod
+    def _retire_observations(db):
+        db.execute("UPDATE records SET status='last observed' WHERE status='observed'")
+
+    def _set_scope(self, guest):
+        # Drop the old view immediately, even during a backup hold. Don't
+        # admit new observations until the old ones have been retired on disk.
+        if guest != self.guest_active:
+            self._clear(retire=True)
+            self.guest_active = guest
+        if self.watch_guest != guest:
+            # Close stale watches even if storage or the next integrity
+            # scan is deferred. A manual scan may still own the collector.
+            with self.scan_lock:
+                self.collector.close()
+                self.watch_guest = guest
+        if self.retirement_pending:
+            with self.admission(), self.store.transaction() as db:
+                self._retire_observations(db)
+            self.retirement_pending = False
+
+    def _clear(self, *, retire=False):
+        if retire and self.record_ids:
+            self.retirement_pending = True
         self.generation += 1
         self.integrity_retry = 0
         self.watch_pending = False
@@ -307,9 +329,7 @@ class Monitor:
                 installation_id = db.execute(
                     "SELECT value FROM metadata WHERE key='installation_id'"
                 ).fetchone()[0]
-                db.execute(
-                    "UPDATE records SET status='last observed' WHERE status='observed'"
-                )
+                self._retire_observations(db)
                 if policy.audit or previous.audit:
                     self.store.add(
                         db,
@@ -334,6 +354,7 @@ class Monitor:
             self.store.identity = installation_id
             self.store.revision = revision
             self.policy = policy
+            self.retirement_pending = False
             self._clear()
             self.loaded = True
             self._schedule()
@@ -373,7 +394,7 @@ class Monitor:
                         with self.lock:
                             if not self.suspended:
                                 self.suspended = True
-                                self._clear()
+                                self._clear(retire=True)
                                 self.collector.close()
                             self._drain()
                             self.health["state"] = "suspended"
@@ -404,11 +425,7 @@ class Monitor:
             if not policy.enabled:
                 return
             guest = policy.lxc_guest and lxc_guest_available()
-            if guest != self.guest_active:
-                # A snapshot from a broader scope must not survive a lost
-                # boundary or be joined to a narrower sample after recovery.
-                self._clear()
-                self.guest_active = guest
+            self._set_scope(guest)
             generation = self.generation
             due = {
                 s
@@ -424,11 +441,6 @@ class Monitor:
                 **self.reference,
             }
         with self.scan_lock:
-            if self.watch_guest != guest:
-                # Drop old guest watches even if the next integrity scan has
-                # been deferred until a configured maintenance hour.
-                self.collector.close()
-                self.watch_guest = guest
             if not policy.integrity_sec:
                 self.collector.close()
             else:
@@ -459,8 +471,7 @@ class Monitor:
             if self.stop.is_set() or generation != self.generation or not self.auth():
                 return
             if guest and not lxc_guest_available():
-                self._clear()
-                self.collector.close()
+                self._set_scope(False)
                 return
             with self.admission(), self.store.transaction() as db:
                 ids = self.record_ids.copy()

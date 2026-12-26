@@ -625,6 +625,13 @@ class Collector:
                 issues.add("some executable targets not observed")
         return rows, _coverage(issues)
 
+    def _reject_guest_batch(self):
+        # A transient loss may recover before the scheduler next checks
+        # scope. Keep a rescan pending until rebuilt watches are committed.
+        self.close()
+        self._watch_lost = True
+        raise BlockingIOError("Guest scope changed during collection")
+
     def collect(self, sections, config, managed, previous):
         coverage = {}
         result = {"coverage": coverage}
@@ -635,9 +642,9 @@ class Collector:
                 "Dedicated LXC: guest processes and local accounts, not the Proxmox host"
             )
         elif config.get("_lxc_guest"):
-            coverage["scope"] = (
-                "Guest boundary unavailable: controller descendants only"
-            )
+            # The scheduler already selected guest scope. Do not merge a
+            # narrower sample into it if evidence vanished in between.
+            self._reject_guest_batch()
 
         def old(section):
             return {item["key"]: item for item in previous.get(section, [])}
@@ -689,9 +696,7 @@ class Collector:
                     {"external reachability and TLS termination unknown"}
                 )
         if guest and not lxc_guest_available():
-            # Discard rather than persist a mixed-scope batch.
-            self.close()
-            raise BlockingIOError("Guest scope changed during collection")
+            self._reject_guest_batch()
         for section in sections:
             if len(result[section]) > MAX_ROWS:
                 result[section] = result[section][:MAX_ROWS]
