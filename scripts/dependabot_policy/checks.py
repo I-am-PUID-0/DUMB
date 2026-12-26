@@ -253,9 +253,15 @@ def _codeql(repo, root, pr, checks, get):
     )
 
 
-def blockers(repo: str, pr: dict, get, graphql) -> list[str]:
-    """Require complete, exact-head evidence. API errors propagate to the caller."""
-    if pr["mergeable"] is not True or pr["mergeable_state"] != "clean":
+def blockers(repo: str, pr: dict, get, graphql, *, planning=False) -> list[str]:
+    """Collect evidence. A read-only nomination never authorizes the squash."""
+    # The read-only Actions identity cannot update an owner-controlled branch.
+    # A blocked status alone does not tell us why. Only a conflict-free head
+    # with the actual update restriction may proceed to a separate owner check.
+    provisional = planning and pr["mergeable_state"] == "blocked"
+    if pr["mergeable"] is not True:
+        return ["GitHub conflict or undetermined mergeability"]
+    if not provisional and pr["mergeable_state"] != "clean":
         return ["GitHub merge state not clean"]
     reasons = review_blockers(repo, pr, graphql)
     if reasons:
@@ -270,6 +276,7 @@ def blockers(repo: str, pr: dict, get, graphql) -> list[str]:
     if (
         not rules
         or len(rules) >= 100
+        or (provisional and not any(rule["type"] == "update" for rule in rules))
         or not any(rule["type"] == "required_status_checks" for rule in rules)
         or any(
             rule["type"]

@@ -60,10 +60,10 @@ def refresh_message(head):
     return f"@dependabot rebase\n\n<!-- dependabot-maintenance:{head} -->"
 
 
-def validate_action(repo, pr, action, base, api):
+def validate_action(repo, pr, action, base, api, *, planning=False):
     if action == "merge":
         require(pr["base"]["sha"] == base, "PR base not current")
-        reasons = checks.blockers(repo, pr, api.get, api.graphql)
+        reasons = checks.blockers(repo, pr, api.get, api.graphql, planning=planning)
     else:
         reasons = checks.review_blockers(repo, pr, api.graphql)
         message = refresh_message(pr["head"]["sha"])
@@ -99,7 +99,11 @@ def plan(repo, base, api):
             require(pr["number"] == number, "PR identity changed")
             candidate = classify(repo, pr, api.get)
             action = "merge" if candidate.parent == base else "rebase"
-            validate_action(repo, pr, action, base, api)
+            if action == "merge" and pr["mergeable_state"] == "blocked":
+                report(
+                    f"- #{number}: read-only identity reports blocked; checking independent evidence"
+                )
+            validate_action(repo, pr, action, base, api, planning=True)
             decisions.append(
                 dict(
                     action=action,
@@ -114,7 +118,12 @@ def plan(repo, base, api):
             changes = ", ".join(
                 f"{name} {old} → {new}" for name, old, new in candidate.changes
             )
-            report(f"- #{number}: eligible for {action} ({changes})")
+            status = (
+                "merge candidate pending owner checks"
+                if action == "merge"
+                else "eligible for rebase"
+            )
+            report(f"- #{number}: {status} ({changes})")
         except Manual as exc:
             report(f"- #{number}: held — {exc}")
         except (
@@ -166,7 +175,10 @@ def apply(repo, base, decision, api, writer):
     )
 
     def reread():
-        pr = api.get(f"{root}/pulls/{number}")
+        # Only the verified writer can confirm its own merge eligibility.
+        # Keep PR file parsing, reviews, CI, rules and scans on the reader.
+        reader = writer if action == "merge" else api
+        pr = reader.get(f"{root}/pulls/{number}")
         identity(repo, pr)
         require(pr["number"] == number and pr["head"]["sha"] == head, "PR head changed")
         if action == "merge":
@@ -174,7 +186,7 @@ def apply(repo, base, decision, api, writer):
                 pr["base"]["sha"] == base
                 and pr["mergeable"] is True
                 and pr["mergeable_state"] == "clean",
-                "merge state changed",
+                "owner merge state not clean or base changed",
             )
         return pr
 
