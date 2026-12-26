@@ -229,6 +229,28 @@ test('preview checks both numbered views without writing; sync does not depend o
   assert.deepEqual(writes, []);
 });
 
+test('preview reports missing and partially installed views without changing either', async () => {
+  const { run, api, views, writes } = fixture();
+  await run();
+  const preview = async () => {
+    const reports = [];
+    await setup(api, false, line => reports.push(line), true);
+    return reports;
+  };
+  writes.length = 0;
+  const review = views.pop();
+  let reports = await preview();
+  assert.ok(reports.includes('Coordination: Requirements status visible'));
+  assert.ok(reports.includes('Review queue: view missing; run owner setup'));
+  views[0].name = 'DUMB setup pending: Coordination';
+  reports = await preview();
+  assert.ok(reports.includes('Coordination: setup incomplete; run owner setup'));
+  assert.ok(reports.includes('Review queue: view missing; run owner setup'));
+  views.push({ ...review, name: 'Coordination' });
+  await assert.rejects(preview(), /Ambiguous managed project view/);
+  assert.deepEqual(writes, []);
+});
+
 test('positioned fallback accepts only the original managed order and never retries a mutation', async () => {
   const { run, api, views, writes, columns } = fixture();
   const { fields } = await run();

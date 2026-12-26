@@ -208,8 +208,12 @@ export async function setup(api, provision, report, inspectViews = false) {
     const staging = 'DUMB setup pending: ' + name;
     const candidates = snapshot => snapshot.views.nodes.filter(v => v.name === name || v.name === staging);
     const matches = candidates(board);
-    if (provision && matches.length > 1) throw Error('Ambiguous managed project view');
+    if ((provision || inspectViews) && matches.length > 1) throw Error('Ambiguous managed project view');
     let view = matches.find(v => v.name === name);
+    if (!provision && inspectViews && !view) {
+      report(name + (matches.length ? ': setup incomplete; run owner setup' : ': view missing; run owner setup'));
+      continue;
+    }
     if (view && provision) {
       await addRequirementsColumn(api, board.id, view, fields);
     } else if (view && inspectViews) {
