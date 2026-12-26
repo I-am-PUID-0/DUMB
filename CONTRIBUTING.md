@@ -34,6 +34,140 @@ backups, migrations, destructive operations or privileged workflows. Use private
 reporting for suspected vulnerabilities. Keep credentials and personal data
 out of issues, logs and examples.
 
+### Requirements and permission to start
+
+For a tracked contribution, read the issue before editing and before handing
+off. The maintainer publishes technical requirements there. The project
+summarizes the decision; it is not an access control or a source of merge
+permission. If a comment and the board disagree, pause and check the issue
+with the maintainer. Do not start from a claim or a published brief alone.
+
+| Requirements status | Meaning |
+| --- | --- |
+| Pending requirements | Scope has not been published, is on hold, or cannot currently be confirmed. |
+| Requirements published | Read the brief and flag conflicts. Wait for explicit permission to code. |
+| Approved for development | The owner cleared the current claim for this brief only. |
+| Changes requested | Address the stated concern before proceeding. This is not acceptance. |
+| Accepted | The approved scope has current independent verification, maintainer acceptance and successful CI on all linked ready PRs. This does not merge or release anything. |
+
+**Owner publication:** write a new, manually reviewed issue comment in
+this format. Use technical content only. Do not copy conversations, logs,
+private findings, identifiers, names, mentions, contact details, credentials
+or deployment information. Use synthetic examples. The register never sends
+a message or republishes the requirements body. GitHub displays the account
+that posted the comment; notification delivery depends on subscription
+settings. Check the issue directly rather than relying on email.
+
+```markdown
+## Maintainer requirements
+
+Requirements published. Wait for explicit approval before coding.
+
+### Scope
+Describe the bounded change and exclusions.
+
+### Acceptance criteria
+- State observable results and tests, including failures.
+```
+
+**Owner decisions:** after checking the brief and each active claim, post a
+separate issue comment. Use the numeric suffix after `#issuecomment-`
+in each reviewed comment's permalink, not the issue number or user ID.
+For approval, list all active claim comment numbers in increasing order,
+comma-separated without spaces. Only the owner can issue this decision.
+
+```text
+Requirements decision: Approved for development
+Brief: 123456
+Claims: 123450
+```
+
+To hold work, use only the first two lines, replacing the decision with
+`Changes requested` or `Pending requirements`. Publish a new brief for
+changed scope. Use a fresh claim comment rather than editing one in place.
+An edited claim cannot be cleared. Do not edit or delete commands to
+change a decision. New or edited requirements, changed claims and
+incomplete discussions require fresh confirmation.
+
+**Replacing a cleared claim:** stop work first. The owner must post a hold
+on the current brief and confirm the hold on the board **before** the
+contributor releases or replaces the claim. Verify that **Requirements
+status** shows the hold and **Requirements source** has reached at least
+the hold's comment number (inspect the item's fields, not just the view).
+Then post the replacement and wait for a new decision naming the exact
+active claim comments. Never treat the old decision as permission for a
+different scope.
+
+The register reads snapshots, not a complete event history. It remembers
+observed replacements, but cannot detect a comment created and deleted or
+edited into unrelated text between reads. Such a comment cannot replace a
+cleared scope or transfer its approval. If a change was attempted without
+a confirmed hold, stop, notify the maintainer on the issue and complete
+the hold procedure before resuming. Do not post private details.
+
+A comment cannot declare acceptance. The maintainer records **Reviewed
+revision** matching **Revision**, **Verification: Passed** and
+**Maintainer review: Accepted**
+after independent review. New revisions invalidate that evidence.
+
+The register uses roles rather than repeating account names. Read the
+issue for who claimed a task. Owner-reviewed technical summaries are separate
+from claim text; an issue without a summary points back to the claim. The
+normal issue, delivery and review workflows remain independent.
+
+#### Operating the register
+
+Before migration, review the entire roster and plan and validate them with
+`configuration()` in `scripts/coordination.mjs`. Plan summaries are public.
+Use short technical text starting with an ASCII letter or digit, at most
+850 characters. Use spaces and simple punctuation; replace slashes (for
+example, use “UI and API”), links, dotted names, mentions, long digit
+strings and private details. The format check does not replace human review.
+
+Before deployment, copy the reviewed `COORDINATION_ACTORS` (comma-separated
+numeric account IDs) and `COORDINATION_PLAN` (technical scope mapping) from
+Actions variables into **repository Actions secrets with the same names**.
+Both settings must be nonempty. For a new installation or an existing one
+with missing variables, use the owner's numeric account ID for an absent
+roster and `{}` for an absent plan. Never replace a populated value with
+a default. Do not paste values into logs or PRs. These settings grant no
+access. The register reads only the encrypted copies; update them when
+the roster or plan changes.
+
+After integration, use **Coordination register** on the default branch:
+
+1. On an existing board, run **preview** first and review the proposed
+   changes. A new board may need setup before preview can run.
+2. Run **setup** on new and existing boards when either requirements
+   field or a view column is missing. This is a write operation: it adds
+   missing fields and views and immediately reconciles cards and eligible
+   issue statuses.
+3. Check both views and the source issues. Run **preview** again and then
+   **sync** to verify convergence. Investigate unconfirmed writes in the
+   run summary even when other cards succeeded.
+
+Requirements source records only a public comment number, not the account
+or comment body. A withdrawal takes effect before progress recovery. If
+the register has withdrawn clearance, confirm the scope and post a fresh
+decision; never clear the checkpoint to restore a prior grant.
+
+For rollback, pause the register and let active writes finish. A code
+rollback alone cannot revoke a project field.
+
+1. Check the source issues as well as the badges. Post an owner hold
+   (**Pending requirements**) for each outstanding grant. Verify the
+   unedited owner comment and its reference to the current brief.
+2. While paused, set each affected card to **Pending requirements** and
+   record the validated hold's comment number in **Requirements source**
+   if the field is blank or lower. Never decrease a checkpoint. Re-read
+   both fields to confirm the withdrawal, even if the badge was already
+   pending. If the source is invalid or either write fails, keep the
+   register paused and reconcile the affected issue before proceeding.
+3. Preserve both fields and their values. Hide both columns on both views
+   and confirm no obsolete approvals remain visible. Do not resume an
+   older version that logs unprotected configuration. On redeployment,
+   preview first, run setup and require fresh decisions for withdrawn grants.
+
 ## Handoff to the maintainer
 
 Open a draft for early coordination. Focused tests are useful while iterating;

@@ -65,8 +65,16 @@ jobs:
         env:
           RESUME_PROGRESS: ${{ inputs.resume_progress }}
           MODE: ${{ inputs.mode || 'sync' }}
-          COORDINATION_ACTORS: ${{ vars.COORDINATION_ACTORS }}
-          COORDINATION_PLAN: ${{ vars.COORDINATION_PLAN }}
+          # Keep the roster and raw plan out of the runner's public step header.
+          # These are encrypted settings, not additional access tokens.
+          COORDINATION_ACTORS: ${{ secrets.COORDINATION_ACTORS }}
+          COORDINATION_PLAN: ${{ secrets.COORDINATION_PLAN }}
           DUMB_ISSUES_TOKEN: ${{ github.token }}
           PROJECT_VOTES_TOKEN: ${{ secrets.PROJECT_VOTES_TOKEN }}
-        run: node scripts/coordination-board.mjs "$MODE"
+        run: |
+          # Missing settings must not look like every contributor withdrawing.
+          if [[ -z "$COORDINATION_ACTORS" || -z "$COORDINATION_PLAN" ]]; then
+            echo "::error::Register configuration missing. No board changes attempted."
+            exit 1
+          fi
+          node scripts/coordination-board.mjs "$MODE"

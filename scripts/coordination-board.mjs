@@ -4,26 +4,31 @@ import { createHash } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { request } from './community.mjs';
 import { proposal, publish, readBatch } from './coordination-status.mjs';
-import { bases, owner, configuration, discover, record, progress, references } from './coordination.mjs';
+import { bases, owner, configuration, discover, discussionUnchanged, record, progress, references } from './coordination.mjs';
+import { requirementsOptions, requirementsStatus } from './coordination-requirements.mjs';
 
+const requirementsField = 'Requirements status';
+const sourceField = 'Requirements source'; // public comment number, never the account ID
 const selections = {
+  [requirementsField]: requirementsOptions,
   Coordination: ['Planning', 'Claimed', 'Draft', 'Review', 'Overlap', 'Needs issue', 'Recheck', 'Inactive'],
   Risk: ['Low', 'Medium', 'High', 'Critical'],
   Verification: ['Pending', 'Partial', 'Passed', 'Failed'],
   'Maintainer review': ['Pending', 'Changes requested', 'Accepted'],
 };
-const textFields = ['Contributor', 'Component', 'Work scope', 'Affected repositories',
+const textFields = [sourceField, 'Contributor', 'Component', 'Work scope', 'Affected repositories',
   'Acceptance criteria', 'Dependencies', 'Active PRs', 'Revision', 'Potential overlap',
   'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision', 'Handoff PRs'];
 const views = [
   ['Coordination', 'is:open has:contributor -coordination:Inactive',
-    ['Title', 'Contributor', 'Component', 'Work scope', 'Coordination', 'Status', 'Risk',
+    ['Title', 'Contributor', 'Component', 'Work scope', 'Coordination', requirementsField, 'Status', 'Risk',
       'Affected repositories', 'Active PRs', 'Potential overlap', 'Dependencies', 'Acceptance criteria']],
   ['Review queue', 'is:open has:contributor -coordination:Inactive,Planning,Claimed',
     ['Title', 'Contributor', 'Risk', 'Verification', 'Maintainer review', 'Hosted CI',
-      'Coordination', 'Active PRs', 'Revision', 'Reviewed revision', 'Acceptance criteria', 'Potential overlap']],
+      'Coordination', requirementsField, 'Active PRs', 'Revision', 'Reviewed revision', 'Acceptance criteria', 'Potential overlap']],
 ];
-const colors = { Low: 'GREEN', Medium: 'YELLOW', High: 'ORANGE', Critical: 'RED',
+const colors = { 'Requirements published': 'BLUE', 'Approved for development': 'GREEN',
+  Low: 'GREEN', Medium: 'YELLOW', High: 'ORANGE', Critical: 'RED',
   Failed: 'RED', Passed: 'GREEN', Accepted: 'GREEN', Overlap: 'ORANGE', 'Changes requested': 'RED' };
 const metadata = `query Registry($login:String!){
   user(login:$login){projectV2(number:7){
@@ -32,7 +37,7 @@ const metadata = `query Registry($login:String!){
       ...on ProjectV2FieldCommon{id name dataType}
       ...on ProjectV2SingleSelectField{options{id name}}
     }}
-    views(first:100){pageInfo{hasNextPage} nodes{id name filter number}}
+    views(first:100){pageInfo{hasNextPage} nodes{id name filter number layout updatedAt}}
   }}
 }`;
 const createField = `mutation Field($input:CreateProjectV2FieldInput!){
@@ -43,6 +48,17 @@ const createView = `mutation View($input:CreateProjectV2ViewInput!){
 }`;
 const filterView = `mutation Filter($input:UpdateProjectV2ViewInput!){
   updateProjectV2View(input:$input){projectV2View{id name number filter}}
+}`;
+const viewColumns = `query Columns($id:ID!){
+  node(id:$id){...on ProjectV2View{
+    id name number layout updatedAt filter project{id}
+    configuration{visibleFields(first:100){
+      totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id}}
+    }}
+  }}
+}`;
+const updateColumns = `mutation Columns($input:UpdateProjectV2ViewInput!){
+  updateProjectV2View(input:$input){projectV2View{id}}
 }`;
 const rowData = `id isArchived updatedAt
   content{__typename ...on Issue{id number state repository{nameWithOwner}}
@@ -67,46 +83,121 @@ const clear = `mutation Clear($input:ClearProjectV2ItemFieldValueInput!){
   clearProjectV2ItemFieldValue(input:$input){projectV2Item{id}}
 }`;
 
+async function readColumns(api, project, view) {
+  const { node } = await api(viewColumns, { id: view.id });
+  const page = node?.configuration?.visibleFields;
+  const ids = page?.nodes?.map(field => field?.id);
+  if (!node || node.project?.id !== project || node.id !== view.id ||
+      node.name !== view.name || node.number !== view.number || node.filter !== view.filter ||
+      node.layout !== 'TABLE_LAYOUT' || node.layout !== view.layout ||
+      !node.updatedAt || page?.pageInfo?.hasNextPage !== false || !ids?.length ||
+      page.totalCount !== ids.length || new Set(ids).size !== ids.length ||
+      ids.some(id => typeof id !== 'string' || !id)) {
+    throw Error('Incomplete or changed project view; check columns before retrying setup');
+  }
+  return { ids, updatedAt: node.updatedAt };
+}
+
+// GitHub replaces the entire column list; never reconstruct a live view from defaults.
+async function addRequirementsColumn(api, project, view, fields) {
+  const read = () => readColumns(api, project, view);
+  const before = await read();
+  const id = fields[requirementsField].id;
+  if (before.ids.includes(id)) return;
+  const visibleFieldIds = [...before.ids];
+  const anchor = visibleFieldIds.indexOf(fields.Coordination.id);
+  visibleFieldIds.splice(anchor < 0 ? visibleFieldIds.length : anchor + 1, 0, id);
+  // View writes have no compare-and-set. Recheck the snapshot; do not retry
+  // a conflicting write and never send a filter, layout, sort or grouping.
+  if (before.updatedAt !== view.updatedAt || !isDeepStrictEqual(await read(), before)) {
+    throw Error('Project view changed; refresh before retrying setup');
+  }
+  await api(updateColumns, { input: { viewId: view.id, configuration: { visibleFieldIds } } });
+  if (!isDeepStrictEqual((await read()).ids, visibleFieldIds)) {
+    throw Error('Unconfirmed project column change; inspect the view before retrying setup');
+  }
+}
+
 export async function setup(api, provision, report) {
   const read = async () => {
     const data = await api(metadata, { login: owner });
     const board = data.user?.projectV2;
-    if (!board?.public || !board.viewerCanUpdate || board.fields.pageInfo.hasNextPage ||
-        board.views.pageInfo.hasNextPage) throw Error('Expected editable public project 7 with complete metadata');
+    if (!board?.id || !board.public || !board.viewerCanUpdate ||
+        board.fields?.pageInfo?.hasNextPage !== false || board.views?.pageInfo?.hasNextPage !== false ||
+        !Array.isArray(board.fields.nodes) || !Array.isArray(board.views.nodes) ||
+        board.fields.nodes.some(field => !field?.id) || board.views.nodes.some(view => !view?.id)) {
+      throw Error('Expected editable public project 7 with complete metadata');
+    }
     return board;
   };
   let board = await read();
-  for (const name of [...textFields, ...Object.keys(selections)]) {
-    const dataType = selections[name] ? 'SINGLE_SELECT' : 'TEXT';
-    const field = board.fields.nodes.find(f => f.name === name);
-    if (field) {
-      if (field.dataType !== dataType || selections[name]?.some(v => !field.options.some(o => o.name === v))) {
-        throw Error('Unexpected project field definition: ' + name);
-      }
-    } else if (provision) {
+  const lookup = name => {
+    const matches = board.fields.nodes.filter(f => f.name === name);
+    const field = matches[0];
+    if (!field) return;
+    const options = selections[name];
+    if (matches.length > 1 || field.dataType !== (options ? 'SINGLE_SELECT' : 'TEXT') ||
+        options?.some(value => field.options?.filter(o => o.name === value && o.id).length !== 1)) {
+      throw Error('Unexpected project field definition: ' + name);
+    }
+    return field;
+  };
+  const names = [...textFields, ...Object.keys(selections)];
+  for (const name of names.filter(name => !lookup(name))) {
+    if (provision) {
+      const dataType = selections[name] ? 'SINGLE_SELECT' : 'TEXT';
       const singleSelectOptions = selections[name]?.map(value => ({
         name: value, description: '', color: colors[value] || 'GRAY',
       }));
       await api(createField, { input: { projectId: board.id, name, dataType, singleSelectOptions } });
       report('Created ' + name);
+    } else if (name === requirementsField || name === sourceField) {
+      report('Run owner setup to enable Requirements status; continuing existing coordination');
     } else {
       throw Error('Run owner setup first: ' + name);
     }
   }
-  if (provision) board = await read();
+  if (provision) {
+    const project = board.id;
+    board = await read();
+    if (board.id !== project || names.some(name => !lookup(name))) {
+      throw Error('Unconfirmed project fields; inspect before retrying setup');
+    }
+  }
   const fields = Object.fromEntries(board.fields.nodes.filter(f => f.name).map(f => [f.name, f]));
   for (const [name, filter, visible] of views) {
-    let view = board.views.nodes.find(v => v.name === name);
-    if (!view && provision) {
+    // Creation cannot set a filter. Use a reserved name until both final name
+    // and filter can be set together. A blank filter on a final view is manual.
+    const staging = 'DUMB setup pending: ' + name;
+    const candidates = snapshot => snapshot.views.nodes.filter(v => v.name === name || v.name === staging);
+    const matches = candidates(board);
+    if (provision && matches.length > 1) throw Error('Ambiguous managed project view');
+    let view = matches.find(v => v.name === name);
+    if (view && provision) {
+      await addRequirementsColumn(api, board.id, view, fields);
+    } else if (provision) {
       const visibleFieldIds = visible.map(n => fields[n].id);
-      const result = await api(createView, { input: { projectId: board.id, name,
-        layout: 'TABLE_LAYOUT', configuration: { visibleFieldIds } } });
-      view = result.createProjectV2View.projectV2View;
+      let pending = matches[0];
+      if (!pending) {
+        const result = await api(createView, { input: { projectId: board.id, name: staging,
+          layout: 'TABLE_LAYOUT', configuration: { visibleFieldIds } } });
+        pending = result.createProjectV2View.projectV2View;
+      }
+      const snapshot = await read();
+      const [latest, other] = candidates(snapshot);
+      if (snapshot.id !== board.id || other || !latest || latest.id !== pending.id ||
+          latest.name !== staging || latest.filter) throw Error('Unexpected pending project view');
+      const columns = await readColumns(api, board.id, latest);
+      if (columns.updatedAt !== latest.updatedAt || !isDeepStrictEqual(columns.ids, visibleFieldIds)) {
+        throw Error('Changed pending project view; check before retrying setup');
+      }
+      const result = await api(filterView, { input: { viewId: latest.id, name, filter } });
+      view = result.updateProjectV2View?.projectV2View;
+      if (view?.id !== latest.id || view.name !== name || view.filter !== filter) {
+        throw Error('Unconfirmed project view installation; inspect before retrying setup');
+      }
     }
-    if (view && !view.filter && provision) {
-      await api(filterView, { input: { viewId: view.id, filter } });
-    }
-    if (view) report(name + ': https://github.com/users/' + owner + '/projects/7/views/' + view.number);
+    if (view) report(name + ': view ' + view.number);
   }
   return { project: board.id, fields };
 }
@@ -181,12 +272,16 @@ export function changes(group, current, maintainer, stale = []) {
   // Include the effective manual values, not merely the ownership bits.
   const criteria = manual.map(name => desired[name] ?? current[name] ?? '');
   desired.Revision = createHash('sha256').update(JSON.stringify([desired.Revision, criteria])).digest('hex');
-  const revised = current.Revision !== desired.Revision || current.Contributor !== desired.Contributor ||
-    intent !== current['Scope fingerprint'];
+  // Revision already covers claim identities and linked PRs. Migrating a
+  // display name to a role alone must not erase current manual evidence.
+  const revised = current.Revision !== desired.Revision || intent !== current['Scope fingerprint'];
   for (const name of ['Verification', 'Maintainer review']) {
     const positive = ['Accepted', 'Passed'].includes(current[name]);
     if (revised || stale.includes(name) || !current[name] ||
         (positive && current['Reviewed revision'] !== desired.Revision)) result[name] = 'Pending';
+  }
+  if (!group.issue.pull_request) {
+    desired[requirementsField] = requirementsStatus(group, { ...current, ...result }, desired.Revision, stale);
   }
   if (current['Scope fingerprint'] !== intent || JSON.parse(intent).some(pair => pair?.length === 2)) result['Scope fingerprint'] = intent;
   for (const [name, value] of Object.entries(desired)) {
@@ -308,12 +403,25 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       return false;
     }
   };
+  // A rejected read is not permission to write from the old snapshot. Keep
+  // that card deferred even if a later recovery step would read it again.
+  const unreadable = new Set();
   const fresh = async id => {
-    const { node } = await api(readItem, { id });
+    if (unreadable.has(id)) return;
+    let response;
+    try {
+      response = await api(readItem, { id });
+    } catch {
+      unreadable.add(id);
+      report('Card read unavailable; deferring this item until the next sync');
+      return;
+    }
+    const { node } = response;
     if (node?.project?.id !== project || node.isArchived || node.content?.state !== 'OPEN') return;
     return node;
   };
   const write = async (itemId, name, value) => {
+    if (!apply) throw Error('Unexpected project mutation during preview');
     const field = fields[name];
     if (!field?.id || name === 'Status') throw Error('Not a writable register field: ' + name);
     const input = { projectId: project, itemId, fieldId: field.id };
@@ -330,6 +438,14 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       input.value = { text: value };
     }
     await api(change, { input });
+  };
+
+  // Source reads may reject instead of returning false. Neither case confirms
+  // permission. Do not expose an upstream exception or drop other proposals.
+  const confirmed = async (validate, source) => {
+    if (!validate) return true;
+    try { return await validate(source) === true; }
+    catch { return false; }
   };
 
   // Retire orphaned cards (including standalone PRs that acquired a tracking
@@ -366,21 +482,114 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       report(id + ': preserving card until tracking issue is ready');
       continue;
     }
+    let item = rows.get(issue.node_id);
+    const positive = value => ['Approved for development', 'Accepted'].includes(value);
+    const sourceOK = () => confirmed(config.validate, group);
+    const discussionOK = () => confirmed(config.validateDiscussion, issue);
+    // Never retry an ambiguous mutation in this run. Continue independent
+    // receipt and progress work only from the exact before or after image.
+    // True means the snapshot is known, not necessarily that the edit landed.
+    const deferred = new Set();
+    const writeRequirement = async (field, value, expected) => {
+      if (deferred.has(field)) return false;
+      try {
+        await write(item.id, field, value);
+      } catch {
+        deferred.add(field);
+        report(id + ': requirements write unconfirmed; inspect the card before the next sync');
+        const latest = await fresh(item.id);
+        if (latest?.content.id !== issue.node_id) return false;
+        const actual = values(latest);
+        if (isDeepStrictEqual(actual, expected)) return true;
+        const after = { ...expected, [field]: value };
+        if (!value) delete after[field];
+        if (!isDeepStrictEqual(actual, after)) return false;
+      }
+      if (value) expected[field] = value;
+      else delete expected[field];
+      return true;
+    };
+    // Withdraw an endorsement independently of native status recovery. Compare
+    // against our own completed edits, never against a concurrent manual edit.
+    const downgrade = async (expected, value = 'Pending requirements') => {
+      if (!apply || !fields[requirementsField] || !item || item.isArchived ||
+          !positive(expected[requirementsField])) return false;
+      if (config.throttle) await config.throttle();
+      const latest = await fresh(item.id);
+      if (latest?.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected)) return false;
+      return writeRequirement(requirementsField, value, expected);
+    };
     if (issue.incomplete) {
+      // Fail closed without retiring claims or changing progress.
+      if (item && !item.isArchived) await downgrade(values(item));
       report(id + ': discussion unavailable or too long; confirm claims manually');
       continue;
     }
-    let item = rows.get(issue.node_id);
     if (item?.isArchived) continue;
     if (!item && apply) {
       const result = await api(add, { input: { projectId: project, contentId: issue.node_id } });
-      item = await fresh(result.addProjectV2ItemById.item.id);
+      const addedId = result.addProjectV2ItemById.item.id;
+      item = await fresh(addedId);
+      if (unreadable.has(addedId)) continue;
       if (!item || item.content.id !== issue.node_id) throw Error('Unconfirmed new project item');
     }
     const current = item ? values(item) : {};
     const delivered = ['Merged to dev', 'Available in dev image'].includes(current.Status) ||
       issue.labels.some(l => ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name));
     const retiring = group.retiring || delivered;
+    const unconfirmed = async expected => {
+      if (!apply) return;
+      if (positive(expected[requirementsField]) && !await downgrade(expected)) return;
+      if (group.prs.some(pr => pr.unavailable) && !retiring) {
+        const latest = await fresh(item.id);
+        if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), expected)) {
+          await write(item.id, 'Coordination', 'Recheck');
+        }
+      }
+      report(id + ': source changed; refresh on next sync');
+    };
+    const stale = staleEvidence(item);
+    const requested = retiring || issue.pull_request ? '' :
+      changes(group, current, config.maintainer, stale)[requirementsField] ?? current[requirementsField];
+    const target = !fields[sourceField] && positive(requested) ? 'Pending requirements' : requested;
+    if (apply && fields[requirementsField] && positive(current[requirementsField])) {
+      // Do this before a pending receipt, missing writer or unresolved handoff
+      // can defer the rest of the card. Never downgrade Accepted to a positive
+      // value without a fresh discussion and source check.
+      if (!await sourceOK() || (positive(target) && !await discussionOK())) {
+        await unconfirmed(current);
+        continue;
+      }
+      if (target !== current[requirementsField] && target !== 'Accepted') {
+        if (!await downgrade(current, target)) {
+          report(id + ': card changed; refresh on next sync');
+          continue;
+        }
+        if (!positive(current[requirementsField])) report(id + ': withdrew prior requirements endorsement');
+      }
+    }
+    // Preserve the highest observed directive even across withdrawal/recovery.
+    // Incomplete discussions never advance this marker; a newer decision that
+    // arrived while a run was pending remains eligible on the next complete read.
+    const observed = group.requirements?.source;
+    const advanceSource = fields[requirementsField] && fields[sourceField] && !retiring &&
+      observed > Number(current[sourceField] || 0);
+    // For new grants, commit the positive display first. Until that succeeds
+    // the previous checkpoint must not consume an uncommitted approval.
+    // A validated hold must also survive a rejected badge withdrawal.
+    if (apply && advanceSource && !positive(target)) {
+      if (config.throttle) await config.throttle();
+      if (!await sourceOK() || !await discussionOK()) {
+        await unconfirmed(current);
+        continue;
+      }
+      const latest = await fresh(item.id);
+      if (latest?.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), current)) {
+        report(id + ': card changed; refresh on next sync');
+        continue;
+      }
+      if (!await writeRequirement(sourceField, String(observed), current)) continue;
+    }
     // Explicit one-time handback after the owner corrected a failed board
     // promotion. Only resume an exact, still-active, same-author draft.
     const resume = config.resume && issue.updated_at && config.resume === id + '@' + issue.updated_at &&
@@ -396,7 +605,16 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       ...(!delivered && !issue.pull_request ? progressPatch(group, effective, config.maintainer) : {}),
       Contributor: '', 'Active PRs': 'None', Revision: 'Inactive', 'Hosted CI': 'Not run',
       Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
-    } : changes(group, effective, config.maintainer, staleEvidence(item));
+    } : changes(group, effective, config.maintainer, stale);
+    if (!fields[requirementsField]) delete patch[requirementsField];
+    else if (!fields[sourceField] && positive(patch[requirementsField] || current[requirementsField])) {
+      patch[requirementsField] = 'Pending requirements';
+    } else if ((retiring || issue.pull_request) && current[requirementsField]) patch[requirementsField] = '';
+    if (advanceSource && positive(target)) patch[sourceField] = String(observed);
+    if (deferred.size) {
+      delete patch[requirementsField];
+      delete patch[sourceField];
+    }
     if (accepted != null) patch['Progress origin'] ??= accepted;
     // A claim can outlast its PR. Keep the last handoff independently of the
     // active display so a subsequent withdrawal cannot undo a merge.
@@ -443,17 +661,26 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
-    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
-        (!config.validate || await config.validate(group))) {
+    if (!apply) continue;
+    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id))) {
+      if (!await sourceOK()) {
+        await unconfirmed(current);
+        continue;
+      }
       const latest = await fresh(item.id);
       if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
     }
-    if (!edits.length || !apply) continue;
+    if (!edits.length) continue;
     // Publish active PRs even if native status sync stalls. On withdrawal
     // keep the previous handoff visible until recovery is complete.
     const progressFirst = retiring || abandoning || interrupted;
-    const order = name => ({ 'Progress origin': progressFirst ? 2 : 7, Status: progressFirst ? 1 : 6,
-      'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
+    const order = name => {
+      // Positive decisions follow review data; their checkpoint follows them.
+      if (name === sourceField) return 9;
+      if (name === requirementsField) return positive(patch[name]) ? 8 : -1;
+      return ({ 'Progress origin': progressFirst ? 2 : 7, Status: progressFirst ? 1 : 6,
+        'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
+    };
     edits.sort(([a], [b]) => order(a) - order(b));
     if (!interrupted && patch['Progress origin'] === 'Manual') edits.sort(([a], [b]) => Number(b === 'Progress origin') - Number(a === 'Progress origin'));
     if (patch.Status && !interrupted) {
@@ -470,14 +697,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const at = edits.findIndex(([name]) => ['Revision', 'Coordination', 'Status'].includes(name));
       edits.splice(at < 0 ? edits.length : at, 0, ['Scope fingerprint', settled]);
     }
-    if (config.validate && !await config.validate(group)) {
-      if (group.prs.some(pr => pr.unavailable) && !retiring) {
-        const latest = await fresh(item.id);
-        if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) {
-          await write(item.id, 'Coordination', 'Recheck');
-        }
-      }
-      report(id + ': source changed; refresh on next sync');
+    if (!await sourceOK()) {
+      await unconfirmed(current);
       continue;
     }
     const expected = { ...current };
@@ -488,8 +709,10 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
-          (name === 'Status' && ((config.validate && !await config.validate(group)) ||
-            (abandoning && await merged(handoff, id))))) {
+          ((name === 'Status' || name === requirementsField || name === sourceField) && !await sourceOK()) ||
+          ((name === sourceField || (name === requirementsField && positive(value))) && !await discussionOK()) ||
+          (name === 'Status' && abandoning && await merged(handoff, id))) {
+        if ([requirementsField, sourceField, 'Status'].includes(name)) await downgrade(expected);
         complete = false;
         report(id + ': card changed; refresh on next sync');
         break;
@@ -521,6 +744,22 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           report(id + ': native status not confirmed; refresh on next sync');
           break;
         }
+      } else if (name === requirementsField || name === sourceField) {
+        if (!await writeRequirement(name, value, expected)) {
+          complete = false;
+          break;
+        }
+        // Never consume an unapplied grant or leave a positive badge after
+        // a confirmed checkpoint rejection. A lost acknowledgement with an
+        // exact post-image is already accounted for in expected.
+        if (expected[name] !== (value || undefined)) {
+          if (name === sourceField) await downgrade(expected);
+          if (name === sourceField || positive(value)) {
+            complete = false;
+            break;
+          }
+        }
+        continue;
       } else await write(item.id, name, value);
       if (value === '') delete expected[name];
       else expected[name] = value;
@@ -606,6 +845,7 @@ if (import.meta.main) {
     }
     return true;
   };
+  config.validateDiscussion = issue => discussionUnchanged(issue, path => request(path, { token }));
   const source = await discover(config);
   const board = await setup(api, mode === 'setup', report);
   const outgoing = [];
