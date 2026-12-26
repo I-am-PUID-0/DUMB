@@ -233,10 +233,30 @@ class History:
             meta = dict(db.execute("SELECT key,value FROM metadata"))
             self.identity = meta["installation_id"]
             self.revision = meta.get("revision", "initial")
-            return (
-                Policy.model_validate_json(meta.get("policy", "{}")),
-                meta["installation_id"],
+            policy = Policy.model_validate_json(meta.get("policy", "{}"))
+            consent = (
+                policy.enabled
+                and "revision" in meta
+                and meta.get("lxc_guest_revision") == self.revision
             )
+            return policy.model_copy(update={"lxc_guest": consent}), self.identity
+
+    @staticmethod
+    def save_policy(db, policy, revision):
+        # Older Security v1 readers reject unknown policy fields. Store consent
+        # separately, bound to this revision so a policy saved by a downgraded
+        # controller cannot silently re-enable guest scope on the next upgrade.
+        db.execute(
+            "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
+            (policy.model_dump_json(exclude={"lxc_guest"}),),
+        )
+        if policy.lxc_guest:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('lxc_guest_revision',?)",
+                (revision,),
+            )
+        else:
+            db.execute("DELETE FROM metadata WHERE key='lxc_guest_revision'")
 
     @staticmethod
     def size(db):
