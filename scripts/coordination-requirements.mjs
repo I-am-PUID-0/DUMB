@@ -39,10 +39,11 @@ export function requirements(issue, maintainer, actors, active = new Map()) {
       const criteria = sections.findIndex(s => /^Acceptance criteria\n\s*\S/.test(s));
       const updated = Date.parse(row.updated_at);
       brief = positive(row.id) && Number.isFinite(updated) && scope > 0 && criteria > scope
-        ? { id: row.id, updated, digest: fingerprint(row), status: published } : undefined;
+        ? { id: row.id, source: row.id, updated, digest: fingerprint(row), status: published } : undefined;
       continue;
     }
     if (!brief || !first.startsWith(prefix)) continue;
+    if (positive(row.id)) brief.source = Math.max(brief.source, row.id);
     const decision = first.slice(prefix.length);
     const header = first + '\nBrief: ' + brief.id;
     const exact = decision === approved
@@ -76,7 +77,11 @@ export function requirementsStatus(group, current, revision, stale) {
   if (brief.status !== approved) return brief.status;
   // Negative review decisions do not require an affirmative sign-off digest.
   if (current['Maintainer review'] === changes && !stale.includes('Maintainer review')) return changes;
-  if (!group.active.size || stale.includes('Requirements status')) return published;
+  // Compare public comment order, not the time a delayed board write landed.
+  // Never let the disappearance of a later observed hold revive an older grant.
+  const source = current['Requirements source'];
+  if (!group.active.size || (source && (!/^[1-9]\d*$/.test(source) ||
+      !positive(Number(source)) || brief.source < Number(source)))) return published;
   const reviewed = current.Revision === revision && current['Reviewed revision'] === revision;
   if (reviewed && !stale.includes('Maintainer review')) {
     if (current['Maintainer review'] === accepted && current.Verification === 'Passed' &&

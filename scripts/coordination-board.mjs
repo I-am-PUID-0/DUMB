@@ -8,6 +8,7 @@ import { bases, owner, configuration, discover, discussionUnchanged, record, pro
 import { requirementsOptions, requirementsStatus } from './coordination-requirements.mjs';
 
 const requirementsField = 'Requirements status';
+const sourceField = 'Requirements source'; // public comment number, never the account ID
 const selections = {
   [requirementsField]: requirementsOptions,
   Coordination: ['Planning', 'Claimed', 'Draft', 'Review', 'Overlap', 'Needs issue', 'Recheck', 'Inactive'],
@@ -15,7 +16,7 @@ const selections = {
   Verification: ['Pending', 'Partial', 'Passed', 'Failed'],
   'Maintainer review': ['Pending', 'Changes requested', 'Accepted'],
 };
-const textFields = ['Contributor', 'Component', 'Work scope', 'Affected repositories',
+const textFields = [sourceField, 'Contributor', 'Component', 'Work scope', 'Affected repositories',
   'Acceptance criteria', 'Dependencies', 'Active PRs', 'Revision', 'Potential overlap',
   'Hosted CI', 'Progress origin', 'Scope fingerprint', 'Reviewed revision', 'Handoff PRs'];
 const views = [
@@ -150,7 +151,7 @@ export async function setup(api, provision, report) {
       }));
       await api(createField, { input: { projectId: board.id, name, dataType, singleSelectOptions } });
       report('Created ' + name);
-    } else if (name === requirementsField) {
+    } else if (name === requirementsField || name === sourceField) {
       report('Run owner setup to enable Requirements status; continuing existing coordination');
     } else {
       throw Error('Run owner setup first: ' + name);
@@ -291,18 +292,12 @@ export function changes(group, current, maintainer, stale = []) {
 }
 
 // Only evidence recorded after the currently displayed revision counts.
-function staleEvidence(item, group) {
+function staleEvidence(item) {
   const fields = item?.fieldValues.nodes.filter(v => v.field?.name) || [];
   const revision = fields.find(v => v.field.name === 'Revision');
-  const stale = fields.filter(v => ['Verification', 'Maintainer review'].includes(v.field.name) &&
+  return fields.filter(v => ['Verification', 'Maintainer review'].includes(v.field.name) &&
     v.name !== 'Pending' && v.updatedAt && revision?.updatedAt && v.updatedAt <= revision.updatedAt)
     .map(v => v.field.name);
-  // Deleting or editing away a newer hold must not resurrect an old approval.
-  // Once the board has recorded a non-positive state, require a later decision.
-  const status = fields.find(v => v.field.name === requirementsField);
-  if (status && !['Approved for development', 'Accepted'].includes(status.name) &&
-      !(group.requirements?.authorizedAt > Date.parse(status.updatedAt))) stale.push(requirementsField);
-  return stale;
 }
 
 // Keep evidence for *all* previously linked revisions until the issue is
@@ -432,6 +427,14 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     await api(change, { input });
   };
 
+  // Source reads may reject instead of returning false. Neither case confirms
+  // permission. Do not expose an upstream exception or drop other proposals.
+  const confirmed = async (validate, source) => {
+    if (!validate) return true;
+    try { return await validate(source) === true; }
+    catch { return false; }
+  };
+
   // Retire orphaned cards (including standalone PRs that acquired a tracking
   // issue), but only if this register actually managed them.
   const anchors = new Set([...source.groups.values()].map(g => g.issue.node_id));
@@ -468,6 +471,19 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     let item = rows.get(issue.node_id);
     const positive = value => ['Approved for development', 'Accepted'].includes(value);
+    const sourceOK = () => confirmed(config.validate, group);
+    const discussionOK = () => confirmed(config.validateDiscussion, issue);
+    // An ambiguous requirements mutation defers this card without retrying
+    // or dropping other repositories' already verified status proposals.
+    const writeRequirement = async (field, value) => {
+      try {
+        await write(item.id, field, value);
+        return true;
+      } catch {
+        report(id + ': requirements write unconfirmed; inspect the card before the next sync');
+        return false;
+      }
+    };
     // Withdraw an endorsement independently of native status recovery. Compare
     // against our own completed edits, never against a concurrent manual edit.
     const downgrade = async (expected, value = 'Pending requirements') => {
@@ -476,7 +492,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (latest?.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected)) return false;
-      await write(item.id, requirementsField, value);
+      if (!await writeRequirement(requirementsField, value)) return false;
       if (value) expected[requirementsField] = value;
       else delete expected[requirementsField];
       return true;
@@ -498,7 +514,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       issue.labels.some(l => ['Merged to dev', 'Available in dev image', 'Pushed to Dev Branch'].includes(l.name));
     const retiring = group.retiring || delivered;
     const unconfirmed = async expected => {
-      await downgrade(expected);
+      if (positive(expected[requirementsField]) && !await downgrade(expected)) return;
       if (group.prs.some(pr => pr.unavailable) && !retiring) {
         const latest = await fresh(item.id);
         if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), expected)) {
@@ -507,7 +523,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       }
       report(id + ': source changed; refresh on next sync');
     };
-    const stale = staleEvidence(item, group);
+    const stale = staleEvidence(item);
     if (apply && fields[requirementsField] && positive(current[requirementsField])) {
       // Do this before a pending receipt, missing writer or unresolved handoff
       // can defer the rest of the card. Never downgrade Accepted to a positive
@@ -515,8 +531,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const target = retiring || issue.pull_request ? '' :
         changes(group, current, config.maintainer, stale)[requirementsField];
       if (target !== undefined && target !== 'Accepted') {
-        if ((config.validate && !await config.validate(group)) ||
-            (positive(target) && config.validateDiscussion && !await config.validateDiscussion(issue))) {
+        if (!await sourceOK() || (positive(target) && !await discussionOK())) {
           await unconfirmed(current);
           continue;
         }
@@ -526,6 +541,25 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         }
         report(id + ': withdrew prior requirements endorsement');
       }
+    }
+    // Preserve the highest observed directive even across withdrawal/recovery.
+    // Incomplete discussions never advance this marker; a newer decision that
+    // arrived while a run was pending remains eligible on the next complete read.
+    const observed = group.requirements?.source;
+    if (apply && fields[requirementsField] && fields[sourceField] && !retiring &&
+        observed > Number(current[sourceField] || 0)) {
+      if (config.throttle) await config.throttle();
+      if (!await sourceOK() || !await discussionOK()) {
+        await unconfirmed(current);
+        continue;
+      }
+      const latest = await fresh(item.id);
+      if (latest?.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), current)) {
+        report(id + ': card changed; refresh on next sync');
+        continue;
+      }
+      if (!await writeRequirement(sourceField, String(observed))) continue;
+      current[sourceField] = String(observed);
     }
     // Explicit one-time handback after the owner corrected a failed board
     // promotion. Only resume an exact, still-active, same-author draft.
@@ -544,6 +578,9 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       Verification: 'Pending', 'Maintainer review': 'Pending', Coordination: 'Inactive',
     } : changes(group, effective, config.maintainer, stale);
     if (!fields[requirementsField]) delete patch[requirementsField];
+    else if (!fields[sourceField] && positive(patch[requirementsField] || current[requirementsField])) {
+      patch[requirementsField] = 'Pending requirements';
+    }
     else if ((retiring || issue.pull_request) && current[requirementsField]) patch[requirementsField] = '';
     if (accepted != null) patch['Progress origin'] ??= accepted;
     // A claim can outlast its PR. Keep the last handoff independently of the
@@ -592,7 +629,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
     if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
-        (!config.validate || await config.validate(group))) {
+        await sourceOK()) {
       const latest = await fresh(item.id);
       if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
     }
@@ -622,7 +659,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       const at = edits.findIndex(([name]) => ['Revision', 'Coordination', 'Status'].includes(name));
       edits.splice(at < 0 ? edits.length : at, 0, ['Scope fingerprint', settled]);
     }
-    if (config.validate && !await config.validate(group)) {
+    if (!await sourceOK()) {
       await unconfirmed(current);
       continue;
     }
@@ -634,9 +671,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
-          ((name === 'Status' || name === requirementsField) && config.validate && !await config.validate(group)) ||
-          (name === requirementsField && positive(value) &&
-            config.validateDiscussion && !await config.validateDiscussion(issue)) ||
+          ((name === 'Status' || name === requirementsField) && !await sourceOK()) ||
+          (name === requirementsField && positive(value) && !await discussionOK()) ||
           (name === 'Status' && abandoning && await merged(handoff, id))) {
         if (name === requirementsField || name === 'Status') await downgrade(expected);
         complete = false;
@@ -668,6 +704,11 @@ export async function reconcile(api, board, source, config, { apply, report, mer
         if (!updated) {
           complete = false;
           report(id + ': native status not confirmed; refresh on next sync');
+          break;
+        }
+      } else if (name === requirementsField) {
+        if (!await writeRequirement(name, value)) {
+          complete = false;
           break;
         }
       } else await write(item.id, name, value);

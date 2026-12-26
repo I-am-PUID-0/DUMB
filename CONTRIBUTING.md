@@ -99,17 +99,33 @@ normal issue, delivery and review workflows remain independent.
 
 #### Operating the register
 
-Before deploying this workflow, copy the reviewed `COORDINATION_ACTORS`
-(invited account numbers) and `COORDINATION_PLAN` (technical scope mapping)
-from repository Actions variables into **repository Actions secrets with
-the same names**. Do not paste either value into a log or PR. These are
-settings, not new access tokens. The register reads the encrypted copies
-only; update those when the roster or plan changes. Missing settings stop
-the run before reconciliation. Treat all plan summaries as public content.
+Before migration, review the entire roster and plan and validate them with
+`configuration()` in `scripts/coordination.mjs`. Plan summaries are public.
+Use short technical text starting with an ASCII letter or digit, at most
+850 characters. Use spaces and simple punctuation; replace slashes (for
+example, use “UI and API”), links, dotted names, mentions, long digit
+strings and private details. The format check does not replace human review.
 
-After integration, run **Coordination register → setup** on the default
-branch. Check both views, then preview and sync. For rollback, pause the
-register and let active writes finish. Clear all Requirements status values
+Before deployment, copy the reviewed `COORDINATION_ACTORS` (comma-separated
+numeric account IDs) and `COORDINATION_PLAN` (technical scope mapping) from
+Actions variables into **repository Actions secrets with the same names**.
+Both settings must be nonempty. For a new owner-only installation with no
+plan, use the owner's numeric account ID and `{}`, respectively. Never use
+these defaults to replace an existing roster or plan. Do not paste values
+into logs or PRs. These settings grant no access. The register reads only
+the encrypted copies; update them when the roster or plan changes.
+
+After integration use the default branch. On an existing board, run
+**preview** and review proposed changes first wherever the schema allows.
+**Setup writes**: it provisions fields and views, then immediately reconciles
+cards and eligible issue statuses, including on an existing project. A new
+board may need setup before preview can run. Check both views and the
+source issues, then preview again and use sync to verify convergence.
+Requirements source records only the last observed public brief or decision
+comment number, not an account or comment body. Investigate unconfirmed
+writes in the run summary even when other cards succeeded.
+
+For rollback, pause the register and let active writes finish. Clear all Requirements status values
 and hide the column on both views before reverting to a version that does
 not maintain it. Confirm no obsolete approvals remain visible. Verify that
 the old version's configuration is current and safe for its logging policy
