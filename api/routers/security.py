@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from utils.dependencies import get_optional_current_user
 from utils.security_monitor import Monitor, sensor_token
+from utils.security_history import StorageChanged
 from utils.security_policy import SensorEvent, parse_policy
 
 
@@ -41,6 +42,13 @@ class SecurityRoute(APIRoute):
             except HTTPException as exc:
                 response = JSONResponse(
                     {"detail": exc.detail}, exc.status_code, headers=exc.headers
+                )
+            except StorageChanged:
+                response = JSONResponse(
+                    {
+                        "detail": "Security installation or policy changed. Refresh and review before retrying."
+                    },
+                    409,
                 )
             except LookupError:
                 response = JSONResponse({"detail": "Record no longer available"}, 404)
@@ -127,9 +135,21 @@ def overview(user=Depends(_operator), manager=Depends(_monitor)):
     return manager.overview()
 
 
+class PolicyEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    expected_installation_id: str = Field(max_length=36)
+    expected_revision: str = Field(min_length=1, max_length=36)
+    settings: dict
+
+
 @security_router.put("/settings")
-def settings(body: dict, user=Depends(_operator), manager=Depends(_monitor)):
-    return manager.configure(parse_policy(body), user).model_dump()
+def settings(body: PolicyEdit, user=Depends(_operator), manager=Depends(_monitor)):
+    return manager.configure(
+        parse_policy(body.settings),
+        user,
+        expected_installation_id=body.expected_installation_id,
+        expected_revision=body.expected_revision,
+    ).model_dump()
 
 
 class HistoryQuery(BaseModel):
@@ -152,6 +172,7 @@ def history(query: HistoryQuery, user=Depends(_operator), manager=Depends(_monit
 
 
 class Action(BaseModel):
+    expected_installation_id: str = Field(max_length=36)
     model_config = ConfigDict(extra="forbid", strict=True)
     action: Literal[
         "acknowledge",
@@ -175,7 +196,14 @@ def action(body: Action, user=Depends(_operator), manager=Depends(_monitor)):
     reason = redact_sensitive_log_data(body.reason)
     if not reason.isprintable() and reason:
         raise ValueError
-    return manager.action(body.action, user, body.id, reason, body.hours)
+    return manager.action(
+        body.action,
+        user,
+        body.id,
+        reason,
+        body.hours,
+        expected_installation_id=body.expected_installation_id,
+    )
 
 
 @security_router.post("/sensor")

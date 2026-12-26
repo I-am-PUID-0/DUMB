@@ -25,14 +25,20 @@ def _require_private(info, directory=False):
         raise PermissionError("Unsafe security storage")
 
 
+class StorageChanged(Exception):
+    """Stale policy or different installation; never retarget a pending write."""
+
+
 class History:
     def __init__(self, root):
         self.root = Path(root)
         self.path = self.root / "history.sqlite3"
         self.evicted = 0
+        self.identity = None
+        self.revision = "initial"
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, loading=False):
         self.root.mkdir(mode=0o700, exist_ok=True)
         descriptor = os.open(self.root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
         try:
@@ -74,12 +80,23 @@ class History:
                     COMMIT;
                     """)
                 with db:
-                    if not db.execute(
-                        "SELECT 1 FROM metadata WHERE key='installation_id'"
-                    ).fetchone():
+                    db.execute("BEGIN IMMEDIATE")
+                    state = dict(
+                        db.execute(
+                            "SELECT key,value FROM metadata WHERE key IN ('installation_id','revision')"
+                        )
+                    )
+                    identity = state.get("installation_id")
+                    revision = state.get("revision", "initial")
+                    if not loading and (
+                        self.identity != identity or self.revision != revision
+                    ):
+                        raise StorageChanged
+                    if not identity:
+                        identity = str(uuid4())
                         db.execute(
                             "INSERT INTO metadata VALUES('installation_id',?)",
-                            (str(uuid4()),),
+                            (identity,),
                         )
                     yield db
         finally:
@@ -88,8 +105,10 @@ class History:
     def load(self):
         if not os.path.lexists(self.root):
             return Policy(), None
-        with self.transaction() as db:
+        with self.transaction(loading=True) as db:
             meta = dict(db.execute("SELECT key,value FROM metadata"))
+            self.identity = meta["installation_id"]
+            self.revision = meta.get("revision", "initial")
             return (
                 Policy.model_validate_json(meta.get("policy", "{}")),
                 meta["installation_id"],

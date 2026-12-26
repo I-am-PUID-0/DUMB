@@ -397,6 +397,23 @@ class MonitoringTests(unittest.TestCase):
             self.assertEqual(len(m.reference["accounts"]), 2)
             self.assertEqual(m.reference["integrity"][0]["signature"], "known")
 
+    def test_stale_manager_cannot_mutate_replaced_storage(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        stale = self.create()
+        self.configure(network_sec=17)
+        with self.assertRaises(StorageChanged):
+            stale.configure(PRESETS["minimal"], "operator")
+        old_id = self.monitor.installation_id
+        self.root.rename(self.root.with_name("original"))
+        replacement = self.create()
+        replacement.configure(PRESETS["standard"], "operator")
+        self.assertNotEqual(old_id, replacement.installation_id)
+        with self.assertRaises(StorageChanged):
+            self.monitor.action("purge", "operator", expected_installation_id=old_id)
+        self.assertGreater(replacement.history()["total"], 0)
+
     def test_api_privacy(self):
         environment = patch.dict(
             os.environ, DUMB_AUTH_CONFIG_PATH=str(self.root.parent / "users.json")
@@ -464,9 +481,51 @@ class MonitoringTests(unittest.TestCase):
         )
         self.assertEqual(
             client.request(
-                "PUT", root + "settings", headers=headers, json={"profile": "standard"}
+                "PUT",
+                root + "settings",
+                headers=headers,
+                json={
+                    "expected_installation_id": "",
+                    "expected_revision": "initial",
+                    "settings": {"profile": "standard"},
+                },
             ).status_code,
             200,
+        )
+        snapshot = client.get(root + "overview", headers=headers).json()
+        self.assertTrue(snapshot["installation_id"])
+        self.assertNotEqual(snapshot["revision"], "initial")
+        update = {
+            "expected_installation_id": snapshot["installation_id"],
+            "expected_revision": snapshot["revision"],
+            "settings": {"profile": "standard"},
+        }
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", headers=headers, json=update
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", headers=headers, json=update
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            client.request(
+                "POST", root + "action", headers=headers, json={"action": "purge"}
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            client.request(
+                "POST",
+                root + "action",
+                headers=headers,
+                json={"action": "purge", "expected_installation_id": str(uuid4())},
+            ).status_code,
+            409,
         )
         self.scan()
         self.assertTrue(

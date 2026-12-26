@@ -8,7 +8,8 @@ from threading import Event, Lock, RLock, Thread
 import time
 
 from utils.security_audit import audit_row
-from utils.security_history import History
+from uuid import uuid4
+from utils.security_history import History, StorageChanged
 from utils.security_policy import PRESETS, Policy, RANK, SECTIONS
 
 # Imported at controller bootstrap, before managed children inherit os.environ.
@@ -241,9 +242,24 @@ class Monitor:
         self.health["last_scan"] = 0
         self.health["sensor_last_seen"] = 0
 
-    def configure(self, policy, actor):
+    def _check_snapshot(self, expected_installation_id, expected_revision=None):
+        if expected_installation_id is not None and expected_installation_id != (
+            self.installation_id or ""
+        ):
+            raise StorageChanged
+        if expected_revision is not None and expected_revision != self.store.revision:
+            raise StorageChanged
+
+    def configure(
+        self, policy, actor, *, expected_installation_id=None, expected_revision=None
+    ):
         notices = set()
         with self.lock, self.admission(), self.store.transaction() as db:
+            self._check_snapshot(expected_installation_id, expected_revision)
+            revision = str(uuid4())
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('revision',?)", (revision,)
+            )
             previous = self.policy
             failures = self._flush(
                 db,
@@ -297,6 +313,8 @@ class Monitor:
             db.commit()
             self._committed(failures)
             self.installation_id = installation_id
+            self.store.identity = installation_id
+            self.store.revision = revision
             self.policy = policy
             self._clear()
             self.loaded = True
@@ -655,7 +673,8 @@ class Monitor:
                 inventory=dict(self.inventory),
                 findings=findings,
                 baseline=baseline,
-                installation_id=self.installation_id,
+                installation_id=self.installation_id or "",
+                revision=self.store.revision,
                 sensor_configured=bool(sensor_token()),
             )
 
@@ -667,8 +686,18 @@ class Monitor:
                 self._expire(db, int(time.time()))
                 return self.store.search(db, **filters)
 
-    def action(self, action, actor, record_id=None, reason="", hours=None):
+    def action(
+        self,
+        action,
+        actor,
+        record_id=None,
+        reason="",
+        hours=None,
+        *,
+        expected_installation_id=None,
+    ):
         if action == "scan_network":
+            self._check_snapshot(expected_installation_id)
             if not self.policy.enabled or not self.scan_lock.acquire(blocking=False):
                 raise BlockingIOError
             try:
@@ -681,6 +710,7 @@ class Monitor:
             finally:
                 self.scan_lock.release()
         with self.lock, self.admission(), self.store.transaction() as db:
+            self._check_snapshot(expected_installation_id)
             if not self.installation_id or (
                 not self.policy.enabled and action != "purge"
             ):
