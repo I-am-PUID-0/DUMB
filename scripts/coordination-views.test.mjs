@@ -1,0 +1,168 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setup } from './coordination-board.mjs';
+
+const column = 'Requirements status';
+const labels = ['Pending requirements', 'Requirements published', 'Approved for development',
+  'Changes requested', 'Accepted'];
+const connection = (nodes = []) => ({ nodes, totalCount: nodes.length, pageInfo: { hasNextPage: false } });
+
+function fixture() {
+  const fields = [{ id: 'title', name: 'Title' }, { id: 'status', name: 'Status' }];
+  const views = [];
+  const writes = [];
+  const reports = [];
+  const columns = view => view.configuration.visibleFieldIds;
+  const api = async (query, { input, id }) => {
+    const op = query.split('(')[0];
+    if (op === 'query Registry') {
+      const metadata = { id: 'project', public: true, viewerCanUpdate: true,
+        views: connection(views), fields: connection(fields) };
+      return { user: { projectV2: structuredClone(metadata) } };
+    }
+    if (op === 'query Columns') {
+      assert.match(query, /configuration\s*\{visibleFields\(first:100\)/);
+      const view = views.find(v => v.id === id);
+      const visibleFields = connection(columns(view).map(id => ({ id })));
+      return { node: structuredClone({ ...view, project: { id: 'project' }, configuration: { visibleFields } }) };
+    }
+    writes.push(structuredClone(input));
+    if (op === 'mutation Field') {
+      const options = input.singleSelectOptions?.map((option, i) => ({ ...option, id: 'option-' + i }));
+      fields.push({ name: input.name, id: input.name, dataType: input.dataType, options });
+    } else if (op === 'mutation View') {
+      const view = { ...input, id: input.name, number: views.length + 1, updatedAt: 'initial' };
+      views.push(view);
+      return { createProjectV2View: { projectV2View: view } };
+    } else if (op === 'mutation Filter') {
+      views.find(v => v.id === input.viewId).filter = input.filter;
+    } else if (op === 'mutation Columns') {
+      assert.deepEqual(Object.keys(input).sort(), ['configuration', 'viewId']);
+      assert.deepEqual(Object.keys(input.configuration), ['visibleFieldIds']);
+      const view = views.find(v => v.id === input.viewId);
+      view.configuration = structuredClone(input.configuration);
+      view.updatedAt = 'after';
+    } else assert.fail('Unexpected operation');
+  };
+  const run = (provision = true, send = api) => setup(send, provision, line => reports.push(line));
+  return { fields, views, reports, writes, api, run, columns };
+}
+
+test('new views include one requirements column and use the five decision labels', async () => {
+  const { run, views, writes, reports, columns } = fixture();
+  const { fields } = await run();
+  assert.equal(fields[column].dataType, 'SINGLE_SELECT');
+  assert.deepEqual(fields[column].options.map(o => o.name), labels);
+  assert.deepEqual(views.map(v => v.name), ['Coordination', 'Review queue']);
+  for (const view of views) {
+    assert.ok(view.filter);
+    assert.equal(columns(view).filter(id => id === column).length, 1);
+    assert.equal(columns(view).indexOf(column), columns(view).indexOf('Coordination') + 1);
+  }
+  assert.ok(reports.every(v => !v.includes('https:') && !v.includes('@')));
+  writes.length = 0;
+  await run();
+  assert.deepEqual(writes, []);
+});
+
+test('non-provisioning sync tolerates an unmigrated board; only setup adds the column', async () => {
+  const { fields, views, run, writes, reports, columns } = fixture();
+  await run();
+  fields.splice(fields.findIndex(f => f.name === column), 1);
+  views[0].filter = '';
+  views[1].filter = 'is:open -is:draft';
+  views[0].configuration.visibleFieldIds = ['title', 'custom', 'Coordination', 'status'];
+  views[1].configuration.visibleFieldIds = ['title', 'status', 'custom'];
+  const original = structuredClone(views);
+  writes.length = 0;
+  const pending = await run(false);
+  assert.equal(pending.fields[column], undefined);
+  assert.ok(reports.some(line => line.includes('Run owner setup')));
+  assert.deepEqual(writes, []);
+  assert.deepEqual(views, original);
+  await run();
+  assert.equal(writes.length, 3);
+  assert.deepEqual(columns(views[0]), ['title', 'custom', 'Coordination', column, 'status']);
+  assert.deepEqual(columns(views[1]), ['title', 'status', 'custom', column]);
+  for (const [i, view] of views.entries()) {
+    assert.equal(view.filter, original[i].filter);
+    assert.equal(view.layout, original[i].layout);
+  }
+  columns(views[0]).splice(3, 1);
+  columns(views[0]).push(column); // Owner reordered the column.
+  writes.length = 0;
+  await run();
+  assert.deepEqual(writes, []);
+});
+
+test('a partial board or a field that was not persisted cannot produce a column update', async () => {
+  for (const missing of ['fields', 'views']) {
+    const { api, run, writes } = fixture();
+    await assert.rejects(run(true, async (query, input) => {
+      const result = await api(query, input);
+      if (query.startsWith('query Registry')) result.user.projectV2[missing].pageInfo.hasNextPage = true;
+      return result;
+    }), /complete metadata/);
+    assert.deepEqual(writes, []);
+  }
+  const { api, run, views } = fixture();
+  await assert.rejects(run(true, (query, input) => {
+    if (query.startsWith('mutation Field') && input.input.name === column) return {};
+    return api(query, input);
+  }), /Unconfirmed project fields/);
+  assert.deepEqual(views, []);
+});
+
+test('ambiguous field or view metadata cannot redirect a view update', async () => {
+  for (const change of [
+    ({ fields }) => fields.push({ ...fields.find(f => f.name === column), id: 'other' }),
+    ({ fields }) => fields.find(f => f.name === column).options.pop(),
+    ({ fields }) => { fields.find(f => f.name === column).dataType = 'TEXT'; },
+    ({ views }) => views.push({ ...views[0], id: 'other' }),
+    ({ views }) => { views[0].layout = 'BOARD_LAYOUT'; },
+  ]) {
+    const f = fixture();
+    await f.run();
+    f.writes.length = 0;
+    change(f);
+    await assert.rejects(f.run(), /project (view|field)/);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test('reject partial, duplicate, wrong-project and racing snapshots without guessing columns', async () => {
+  for (const change of [
+    node => { node.configuration.visibleFields.pageInfo.hasNextPage = true; },
+    node => { node.configuration.visibleFields.totalCount++; },
+    node => { node.configuration.visibleFields.nodes[0] = null; },
+    node => { node.configuration.visibleFields.nodes[0].id = 'custom'; },
+    node => { node.project.id = 'other'; },
+    node => { node.updatedAt = 'changed'; },
+    (node, n) => { if (n === 2) node.configuration.visibleFields.nodes.reverse(); },
+  ]) {
+    const { run, api, views, writes } = fixture();
+    await run();
+    views[0].configuration.visibleFieldIds = ['title', 'custom'];
+    writes.length = 0;
+    let reads = 0;
+    await assert.rejects(run(true, async (query, input) => {
+      const result = await api(query, input);
+      if (query.startsWith('query Columns')) change(result.node, ++reads);
+      return result;
+    }), /project view|Project view/);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('a missing write receipt is checked against the actual ordered IDs without retry', async () => {
+  const { run, api, views, writes } = fixture();
+  await run();
+  views[0].configuration.visibleFieldIds = ['title', 'custom'];
+  writes.length = 0;
+  await assert.rejects(run(true, async (query, input) => {
+    const result = await api(query, input);
+    if (query.startsWith('mutation Columns')) views[0].configuration.visibleFieldIds.reverse();
+    return result;
+  }), /Unconfirmed project column change/);
+  assert.equal(writes.length, 1);
+});

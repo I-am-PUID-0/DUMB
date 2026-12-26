@@ -25,6 +25,8 @@ The container runtime expects persistent paths such as `/config`, `/log`, `/data
 
 Follow the [contributor contract](CONTRIBUTING.md#coordinate-before-coding). Check the shared register and open PRs across all three repositories. Claim a specific scope on its tracking issue before coding. Keep blocked work in draft and report the exact revision, commands, skipped checks, risks and companion PRs. Leave acceptance, fork workflow approval, completion trailers, merges and releases to maintainers.
 
+Read the issue's [requirements and start decision](CONTRIBUTING.md#requirements-and-permission-to-start). For claimed work, publication is not approval. Follow only the current owner-approved scope, keep private information out of public outputs, and supply exact-head test evidence. A requirements decision grants no repository, CI, merge or release privileges.
+
 ## Companion repositories and cross-repo changes
 
 - DUMB backend/container repo: this repository is the Python orchestration backend and Docker image source of truth. Backend API, config defaults, process lifecycle, and service integration changes belong here.
