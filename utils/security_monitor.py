@@ -469,7 +469,8 @@ class Monitor:
                 failures = self._flush(db, notices, policy)
                 self._expire(db, now, bool(result) or bool(self.queue))
             self._committed(failures)
-            if "integrity" in result:
+            if result.get("integrity"):
+                self.collector.committed()
                 self.watch_pending = False
             self.reference.update(references)
             self.record_ids = ids

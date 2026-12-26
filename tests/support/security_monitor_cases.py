@@ -373,11 +373,13 @@ class MonitoringTests(unittest.TestCase):
         self.notify.assert_called_once()
 
     def test_failed_scan_retries_watch_and_queued_audit(self):
+        self.data["integrity"] = [sample("config", state="present", signature="known")]
         self.configure()
         self.scan()
         self.monitor.enqueue(audit_row("update_config", "accepted"))
         self.collector.files_changed.return_value = True
         self.monitor.next_watch_check = 0
+        self.collector.committed.reset_mock()
         with patch.object(self.monitor, "admission", side_effect=BlockingIOError):
             with self.assertRaises(BlockingIOError):
                 self.monitor.tick()
@@ -389,6 +391,7 @@ class MonitoringTests(unittest.TestCase):
                 self.monitor.tick()
         self.monitor.tick()
         self.assertIn("integrity", self.collector.collect.call_args.args[0])
+        self.collector.committed.assert_called_once_with()
         self.assertFalse(self.monitor.watch_pending)
         self.assertEqual(
             self.monitor.history(section="audit", q="update_config")["total"], 1

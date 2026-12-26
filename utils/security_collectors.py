@@ -462,6 +462,8 @@ class Collector:
 
     def __init__(self):
         self._watcher = _Watcher()
+        self._dirty_names = set()
+        self._watch_lost = False
         self._images = None
         self._recheck = False
 
@@ -471,7 +473,17 @@ class Collector:
         self._recheck = False
 
     def files_changed(self):
-        return self._watcher.changed() or self._recheck
+        return (
+            self._watcher.changed()
+            or self._recheck
+            or self._watch_lost
+            or bool(self._dirty_names)
+        )
+
+    def committed(self):
+        """Acknowledge only invalidations used by the persisted integrity pass."""
+        self._dirty_names.clear()
+        self._watch_lost = False
 
     def _integrity(self, config, inventory, old):
         expanded = config.get("_integrity_expanded", False)
@@ -496,12 +508,14 @@ class Collector:
         updating = {service_label(name) for name in config.get("_updating", ())}
         issues = set(inventory.partial)
         self._watcher.changed()
-        changed_names = self._watcher.changed_names
-        self._watcher.changed_names = set()
-        lost = self._watcher.lost
-        if self._watcher.lost:
+        # Watchers are rebuilt below; retain every observed invalidation until
+        # the monitor confirms its transaction, including across failed retries.
+        self._dirty_names.update(self._watcher.changed_names)
+        self._watcher.changed_names.clear()
+        self._watch_lost |= self._watcher.lost
+        self._watcher.lost = False
+        if self._watch_lost:
             issues.add("file watch interrupted; rechecked current targets")
-            self._watcher.lost = False
         self.close()
         self._images = dict(inventory.executables)
         try:
@@ -521,7 +535,9 @@ class Collector:
             prior = old.get(key, {})
             # On coarse filesystems a same-size rewrite can preserve all
             # sampled metadata. An observed write invalidates the digest cache.
-            if executable and (lost or os.fsencode(path.name) in changed_names):
+            if executable and (
+                self._watch_lost or os.fsencode(path.name) in self._dirty_names
+            ):
                 prior = {**prior, "fingerprint": None}
             try:
                 with _directory(path, excluded) as directory:

@@ -426,6 +426,12 @@ def collect_roots(config, config_path, state_root, storage):
     declared_paths.update(Path(path) for path in roots)
     if any(
         source == security or security in source.parents for source in declared_paths
+    ) or any(
+        not (Path(path) == security.parent and row["kind"] == "directory")
+        and paths_overlap(
+            path, security, first_leaf_object=row["kind"] in {"file", "symlink"}
+        )
+        for path, row in roots.items()
     ):
         raise InstallationArchiveError(
             "Managed persistence overlaps private security state."

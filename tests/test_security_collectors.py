@@ -374,6 +374,7 @@ class Integrity(unittest.TestCase):
     def inspect(self, key="DUMB:main.py"):
         data, self.coverage = self.monitor._integrity({}, self.source, self.previous)
         self.previous = {row["key"]: row for row in data}
+        self.monitor.committed()
         return self.previous[key]
 
     def test_atomic_replacement_and_pinned_baseline(self):
@@ -398,6 +399,33 @@ class Integrity(unittest.TestCase):
         self.assertEqual(self.inspect()["rule"], "target-missing")
         self.app.write_text("something else")
         self.assertEqual(self.inspect()["rule"], "executable-integrity")
+
+    def test_failed_admission_preserves_coarse_signature_invalidation(self):
+        original = self.inspect()
+        self.monitor._watcher.close()
+        self.app.write_bytes(b"changed")
+        self.monitor._watcher.changed_names.add(b"main.py")
+        with (
+            patch.object(collectors, "_signature", return_value=original["signature"]),
+            patch.object(collectors, "_digest", wraps=collectors._digest) as digest,
+        ):
+            # The first pass was never committed. No further event arrives.
+            self.monitor._integrity({}, self.source, self.previous)
+            self.assertTrue(self.monitor.files_changed())
+            self.assertEqual(self.inspect()["rule"], "executable-integrity")
+            self.assertEqual(digest.call_count, 2)
+            self.assertFalse(self.monitor.files_changed())
+
+    def test_lost_watch_forces_rehash_until_commit(self):
+        original = self.inspect()
+        self.monitor._watcher.close()
+        self.app.write_bytes(b"changed")
+        self.monitor._watcher.lost = True
+        with patch.object(collectors, "_signature", return_value=original["signature"]):
+            self.monitor._integrity({}, self.source, self.previous)
+            self.assertTrue(self.monitor.files_changed())
+            self.assertEqual(self.inspect()["rule"], "executable-integrity")
+            self.assertFalse(self.monitor.files_changed())
 
     def test_permissions_no_symlink_or_fifo_and_mount_exclusion(self):
         self.inspect()

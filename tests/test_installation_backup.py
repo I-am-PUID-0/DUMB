@@ -182,6 +182,13 @@ class ArchiveTests(unittest.TestCase):
         write_archive(handle, self.metadata, self.roots, self.scratch)
         return handle.getvalue()
 
+    def test_archive_rejects_retained_monitor_child_during_preview(self):
+        self.metadata["config_path"] = str(self.source / "dumb_config.json")
+        (self.source / ".dumb-security").mkdir(mode=0o700)
+        raw = self.archive()
+        with self.assertRaisesRegex(InstallationArchiveError, "private security state"):
+            inspect_archive(io.BytesIO(raw), self.scratch)
+
     def test_sqlite_wal_auth_keys_links_and_unicode_roundtrip(self):
         with sqlite3.connect(self.source / "state.sqlite") as database:
             database.execute("PRAGMA journal_mode=WAL")

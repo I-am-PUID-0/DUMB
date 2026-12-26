@@ -1028,6 +1028,18 @@ def _inspect_archive(
                             "Invalid installation root inventory."
                         )
                     root_ids = {r.get("id") for r in roots if isinstance(r, dict)}
+                    # The configuration directory itself is a valid root, but
+                    # a retained private child would fail restore after downtime.
+                    # Reject it during streaming verification, before extraction.
+                    config_path = metadata.get("config_path")
+                    config_roots = {
+                        r.get("id")
+                        for r in roots
+                        if isinstance(r, dict)
+                        and isinstance(config_path, str)
+                        and isinstance(r.get("path"), str)
+                        and Path(r["path"]) == Path(config_path).parent
+                    }
                     if len(root_ids) != len(roots) or any(
                         not isinstance(x, str)
                         or not x.startswith("root_")
@@ -1078,6 +1090,14 @@ def _inspect_archive(
                 if len(parts) < 2 or parts[0] != "roots" or parts[1] not in root_ids:
                     raise InstallationArchiveError(
                         "An unexpected installation member was found."
+                    )
+                if (
+                    len(parts) > 2
+                    and parts[1] in config_roots
+                    and parts[2] == ".dumb-security"
+                ):
+                    raise InstallationArchiveError(
+                        "Archive contains private security state."
                     )
                 if len(parts) == 2:
                     expected_root = next(
