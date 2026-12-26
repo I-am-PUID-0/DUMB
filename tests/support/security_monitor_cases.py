@@ -324,6 +324,79 @@ class MonitoringTests(unittest.TestCase):
         }
         self.assertTrue({"restart_service", "disable_auth"} <= operations)
 
+    def test_drain_at_shutdown_and_auth_suspension(self):
+        self.configure()
+        self.monitor.enqueue(audit_row("restart_service", "accepted", actor="operator"))
+        self.monitor.close()
+        self.assertEqual(
+            self.monitor.history(section="audit", q="restart_service")["total"], 1
+        )
+        other = self.create()
+        other.enqueue(audit_row("stop_service", "accepted", actor="operator"))
+        other.auth = lambda: False
+        Monitor._schedule(other)
+        deadline = time.monotonic() + 5
+        while other.health["state"] != "suspended" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(other.health["state"], "suspended")
+        self.assertEqual(other.history(section="audit", q="stop_service")["total"], 1)
+
+    def test_config_flush_notifies_only_after_commit(self):
+        self.configure(notify="high")
+        for _ in range(5):
+            self.monitor.enqueue(audit_row("login", "rejected"))
+        self.configure(notify="high", network_sec=12)
+        self.notify.assert_called_once_with("high")
+        self.assertEqual(self.monitor.history(section="audit", q="login")["total"], 5)
+        for _ in range(5):
+            self.monitor.enqueue(audit_row("login", "rejected"))
+        self.configure(notify="off")
+        self.notify.assert_called_once()
+
+    def test_failed_scan_retries_watch_and_queued_audit(self):
+        self.configure()
+        self.scan()
+        self.monitor.enqueue(audit_row("update_config", "accepted"))
+        self.collector.files_changed.return_value = True
+        self.monitor.next_watch_check = 0
+        with patch.object(self.monitor, "admission", side_effect=BlockingIOError):
+            with self.assertRaises(BlockingIOError):
+                self.monitor.tick()
+        self.collector.files_changed.return_value = False
+        with patch.object(
+            self.monitor.store, "prune", side_effect=sqlite3.OperationalError
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.monitor.tick()
+        self.monitor.tick()
+        self.assertIn("integrity", self.collector.collect.call_args.args[0])
+        self.assertFalse(self.monitor.watch_pending)
+        self.assertEqual(
+            self.monitor.history(section="audit", q="update_config")["total"], 1
+        )
+
+    def test_partial_inventory_does_not_replace_comparison_reference(self):
+        self.configure()
+        self.data["accounts"] = [sample("passwd:user"), sample("group:admin")]
+        self.data["integrity"] = [sample("config", state="present", signature="known")]
+        self.scan()
+        self.collector.collect.side_effect = None
+        self.collector.collect.return_value = {
+            "accounts": [sample("passwd:user")],
+            "integrity": [sample("config", state="unavailable")],
+            "coverage": {
+                "accounts": "Partial: group unavailable",
+                "integrity": "Partial: some targets unavailable",
+            },
+        }
+        self.scan()
+        self.assertEqual(len(self.monitor.inventory["accounts"]), 1)
+        self.assertEqual(self.monitor.inventory["integrity"][0]["state"], "unavailable")
+        durable = self.create()
+        for m in (durable, self.monitor):
+            self.assertEqual(len(m.reference["accounts"]), 2)
+            self.assertEqual(m.reference["integrity"][0]["signature"], "known")
+
     def test_api_privacy(self):
         environment = patch.dict(
             os.environ, DUMB_AUTH_CONFIG_PATH=str(self.root.parent / "users.json")
@@ -336,8 +409,18 @@ class MonitoringTests(unittest.TestCase):
         from utils.auth_config import AuthConfigManager, User
         from utils.auth import create_access_token
 
+        from utils.security_audit import audit_request
+        from utils.dependencies import get_optional_current_user
+        from fastapi import Depends
+
         app = FastAPI()
         app.state.security = self.monitor
+        app.middleware("http")(audit_request)
+
+        @app.post("/process/audit-proof")
+        def audit_proof(user=Depends(get_optional_current_user)):
+            return {"ok": bool(user)}
+
         app.include_router(security_router, prefix="/security")
         client = AsgiClient(app)
         root = "/security/"
@@ -391,6 +474,17 @@ class MonitoringTests(unittest.TestCase):
                 "items"
             ]
         )
+        for h in (headers, oidc):
+            self.assertEqual(
+                client.request("POST", "/process/audit-proof", headers=h).status_code,
+                200,
+            )
+        self.monitor.tick()
+        actors = {
+            (r["actor"], r["provider"])
+            for r in self.monitor.history(section="audit", q="audit_proof")["items"]
+        }
+        self.assertEqual(actors, {("operator", "local"), ("operator", "oidc")})
         event = dict(
             installation_id=self.monitor.installation_id,
             event_id=str(uuid4()),

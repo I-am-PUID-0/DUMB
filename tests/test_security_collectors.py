@@ -246,6 +246,19 @@ class Processes(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["extra_groups"], [])
         self.assertFalse(run.call_args.kwargs.get("shell"))
 
+    def test_relative_auth_path_matches_absolute_descriptor(self):
+        with patch.dict(
+            os.environ, {"DUMB_AUTH_CONFIG_PATH": "./alternate/users.json"}
+        ):
+            sensitive = collectors._sensitive(PROFILE, False)
+        path = self.process(3, 2, "Sonarr", service="TV")
+        (path / "fd/60").symlink_to(Path.cwd() / "alternate/users.json")
+        source = self.inventory()
+        source.scan(False, sensitive)
+        (row,) = source.files(sensitive)
+        self.assertEqual(row["path"], "authentication database")
+        self.assertEqual(row["rule"], "cross-service-descriptor")
+
     def test_unrelated_open_descriptor_is_not_proof_of_a_read(self):
         path = self.process(3, 2, "Plex", service="Plex")
         sensitive = collectors._sensitive(PROFILE, True)
@@ -359,6 +372,28 @@ class Integrity(unittest.TestCase):
         with patch.object(collectors, "_excluded_mounts", return_value={self.path}):
             self.assertEqual(self.inspect()["state"], "unavailable")
             self.assertIn("excluded", self.coverage)
+
+    def test_shared_runtime_hash_once_but_preserve_per_service_baselines(self):
+        runtime = self.path / "node"
+        runtime.write_text("initial runtime")
+        self.source.executables.update({"First": str(runtime), "Second": str(runtime)})
+        self.inspect()
+        first = self.previous["First:executable"]
+        second = self.previous["Second:executable"]
+        self.assertEqual(first["baseline"], second["baseline"])
+        runtime.write_text("changed runtime")
+        with patch.object(collectors, "_digest", wraps=collectors._digest) as digest:
+            data, _ = self.monitor._integrity(
+                {"_updating": {"First"}}, self.source, self.previous
+            )
+        digest.assert_called_once()
+        images = {r["service"]: r for r in data if r["path"] == "executable"}
+        self.assertEqual(set(images), {"First", "Second"})
+        for row in images.values():
+            self.assertEqual(row["baseline"], first["baseline"])
+            self.assertEqual(row["rule"], "executable-integrity")
+        self.assertIn("context", images["First"])
+        self.assertNotIn("context", images["Second"])
 
     def test_late_service_start_and_restart_do_not_reset_binary_baseline(self):
         self.inspect()

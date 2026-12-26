@@ -92,4 +92,4 @@ async def audit_request(request, call_next):
             if route.name == "disable_auth" and outcome == "accepted":
                 await to_thread(manager.record_suspension, row)
             else:
-                manager.enqueue(row)
+                await to_thread(manager.enqueue, row)

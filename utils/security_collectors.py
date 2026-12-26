@@ -114,8 +114,10 @@ def _accounts(old, root=Path("/etc")):
 def _sensitive(config, expanded):
     targets = {
         "/config/dumb_config.json": ("DUMB", "controller settings"),
-        os.getenv("DUMB_AUTH_CONFIG_PATH")
-        or "/config/users.json": ("DUMB", "authentication database"),
+        os.path.abspath(os.getenv("DUMB_AUTH_CONFIG_PATH") or "/config/users.json"): (
+            "DUMB",
+            "authentication database",
+        ),
         "/config/.env": ("DUMB", "environment"),
     }
     if expanded:
@@ -281,7 +283,7 @@ def _signature(metadata):
     )
 
 
-def _file_row(directory, name, row, prior, executable, budget, issues):
+def _file_row(directory, name, row, prior, executable, budget, digests, issues):
     try:
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
     except FileNotFoundError:
@@ -311,13 +313,17 @@ def _file_row(directory, name, row, prior, executable, budget, issues):
         signature=signature,
     )
     if executable:
-        if prior.get("signature") == signature and prior.get("fingerprint"):
+        if signature in digests:
+            row["fingerprint"] = digests[signature]
+        elif prior.get("signature") == signature and prior.get("fingerprint"):
             row["fingerprint"] = prior["fingerprint"]
         elif info.st_size <= budget[0]:
             budget[0] -= info.st_size
             row["fingerprint"] = _digest(directory, name, info)
         else:
             issues.add("hash budget reached; metadata only for remaining files")
+        if row.get("fingerprint"):
+            digests[signature] = row["fingerprint"]
     # Never store a digest of credentials. Metadata including inode and nanosecond
     # ctime detects replacements, ownership, permission and content changes.
     if (
@@ -465,8 +471,14 @@ class Collector:
                 targets[f"/etc/{filename}"] = ("Linux", filename, False)
         for filename in ("main.py", "utils/processes.py", "api/api_service.py"):
             targets[str(project_path(filename))] = ("DUMB", filename, True)
-        for service, path in inventory.executables.items():
-            targets.setdefault(path, (service, "executable", True))
+        # Shared runtimes (e.g. Node) still need independent service baselines,
+        # update context and findings. Never promote a sensitive file to code.
+        candidates = list(targets.items())
+        candidates.extend(
+            (path, (service, "executable", True))
+            for service, path in inventory.executables.items()
+            if path not in targets or targets[path][2]
+        )
 
         issues = set(inventory.partial)
         if self._watcher.lost:
@@ -480,7 +492,8 @@ class Collector:
             return [], "Unavailable: local mount scope unknown"
         rows = []
         budget = [256 * 1024 * 1024]
-        for location, (service, target, executable) in targets.items():
+        digests = {}
+        for location, (service, target, executable) in candidates:
             if len(rows) >= 256:
                 issues.add("target limit reached")
                 break
@@ -495,7 +508,14 @@ class Collector:
                             "file notifications unavailable; periodic checks only"
                         )
                     _file_row(
-                        directory, path.name, row, prior, executable, budget, issues
+                        directory,
+                        path.name,
+                        row,
+                        prior,
+                        executable,
+                        budget,
+                        digests,
+                        issues,
                     )
             except (OSError, AttributeError, ValueError):
                 issues.add("some targets unavailable or excluded")

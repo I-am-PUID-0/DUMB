@@ -4,7 +4,6 @@ from collections import Counter, deque
 from contextlib import contextmanager
 import json
 import os
-from queue import Empty, Full, Queue
 from threading import Event, Lock, RLock, Thread
 import time
 
@@ -134,7 +133,7 @@ class Monitor:
         self.coverage = {}
         self.due = {}
         self.record_ids = {}
-        self.queue = Queue(maxsize=512)
+        self.queue = deque(maxlen=512)
         self.failures = deque(maxlen=5)
         self.rate = deque(maxlen=120)
         self.suspended = False
@@ -142,7 +141,7 @@ class Monitor:
         self.pruned_at = 0
         self.next_manual_scan = 0
         self.next_watch_check = 0
-        self.pending_audit = 0
+        self.watch_pending = False
         self.health = dict(
             state="disabled",
             last_scan=0,
@@ -192,15 +191,33 @@ class Monitor:
         )
 
     def enqueue(self, row):
-        if self.auditing:
-            try:
-                self.queue.put_nowait((self.generation, int(time.time()), row))
-                self.wake.set()
-            except Full:
-                self.health["dropped"] += 1
+        with self.lock:
+            if self.auditing:
+                if len(self.queue) == self.queue.maxlen:
+                    self.health["dropped"] += 1
+                else:
+                    self.queue.append((int(time.time()), row))
+                    self.wake.set()
+
+    def _drain(self):
+        """Commit rows accepted before suspension or shutdown, never resume collection."""
+        if not self.queue:
+            return
+        with self.admission(), self.store.transaction() as db:
+            failures = self._flush(
+                db, set(), self.policy.model_copy(update={"notify": "off"})
+            )
+            self.store.prune(db, self.policy, int(time.time()))
+        self._committed(failures)
 
     def close(self):
-        self.stop.set()
+        with self.lock:
+            self.stop.set()
+            try:
+                self._drain()
+            except Exception:
+                self.health["dropped"] += len(self.queue)
+                self.health["errors"] += 1
         self.wake.set()
         worker = self.worker
         if worker:
@@ -215,6 +232,7 @@ class Monitor:
 
     def _clear(self):
         self.generation += 1
+        self.watch_pending = False
         self.inventory.clear()
         self.record_ids.clear()
         self.coverage.clear()
@@ -224,10 +242,16 @@ class Monitor:
         self.health["sensor_last_seen"] = 0
 
     def configure(self, policy, actor):
+        notices = set()
         with self.lock, self.admission(), self.store.transaction() as db:
             previous = self.policy
-            if self.auditing:
-                self._flush(db, int(time.time()), set(), 512)
+            failures = self._flush(
+                db,
+                notices,
+                previous.model_copy(
+                    update={"notify": policy.notify if policy.enabled else "off"}
+                ),
+            )
             # Switching off collection must not retroactively erase history.
             if not policy.enabled:
                 policy = policy.model_copy(
@@ -271,13 +295,15 @@ class Monitor:
                 )
             self.store.prune(db, policy, int(time.time()))
             db.commit()
-            self.pending_audit = 0
+            self._committed(failures)
             self.installation_id = installation_id
             self.policy = policy
             self._clear()
             self.loaded = True
             self._schedule()
-            return policy
+            generation = self.generation
+        self._dispatch(notices, generation)
+        return policy
 
     def record_suspension(self, row):
         # Record the authenticated disabling request even if the scheduler
@@ -303,9 +329,10 @@ class Monitor:
                     if not self.auth():
                         with self.lock:
                             if not self.suspended:
+                                self.suspended = True
                                 self._clear()
                                 self.collector.close()
-                            self.suspended = True
+                            self._drain()
                             self.health["state"] = "suspended"
                     else:
                         self.suspended = False
@@ -317,8 +344,6 @@ class Monitor:
                     # No raw exception strings: paths, endpoints and request data
                     # must not escape through controller logs.
                     self.health["errors"] += 1
-                    self.health["dropped"] += self.pending_audit
-                    self.pending_audit = 0
                     self.health["state"] = "degraded"
                     self.health["interval_multiplier"] = min(
                         8, 2 * self.health["interval_multiplier"]
@@ -341,7 +366,14 @@ class Monitor:
                 for s in SECTIONS
                 if policy.interval(s) and self.due.get(s, 0) <= started
             }
-            previous = {**self.inventory, **self.reference}
+            # Only complete, committed account polls and successfully inspected
+            # targets can serve as evidence of change, including at cold start.
+            previous = {
+                **self.inventory,
+                "accounts": [],
+                "integrity": [],
+                **self.reference,
+            }
         with self.scan_lock:
             if not policy.integrity_sec:
                 self.collector.close()
@@ -353,7 +385,9 @@ class Monitor:
                         2, min(10, policy.processes_sec or 5)
                     )
                     if self.collector.files_changed():
-                        due.add("integrity")
+                        self.watch_pending = True
+                if self.watch_pending:
+                    due.add("integrity")
             if policy.profile == "minimal" and "processes" in due:
                 due.add("network")
             result = {}
@@ -361,7 +395,7 @@ class Monitor:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
                 result = self.collector.collect(due, config, managed, previous)
         now = int(time.time())
-        if not due and self.queue.empty() and 0 <= now - self.pruned_at < 60:
+        if not due and not self.queue and 0 <= now - self.pruned_at < 60:
             return
         notices = set()
         with self.lock:
@@ -374,6 +408,13 @@ class Monitor:
                 for section, rows in result.items():
                     if section in due:
                         self._observations(db, section, rows, ids, now, notices)
+                        if (
+                            section == "accounts"
+                            and coverage.get(section) != "Available"
+                        ):
+                            # Current evidence is still visible, but a partial read
+                            # must not erase the last complete comparison set.
+                            continue
                         if section in {"integrity", "accounts"} and rows:
                             # Retain original hashes across restarts, settings edits,
                             # temporary service stops and behavioral baseline resets.
@@ -381,7 +422,13 @@ class Monitor:
                                 by_key = {
                                     r["key"]: r for r in self.reference.get(section, [])
                                 }
-                                by_key.update({r["key"]: r for r in rows})
+                                by_key.update(
+                                    {
+                                        r["key"]: r
+                                        for r in rows
+                                        if r.get("state") != "unavailable"
+                                    }
+                                )
                                 rows = list(by_key.values())[-512:]
                             references[section] = rows
                             if rows != self.reference.get(section):
@@ -389,9 +436,11 @@ class Monitor:
                                     "INSERT OR REPLACE INTO metadata VALUES(?,?)",
                                     (section, json.dumps(rows)),
                                 )
-                self._flush(db, now, notices)
-                self._expire(db, now, bool(result))
-            self.pending_audit = 0
+                failures = self._flush(db, notices, policy)
+                self._expire(db, now, bool(result) or bool(self.queue))
+            self._committed(failures)
+            if "integrity" in result:
+                self.watch_pending = False
             self.reference.update(references)
             self.record_ids = ids
             self.inventory.update(result)
@@ -427,30 +476,33 @@ class Monitor:
         ):
             self.notify(max(notices, key=RANK.get))
 
-    def _flush(self, db, now, notices, limit=128):
-        for _ in range(limit):
-            try:
-                generation, stamp, row = self.queue.get_nowait()
-            except Empty:
-                break
-            if generation != self.generation or not self.auditing:
-                self.health["dropped"] += 1
-                continue
-            self.pending_audit += 1
+    def _committed(self, failures):
+        self.queue.clear()
+        self.failures = failures
+
+    def _flush(self, db, notices, policy):
+        # Called under self.lock. Keep both the queue and detection window
+        # unchanged until commit, including on a disk-full rollback.
+        failures = self.failures.copy()
+        for stamp, accepted in self.queue:
+            row = accepted.copy()
             if (
                 row["operation"] in {"login", "exchange_oidc_code", "oidc_callback"}
                 and row["outcome"] == "rejected"
             ):
-                self.failures.append(stamp)
-                if len(self.failures) == 5 and 0 <= stamp - self.failures[0] <= 300:
+                failures.append(stamp)
+                if len(failures) == 5 and 0 <= stamp - failures[0] <= 300:
                     row.update(
                         severity="high",
                         rule="repeated-signin-failure",
                         evidence_key="authentication",
                         remediation="Review sign-in sources and verify the configured identity provider.",
                     )
-                    self._flag(db, row, stamp, notices)
+                    notification = self.store.finding(db, row, policy, stamp)
+                    if notification:
+                        notices.add(notification)
             self.store.add(db, "audit", row, stamp)
+        return failures
 
     def _flag(self, db, row, now, notices):
         notification = self.store.finding(db, row, self.policy, now)
@@ -586,7 +638,7 @@ class Monitor:
                         ).fetchone()
                     )
             health["evicted"] = self.store.evicted
-            health["backlog"] = self.queue.qsize()
+            health["backlog"] = len(self.queue)
             if self.policy.sensors:
                 last = health["sensor_last_seen"]
                 health["sensor_state"] = (
@@ -650,11 +702,9 @@ class Monitor:
                     now,
                 )
             if action == "purge":
-                self.reference.clear()
-                db.execute(
-                    "UPDATE records SET status='last observed' WHERE status='observed'"
-                )
                 db.commit()
+                self.reference.clear()
+                self.queue.clear()
                 self._clear()
                 self.wake.set()
             elif action == "reset_baseline":
