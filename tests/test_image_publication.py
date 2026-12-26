@@ -109,6 +109,20 @@ class Announcements(unittest.TestCase):
                 part["allowed_mentions"], {"parse": [], "roles": [] if i else ["123"]}
             )
 
+    def test_message_parts_respect_discord_limit_with_astral_characters(self):
+        parts = publish.messages(["🚀" * 995, "🚀" * 10], "123")
+
+        self.assertEqual(len(parts), 2)
+        for part in parts:
+            self.assertLessEqual(len(part["content"].encode("utf-16-le")), 4000)
+
+    def test_message_rejects_an_atomic_row_that_exceeds_discord_limit(self):
+        with self.assertRaisesRegex(ValueError, "Oversized announcement line"):
+            publish.messages(["🚀" * 1000], "123")
+
+        with self.assertRaisesRegex(ValueError, "does not fit with role mention"):
+            publish.messages(["🚀" * 996], "123")
+
     def test_confirmed_delivery_only_retries_explicit_rate_limit(self):
         path = publish.webhook_path(URL)
         self.assertIn("wait=true", path)
