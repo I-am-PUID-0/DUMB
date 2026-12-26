@@ -836,6 +836,84 @@ class UserManagementSecurityTests(unittest.TestCase):
                         (target / "history.sqlite3").read_bytes(), b"retained"
                     )
 
+    def test_security_marker_precedes_controller_dispatch_but_not_canonical_name(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        for destination in sorted(user_management.CONTROLLER_OWNED_CONFIG_ENTRIES):
+            with (
+                self.subTest(destination=destination),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(marker, "_relocated", Event()),
+            ):
+                root = Path(tmp)
+                private = root / ".dumb-security"
+                private.mkdir(mode=0o700)
+                (private / marker.SECURITY_MARKER).touch(mode=0o600)
+                database = private / "history.sqlite3"
+                database.write_bytes(b"retained")
+                database.chmod(0o600)
+                before = database.stat()
+                target = private.rename(root / destination)
+                with (
+                    patch.object(
+                        user_management, "_repair_private_controller_tree"
+                    ) as legacy,
+                    patch.object(
+                        user_management, "validate_runtime_installations"
+                    ) as strict,
+                    patch.object(
+                        user_management, "_repair_controller_owned_tree"
+                    ) as generic,
+                    patch.object(
+                        user_management, "repair_infinidysk_v2_state"
+                    ) as migration,
+                    patch.object(user_management.os, "chown") as chown,
+                    patch.object(user_management.os, "fchown") as fchown,
+                ):
+                    ok, error = user_management.chown_startup_directory(
+                        str(root),
+                        os.geteuid(),
+                        os.getegid(),
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                    )
+                    self.assertTrue(ok, error)
+                    for special in (legacy, strict, generic, migration, chown, fchown):
+                        special.assert_not_called()
+                self.assertEqual(marker.relocated(), destination != ".dumb-security")
+                retained = target / database.name
+                self.assertEqual(retained.stat(), before)
+                self.assertEqual(retained.read_bytes(), b"retained")
+
+    def test_nested_security_store_is_pruned_during_controller_repair(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", Event()),
+        ):
+            protected = Path(tmp) / "notice-preferences"
+            protected.mkdir(mode=0o700)
+            nested = protected / "relocated"
+            nested.mkdir(mode=0o700)
+            (nested / marker.SECURITY_MARKER).touch(mode=0o600)
+            # The ordinary controller parser rejects oversized state files.
+            # A marked store must not be read by that parser at any depth.
+            with (nested / "history.sqlite3").open("wb") as record:
+                record.truncate(9 * 1024 * 1024)
+            ok, error = user_management.chown_startup_directory(
+                tmp,
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertTrue(marker.relocated())
+            self.assertEqual(
+                (nested / "history.sqlite3").stat().st_size, 9 * 1024 * 1024
+            )
+
     def test_recursive_ownership_skips_relocated_security_records(self):
         from threading import Event
         from utils import security_storage_marker as marker

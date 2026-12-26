@@ -180,6 +180,8 @@ def _repair_private_controller_tree(
     Only the controller or the exact configured service identity is eligible
     for legacy ownership repair; receipt bytes and recovery holds are retained.
     """
+    from utils.security_storage_marker import has_security_marker, note_relocated
+
     root_fd = -1
     parent_fd = -1
     rows = []
@@ -258,6 +260,11 @@ def _repair_private_controller_tree(
     def walk(descriptor, relative, depth, mount_id):
         if depth > 64 or len(rows) >= 10000:
             raise ValueError("Private state exceeds the supported traversal bound.")
+        # Boot preflight also invokes this walker before the normal ownership
+        # dispatcher. Never interpret relocated evidence as another tool's state.
+        if has_security_marker(descriptor):
+            note_relocated()
+            return
         info = inspect(descriptor, mount_id, relative)
         if silo_receipts and relative:
             _validate_silo_receipt_record(descriptor, relative)
@@ -308,6 +315,8 @@ def _repair_private_controller_tree(
         mount_id = _controller_state_mount_id(parent_fd)
         root_identity = os.fstat(root_fd)
         walk(root_fd, (), 0, mount_id)
+        if not rows:  # The marked root was deliberately left untouched.
+            return True, None
         # No ownership changes occur until every entry has passed preflight.
         for relative, expected in rows:
             descriptor = open_relative(relative, mount_id)
@@ -924,6 +933,8 @@ def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
                     f"Controller-owned tree '{directory}' contains an unsafe link or mount.",
                 )
             if stat.S_ISDIR(current_stat.st_mode):
+                if _preserve_monitor_storage(current):
+                    continue
                 with os.scandir(current) as entries:
                     pending.extend(entry.path for entry in entries)
             elif not stat.S_ISREG(current_stat.st_mode):
@@ -981,6 +992,13 @@ def chown_startup_directory(
                     if entry.name == ".dumb-security":
                         # Optional, controller-private evidence. Never adopt an
                         # untrusted tree or block startup; its store checks access.
+                        skipped += 1
+                        continue
+                    # The parent owner can also rename a security store to an
+                    # unused controller entry. Check before *any* special repair.
+                    if entry.is_dir(
+                        follow_symlinks=False
+                    ) and _preserve_monitor_storage(entry.path):
                         skipped += 1
                         continue
                     if entry.name in STRICT_CONTROLLER_CONFIG_ENTRIES:

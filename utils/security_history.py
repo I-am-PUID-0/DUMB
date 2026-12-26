@@ -1,6 +1,7 @@
 """Installation-local security history. One short transaction per batch, no live handles."""
 
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, suppress
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -43,24 +44,76 @@ class History:
         self.revision = "initial"
 
     @contextmanager
+    def _directory(self, creating):
+        """Publish first-use state only after SQLite has closed successfully."""
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+        parent = os.open(self.root.parent, flags)
+        name = f".security-init-{uuid4().hex}" if creating else self.root.name
+        owned = {}
+        descriptor = None
+        published = False
+        try:
+            if creating:
+                os.mkdir(name, 0o700, dir_fd=parent)
+            try:
+                descriptor = os.open(name, flags, dir_fd=parent)
+            except FileNotFoundError:
+                raise StorageChanged from None
+            initial = os.fstat(descriptor)
+            _require_private(initial, True)
+            yield descriptor, owned
+            if creating:
+                # Both the binding and the destination can change independently
+                # of this controller. Never overwrite a concurrent installation.
+                os.fsync(descriptor)
+                if not os.path.samestat(
+                    initial, os.stat(name, dir_fd=parent, follow_symlinks=False)
+                ):
+                    raise StorageChanged
+                rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+                if rename is None:
+                    raise OSError("Atomic security initialization unsupported")
+                if rename(
+                    parent, os.fsencode(name), parent, os.fsencode(self.root.name), 1
+                ):
+                    raise OSError(ctypes.get_errno(), "Cannot publish security store")
+                published = True
+                os.fsync(parent)
+            if not os.path.samestat(
+                initial, os.stat(self.root.name, dir_fd=parent, follow_symlinks=False)
+            ):
+                raise StorageChanged
+        finally:
+            if descriptor is not None:
+                if creating and not published:
+                    # Never recurse or remove unrelated entries, even if a
+                    # failed attempt's staging name was replaced or moved.
+                    for filename, info in owned.items():
+                        with suppress(OSError):
+                            if os.path.samestat(
+                                info,
+                                os.stat(
+                                    filename, dir_fd=descriptor, follow_symlinks=False
+                                ),
+                            ):
+                                os.unlink(filename, dir_fd=descriptor)
+                    with suppress(OSError):
+                        if os.path.samestat(
+                            os.fstat(descriptor),
+                            os.stat(name, dir_fd=parent, follow_symlinks=False),
+                        ):
+                            os.rmdir(name, dir_fd=parent)
+                os.close(descriptor)
+            os.close(parent)
+
+    @contextmanager
     def transaction(self, *, loading=False):
         if relocated():
             raise StorageChanged
-        creating = False
-        if not loading and not self.identity:
-            try:
-                self.root.mkdir(mode=0o700)
-                creating = True
-            except FileExistsError:
-                pass
-        try:
-            descriptor = os.open(
-                self.root, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
-            )
-        except FileNotFoundError:
-            raise StorageChanged from None
-        try:
-            _require_private(os.fstat(descriptor), True)
+        creating = not loading and self.identity is None
+        if creating and os.path.lexists(self.root):
+            raise StorageChanged
+        with self._directory(creating) as (descriptor, owned):
             if creating:
                 marker = os.open(
                     SECURITY_MARKER,
@@ -68,7 +121,10 @@ class History:
                     0o600,
                     dir_fd=descriptor,
                 )
-                os.close(marker)
+                try:
+                    owned[SECURITY_MARKER] = os.fstat(marker)
+                finally:
+                    os.close(marker)
             if not has_security_marker(descriptor):
                 raise sqlite3.DatabaseError("Unrecognized security storage")
             fd = os.open(
@@ -82,6 +138,8 @@ class History:
             )
             try:
                 _require_private(os.fstat(fd))
+                if creating:
+                    owned[self.path.name] = os.fstat(fd)
             finally:
                 os.close(fd)
             path = Path(f"/proc/self/fd/{descriptor}") / self.path.name
@@ -134,8 +192,6 @@ class History:
                             (identity,),
                         )
                     yield db
-        finally:
-            os.close(descriptor)
 
     def load(self):
         if relocated():

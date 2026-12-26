@@ -268,66 +268,63 @@ class Monitor:
         self, policy, actor, *, expected_installation_id=None, expected_revision=None
     ):
         notices = set()
-        # Refuse stale first-use requests before creating any local state.
-        with self.lock:
+        with self.lock, self.admission():
             self._check_snapshot(expected_installation_id, expected_revision)
-        with self.lock, self.admission(), self.store.transaction() as db:
-            self._check_snapshot(expected_installation_id, expected_revision)
-            revision = str(uuid4())
-            db.execute(
-                "INSERT OR REPLACE INTO metadata VALUES('revision',?)", (revision,)
-            )
-            previous = self.policy
-            failures = self._flush(
-                db,
-                notices,
-                previous.model_copy(
-                    update={"notify": policy.notify if policy.enabled else "off"}
-                ),
-            )
-            # Switching off collection must not retroactively erase history.
-            if not policy.enabled:
-                policy = policy.model_copy(
-                    update={
-                        k: getattr(previous, k)
-                        for k in (
-                            "history_days",
-                            "audit_days",
-                            "findings_days",
-                            "max_mb",
-                        )
-                    }
+            with self.store.transaction() as db:
+                revision = str(uuid4())
+                db.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('revision',?)", (revision,)
                 )
-            db.execute(
-                "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-                (policy.model_dump_json(),),
-            )
-            installation_id = db.execute(
-                "SELECT value FROM metadata WHERE key='installation_id'"
-            ).fetchone()[0]
-            db.execute(
-                "UPDATE records SET status='last observed' WHERE status='observed'"
-            )
-            if policy.audit or previous.audit:
-                self.store.add(
+                previous = self.policy
+                failures = self._flush(
                     db,
-                    "audit",
-                    audit_row(
-                        "security_policy",
-                        "changed",
-                        actor=actor,
-                        provider="unknown",
-                        source="API",
-                        fields=[
-                            k
-                            for k in policy.model_dump()
-                            if getattr(previous, k) != getattr(policy, k)
-                        ],
+                    notices,
+                    previous.model_copy(
+                        update={"notify": policy.notify if policy.enabled else "off"}
                     ),
-                    int(time.time()),
                 )
-            self.store.prune(db, policy, int(time.time()))
-            db.commit()
+                # Switching off collection must not retroactively erase history.
+                if not policy.enabled:
+                    policy = policy.model_copy(
+                        update={
+                            k: getattr(previous, k)
+                            for k in (
+                                "history_days",
+                                "audit_days",
+                                "findings_days",
+                                "max_mb",
+                            )
+                        }
+                    )
+                db.execute(
+                    "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
+                    (policy.model_dump_json(),),
+                )
+                installation_id = db.execute(
+                    "SELECT value FROM metadata WHERE key='installation_id'"
+                ).fetchone()[0]
+                db.execute(
+                    "UPDATE records SET status='last observed' WHERE status='observed'"
+                )
+                if policy.audit or previous.audit:
+                    self.store.add(
+                        db,
+                        "audit",
+                        audit_row(
+                            "security_policy",
+                            "changed",
+                            actor=actor,
+                            provider="unknown",
+                            source="API",
+                            fields=[
+                                k
+                                for k in policy.model_dump()
+                                if getattr(previous, k) != getattr(policy, k)
+                            ],
+                        ),
+                        int(time.time()),
+                    )
+                self.store.prune(db, policy, int(time.time()))
             self._committed(failures)
             self.installation_id = installation_id
             self.store.identity = installation_id

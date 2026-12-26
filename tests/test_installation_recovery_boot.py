@@ -479,6 +479,38 @@ class RecoveryBootTests(unittest.TestCase):
             handler.start_auto_restart_monitor.assert_not_called()
             ns["_start_recovery_control_plane"].assert_called_once()
 
+    def test_relocated_monitor_is_detected_before_private_repair_without_boot_hold(
+        self,
+    ):
+        from utils import security_storage_marker as marker
+        from utils import user_management
+
+        ns, _, _, manager, users, _, _ = self.namespace()
+        users.PRIVATE_CONTROLLER_CONFIG_ENTRIES = {"notice-preferences"}
+        users._repair_private_controller_tree = (
+            user_management._repair_private_controller_tree
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", threading.Event()),
+        ):
+            manager.file_path = str(Path(tmp) / "config.json")
+            store = Path(tmp) / "notice-preferences"
+            store.mkdir(mode=0o700)
+            (store / marker.SECURITY_MARKER).touch(mode=0o600)
+            history = store / "history.sqlite3"
+            history.write_bytes(b"retained")
+            before = history.stat()
+            with (
+                patch.object(os, "fchown") as chown,
+                patch.object(os, "fchmod") as chmod,
+            ):
+                self.assertIsNone(ns["_repair_boot_controller_state"](manager))
+                chown.assert_not_called()
+                chmod.assert_not_called()
+            self.assertTrue(marker.relocated())
+            self.assertEqual(history.stat(), before)
+
     def test_safe_directory_hardening_does_not_create_a_recovery_hold(self):
         from utils import user_management
 

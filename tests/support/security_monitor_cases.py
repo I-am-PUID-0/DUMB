@@ -485,6 +485,62 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(m.history(section="audit", status="unverified")["total"], 256)
         self.assertEqual(m.history(section="audit", q="update_config")["total"], 1)
 
+    def test_first_configuration_failure_is_retryable_without_reinitializing_foreign_data(
+        self,
+    ):
+        from utils.security_history import StorageChanged
+
+        store = self.monitor.store
+        with patch.object(store, "prune", side_effect=sqlite3.OperationalError("full")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.configure()
+        self.assertFalse(self.root.exists())
+        self.assertFalse(list(self.root.parent.glob(".security-init-*")))
+        self.assertIsNone(self.monitor.installation_id)
+        self.assertFalse(self.monitor.policy.enabled)
+        self.configure()
+        self.assertEqual(self.create().installation_id, self.monitor.installation_id)
+        with store.transaction() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        with self.assertRaises(StorageChanged):
+            with type(store)(self.root).transaction():
+                self.fail("Never adopt existing state at first use")
+
+    def test_initialization_never_overwrites_a_destination_created_during_commit(self):
+        def replace(*_):
+            self.root.mkdir()
+            (self.root / "foreign").write_text("preserve")
+
+        with patch.object(self.monitor.store, "prune", side_effect=replace):
+            with self.assertRaises(OSError):
+                self.configure()
+        self.assertEqual((self.root / "foreign").read_text(), "preserve")
+        self.assertFalse(list(self.root.parent.glob(".security-init-*")))
+        self.assertFalse(self.monitor.policy.enabled)
+
+    def test_relocated_enabled_store_is_preserved_before_controller_dispatch(self):
+        from threading import Event
+        from utils import security_storage_marker as marker, user_management
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        original = self.monitor.store.path.read_bytes()
+        moved = self.root.with_name("notice-preferences")
+        self.root.rename(moved)
+        with patch.object(marker, "_relocated", Event()):
+            ok, error = user_management.chown_startup_directory(
+                str(self.root.parent),
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertTrue(marker.relocated())
+            with self.assertRaises(StorageChanged):
+                self.monitor.store.load()
+        self.assertEqual((moved / self.monitor.store.path.name).read_bytes(), original)
+        self.assertFalse(self.root.exists())
+
     def test_missing_store_is_not_recreated_and_relocated_marker_blocks_boot(self):
         from utils.security_history import StorageChanged
 
