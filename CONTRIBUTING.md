@@ -401,3 +401,39 @@ findings locally. Never paste logs or credentials into a public ticket.
 Run `node --test scripts/community.test.mjs scripts/issue-lifecycle.test.mjs`
 for the contracts. Run `node scripts/community.mjs votes` or
 `node scripts/community.mjs maintenance` for a read-only report.
+
+### Dependabot maintenance
+
+Use **Actions → Dependabot maintenance → Run workflow → preview** on the
+default branch to see each decision without writing. Add the `manual merge`
+label to hold a PR before the next run. Removing the label makes it eligible
+for evaluation again; it does not guarantee a merge.
+
+Every two hours, an enabled repository can take **one** action: ask
+Dependabot to rebase a stale update, or squash an eligible PR. It waits for
+successful integration CI, checks the actual signed commit and the complete
+manifest/lock change against the [package policy](scripts/dependabot_policy/policy.py)
+and registry hashes, and requires fresh full CI against the current base.
+A rebase is never merged in the same run. Unknown changes, major releases,
+Actions, images, credential and database packages, failed checks and
+unresolved review feedback need a maintainer. Only listed stable patch
+updates and a small subset of minor updates qualify. A known CodeRabbit
+bot skip is not an approval. Where default CodeQL skips bot PRs, only its
+specific missing-configuration notice with current successful base analyses
+and no open merge-ref alerts is accepted.
+
+The owner enables each repository separately with the Actions variable
+`DEPENDABOT_MERGE_ENABLED=true` and can pause future writes by setting it
+to `false`. Cancel any active run separately. The dedicated Actions secret
+`DEPENDABOT_MERGE_TOKEN` needs a fine-grained owner token scoped to the
+participating repositories with Contents and Pull requests read/write.
+Without the secret, an enabled run can only report decisions; the next run
+after it is saved can act on a fresh plan. Only the final step on a fresh
+hosted runner receives the secret. Never put it in
+a PR workflow. The dashboard and docs workflows pin this policy to a
+reviewed DUMB commit; update both checkout pins together when adopting a
+new policy. No candidate checkout, review approval or ruleset change is
+part of this process. GitHub pins the head, not the target, in the merge
+request. The workflow checks both live refs immediately beforehand and
+verifies the resulting parent and tree. Avoid concurrent manual merges;
+a mismatch needs inspection, not an automatic retry or revert.
