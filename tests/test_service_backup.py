@@ -386,6 +386,32 @@ class ServiceBackupTests(unittest.TestCase):
             self.assertEqual(self.handler.events, before)
             self.assertEqual(self.query(), "before")
 
+    def test_selected_preview_refuses_security_history_before_stopping_services(self):
+        job = self.backup()
+        before = list(self.handler.events)
+        security = self.auth_path.parent / ".dumb-security"
+        security.mkdir(mode=0o700)
+        history = security / "history.sqlite3"
+        history.write_bytes(b"local records")
+        self.config.config["fixture"]["config_dir"] = str(security)
+        self.config.save_config()
+        for preview in (
+            self.manager.preview(
+                {
+                    "destination_id": "fixture",
+                    "scope": "services",
+                    "service_ids": ["fixture"],
+                }
+            ),
+            self.manager.restore_preview(
+                {"reference": job["result"]["archive"]["reference"]}
+            ),
+        ):
+            self.assertFalse(preview["ready"])
+            self.assertIn("authentication or recovery", " ".join(preview["blockers"]))
+        self.assertEqual(self.handler.events, before)
+        self.assertEqual(history.read_bytes(), b"local records")
+
     def test_hostile_unselected_root_is_rejected_before_any_service_stops(self):
         job = self.backup()
 

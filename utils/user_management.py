@@ -1,6 +1,12 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
 from utils.setup_storage import block_setup_storage
+from utils.security_storage_marker import (
+    SECURITY_MARKER,
+    PENDING_MARKER,
+    has_security_marker,
+    note_relocated,
+)
 from utils.resource_limits import available_cpu_count
 from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
 from utils.runtime_install_state import validate_runtime_installations
@@ -51,7 +57,7 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
 )
 STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
-    frozenset({"arr-postgres-migration", "migrations"})
+    frozenset({"arr-postgres-migration", "migrations", ".dumb-security"})
     | PRIVATE_CONTROLLER_CONFIG_ENTRIES
     | STRICT_CONTROLLER_CONFIG_ENTRIES
 )
@@ -175,6 +181,8 @@ def _repair_private_controller_tree(
     Only the controller or the exact configured service identity is eligible
     for legacy ownership repair; receipt bytes and recovery holds are retained.
     """
+    from utils.security_storage_marker import has_security_marker, note_relocated
+
     root_fd = -1
     parent_fd = -1
     rows = []
@@ -253,6 +261,11 @@ def _repair_private_controller_tree(
     def walk(descriptor, relative, depth, mount_id):
         if depth > 64 or len(rows) >= 10000:
             raise ValueError("Private state exceeds the supported traversal bound.")
+        # Boot preflight also invokes this walker before the normal ownership
+        # dispatcher. Never interpret relocated evidence as another tool's state.
+        if has_security_marker(descriptor):
+            note_relocated(descriptor)
+            return
         info = inspect(descriptor, mount_id, relative)
         if silo_receipts and relative:
             _validate_silo_receipt_record(descriptor, relative)
@@ -303,6 +316,8 @@ def _repair_private_controller_tree(
         mount_id = _controller_state_mount_id(parent_fd)
         root_identity = os.fstat(root_fd)
         walk(root_fd, (), 0, mount_id)
+        if not rows:  # The marked root was deliberately left untouched.
+            return True, None
         # No ownership changes occur until every entry has passed preflight.
         for relative, expected in rows:
             descriptor = open_relative(relative, mount_id)
@@ -407,10 +422,27 @@ def _set_user_password(username, hashed_password):
     subprocess.run(["usermod", "-p", hashed_password, username], check=True)
 
 
+def _preserve_monitor_storage(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
+    try:
+        if has_security_marker(fd):
+            note_relocated(fd)
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 def chown_single(path, user_id, group_id):
     try:
         stat_info = os.stat(path, follow_symlinks=False)
         if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
+            return True, None
+        if (
+            stat.S_ISDIR(stat_info.st_mode)
+            and not stat_info.st_mode & 0o077
+            and _preserve_monitor_storage(path)
+        ):
             return True, None
         if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
             raise ValueError(f"Refusing to change shared file ownership: {path}")
@@ -567,6 +599,11 @@ def chown_recursive(
                 if root_abs in mounted_paths and not (
                     allow_mounted_root_descendants and root_abs == root_path
                 ):
+                    dirs[:] = []
+                    continue
+                if (
+                    SECURITY_MARKER in files or PENDING_MARKER in files
+                ) and _preserve_monitor_storage(root):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -743,6 +780,19 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
         ):
             if _controller_state_mount_id(directory_fd) != config_mount_id:
                 raise ValueError("Config mount changed during ownership repair.")
+            # A service owning the configuration parent can rename a private
+            # directory. Check the opened object before changing any ownership.
+            if has_security_marker(directory_fd):
+                if note_relocated(directory_fd):
+                    logger.error(
+                        "Relocated private security state was preserved. Review the monitoring store before restarting."
+                    )
+                else:
+                    logger.warning(
+                        "An interrupted security initialization was preserved; it does not supersede the active policy."
+                    )
+                directories[:] = []
+                continue
             relative_root = os.path.relpath(current_root, directory)
             depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
             if depth > MANAGED_CONFIG_MAX_DEPTH:
@@ -890,6 +940,8 @@ def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
                     f"Controller-owned tree '{directory}' contains an unsafe link or mount.",
                 )
             if stat.S_ISDIR(current_stat.st_mode):
+                if _preserve_monitor_storage(current):
+                    continue
                 with os.scandir(current) as entries:
                     pending.extend(entry.path for entry in entries)
             elif not stat.S_ISREG(current_stat.st_mode):
@@ -944,6 +996,18 @@ def chown_startup_directory(
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
+                    if entry.name == ".dumb-security":
+                        # Optional, controller-private evidence. Never adopt an
+                        # untrusted tree or block startup; its store checks access.
+                        skipped += 1
+                        continue
+                    # The parent owner can also rename a security store to an
+                    # unused controller entry. Check before *any* special repair.
+                    if entry.is_dir(
+                        follow_symlinks=False
+                    ) and _preserve_monitor_storage(entry.path):
+                        skipped += 1
+                        continue
                     if entry.name in STRICT_CONTROLLER_CONFIG_ENTRIES:
                         # Executable authority is never eligible for legacy
                         # service-user adoption or generic ownership repair.

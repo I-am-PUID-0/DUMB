@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
+from utils.security_audit import annotate
 from utils.auth import create_token_pair, decode_token, TokenResponse
 from utils.auth_config import AuthConfigManager
 from utils.dependencies import get_logger, get_optional_current_user
@@ -241,6 +242,7 @@ def login(request: LoginRequest, logger=Depends(get_logger)):
         )
 
     logger.info(f"User {request.username} logged in successfully")
+    annotate(actor=request.username, provider="local")
     return create_token_pair(request.username)
 
 
@@ -432,6 +434,7 @@ def exchange_oidc_code(request: OIDCExchangeRequest, logger=Depends(get_logger))
     except OIDCError as exc:
         raise HTTPException(401, detail=str(exc)) from None
     logger.info("OIDC login completed for user: %s", exchange.username)
+    annotate(actor=exchange.username, provider="oidc")
     return create_token_pair(exchange.username, provider="oidc", groups=exchange.groups)
 
 
@@ -690,6 +693,7 @@ def create_user(
     else:
         logger.info(f"User created: {request.username} by {current_user}")
 
+    annotate(target=request.username)
     return UserResponse(username=request.username, disabled=False)
 
 
@@ -751,6 +755,7 @@ def update_user(
 
     logger.info(f"User updated: {username} by {current_user}")
 
+    annotate(target=username)
     return UserResponse(username=user.username, disabled=user.disabled)
 
 
@@ -783,6 +788,7 @@ def delete_user(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required"
         )
 
+    annotate(target=username)
     # Prevent deleting yourself
     if username == current_user:
         raise HTTPException(

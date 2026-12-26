@@ -26,6 +26,7 @@ from utils.installation_backup_codec import (
 )
 
 from utils.backup_storage import _directory, mount_records, require_local_path
+from utils.security_storage_marker import has_security_marker
 from utils.infinidysk_v2_archive import _BoundedTarInfo, ArchiveError as _TarSafetyError
 from utils.infinidysk_v2_inventory import (
     _open_directory,
@@ -347,6 +348,13 @@ def controller_log_only(path, name, expected):
         )
 
 
+def _reject_private_monitor(descriptor):
+    if has_security_marker(descriptor):
+        raise InstallationArchiveError(
+            "A selected source contains private security state. Restore the monitoring directory before backup."
+        )
+
+
 def source_rows(root, exclusions=(), *, content=False, content_progress=None):
     """Descriptor walk; never follows a link or enters a nested mount."""
     root_path = Path(root["path"])
@@ -379,17 +387,21 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
             and root_path.suffix.lower() not in LIBRARY_SIDECAR_SUFFIXES
         ):
             raise InstallationArchiveError(_unsupported_library_file(root_path))
-        if content and stat.S_ISREG(value.st_mode):
+        if stat.S_ISDIR(value.st_mode):
+            stack.append(_open_directory(root_path, Path(), 0, value))
+            _reject_private_monitor(stack[-1][0])
+        else:
             with open_leaf(root_path) as (parent, leaf):
-                first["sha256"] = (
-                    _content_hash(leaf, parent, value)
-                    if content_progress is None
-                    else _content_hash(leaf, parent, value, progress=content_progress)
-                )
+                _reject_private_monitor(parent)
+                if content and stat.S_ISREG(value.st_mode):
+                    first["sha256"] = (
+                        _content_hash(leaf, parent, value)
+                        if content_progress is None
+                        else _content_hash(
+                            leaf, parent, value, progress=content_progress
+                        )
+                    )
         yield first, root_path, list(_file_identity(value))
-        if not stat.S_ISDIR(value.st_mode):
-            return
-        stack.append(_open_directory(root_path, Path(), 0, value))
         while stack:
             descriptor, iterator, relative, depth = stack[-1]
             try:
@@ -443,7 +455,6 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
                         entry.name, descriptor, value, progress=content_progress
                     )
                 )
-            yield row, path, list(_file_identity(value))
             if stat.S_ISDIR(value.st_mode):
                 if depth + 1 > MAX_INSTALLATION_DEPTH:
                     raise InstallationArchiveError(
@@ -454,6 +465,8 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
                         entry.name, item_relative, depth + 1, value, descriptor
                     )
                 )
+                _reject_private_monitor(stack[-1][0])
+            yield row, path, list(_file_identity(value))
     except OSError as error:
         raise InstallationArchiveError(
             "A persistent tree could not be read completely."
@@ -1028,6 +1041,18 @@ def _inspect_archive(
                             "Invalid installation root inventory."
                         )
                     root_ids = {r.get("id") for r in roots if isinstance(r, dict)}
+                    # The configuration directory itself is a valid root, but
+                    # a retained private child would fail restore after downtime.
+                    # Reject it during streaming verification, before extraction.
+                    config_path = metadata.get("config_path")
+                    config_roots = {
+                        r.get("id")
+                        for r in roots
+                        if isinstance(r, dict)
+                        and isinstance(config_path, str)
+                        and isinstance(r.get("path"), str)
+                        and Path(r["path"]) == Path(config_path).parent
+                    }
                     if len(root_ids) != len(roots) or any(
                         not isinstance(x, str)
                         or not x.startswith("root_")
@@ -1078,6 +1103,14 @@ def _inspect_archive(
                 if len(parts) < 2 or parts[0] != "roots" or parts[1] not in root_ids:
                     raise InstallationArchiveError(
                         "An unexpected installation member was found."
+                    )
+                if (
+                    len(parts) > 2
+                    and parts[1] in config_roots
+                    and parts[2] == ".dumb-security"
+                ):
+                    raise InstallationArchiveError(
+                        "Archive contains private security state."
                     )
                 if len(parts) == 2:
                     expected_root = next(

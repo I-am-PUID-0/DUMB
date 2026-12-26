@@ -18,6 +18,7 @@ from utils.url_security import validate_url_scheme
 SEVERITY_RANK = {"info": 0, "success": 1, "warning": 2, "critical": 3}
 SUPPORTED_EVENT_TYPES = (
     "manual",
+    "security.finding",
     "dumb.startup.ready",
     "dumb.startup.degraded",
     "service.preinstall.failed",

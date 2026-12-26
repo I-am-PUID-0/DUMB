@@ -1,0 +1,712 @@
+"""Linux process-first security inventory. No command lines, environ or DNS."""
+
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import struct
+import subprocess
+import sys
+from collections import defaultdict
+from itertools import islice
+from pathlib import Path
+
+MAX_ROWS = 2000
+MAX_FDS = 32768
+
+
+def label(value, fallback="unknown"):
+    """Only display short identifier-like values; never paths or URL arguments."""
+    if isinstance(value, str) and re.fullmatch(r"[\w .()+-]{1,96}", value):
+        return value
+    return fallback
+
+
+def service_label(name):
+    """Stable public identity; never coalesce distinct private names as 'unknown'."""
+    safe = label(name)
+    if safe not in {"unknown", "DUMB", "Linux", "Unrecognized"}:
+        return safe
+    # '~' cannot appear in a literal label, so a configured name cannot
+    # impersonate one of these pseudonyms or a reserved controller identity.
+    digest = hashlib.sha256(str(name).encode(errors="surrogatepass")).hexdigest()
+    return "service~" + digest[:24]
+
+
+def services(config):
+    """Yield instance profiles indexed by the names used in ProcessHandler."""
+    for kind, group in config.items():
+        if not isinstance(group, dict):
+            continue
+        instances = group if kind == "dumb" else group.get("instances", {"": group})
+        if not isinstance(instances, dict):
+            continue
+        for instance, settings in instances.items():
+            if isinstance(settings, dict) and settings.get("process_name"):
+                yield settings["process_name"], (
+                    f"dumb_{instance}" if kind == "dumb" else kind,
+                    settings,
+                )
+
+
+def _ports(settings):
+    return {
+        int(value)
+        for field in ("port", "backend_port", "frontend_port", "webdav_port")
+        if (value := str(settings.get(field, ""))).isdecimal() and len(value) <= 5
+    }
+
+
+def _read(path):
+    with path.open(errors="replace") as f:
+        return f.read(16384)
+
+
+def _stat(directory):
+    # comm can contain spaces, ')' and even newlines. Never retain it.
+    fields = _read(directory / "stat").rsplit(")", 1)[1].split()
+    return int(fields[1]), int(fields[19])  # ppid, ticks since boot
+
+
+def _identity(directory):
+    fields = dict(
+        line.split(":", 1)
+        for line in _read(directory / "status").splitlines()
+        if ":" in line
+    )
+    return (
+        int(fields["Uid"].split()[1]),
+        int(fields["Gid"].split()[1]),
+        fields["CapEff"].strip(),
+    )
+
+
+def _endpoint(address):
+    raw, port = address.split(":")
+    # proc uses native-endian 32-bit words, including each of IPv6's four words.
+    data = b"".join(
+        struct.pack("=I", int(raw[i : i + 8], 16)) for i in range(0, len(raw), 8)
+    )
+    return str(ipaddress.ip_address(data)), int(port, 16)
+
+
+def _scope(address):
+    ip = ipaddress.ip_address(address)
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.is_unspecified or ip.is_multicast:
+        return "unknown"
+    if ip.is_loopback:
+        return "host-local"
+    if ip.is_private or ip.is_link_local:
+        return "private"
+    return "public" if ip.is_global else "unknown"
+
+
+def _flag(row, rule, severity, remediation):
+    row.update(rule=rule, severity=severity, remediation=remediation)
+
+
+_TCP = {
+    "01": "ESTABLISHED",
+    "02": "SYN_SENT",
+    "03": "SYN_RECV",
+    "04": "FIN_WAIT1",
+    "05": "FIN_WAIT2",
+    "06": "TIME_WAIT",
+    "07": "CLOSE",
+    "08": "CLOSE_WAIT",
+    "09": "LAST_ACK",
+    "0A": "LISTEN",
+    "0B": "CLOSING",
+    "0C": "NEW_SYN_RECV",
+}
+_ERRORS = (OSError, KeyError, IndexError, ValueError)
+_SHELLS = {"sh", "bash", "dash", "zsh", "fish", "ksh", "ash"}
+_HELPERS = {
+    "plex": {
+        "Plex Transcoder",
+        "Plex Media Scanner",
+        "Plex Tuner Service",
+        "Plex Script Host",
+    },
+    "postgres": {"postgres"},
+    "jellyfin": {"ffmpeg", "ffprobe"},
+    "emby": {"ffmpeg", "ffprobe"},
+    "radarr": {"ffprobe", "ffmpeg"},
+    "sonarr": {"ffprobe", "ffmpeg"},
+}
+
+
+class Inventory:
+    """A single snapshot. Discard all transient paths/socket IDs when done."""
+
+    def __init__(self, config, managed, proc=Path("/proc"), pid=None, docker=None):
+        self.proc = proc
+        self.pid = pid or os.getpid()
+        self.config = config
+        self.profiles = dict(services(config))
+        self.service_names = {}
+        self.managed = managed
+        self.partial = set()
+        self.rows = {}
+        self.executables = {}
+        self.fds = defaultdict(list)
+        self.holders = []
+        self.stats = {}
+        self.fd_budget = MAX_FDS
+        self.as_service = {}
+        self.request = None
+        self.group = ""
+        self.container = False
+        self.init_pids = {1}
+        self.boot = 0
+        self.hz = os.sysconf("SC_CLK_TCK")
+        try:
+            with (proc / "stat").open() as system_stat:
+                self.boot = int(
+                    next(
+                        line.split()[1]
+                        for line in system_stat
+                        if line.startswith("btime ")
+                    )
+                )
+        except (StopIteration, *_ERRORS):
+            self.partial.add("process start times unavailable")
+        try:
+            controller = self.proc / str(self.pid)
+            self.group = _read(controller / "cgroup").strip()
+            # In a private Docker PID namespace, tini/docker-init is PID 1 and
+            # the controller or its direct parent is the container entry point.
+            # A Docker marker alone would also match --pid=host.
+            if docker is None:
+                docker = Path("/.dockerenv").exists()
+            init = self.proc / "1"
+            if not docker or not self.group:
+                return
+            if self.pid != 1:
+                parent = _stat(controller)[0]
+                if parent != 1:
+                    # Docker's optional --init may be above DUMB's own tini.
+                    entry = self.proc / str(parent)
+                    if (
+                        _stat(entry)[0] != 1
+                        or (entry / "exe").readlink().name != "tini"
+                    ):
+                        return
+                    self.init_pids.add(parent)
+                if (
+                    _read(init / "cgroup").strip() != self.group
+                    or (init / "exe").readlink().name not in {"tini", "docker-init"}
+                    or not os.path.samefile(init / "ns/mnt", controller / "ns/mnt")
+                ):
+                    return
+            self.container = True
+        except _ERRORS:
+            # Never widen to all visible PIDs on inspection failure.
+            pass
+
+    def _members(self):
+        if self.container:
+            for entry in self.proc.iterdir():
+                if not entry.name.isdecimal():
+                    continue
+                try:
+                    if len(self.stats) >= MAX_ROWS:
+                        self.partial.add("process limit reached")
+                        break
+                    if _read(entry / "cgroup").strip() == self.group:
+                        self.stats[int(entry.name)] = _stat(entry)
+                except FileNotFoundError:
+                    continue
+                except _ERRORS:
+                    self.partial.add("process scope checks denied")
+            return
+
+        # Shared PID or ambiguous boundary (including native deployments):
+        # follow *only* this controller's children. Do not scan host processes.
+        self.partial.add("controller descendants only; other processes not attributed")
+        stack = [(self.pid, None)]
+        while stack:
+            if len(self.stats) >= MAX_ROWS:
+                self.partial.add("process limit reached")
+                break
+            pid, expected = stack.pop()
+            if pid in self.stats:
+                continue
+            directory = self.proc / str(pid)
+            try:
+                ppid, ticks = _stat(directory)
+                if expected is not None and (
+                    ppid != expected or ticks < self.stats[expected][1]
+                ):
+                    continue
+                self.stats[pid] = (ppid, ticks)
+                for thread in (directory / "task").iterdir():
+                    with (thread / "children").open() as children:
+                        stack.extend(
+                            (int(child), pid) for child in children.read().split()
+                        )
+            except _ERRORS:
+                self.partial.add("incomplete process ancestry")
+
+    def _service(self, pid):
+        cursor = pid
+        visited = set()
+        while cursor in self.stats and cursor not in visited:
+            visited.add(cursor)
+            if cursor == self.pid:
+                if pid == cursor:
+                    return "DUMB", "controller"
+                break
+            if self.container and pid in self.init_pids:
+                return "DUMB", "init"
+            parent, ticks = self.stats[cursor]
+            info = self.managed.get(cursor)
+            if info:
+                started = info.get("start_time")
+                obj = info.get("process_obj")
+                # The manifest is advisory; old PIDs may have been recycled.
+                if (
+                    obj is not None
+                    and getattr(obj, "returncode", None) is None
+                    and getattr(obj, "pid", None) == cursor
+                    and (
+                        not started
+                        or not self.boot
+                        or self.boot + ticks / self.hz <= started + 1
+                    )
+                ):
+                    return info.get("name") or "unknown", (
+                        "managed" if cursor == pid else "child"
+                    )
+            if parent not in self.stats or self.stats[parent][1] > ticks:
+                break
+            cursor = parent
+        return "Unrecognized", "unrecognized"
+
+    def _process(self, pid):
+        directory = self.proc / str(pid)
+        parent, ticks = self.stats[pid]
+        name, ownership = self._service(pid)
+        kind, settings = "", {}
+        display = name
+        if ownership in {"managed", "child"}:
+            self.service_names[pid] = name
+            kind, settings = self.profiles.get(name, ("", {}))
+            display = service_label(name)
+        if ownership == "controller":
+            kind, settings = "dumb_api_service", self.config.get("dumb", {}).get(
+                "api_service", {}
+            )
+        try:
+            uid, gid, capabilities = _identity(directory)
+        except _ERRORS:
+            uid = gid = capabilities = None
+            self.partial.add("identity unavailable")
+        try:
+            path = (
+                self.as_service[str(pid)][0]
+                if str(pid) in self.as_service
+                else os.readlink(directory / "exe")
+            )
+        except OSError:
+            path = ""
+            self.partial.add("some executables unavailable")
+        deleted = path.endswith(" (deleted)")
+        path = path.removesuffix(" (deleted)")
+        exe = label(os.path.basename(path))
+        if ownership == "child" and exe in _HELPERS.get(kind, ()):
+            ownership = "helper"
+        row = dict(
+            key=f"{self.boot}:{pid}:{ticks}",
+            pid=pid,
+            start_ticks=ticks,
+            parent=parent if parent in self.stats else None,
+            user=uid,
+            group=gid,
+            capabilities=capabilities,
+            service=display,
+            ownership=ownership,
+            executable=exe,
+            summary=f"{exe} ({ownership}, PID {pid})",
+            severity="info",
+        )
+        if self.boot:
+            row["started"] = self.boot + ticks / self.hz
+        if path:
+            row["image_id"] = hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        if ownership == "managed":
+            pinned = settings.get("pinned_version") or (
+                settings.get("release_version")
+                if settings.get("release_version_enabled")
+                else None
+            )
+            checked = self.config.get("_versions", {}).get(name)
+            row["version"] = label(checked or pinned)
+            row["source"] = (
+                "last update check"
+                if checked
+                else ("configured target" if pinned else "unknown")
+            )
+            row["configured_channel"] = (
+                "branch"
+                if settings.get("branch_enabled")
+                else (
+                    "release"
+                    if settings.get("release_version_enabled")
+                    else "pinned" if pinned else "default"
+                )
+            )
+            if path.startswith("/") and not deleted and settings:
+                self.executables[name] = path
+        if ownership == "unrecognized":
+            _flag(
+                row,
+                "unknown-process",
+                "low",
+                "Check the executable and parent against expected jobs or operator shells.",
+            )
+        if deleted or path.startswith(("/tmp/", "/var/tmp/", "/dev/shm/", "/memfd:")):
+            _flag(
+                row,
+                "unusual-image",
+                "medium",
+                "Check for an expected application upgrade or temporary build helper.",
+            )
+        if ownership == "child" and exe in _SHELLS and kind:
+            _flag(
+                row,
+                "service-shell",
+                "medium",
+                "Check whether this application is configured to run a script.",
+            )
+        if (
+            ownership in {"managed", "child", "helper"}
+            and kind
+            and kind != "rclone"
+            and uid is not None
+        ):
+            expected = (self.config.get("puid"), self.config.get("pgid"))
+            if None not in expected and (uid, gid) != expected:
+                _flag(
+                    row,
+                    "unexpected-identity",
+                    "high" if uid == 0 else "medium",
+                    "Compare the effective UID/GID with this installation's PUID/PGID.",
+                )
+            if capabilities and int(capabilities, 16) & (1 << 21):
+                _flag(
+                    row,
+                    "unexpected-capability",
+                    "high",
+                    "Check why this application has CAP_SYS_ADMIN.",
+                )
+        return row
+
+    def _service_links(self, request):
+        # Docker root normally lacks CAP_SYS_PTRACE. Use the *configured*
+        # unprivileged identity in an isolated interpreter, never change the
+        # API server's credentials, and don't pass controller environment.
+        try:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-S",
+                    str(Path(__file__).with_name("security_descriptor_probe.py")),
+                ],
+                input=json.dumps(request).encode(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env={},
+                timeout=2,
+                check=True,
+                user=self.config["puid"],
+                group=self.config["pgid"],
+                extra_groups=[],
+            )
+            output, budget = json.loads(proc.stdout)
+            if not budget:
+                self.partial.add("descriptor limit reached")
+            if len(output) != len(request["targets"]):
+                self.partial.add("incomplete service inspection")
+            return output
+        except (OSError, ValueError, subprocess.SubprocessError):
+            self.partial.add("service inspection unavailable")
+            return {}
+
+    def _inspect_services(self, fds, sensitive):
+        uid, gid = self.config.get("puid"), self.config.get("pgid")
+        if (
+            self.proc != Path("/proc")
+            or os.geteuid() != 0
+            or any(
+                type(value) is not int or value <= 0 or value >= 2**32 - 1
+                for value in (uid, gid)
+            )
+        ):
+            return
+        targets = {}
+        for pid, stamp in self.stats.items():
+            path = self.proc / str(pid)
+            try:
+                if _identity(path)[:2] != (uid, gid):
+                    continue
+                try:
+                    os.readlink(path / "exe")
+                except PermissionError:
+                    targets[str(pid)] = stamp
+            except _ERRORS:
+                continue
+        if targets:
+            allowed = [p for p in sensitive if len(p) <= 4096][:256]
+            if len(allowed) != len(sensitive):
+                self.partial.add("sensitive target limit reached")
+            self.request = dict(targets=targets, fds=fds, sensitive=allowed)
+            self.as_service = self._service_links(self.request)
+
+    def _inspect_fds(self, pid, sensitive):
+        if str(pid) in self.as_service:
+            for number, link in self.as_service[str(pid)][1].items():
+                if link in sensitive:
+                    self.holders.append((link, pid, None))
+                elif link.startswith("socket:[") and link.endswith("]"):
+                    self.fds[link[8:-1]].append((pid, number))
+            return
+        handles = []
+        held = []
+        try:
+            for item in (self.proc / str(pid) / "fd").iterdir():
+                if not self.fd_budget:
+                    self.partial.add("descriptor limit reached")
+                    break
+                self.fd_budget -= 1
+                try:
+                    link = os.readlink(item)
+                except FileNotFoundError:
+                    continue
+                if link.startswith("socket:[") and link.endswith("]"):
+                    handles.append((link[8:-1], item))
+                elif sensitive and link.removesuffix(" (deleted)") in sensitive:
+                    held.append((link.removesuffix(" (deleted)"), item))
+        except OSError:
+            self.partial.add("file descriptors inaccessible")
+        if self._current(pid):
+            for inode, item in handles:
+                self.fds[inode].append((pid, item))
+            for path, item in held:
+                self.holders.append((path, pid, item))
+
+    def _current(self, pid):
+        try:
+            directory = self.proc / str(pid)
+            if self.container and _read(directory / "cgroup").strip() != self.group:
+                return False
+            return _stat(directory) == self.stats[pid]
+        except _ERRORS:
+            return False
+
+    def scan(self, inspect_sockets, sensitive):
+        try:
+            self._members()
+        except _ERRORS:
+            self.partial.add("process scope unavailable")
+        self._inspect_services(bool(inspect_sockets or sensitive), sensitive)
+        for pid in sorted(self.stats):
+            row = self._process(pid)
+            if inspect_sockets or sensitive:
+                self._inspect_fds(pid, sensitive)
+            if self._current(pid):
+                self.rows[pid] = row
+            else:
+                if row["ownership"] == "managed":
+                    self.executables.pop(self.service_names[pid], None)
+                self.partial.add("process changed during sample")
+        return list(self.rows.values())
+
+    def files(self, sensitive):
+        rows = {}
+        for path, pid, item in self.holders:
+            if pid not in self.rows or not self._current(pid):
+                continue
+            try:
+                if (
+                    item is not None
+                    and os.readlink(item).removesuffix(" (deleted)") != path
+                ):
+                    continue
+            except OSError:
+                continue
+            row = self.rows[pid]
+            owner, target = sensitive[path]
+            key = f"{row['key']}:{owner}:{target}"
+            result = dict(
+                key=key,
+                service=row["service"],
+                pid=pid,
+                start_ticks=row["start_ticks"],
+                path=target,
+                owner=owner,
+                summary=f"Open descriptor to {owner} {target}; not evidence of a read",
+                severity="info",
+            )
+            if row["service"] not in {"DUMB", owner}:
+                _flag(
+                    result,
+                    "cross-service-descriptor",
+                    "medium",
+                    "Review the integration; shared configuration can be intentional.",
+                )
+            rows[key] = result
+        return list(rows.values())
+
+    def _owned_sockets(self):
+        # One pass per protocol, not one namespace scan per process. Only
+        # decode endpoints after matching an in-scope descriptor; recheck the
+        # descriptor and process generation after the namespace table read.
+        for proto in ("tcp", "tcp6", "udp", "udp6"):
+            try:
+                with (self.proc / "self/net" / proto).open() as table:
+                    next(table, None)
+                    for index, line in enumerate(table):
+                        if index >= 250000:
+                            self.partial.add("namespace socket scan truncated")
+                            break
+                        fields = line.split()
+                        owners = self.fds.get(fields[9])
+                        if not owners or fields[9] == "0":
+                            continue
+                        for pid, item in owners:
+                            if pid not in self.rows:
+                                continue
+                            try:
+                                if (
+                                    isinstance(item, Path)
+                                    and os.readlink(item) != f"socket:[{fields[9]}]"
+                                ) or not self._current(pid):
+                                    continue
+                            except OSError:
+                                continue
+                            yield pid, fields[9], proto.upper(), fields[3], _endpoint(
+                                fields[1]
+                            ), _endpoint(fields[2])
+            except FileNotFoundError:
+                if not proto.endswith("6"):
+                    self.partial.add("socket table unavailable")
+            except _ERRORS:
+                self.partial.add("incomplete socket table")
+
+    def network(self, listeners_only=False):
+        sockets = list(islice(self._owned_sockets(), MAX_FDS + 1)) if self.fds else []
+        if len(sockets) > MAX_FDS:
+            self.partial.add("socket limit reached")
+            sockets.pop()
+        if self.request and self.as_service and sockets:
+            # Re-sample only after the shared table has been read. A stale
+            # descriptor or recycled inode must never publish a foreign peer.
+            verified = self._service_links(self.request)
+            links = {pid: set(values[1].values()) for pid, values in verified.items()}
+            sockets = [
+                record
+                for record in sockets
+                if str(record[0]) not in self.as_service
+                or f"socket:[{record[1]}]" in links.get(str(record[0]), ())
+            ]
+        listeners = {
+            (pid, proto, local)
+            for pid, _, proto, state, local, _ in sockets
+            if state == "0A"
+        }
+        pairs = {
+            (proto, local, remote)
+            for _, _, proto, _, local, remote in sockets
+            if remote[1]
+        }
+        results = {}
+        for pid, inode, proto, status, local, remote in sockets:
+            process = self.rows[pid]
+            service = process["service"]
+            kind, settings = self.profiles.get(self.service_names.get(pid), ("", {}))
+            if process["ownership"] == "controller":
+                kind, settings = "dumb_api_service", self.config.get("dumb", {}).get(
+                    "api_service", {}
+                )
+            tcp = proto.startswith("TCP")
+            bind = (tcp and status == "0A") or (not tcp and not remote[1])
+            if listeners_only and not bind:
+                continue
+            scope, direction, confidence = "unknown", "unknown", "unknown"
+            endpoint, port = local if bind else remote
+            if bind:
+                direction = "listener" if tcp else "bound"
+                confidence = "observed"
+            elif remote[1]:
+                scope = (
+                    "installation"
+                    if (proto, remote, local) in pairs
+                    else _scope(endpoint)
+                )
+                if tcp:
+                    wildcard = "::" if proto.endswith("6") else "0.0.0.0"
+                    if (
+                        status in {"03", "0C"}
+                        or (pid, proto, local) in listeners
+                        or (pid, proto, (wildcard, local[1])) in listeners
+                    ):
+                        direction, confidence = "inbound", "inferred"
+                    elif status == "02" or remote[1] < 1024 <= local[1]:
+                        direction, confidence = "outbound", "inferred"
+            state = (
+                _TCP.get(status, "UNKNOWN") if tcp else ("BOUND" if bind else "PEER")
+            )
+            key = f"{process['key']}:{proto}:{inode}"
+            row = dict(
+                key=key,
+                service=service,
+                pid=pid,
+                user=process["user"],
+                start_ticks=process["start_ticks"],
+                protocol=proto,
+                endpoint=endpoint,
+                port=port,
+                local_address=local[0],
+                local_port=local[1],
+                state=state,
+                scope=scope,
+                direction=direction,
+                confidence=confidence,
+                summary=f"{proto} {state} {endpoint} port {port}",
+                severity="info",
+            )
+            if direction == "listener":
+                ports = _ports(settings)
+                if process["ownership"] == "unrecognized" or (
+                    ports and port not in ports and kind != "plex"
+                ):
+                    _flag(
+                        row,
+                        "unexpected-listener",
+                        "medium",
+                        "Compare with the service's configured ports and optional listeners.",
+                    )
+                if (
+                    kind in {"postgres", "dumb_api_service", "pgadmin"}
+                    and not ipaddress.ip_address(endpoint).is_loopback
+                ):
+                    _flag(
+                        row,
+                        "administrative-bind",
+                        "high",
+                        "Review interface binding, network mode and firewall. Prefer loopback where possible. This does not prove Internet exposure.",
+                    )
+            elif scope == "public" and process["ownership"] == "unrecognized":
+                _flag(
+                    row,
+                    "unknown-public-peer",
+                    "high" if process["user"] == 0 else "medium",
+                    "Verify why an unrecognized process has this public peer.",
+                )
+            results[key] = row
+        return list(results.values())

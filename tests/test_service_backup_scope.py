@@ -468,6 +468,41 @@ class ServiceBackupScopeTests(ServiceBackupFixture):
             ):
                 self.scope()
 
+    def test_security_state_is_reserved_for_backup_and_restore_even_via_aliases(self):
+        security = self.config_root / ".dumb-security"
+        security.mkdir(mode=0o700)
+        history = security / "history.sqlite3"
+        history.touch(mode=0o600)
+        alias = self.root / "alias"
+        alias.symlink_to(security)
+        records = [
+            {"path": "/", "device": "0:1", "root": "/"},
+            {"path": str(self.first), "device": "0:1", "root": str(security)},
+        ]
+        with patch("utils.backup_storage.mount_records", return_value=records):
+            for path in (
+                security,
+                history,
+                alias,
+                self.first,
+                Path("/config/.dumb-security"),
+            ):
+                self.first_config()["config_dir"] = str(path)
+                hints = [
+                    {
+                        "path": str(path),
+                        "kind": "file" if path == history else "directory",
+                    }
+                ]
+                for roots in ([], hints):
+                    with (
+                        self.subTest(path=path, restore=bool(roots)),
+                        self.assertRaisesRegex(
+                            ServiceBackupScopeError, "authentication or recovery"
+                        ),
+                    ):
+                        self.scope(restore_roots=roots)
+
     def test_auth_alias_is_protected_by_its_physical_path(self):
         auth = self.first / "auth.json"
         auth.write_text("{}")

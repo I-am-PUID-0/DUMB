@@ -2549,23 +2549,26 @@ class InstallationBackupManager:
                 root.pop("atomic_restore", None)
             # Atomic root instructions are generated for current actual controller files too.
             self._restore_contract(roots)
+            security = Path(self.config_manager.file_path).parent / ".dumb-security"
             for root in roots:
                 path = Path(root.get("path", ""))
                 if (
                     not path.is_absolute()
                     or str(path) != os.path.normpath(str(path))
                     or _forbidden(path)
-                    or paths_overlap(
-                        path,
-                        self.state_root,
-                        first_leaf_object=root["kind"] in {"file", "symlink"},
+                    or any(
+                        not (root["kind"] == "directory" and path == control.parent)
+                        and paths_overlap(
+                            path,
+                            control,
+                            first_leaf_object=root["kind"] in {"file", "symlink"},
+                        )
+                        for control in (self.state_root, security)
                     )
                 ):
-                    # /config contains control state intentionally; its known child is protected below.
-                    if path != self.state_root.parent or _forbidden(path):
-                        raise InstallationBackupError(
-                            "The archive selects an unsafe system or recovery-control target."
-                        )
+                    raise InstallationBackupError(
+                        "The archive selects an unsafe system or recovery-control target."
+                    )
                 for other in roots:
                     if (
                         root is not other
@@ -2585,7 +2588,13 @@ class InstallationBackupManager:
                 )
                 for root in roots
             }
-            protected = [str(self.state_root), *(metadata.get("excluded_paths") or [])]
+            # Also retain local monitoring state when restoring an older archive
+            # whose manifest predates the security exclusion.
+            protected = [
+                str(self.state_root),
+                str(security),
+                *(metadata.get("excluded_paths") or []),
+            ]
             if source.get("archive_path"):
                 protected.append(source["archive_path"])
             protected.extend(

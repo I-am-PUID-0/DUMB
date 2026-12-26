@@ -315,6 +315,7 @@ def _controller_paths(config_path, state_root):
                 ".env",
                 "users.json",
                 ".dumb-setup",
+                ".dumb-security",
                 ".dumb_branch_state",
                 "backup-storage",
                 "installation-backups",

@@ -182,6 +182,33 @@ class ArchiveTests(unittest.TestCase):
         write_archive(handle, self.metadata, self.roots, self.scratch)
         return handle.getvalue()
 
+    def test_renamed_monitor_is_never_archived_as_service_data(self):
+        from utils.security_storage_marker import SECURITY_MARKER
+
+        private = self.source / "app" / "renamed"
+        private.mkdir(parents=True, mode=0o700)
+        (private / SECURITY_MARKER).touch(mode=0o600)
+        history = private / "history.sqlite3"
+        history.write_bytes(b"local only")
+        for target in (self.source, private, history):
+            with self.subTest(target=target):
+                self.roots[0].update(
+                    path=str(target),
+                    identity=identity(target.stat()),
+                    kind="directory" if target.is_dir() else "file",
+                )
+                with self.assertRaisesRegex(
+                    InstallationArchiveError, "private security state"
+                ):
+                    self.archive()
+
+    def test_archive_rejects_retained_monitor_child_during_preview(self):
+        self.metadata["config_path"] = str(self.source / "dumb_config.json")
+        (self.source / ".dumb-security").mkdir(mode=0o700)
+        raw = self.archive()
+        with self.assertRaisesRegex(InstallationArchiveError, "private security state"):
+            inspect_archive(io.BytesIO(raw), self.scratch)
+
     def test_sqlite_wal_auth_keys_links_and_unicode_roundtrip(self):
         with sqlite3.connect(self.source / "state.sqlite") as database:
             database.execute("PRAGMA journal_mode=WAL")
@@ -630,7 +657,14 @@ class ManagerTests(unittest.TestCase):
         )
 
     def test_real_backup_restore_roundtrip_and_exact_rollback(self):
+        security = Path(self.config.file_path).parent / ".dumb-security"
+        security.mkdir(mode=0o700)
+        history = security / "history.sqlite3"
+        history.write_bytes(b"original")
+        history.chmod(0o600)
         job = self.start_backup()
+        history.write_bytes(b"local-only")
+        identity = history.stat().st_ino
         self.assertEqual(job["status"], "completed", job)
         self.assertFalse(self.manager.has_blocking_job())
         self.assertEqual(self.handler.events, [("stop", "App"), ("start", "App")])
@@ -657,6 +691,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(restored["status"], "completed", restored)
         self.assertTrue(restored["restart_required"])
         self.assertTrue(self.manager.has_blocking_job())
+        self.assertEqual(history.read_bytes(), b"local-only")
+        self.assertEqual(history.stat().st_ino, identity)
         with sqlite3.connect(self.payload) as database:
             self.assertEqual(
                 database.execute("SELECT value FROM records").fetchone()[0], "before"
@@ -664,6 +700,8 @@ class ManagerTests(unittest.TestCase):
         self.manager.rollback(
             restored["job_id"], {"confirmation": restored["rollback_confirmation_text"]}
         )
+        self.assertEqual(history.read_bytes(), b"local-only")
+        self.assertEqual(history.stat().st_ino, identity)
         with sqlite3.connect(self.payload) as database:
             self.assertEqual(
                 database.execute("SELECT value FROM records").fetchone()[0], "after"

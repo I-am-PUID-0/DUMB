@@ -1,0 +1,921 @@
+"""Exercise the real store, scheduler, rules and admission without host sensors."""
+
+from contextlib import nullcontext
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from utils.security_audit import audit_row
+from utils.security_monitor import Monitor, SensorDisabled
+from utils.security_policy import PRESETS, SensorEvent, parse_policy
+
+
+def sample(key="listener", **changes):
+    return dict(
+        {
+            "key": key,
+            "service": "Example",
+            "summary": "Test observation",
+            "severity": "info",
+        },
+        **changes,
+    )
+
+
+class MonitoringTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "private"
+        self.data = {
+            "processes": [
+                sample("managed", ownership="managed", user=1000, image_id="test")
+            ],
+            "network": [
+                sample(
+                    direction="listener",
+                    port=8000,
+                    protocol="TCP",
+                    endpoint="127.0.0.1",
+                )
+            ],
+        }
+        self.collector = Mock()
+        self.collector.files_changed.return_value = False
+        self.collector.collect.side_effect = lambda sections, *_: {
+            **{s: deepcopy(self.data.get(s, [])) for s in sections},
+            "coverage": {s: "Available" for s in sections},
+        }
+        self.notify = Mock()
+        self.monitor = self.create()
+
+    def create(self, threaded=False):
+        monitor = Monitor(
+            self.root,
+            collector=self.collector,
+            auth=lambda: True,
+            inputs=lambda *_: ({}, {}),
+            admission=nullcontext,
+            notify=self.notify,
+        )
+        if not threaded:
+            monitor._schedule = Mock()
+        self.addCleanup(monitor.close)
+        monitor.start()
+        return monitor
+
+    def configure(self, **changes):
+        data = PRESETS["standard"].model_dump()
+        data.update(profile="custom", **changes)
+        self.monitor.configure(parse_policy(data), "operator")
+
+    def scan(self):
+        self.monitor.due.clear()
+        self.monitor.tick()
+
+    def test_disabled_and_presets(self):
+        self.scan()
+        self.assertFalse(self.root.exists())
+        self.assertEqual(self.monitor.overview()["health"]["state"], "disabled")
+        self.collector.collect.assert_not_called()
+        for key, value in PRESETS.items():
+            self.assertEqual(parse_policy({"profile": key}), value)
+        for data in (
+            {"profile": "standard", "audit": True},
+            {"processes_sec": 1},
+            {"sensor": True},
+            {"audit": "false"},
+            {"profile": "custom", "integrity_sec": 299},
+        ):
+            with self.assertRaises(ValueError):
+                parse_policy(data)
+
+    def test_no_viewer_required_and_shutdown(self):
+        m = self.create(threaded=True)
+        m.configure(PRESETS["minimal"], "operator")
+
+        def wait(condition):
+            end = time.monotonic() + 5
+            while not condition() and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertTrue(condition())
+
+        wait(lambda: bool(m.health["last_scan"]))
+        self.assertEqual(m.history(section="network")["total"], 0)
+        self.assertTrue(m.action("scan_network", "operator")["network"])
+        m.auth = lambda: False
+        m.wake.set()
+        wait(lambda: m.health["state"] == "suspended")
+        with m.lock:
+            self.assertTrue(m.suspended)
+            self.assertFalse(m.inventory)
+        m.configure(PRESETS["disabled"], "operator")
+        wait(lambda: m.worker is None)
+        self.collector.close.assert_called()
+
+    def test_history_counts_filters_and_restart(self):
+        self.configure()
+        self.scan()
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="network")["items"][0]["count"], 2
+        )
+        self.data["network"] = [
+            sample(
+                "new-inode",
+                direction="listener",
+                endpoint="0.0.0.0",
+                port=8000,
+                protocol="TCP",
+            )
+        ]
+        self.scan()
+        self.assertEqual(self.monitor.overview()["counts"]["high"], 1)
+        self.assertEqual(self.monitor.history(rule="listener-widened")["total"], 1)
+        self.assertEqual(
+            self.monitor.history(section="network", service="Example", q="0.0.0.0")[
+                "total"
+            ],
+            1,
+        )
+        self.assertEqual(self.monitor.history(q="' OR 1=1")["total"], 0)
+        self.assertEqual(
+            self.monitor.history(section="network", since=int(time.time()) + 100)[
+                "total"
+            ],
+            0,
+        )
+        self.assertEqual(
+            len(self.monitor.history(section="network", offset=1, limit=1)["items"]), 1
+        )
+        self.monitor.configure(PRESETS["disabled"], "operator")
+        restarted = self.create()
+        self.assertFalse(restarted.policy.enabled)
+        self.assertEqual(restarted.history(section="network")["total"], 2)
+        self.assertEqual(restarted.installation_id, self.monitor.installation_id)
+        restarted.action("purge", "operator")
+        self.assertEqual(restarted.history()["total"], 0)
+
+    def test_finding_lifecycle_expiry_and_notification_threshold(self):
+        self.configure(notify="high")
+        self.data["posture"] = [sample(rule="unsafe", severity="high")]
+        self.scan()
+        self.scan()
+        self.notify.assert_called_once_with("high")
+        record = self.monitor.overview()["findings"][0]
+        self.assertEqual(record["count"], 2)
+
+        def action(name, **args):
+            self.monitor.action(name, "operator", record["id"], **args)
+
+        action("acknowledge")
+        self.assertEqual(
+            self.monitor.overview()["findings"][0]["status"], "acknowledged"
+        )
+        self.data["posture"][0]["severity"] = "critical"
+        self.scan()
+        self.notify.assert_called_with("critical")
+        self.assertEqual(self.monitor.overview()["findings"][0]["status"], "open")
+        action("resolve")
+        self.assertFalse(self.monitor.overview()["findings"])
+        action("reopen")
+        with self.assertRaises(ValueError):
+            action("suppress")
+        action("suppress", reason="during maintenance", hours=1)
+        self.data["posture"].append(
+            sample("second", service="Other", rule="unsafe", severity="high")
+        )
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="findings", service="Example")["items"][0][
+                "count"
+            ],
+            3,
+        )
+        self.assertEqual(
+            self.monitor.history(section="findings", service="Other")["total"], 1
+        )
+        with self.monitor.store.transaction() as db:
+            self.monitor.store.prune(db, self.monitor.policy, int(time.time()) + 3602)
+        self.assertEqual(self.monitor.history(section="exceptions")["total"], 0)
+
+    def test_hash_reference_outlives_behavior_reset_and_restart(self):
+        self.configure()
+        self.data["integrity"] = [sample("test", baseline="abc")]
+        self.scan()
+        self.assertGreater(self.monitor.overview()["baseline"]["count"], 0)
+        self.monitor.action("reset_baseline", "operator")
+        self.assertEqual(self.monitor.overview()["baseline"]["count"], 0)
+        self.configure(history_days=0)
+        restarted = self.create()
+        restarted.tick()
+        self.assertEqual(
+            self.collector.collect.call_args.args[-1]["integrity"][0]["baseline"], "abc"
+        )
+        self.assertEqual(restarted.history(section="network")["total"], 0)
+
+    def test_storage_retention_and_pressure_prioritize_findings(self):
+        self.configure(max_mb=10)
+        store = self.monitor.store
+        now = int(time.time())
+        with store.transaction() as db:
+            store.add(db, "findings", sample(), now)
+            store.add(db, "audit", sample(), now - 100 * 86400)
+            for idx in range(1250):
+                store.add(db, "network", sample(str(idx), summary="x" * 10000), now)
+            store.prune(db, self.monitor.policy, now)
+        self.assertLessEqual(store.path.stat().st_size, 10 * 1024 * 1024)
+        self.assertGreater(store.evicted, 0)
+        self.assertEqual(self.monitor.history(section="findings")["total"], 1)
+        self.assertEqual(self.monitor.history(section="audit")["total"], 1)
+        self.assertEqual(store.path.stat().st_mode & 0o077, 0)
+
+    def test_unsafe_or_corrupt_storage_not_adopted(self):
+        self.root.symlink_to(self.root.parent)
+        with self.assertRaises(OSError):
+            self.create()
+        self.root.unlink()
+        self.root.mkdir(mode=0o700)
+        path = self.monitor.store.path
+        path.write_text("not a database")
+        path.chmod(0o600)
+        with self.assertRaises(sqlite3.Error):
+            self.create()
+        self.assertEqual(path.read_text(), "not a database")
+
+    def test_audit_failure_burst_and_bounded_queue(self):
+        self.configure()
+        for _ in range(520):
+            self.monitor.enqueue(
+                audit_row("login", "rejected", actor="invalid@example.invalid")
+            )
+        self.assertEqual(self.monitor.health["dropped"], 8)
+        self.scan()
+        self.assertNotIn("@", json.dumps(self.monitor.history()))
+        self.assertEqual(
+            self.monitor.history(section="findings", rule="repeated-signin-failure")[
+                "total"
+            ],
+            1,
+        )
+
+    def test_external_sensor_scope_replay_and_offline(self):
+        self.configure(sensors=True)
+        self.scan()
+        monitor = self.monitor
+        self.assertIn("offline", monitor.overview()["health"]["sensor_state"])
+        event = SensorEvent(
+            installation_id=monitor.installation_id,
+            event_id=str(uuid4()),
+            timestamp=int(time.time()),
+            kind="advisory",
+            service="Example",
+            severity="high",
+            indicator="CVE-2026-12345",
+        )
+        for changes in (
+            {"installation_id": str(uuid4())},
+            {"service": "other"},
+            {"timestamp": 0},
+            {"indicator": "private data"},
+        ):
+            with self.assertRaises(ValueError):
+                monitor.sensor(event.model_copy(update=changes))
+        monitor.sensor(event)
+        self.assertEqual(monitor.overview()["health"]["sensor_state"], "current")
+        with self.assertRaises(ValueError):
+            monitor.sensor(event)
+        self.assertEqual(monitor.history(section="intelligence")["total"], 1)
+        for _ in range(120):
+            monitor.rate.append(time.monotonic())
+        with self.assertRaises(BlockingIOError):
+            monitor.sensor(event)
+        self.configure(sensors=False)
+        with self.assertRaises(SensorDisabled):
+            monitor.sensor(event)
+
+    def test_read_only_auth_and_sensor_dependencies(self):
+        from utils.security_monitor import _auth_enabled
+
+        missing = self.root.parent / "missing.json"
+        with patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(missing)):
+            self.assertFalse(_auth_enabled())
+            self.assertFalse(missing.exists())
+        with self.assertRaises(ValueError):
+            parse_policy({"profile": "custom", "sensors": True})
+        with self.assertRaises(ValueError):
+            parse_policy({})
+
+    def test_queued_disable_survives_writer_failure(self):
+        self.configure()
+        self.monitor.suspended = True
+        with patch.object(
+            self.monitor.store,
+            "transaction",
+            side_effect=sqlite3.OperationalError("locked"),
+        ):
+            self.monitor.record_suspension(audit_row("disable_auth", "accepted"))
+        self.assertEqual(len(self.monitor.queue), 1)
+        self.assertTrue(self.monitor.wake.is_set())
+        self.monitor._drain()
+        self.assertFalse(self.monitor.queue)
+        self.assertEqual(
+            self.monitor.history(section="audit", q="disable_auth")["total"], 1
+        )
+
+    def test_suspension_and_pending_admin_action(self):
+        self.configure()
+        self.monitor.enqueue(audit_row("restart_service", "accepted", actor="operator"))
+        self.configure()
+        self.monitor.suspended = True
+        self.monitor.record_suspension(
+            audit_row("disable_auth", "accepted", actor="operator")
+        )
+        operations = {
+            r["operation"] for r in self.monitor.history(section="audit")["items"]
+        }
+        self.assertTrue({"restart_service", "disable_auth"} <= operations)
+
+    def test_drain_at_shutdown_and_auth_suspension(self):
+        self.configure()
+        self.monitor.enqueue(audit_row("restart_service", "accepted", actor="operator"))
+        self.monitor.close()
+        self.assertEqual(
+            self.monitor.history(section="audit", q="restart_service")["total"], 1
+        )
+        other = self.create()
+        other.enqueue(audit_row("stop_service", "accepted", actor="operator"))
+        other.auth = lambda: False
+        Monitor._schedule(other)
+        deadline = time.monotonic() + 5
+        while other.health["state"] != "suspended" and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(other.health["state"], "suspended")
+        self.assertEqual(other.history(section="audit", q="stop_service")["total"], 1)
+
+    def test_config_flush_notifies_only_after_commit(self):
+        self.configure(notify="high")
+        for _ in range(5):
+            self.monitor.enqueue(audit_row("login", "rejected"))
+        self.configure(notify="high", network_sec=12)
+        self.notify.assert_called_once_with("high")
+        self.assertEqual(self.monitor.history(section="audit", q="login")["total"], 5)
+        for _ in range(5):
+            self.monitor.enqueue(audit_row("login", "rejected"))
+        self.configure(notify="off")
+        self.notify.assert_called_once()
+
+    def test_failed_scan_retries_watch_and_queued_audit(self):
+        self.data["integrity"] = [sample("config", state="present", signature="known")]
+        self.configure()
+        self.scan()
+        self.monitor.enqueue(audit_row("update_config", "accepted"))
+        self.collector.files_changed.return_value = True
+        self.monitor.next_watch_check = 0
+        self.collector.committed.reset_mock()
+        with patch.object(self.monitor, "admission", side_effect=BlockingIOError):
+            with self.assertRaises(BlockingIOError):
+                self.monitor.tick()
+        self.collector.files_changed.return_value = False
+        with patch.object(
+            self.monitor.store, "prune", side_effect=sqlite3.OperationalError
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.monitor.tick()
+        self.monitor.tick()
+        self.assertIn("integrity", self.collector.collect.call_args.args[0])
+        self.collector.committed.assert_called_once_with()
+        self.assertFalse(self.monitor.watch_pending)
+        self.assertEqual(
+            self.monitor.history(section="audit", q="update_config")["total"], 1
+        )
+
+    def test_partial_inventory_does_not_replace_comparison_reference(self):
+        self.configure()
+        self.data["accounts"] = [sample("passwd:user"), sample("group:admin")]
+        self.data["integrity"] = [sample("config", state="present", signature="known")]
+        self.scan()
+        self.collector.collect.side_effect = None
+        self.collector.collect.return_value = {
+            "accounts": [sample("passwd:user")],
+            "integrity": [sample("config", state="unavailable")],
+            "coverage": {
+                "accounts": "Partial: group unavailable",
+                "integrity": "Partial: some targets unavailable",
+            },
+        }
+        self.scan()
+        self.assertEqual(len(self.monitor.inventory["accounts"]), 1)
+        self.assertEqual(self.monitor.inventory["integrity"][0]["state"], "unavailable")
+        durable = self.create()
+        for m in (durable, self.monitor):
+            self.assertEqual(len(m.reference["accounts"]), 2)
+            self.assertEqual(m.reference["integrity"][0]["signature"], "known")
+
+    def test_stale_manager_cannot_mutate_replaced_storage(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        stale = self.create()
+        self.configure(network_sec=17)
+        with self.assertRaises(StorageChanged):
+            stale.configure(PRESETS["minimal"], "operator")
+        old_id = self.monitor.installation_id
+        self.root.rename(self.root.with_name("original"))
+        replacement = self.create()
+        replacement.configure(PRESETS["standard"], "operator")
+        self.assertNotEqual(old_id, replacement.installation_id)
+        with self.assertRaises(StorageChanged):
+            self.monitor.action("purge", "operator", expected_installation_id=old_id)
+        self.assertGreater(replacement.history()["total"], 0)
+
+    def test_manual_scan_cannot_outlive_its_authorization(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        for action in ("purge", "disable", "revoke"):
+            self.monitor.auth = lambda: True
+            self.configure()
+
+            def during_scan(*args):
+                if action == "purge":
+                    self.monitor.action("purge", "operator")
+                elif action == "disable":
+                    self.monitor.configure(PRESETS["disabled"], "operator")
+                else:
+                    self.monitor.auth = lambda: False
+                return {"network": [sample()]}
+
+            self.collector.collect.side_effect = during_scan
+            self.monitor.next_manual_scan = 0
+            with self.assertRaises(StorageChanged):
+                self.monitor.action("scan_network", "operator")
+
+    def test_rejection_budget_and_aggregation_protect_admin_history(self):
+        self.configure()
+        m = self.monitor
+        for _ in range(250):
+            m.enqueue(
+                audit_row("login", "rejected", actor="unverified", provider="unknown")
+            )
+        m.enqueue(
+            audit_row("update_config", "accepted", actor="operator", provider="local")
+        )
+        self.scan()
+        records = m.history(section="audit", status="unverified")
+        self.assertEqual(sum(row["count"] for row in records["items"]), 128)
+        self.assertLessEqual(records["total"], 2)
+        self.assertEqual(m.health["dropped"], 122)
+        now = int(time.time())
+        with m.store.transaction() as db:
+            for n in range(400):
+                m.store.audit(
+                    db,
+                    audit_row("reject" + str(n), "rejected", provider="unknown"),
+                    now,
+                )
+            m.store.prune(db, m.policy, now)
+        self.assertEqual(m.history(section="audit", status="unverified")["total"], 256)
+        self.assertEqual(m.history(section="audit", q="update_config")["total"], 1)
+
+    def test_first_configuration_failure_is_retryable_without_reinitializing_foreign_data(
+        self,
+    ):
+        from utils.security_history import StorageChanged
+
+        store = self.monitor.store
+        with patch.object(store, "prune", side_effect=sqlite3.OperationalError("full")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.configure()
+        self.assertFalse(self.root.exists())
+        self.assertFalse(list(self.root.parent.glob(".security-init-*")))
+        self.assertIsNone(self.monitor.installation_id)
+        self.assertFalse(self.monitor.policy.enabled)
+        self.configure()
+        self.assertEqual(self.create().installation_id, self.monitor.installation_id)
+        with store.transaction() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        with self.assertRaises(StorageChanged):
+            with type(store)(self.root).transaction():
+                self.fail("Never adopt existing state at first use")
+
+    def test_abandoned_first_write_is_protected_but_not_an_active_installation(self):
+        from threading import Event
+        from utils import security_storage_marker as marker, user_management
+
+        # Simulate process loss after SQLite commit and before publication.
+        code = """import os,sys
+from contextlib import nullcontext
+from unittest.mock import patch
+from utils.security_monitor import Monitor
+from utils.security_policy import PRESETS
+m=Monitor(sys.argv[1],admission=nullcontext)
+with patch("utils.security_history.os.fsync",side_effect=lambda fd:os._exit(17)):
+    m.configure(PRESETS["standard"],"operator")
+"""
+        import subprocess, sys
+
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code, str(self.root)], timeout=30, check=False
+        )
+        self.assertEqual(result.returncode, 17)
+        (residue,) = self.root.parent.glob(".security-init-*")
+        self.assertTrue((residue / marker.PENDING_MARKER).exists())
+        with patch.object(marker, "_relocated", Event()):
+            ok, error = user_management.chown_startup_directory(
+                str(self.root.parent),
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertFalse(marker.relocated())
+            restarted = self.create()
+            self.assertFalse(restarted.policy.enabled)
+            restarted.configure(PRESETS["standard"], "operator")
+            self.assertTrue(restarted.installation_id)
+        self.assertTrue((residue / "history.sqlite3").is_file())
+
+    def test_parent_sync_failure_keeps_the_verified_published_policy(self):
+        sync = os.fsync
+
+        def fail_parent(fd):
+            if os.path.samestat(os.fstat(fd), self.root.parent.stat()):
+                raise OSError("parent sync unavailable")
+            sync(fd)
+
+        with patch("utils.security_history.os.fsync", side_effect=fail_parent):
+            self.configure()
+            snapshot = self.monitor.overview()
+            self.assertTrue(snapshot["health"]["storage_sync_pending"])
+            self.assertTrue(snapshot["settings"]["audit"])
+        self.assertFalse(self.monitor.overview()["health"]["storage_sync_pending"])
+        self.monitor.configure(
+            PRESETS["minimal"],
+            "operator",
+            expected_installation_id=snapshot["installation_id"],
+            expected_revision=snapshot["revision"],
+        )
+        self.assertEqual(self.create().policy.profile, "minimal")
+
+    def test_pinned_identity_refuses_missing_and_different_stores(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        with patch.dict(
+            os.environ, DUMB_SECURITY_EXPECTED_INSTALLATION_ID=str(uuid4())
+        ):
+            with self.assertRaises(StorageChanged):
+                self.create()
+        with patch.dict(
+            os.environ,
+            DUMB_SECURITY_EXPECTED_INSTALLATION_ID=self.monitor.installation_id,
+        ):
+            self.assertEqual(
+                self.create().installation_id, self.monitor.installation_id
+            )
+            self.root.rename(self.root.with_name("missing"))
+            with self.assertRaises(StorageChanged):
+                self.create()
+            self.assertFalse(self.root.exists())
+
+    def test_rejection_eviction_stops_at_the_hard_limit(self):
+        self.configure(max_mb=10)
+        store = self.monitor.store
+        now = int(time.time())
+        with store.transaction() as db:
+            store.add(db, "findings", sample(), now)
+            store.audit(db, audit_row("login", "rejected", provider="unknown"), now)
+            with patch.object(
+                store,
+                "size",
+                side_effect=lambda con: (
+                    11
+                    if con.execute(
+                        "SELECT 1 FROM records WHERE status='unverified'"
+                    ).fetchone()
+                    else 9.8
+                )
+                * 1024
+                * 1024,
+            ):
+                store.prune(db, self.monitor.policy, now)
+        self.assertEqual(self.monitor.history(section="findings")["total"], 1)
+
+    def test_initialization_never_overwrites_a_destination_created_during_commit(self):
+        def replace(*_):
+            self.root.mkdir()
+            (self.root / "foreign").write_text("preserve")
+
+        with patch.object(self.monitor.store, "prune", side_effect=replace):
+            with self.assertRaises(OSError):
+                self.configure()
+        self.assertEqual((self.root / "foreign").read_text(), "preserve")
+        self.assertFalse(list(self.root.parent.glob(".security-init-*")))
+        self.assertFalse(self.monitor.policy.enabled)
+
+    def test_relocated_enabled_store_is_preserved_before_controller_dispatch(self):
+        from threading import Event
+        from utils import security_storage_marker as marker, user_management
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        original = self.monitor.store.path.read_bytes()
+        moved = self.root.with_name("notice-preferences")
+        self.root.rename(moved)
+        with patch.object(marker, "_relocated", Event()):
+            ok, error = user_management.chown_startup_directory(
+                str(self.root.parent),
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertTrue(marker.relocated())
+            with self.assertRaises(StorageChanged):
+                self.monitor.store.load()
+        self.assertEqual((moved / self.monitor.store.path.name).read_bytes(), original)
+        self.assertFalse(self.root.exists())
+
+    def test_missing_store_is_not_recreated_and_relocated_marker_blocks_boot(self):
+        from utils.security_history import StorageChanged
+
+        self.configure()
+        self.root.rename(self.root.with_name("moved"))
+        with self.assertRaises(StorageChanged):
+            self.monitor.overview()
+        self.assertFalse(self.root.exists())
+        with patch("utils.security_history.relocated", return_value=True):
+            with self.assertRaises(StorageChanged):
+                self.create()
+        self.assertFalse(self.root.exists())
+
+    def test_failed_scope_backs_off_then_relinks_successful_integrity(self):
+        self.data["integrity"] = [sample("target", state="present", signature="same")]
+        self.configure()
+        self.scan()
+        m = self.monitor
+        previous = m.history(section="integrity")["items"][0]
+        normal = self.collector.collect.side_effect
+        self.collector.collect.side_effect = lambda *_: {
+            "integrity": [],
+            "coverage": {"integrity": "Unavailable: local mount scope unknown"},
+        }
+        m.watch_pending = True
+        m.tick()
+        self.assertEqual(m.health["state"], "degraded")
+        self.assertTrue(m.watch_pending)
+        self.collector.collect.reset_mock()
+        m.tick()
+        self.collector.collect.assert_not_called()
+        m.integrity_retry = time.monotonic() - 1
+        self.collector.collect.side_effect = normal
+        m.tick()
+        self.assertEqual(m.health["state"], "monitoring")
+        updated = m.history(section="integrity")
+        self.assertEqual(updated["total"], 1)
+        self.assertEqual(updated["items"][0]["id"], previous["id"])
+        self.assertEqual(updated["items"][0]["count"], 2)
+
+    def test_search_uses_displayed_values(self):
+        self.configure()
+        self.data["processes"] = [sample(summary='Café "A"')]
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="processes", q='Café "A"')["total"], 1
+        )
+        self.assertEqual(self.monitor.history(q=r"\u00e9")["total"], 0)
+
+    def test_admission_and_config_audit_context(self):
+        import asyncio
+        from types import SimpleNamespace
+        from utils.security_audit import audit_request
+        from api.routers.config import handle_service_config, ServiceConfigRequest
+
+        self.configure()
+        request = SimpleNamespace(
+            app=SimpleNamespace(state=SimpleNamespace(security=self.monitor)),
+            url=SimpleNamespace(path="/config/service-config"),
+            method="POST",
+            scope={},
+        )
+
+        async def reject(*_):
+            return SimpleNamespace(status_code=409)
+
+        asyncio.run(audit_request(request, reject))
+        request.scope["route"] = SimpleNamespace(name="handle_service_config")
+        from fastapi import HTTPException
+
+        for updates in ({}, {"updates": {"private": "not-recorded"}}):
+
+            async def rejected_config(*_):
+                with patch(
+                    "api.routers.config.find_service_config", return_value=(None, None)
+                ):
+                    with self.assertRaises(HTTPException):
+                        await handle_service_config(
+                            ServiceConfigRequest(service_name="Example", **updates),
+                            logger=Mock(),
+                            current_user="operator",
+                        )
+                return SimpleNamespace(status_code=404)
+
+            asyncio.run(audit_request(request, rejected_config))
+        self.scan()
+        rows = self.monitor.history(section="audit")
+        self.assertNotIn("not-recorded", json.dumps(rows))
+        self.assertTrue(
+            {"admission", "read_service_config", "write_service_config"}
+            <= {r["operation"] for r in rows["items"] if r["outcome"] == "rejected"}
+        )
+
+    def test_api_privacy(self):
+        environment = patch.dict(
+            os.environ, DUMB_AUTH_CONFIG_PATH=str(self.root.parent / "users.json")
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        from fastapi import FastAPI
+        from api.routers.security import security_router
+        from tests.test_notice_preferences_api import AsgiClient
+        from utils.auth_config import AuthConfigManager, User
+        from utils.auth import create_access_token
+
+        from utils.security_audit import audit_request
+        from utils.dependencies import get_optional_current_user
+        from fastapi import Depends
+
+        app = FastAPI()
+        app.state.security = self.monitor
+        app.middleware("http")(audit_request)
+
+        @app.post("/process/audit-proof")
+        def audit_proof(user=Depends(get_optional_current_user)):
+            return {"ok": bool(user)}
+
+        app.include_router(security_router, prefix="/security")
+        client = AsgiClient(app)
+        root = "/security/"
+        self.assertFalse(client.get(root + "status").json()["available"])
+        self.assertEqual(client.get(root + "overview").status_code, 403)
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", json={"profile": "standard"}
+            ).status_code,
+            403,
+        )
+        auth = AuthConfigManager()
+        auth.config.enabled = True
+        auth.config.mode = "hybrid"
+        auth.config.oidc = {"enabled": True, "allowed_groups": []}
+        auth.config.users = [User(username="operator", password="unused-fixture-hash")]
+        auth.save_config()
+        self.assertEqual(client.get(root + "overview").status_code, 401)
+        headers = {"Authorization": "Bearer " + create_access_token("operator")}
+        oidc = {
+            "Authorization": "Bearer "
+            + create_access_token("operator", provider="oidc")
+        }
+        for h in (headers, oidc):
+            response = client.get(root + "overview", headers=h)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("no-store", response.headers["cache-control"])
+        invalid = client.request(
+            "PUT",
+            root + "settings",
+            json={"untrusted": "private data"},
+            headers=headers,
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("private data", invalid.text)
+        self.assertEqual(
+            client.request(
+                "POST", root + "history", headers=headers, content="x" * 17000
+            ).status_code,
+            413,
+        )
+        self.assertEqual(
+            client.request(
+                "PUT",
+                root + "settings",
+                headers=headers,
+                json={
+                    "expected_installation_id": "",
+                    "expected_revision": "initial",
+                    "settings": {"profile": "standard"},
+                },
+            ).status_code,
+            200,
+        )
+        snapshot = client.get(root + "overview", headers=headers).json()
+        self.assertTrue(snapshot["installation_id"])
+        self.assertNotEqual(snapshot["revision"], "initial")
+        update = {
+            "expected_installation_id": snapshot["installation_id"],
+            "expected_revision": snapshot["revision"],
+            "settings": {"profile": "standard"},
+        }
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", headers=headers, json=update
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", headers=headers, json=update
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            client.request(
+                "POST", root + "action", headers=headers, json={"action": "purge"}
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            client.request(
+                "POST",
+                root + "action",
+                headers=headers,
+                json={"action": "purge", "expected_installation_id": str(uuid4())},
+            ).status_code,
+            409,
+        )
+        self.scan()
+        self.assertTrue(
+            client.request("POST", root + "history", headers=headers, json={}).json()[
+                "items"
+            ]
+        )
+        for h in (headers, oidc):
+            self.assertEqual(
+                client.request("POST", "/process/audit-proof", headers=h).status_code,
+                200,
+            )
+        self.monitor.tick()
+        actors = {
+            (r["actor"], r["provider"])
+            for r in self.monitor.history(section="audit", q="audit_proof")["items"]
+        }
+        self.assertIn(("operator", "local"), actors)
+        masked = next(actor for actor, provider in actors if provider == "oidc")
+        self.assertTrue(masked.startswith("identity-"))
+        self.assertNotIn("operator", masked)
+        event = dict(
+            installation_id=self.monitor.installation_id,
+            event_id=str(uuid4()),
+            timestamp=int(time.time()),
+            kind="heartbeat",
+            service="Example",
+            severity="info",
+        )
+        self.configure(sensors=True)
+        self.scan()
+        credential = uuid4().hex
+        with patch("utils.security_monitor._SENSOR_TOKEN", credential):
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=headers
+                ).status_code,
+                401,
+            )
+            sensor = {"Authorization": "Bearer " + credential}
+            self.assertEqual(
+                client.get(root + "overview", headers=sensor).status_code, 401
+            )
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=sensor
+                ).status_code,
+                200,
+            )
+            with patch.object(
+                self.monitor.store, "transaction", side_effect=PermissionError
+            ):
+                self.assertEqual(
+                    client.request(
+                        "POST", root + "sensor", json=event, headers=sensor
+                    ).status_code,
+                    503,
+                )
+            self.configure(sensors=False)
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=sensor
+                ).status_code,
+                403,
+            )
+        auth.config.users[0].disabled = True
+        auth.save_config()
+        self.assertEqual(
+            client.get(root + "overview", headers=headers).status_code, 401
+        )
