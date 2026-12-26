@@ -1,6 +1,7 @@
 // Collect public metadata only. No fork checkout, artifacts, titles or PR-supplied URLs.
 import { createHash } from 'node:crypto';
 import { request } from './community.mjs';
+import { requirements } from './coordination-requirements.mjs';
 
 export const owner = 'I-am-PUID-0';
 export const bases = { DUMB: 'dev', dmbdb: 'dev', DUMB_docs: 'master' };
@@ -8,13 +9,23 @@ const limits = { Low: 0, Medium: 1, High: 2, Critical: 3 };
 const key = item => item.repo + '#' + item.number;
 const ref = /^(DUMB|dmbdb|DUMB_docs)#[1-9]\d*$/;
 
+// The plan is owner-reviewed public copy, never an issue/comment export.
+// Reject links, mentions, coordinates, long identifiers and control characters.
+// This is a format guard, not a substitute for reviewing text before publication.
+const publicSummary = value => typeof value === 'string' && value.trim() && value.length <= 850 &&
+  /^[a-zA-Z0-9][a-zA-Z0-9 ,;:()#_.-]*$/.test(value) &&
+  !/(?:\.\w|\d{7}|gh[pousr]_|github_pat_)/i.test(value);
+
 export function configuration(env) {
   const actors = new Set([env.GITHUB_REPOSITORY_OWNER_ID, ...(env.COORDINATION_ACTORS || '').split(',')].filter(Boolean));
   if (!actors.size || [...actors].some(id => !/^[1-9]\d*$/.test(id))) throw Error('Expected numeric participant IDs');
-  const plan = JSON.parse(env.COORDINATION_PLAN || '{}');
+  let plan;
+  try { plan = JSON.parse(env.COORDINATION_PLAN || '{}'); }
+  catch { throw Error('Invalid coordination plan JSON'); }
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw Error('Invalid coordination plan');
   for (const [anchor, entry] of Object.entries(plan)) {
-    if (!ref.test(anchor) || !Object.hasOwn(limits, entry.risk) ||
-        !['scope', 'component', 'acceptance', 'dependencies'].every(k => typeof entry[k] === 'string' && entry[k].trim()) ||
+    if (!ref.test(anchor) || !entry || !Object.hasOwn(limits, entry.risk) ||
+        !['scope', 'component', 'acceptance', 'dependencies'].every(k => publicSummary(entry[k])) ||
         !Array.isArray(entry.prs) || !entry.prs.every(p => ref.test(p))) throw Error('Invalid coordination plan');
   }
   return { actors, plan, maintainer: env.GITHUB_REPOSITORY_OWNER_ID };
@@ -76,7 +87,10 @@ export function assemble(issues, prs, config) {
   for (const issue of issues) {
     const plan = config.plan[key(issue)];
     const active = claims(issue.discussion, config.actors);
-    if (plan || active.size) groups.set(key(issue), { issue, plan, active, prs: [] });
+    const brief = requirements(issue, config.maintainer, config.actors);
+    if (plan || active.size || brief) {
+      groups.set(key(issue), { issue, plan, active, prs: [], requirements: brief });
+    }
   }
   for (const pr of prs) {
     const pinned = assignments.get(key(pr));
@@ -124,7 +138,11 @@ export function record(group) {
   const first = [...active.values()][0];
   const risk = prs.reduce((r, p) => higher(r, riskOf(p)), plan?.risk || (prs.length ? 'Low' : 'High'));
   const repos = new Set([issue.repo, ...prs.map(p => p.repo), ...(first?.repositories || '').split(/[, ]+/).filter(r => Object.hasOwn(bases, r))]);
-  const contributors = [...new Set(people.map(u => u.login))].sort();
+  // Keep the issue as the place to find the people and their original wording.
+  // Never redistribute account names or free-form claim text to the board.
+  const contributors = new Set(people.map(u => u.id));
+  const role = contributors.size > 1 ? 'Multiple contributors' :
+    people[0]?.login === owner ? 'Maintainer' : people.length ? 'Contributor' : 'Unclaimed';
   const drafts = prs.some(p => p.draft);
   const revision = prs.map(p => key(p) + ':' + p.head.sha + '/' + p.base?.sha + (p.unavailable ? ':stale' : '')).sort();
   if (active.size) {
@@ -133,20 +151,22 @@ export function record(group) {
     revision.push('claims:' + createHash('sha256').update(JSON.stringify(claims)).digest('hex').slice(0, 20));
   }
   if (plan) revision.push('plan:' + JSON.stringify(plan));
-  const stage = prs.some(p => p.unavailable) ? 'Recheck' : issue.pull_request ? 'Needs issue' : contributors.length > 1 || collisions.size ? 'Overlap' :
+  if (group.requirements) revision.push('brief:' + group.requirements.digest,
+    'decision:' + (group.requirements.decision || ''));
+  const stage = prs.some(p => p.unavailable) ? 'Recheck' : issue.pull_request ? 'Needs issue' : contributors.size > 1 || collisions.size ? 'Overlap' :
     drafts ? 'Draft' : prs.length ? 'Review' : active.size ? 'Claimed' : 'Planning';
   const bounded = value => value.length <= 850 ? value : value.slice(0, 830) + ' (truncated)';
   return {
-    Contributor: bounded(contributors.join(', ')) || 'Unclaimed',
+    Contributor: role,
     Coordination: stage,
-    'Work scope': plan?.scope || first?.scope || key(issue),
-    Component: plan?.component || first?.component || issue.repo,
+    'Work scope': plan?.scope || (first ? 'See claim on ' + key(issue) : key(issue)),
+    Component: plan?.component || issue.repo,
     'Affected repositories': [...repos].sort().join(', '),
-    'Acceptance criteria': plan?.acceptance || first?.acceptance || 'Confirm on the tracking issue',
-    Dependencies: plan?.dependencies || first?.dependencies || 'Check before starting',
+    'Acceptance criteria': plan?.acceptance || 'Confirm on the tracking issue',
+    Dependencies: plan?.dependencies || 'Check before starting',
     Risk: risk,
     'Active PRs': bounded(prs.map(key).join(', ')) || 'None',
-    'Potential overlap': bounded([...collisions].sort().join(', ')) || (contributors.length > 1 ? 'Multiple contributors' : 'None'),
+    'Potential overlap': bounded([...collisions].sort().join(', ')) || (contributors.size > 1 ? 'Multiple contributors' : 'None'),
     'Hosted CI': bounded(prs.map(p => key(p) + ': ' + p.ci).join('; ')) || 'Not run',
     Revision: createHash('sha256').update(JSON.stringify(revision)).digest('hex'),
   };
@@ -186,6 +206,20 @@ export function ciResult(runs, pr) {
       link.base?.repo?.id === pr.base.repo.id && link.base.ref === pr.base.ref && link.base.sha === pr.base.sha));
   if (!run) return runs.length ? 'Unattributed' : 'Not run';
   return run.conclusion || run.status || 'Not run';
+}
+
+// GitHub may not advance the issue timestamp on a discussion edit. Verify
+// the actual publication and claims immediately before a positive display.
+export async function discussionUnchanged(issue, get) {
+  if (!Object.hasOwn(bases, issue.repo) || !Number.isSafeInteger(issue.number) ||
+      issue.number < 1 || issue.incomplete || issue.pull_request) return false;
+  const path = 'repos/' + owner + '/' + issue.repo + '/issues/' + issue.number + '/comments';
+  const signature = rows => JSON.stringify(rows.map(row =>
+    [row.id, row.user?.id, row.user?.type, row.created_at, row.updated_at, row.body]));
+  try {
+    const rows = await collect(get, path, 4);
+    return rows.length === issue.comments && signature(rows) === signature(issue.discussion);
+  } catch { return false; }
 }
 
 export async function discover(config, get = path => request(path, { token: process.env.PROJECT_VOTES_TOKEN })) {

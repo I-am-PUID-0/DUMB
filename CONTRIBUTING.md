@@ -34,6 +34,65 @@ backups, migrations, destructive operations or privileged workflows. Use private
 reporting for suspected vulnerabilities. Keep credentials and personal data
 out of issues, logs and examples.
 
+### Requirements and permission to start
+
+For a tracked contribution, read the issue before editing and before handing
+off. The maintainer publishes technical requirements there. The project
+summarizes the decision; it is not an access control or a source of merge
+permission. If a comment and the board disagree, pause and check the issue
+with the maintainer. Do not start from a claim or a published brief alone.
+
+| Requirements status | Meaning |
+| --- | --- |
+| Pending requirements | Scope has not been published, is on hold, or cannot currently be confirmed. |
+| Requirements published | Read the brief and flag conflicts. Wait for explicit permission to code. |
+| Approved for development | The owner cleared the current claim for this brief only. |
+| Changes requested | Address the stated concern before proceeding. This is not acceptance. |
+| Accepted | The approved scope has current independent verification, maintainer acceptance and successful CI on all linked ready PRs. This does not merge or release anything. |
+
+**Owner publication:** write a new, manually reviewed issue comment in
+this format. Use technical content only. Do not copy conversations, logs,
+private findings, identifiers, names, mentions, contact details, credentials
+or deployment information. Use synthetic examples. The register never sends
+a message or republishes the requirements body. GitHub displays the account
+that posted the comment; notification delivery depends on subscription
+settings. Check the issue directly rather than relying on email.
+
+```markdown
+## Maintainer requirements
+
+Requirements published. Wait for explicit approval before coding.
+
+### Scope
+Describe the bounded change and exclusions.
+
+### Acceptance criteria
+- State observable results and tests, including failures.
+```
+
+**Owner decisions:** after checking the current claim and brief, post a
+separate two-line issue comment. Replace the example number with the
+numeric suffix after `#issuecomment-` in the brief's permalink, not the
+issue number. Only the owner account can issue this decision.
+
+```text
+Requirements decision: Approved for development
+Brief: 123456
+```
+
+Use the same format with `Changes requested` or `Pending requirements` to
+hold work. Publish a new brief for changed scope. Do not edit or delete
+commands to change a decision. New or edited requirements, changed claims
+and incomplete discussions require fresh confirmation. A comment cannot
+declare acceptance. The maintainer records **Reviewed revision** matching
+**Revision**, **Verification: Passed** and **Maintainer review: Accepted**
+after independent review. New revisions invalidate that evidence.
+
+The register uses roles rather than repeating account names. Read the
+issue for who claimed a task. Owner-reviewed technical summaries are separate
+from claim text; an issue without a summary points back to the claim. The
+normal issue, delivery and review workflows remain independent.
+
 ## Handoff to the maintainer
 
 Open a draft for early coordination. Focused tests are useful while iterating;
