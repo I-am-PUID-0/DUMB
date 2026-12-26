@@ -414,11 +414,17 @@ Dependabot to rebase a stale update, or squash an eligible PR. It waits for
 successful integration CI, checks the actual signed commit and the complete
 manifest/lock change against the [package policy](scripts/dependabot_policy/policy.py)
 and registry hashes, and requires fresh full CI against the current base.
-A rebase is never merged in the same run. Unknown changes, major releases,
-Actions, images, credential and database packages, failed checks and
-unresolved review feedback need a maintainer. Only listed stable patch
-updates and a small subset of minor updates qualify. A known CodeRabbit
-bot skip is not an approval. Where default CodeQL skips bot PRs, only its
+A rebase is never merged in the same run. The read-only planner can report
+a conflict-free candidate as blocked on an owner-controlled branch. It must
+still verify all independent checks. Only the separate writer can confirm
+eligibility: it must see the exact PR as clean both before and after
+rechecking those checks. No blocked or unknown writer state is accepted.
+
+Unknown changes, major releases, Actions, images, credential and database
+packages, failed checks and unresolved review feedback need a maintainer.
+Only listed stable patch updates and a small subset of minor updates
+qualify. A known CodeRabbit bot skip is not an approval. Where default
+CodeQL skips bot PRs, only its
 specific missing-configuration notice with current successful base analyses
 and no open merge-ref alerts is accepted.
 

@@ -117,7 +117,7 @@ class Evidence:
         assert variables == {"repo": self.repo, "number": 12}
         return {"repository": {"pullRequest": self.review}}
 
-    def evaluate(self):
+    def evaluate(self, *, planning=False):
         self.responses[
             f"actions/runs?event=pull_request&head_sha={HEAD}&per_page=100"
         ] = page("workflow_runs", self.runs)
@@ -132,6 +132,7 @@ class Evidence:
             self.pr,
             lambda path: self.responses[path.removeprefix(self.root + "/")],
             self.graphql,
+            planning=planning,
         )
 
     def default_setup(self):
@@ -242,6 +243,38 @@ class DependabotChecksTests(unittest.TestCase):
                 e = Evidence()
                 change(e)
                 self.assertTrue(e.evaluate())
+
+    def test_restricted_reader_can_only_nominate_a_conflict_free_fully_checked_head(
+        self,
+    ):
+        e = Evidence()
+        e.pr["mergeable_state"] = "blocked"
+        self.assertTrue(e.evaluate(planning=True))  # No update restriction.
+        e.responses["rules/branches/dev?per_page=100"].append({"type": "update"})
+        self.assertEqual(e.evaluate(planning=True), [])
+        self.assertTrue(e.evaluate())  # It cannot authorize the write.
+        for fields in (
+            {"mergeable": None},
+            {"mergeable": False},
+            {"mergeable_state": "unknown"},
+            {"mergeable_state": "dirty"},
+            {"mergeable_state": "unstable"},
+            {"mergeable_state": "behind"},
+            {"mergeable_state": None},
+        ):
+            with self.subTest(fields=fields):
+                original = e.pr.copy()
+                e.pr.update(fields)
+                self.assertTrue(e.evaluate(planning=True))
+                e.pr = original
+        e.review["reviewDecision"] = "CHANGES_REQUESTED"
+        self.assertTrue(e.evaluate(planning=True))
+        e.review["reviewDecision"] = None
+        e.alerts.append({"number": 1})
+        self.assertTrue(e.evaluate(planning=True))
+        e.alerts.clear()
+        e.jobs["Python 3.11"]["conclusion"] = "failure"
+        self.assertTrue(e.evaluate(planning=True))
 
     def test_rebase_review_safety_and_explicit_bot_skip(self):
         for change in (

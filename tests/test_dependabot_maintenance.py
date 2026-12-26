@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import yaml
 
@@ -44,7 +44,8 @@ class MaintenanceTests(unittest.TestCase):
             }
         }
         self.writer = Mock()
-        self.writer.get.return_value = {"login": OWNER, "id": OWNER_ID}
+        self.owner = {"login": OWNER, "id": OWNER_ID}
+        self.writer.get.side_effect = self.owner_read
         self.writer.squash.return_value = MERGED
         for target, name, result in [
             (runner, "report", None),
@@ -56,6 +57,12 @@ class MaintenanceTests(unittest.TestCase):
             mock = patch.object(target, name, return_value=result)
             mock.start()
             self.addCleanup(mock.stop)
+
+    def owner_read(self, path):
+        if path == "user":
+            return self.owner
+        self.assertEqual(path, ROOT + "/pulls/12")
+        return self.get(path)
 
     def get(self, path):
         self.assertTrue(path.startswith(ROOT + "/"))
@@ -108,12 +115,43 @@ class MaintenanceTests(unittest.TestCase):
         self.writer.rebase.assert_not_called()
         self.assertEqual(runner.checks.blockers.call_count, 3)
 
+    def test_only_the_actual_writer_confirms_merge_state_on_both_reads(self):
+        self.pull["mergeable_state"] = "blocked"
+        plan = self.plan()
+        self.writer.get.assert_not_called()
+        self.assertTrue(runner.checks.blockers.call_args.kwargs["planning"])
+        clean = dict(self.pull, mergeable_state="clean")
+        self.writer.get.side_effect = [self.owner, clean, clean]
+        self.apply(plan)
+        self.assertEqual(
+            self.writer.get.call_args_list,
+            [call("user"), call(ROOT + "/pulls/12"), call(ROOT + "/pulls/12")],
+        )
+        self.assertFalse(runner.checks.blockers.call_args.kwargs["planning"])
+        self.writer.squash.assert_called_once()
+
+    def test_blocked_or_changed_writer_snapshot_stops_even_a_clean_plan(self):
+        plan = self.plan()
+        for changed in (
+            dict(self.pull, mergeable_state="blocked"),
+            dict(self.pull, mergeable=None),
+            dict(self.pull, labels=[{"name": "manual merge"}]),
+            dict(self.pull, head=dict(self.pull["head"], sha=STALE)),
+            dict(self.pull, base=dict(self.pull["base"], sha=STALE)),
+        ):
+            for first, second in ((changed, self.pull), (self.pull, changed)):
+                self.writer.get.side_effect = [self.owner, first, second]
+                with self.assertRaises(Manual):
+                    self.apply(plan)
+        self.writer.squash.assert_not_called()
+
     def test_stale_only_requests_one_refresh_per_head(self):
         self.parent = STALE
         runner.classify.return_value = Candidate(12, HEAD, STALE, CHANGES, ("receipt",))
         decision = self.plan()
         self.assertEqual(decision["action"], "rebase")
         self.apply(decision)
+        self.writer.get.assert_called_once_with("user")
         message = runner.refresh_message(HEAD)
         self.writer.rebase.assert_called_once_with(ROOT, 12, message)
         self.comments.append({"user": {"id": OWNER_ID}, "body": message})
@@ -130,7 +168,7 @@ class MaintenanceTests(unittest.TestCase):
             lambda: self.pull["head"].update(sha="f" * 40),
             lambda: self.pull["base"].update(sha=STALE),
             lambda: self.pull.update(mergeable_state="blocked"),
-            lambda: self.writer.get.return_value.update(id=1),
+            lambda: self.owner.update(id=1),
             lambda: self.integration.update(conclusion="failure"),
             lambda: setattr(self, "parent", STALE),
             lambda: setattr(self, "base", STALE),
@@ -139,7 +177,7 @@ class MaintenanceTests(unittest.TestCase):
             with (
                 self.subTest(change=change),
                 patch.dict(self.pull, deepcopy(self.pull)),
-                patch.dict(self.writer.get.return_value),
+                patch.dict(self.owner),
                 patch.dict(self.integration),
             ):
                 self.base = self.parent = PARENT
@@ -152,7 +190,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_race_during_checks_rechecks_label_and_branch(self):
         decision = self.plan()
 
-        def hold(*args):
+        def hold(*args, **kwargs):
             self.pull["labels"] = [{"name": "manual merge"}]
             return []
 
@@ -161,7 +199,7 @@ class MaintenanceTests(unittest.TestCase):
             self.apply(decision)
         self.pull["labels"] = []
 
-        def advance(*args):
+        def advance(*args, **kwargs):
             self.base = STALE
             return []
 
