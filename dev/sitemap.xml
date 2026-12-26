@@ -55,6 +55,9 @@
         <loc>https://dumbarr.com/dev/api/rclone-optimizer/</loc>
       </url>
       <url>
+        <loc>https://dumbarr.com/dev/api/security/</loc>
+      </url>
+      <url>
         <loc>https://dumbarr.com/dev/api/seerr-sync/</loc>
       </url>
       <url>
@@ -218,6 +221,9 @@
       </url>
       <url>
         <loc>https://dumbarr.com/dev/features/rclone-optimizer/</loc>
+      </url>
+      <url>
+        <loc>https://dumbarr.com/dev/features/security/</loc>
       </url>
       <url>
         <loc>https://dumbarr.com/dev/features/seerr-sync/</loc>

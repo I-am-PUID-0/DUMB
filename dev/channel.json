@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.27.0",
-  "source": "48764ea2a07db104b73add117f611c0318fe5315",
-  "frontend_source": "910c1af5d8404dce13775b337f4ad8c9b4692419",
+  "source": "fd6edd53e616997efba63a5390d866fee4ce057d",
+  "frontend_source": "7045bf9b23d46c0eb6663a9466547bb008fec5f5",
   "prose": {
     "version": "2.27.0",
-    "source": "48764ea2a07db104b73add117f611c0318fe5315",
-    "frontend_source": "910c1af5d8404dce13775b337f4ad8c9b4692419",
-    "docs_ref": "c6796cf73cf772c86b5bf5dd60845647956b6016"
+    "source": "fd6edd53e616997efba63a5390d866fee4ce057d",
+    "frontend_source": "7045bf9b23d46c0eb6663a9466547bb008fec5f5",
+    "docs_ref": "124d850149b51069701673f2fbde2a9d4961d1a7"
   },
   "documentation": {
-    "version": "1.27.31",
+    "version": "1.27.32",
     "kind": "release",
-    "commit": "124d850149b51069701673f2fbde2a9d4961d1a7",
-    "tag": "1.27.31",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.31",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/124d850149b51069701673f2fbde2a9d4961d1a7",
+    "commit": "ab0cfb0218fd94fec5e07617f08e5e5d72452347",
+    "tag": "1.27.32",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.32",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/ab0cfb0218fd94fec5e07617f08e5e5d72452347",
     "dirty": false
   },
   "pages": [
@@ -36,6 +36,7 @@
     "api/postgres-migration/",
     "api/process/",
     "api/rclone-optimizer/",
+    "api/security/",
     "api/seerr-sync/",
     "api/setup/",
     "api/symlinks/",
@@ -91,6 +92,7 @@
     "features/metrics/",
     "features/notifications/",
     "features/rclone-optimizer/",
+    "features/security/",
     "features/seerr-sync/",
     "features/service-reset/",
     "features/setup-checklist/",
@@ -186,6 +188,7 @@
     "api/postgres-migration/",
     "api/process/",
     "api/rclone-optimizer/",
+    "api/security/",
     "api/seerr-sync/",
     "api/setup/",
     "api/symlinks/",
@@ -241,6 +244,7 @@
     "features/metrics/",
     "features/notifications/",
     "features/rclone-optimizer/",
+    "features/security/",
     "features/seerr-sync/",
     "features/service-reset/",
     "features/setup-checklist/",
