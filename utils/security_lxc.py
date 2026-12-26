@@ -10,6 +10,10 @@ from pathlib import Path
 import stat
 
 
+class GuestScopeLost(BlockingIOError):
+    """A requested guest batch no longer has a verified boundary."""
+
+
 def _mount_id(proc, fd):
     with (proc / "self/fdinfo" / str(fd)).open() as info:
         for line in info:

@@ -10,7 +10,7 @@ import time
 from utils.security_audit import audit_row
 from uuid import uuid4
 from utils.security_history import History, StorageChanged
-from utils.security_lxc import lxc_guest_available
+from utils.security_lxc import GuestScopeLost, lxc_guest_available
 from utils.security_policy import PRESETS, Policy, RANK, SECTIONS
 
 # Imported at controller bootstrap, before managed children inherit os.environ.
@@ -257,12 +257,20 @@ class Monitor:
         if guest != self.guest_active:
             self._clear(retire=True)
             self.guest_active = guest
+            if not guest:
+                self.wake.set()
         if self.watch_guest != guest:
-            # Close stale watches even if storage or the next integrity
-            # scan is deferred. A manual scan may still own the collector.
-            with self.scan_lock:
-                self.collector.close()
-                self.watch_guest = guest
+            # Never wait for ongoing collection under the state lock. A
+            # busy collector must be reset before the next scheduled sample,
+            # even when the boundary recovers in the meantime.
+            if self.scan_lock.acquire(blocking=False):
+                try:
+                    self.collector.close()
+                    self.watch_guest = guest
+                finally:
+                    self.scan_lock.release()
+            else:
+                self.watch_guest = None
         if self.retirement_pending:
             with self.admission(), self.store.transaction() as db:
                 self._retire_observations(db)
@@ -417,6 +425,23 @@ class Monitor:
             if self.stop.is_set():
                 self.collector.close()
 
+    @contextmanager
+    def _scan(self, generation, *, manual=False):
+        if not self.scan_lock.acquire(blocking=not manual):
+            raise BlockingIOError
+        try:
+            try:
+                yield
+            finally:
+                self.scan_lock.release()
+        except GuestScopeLost:
+            # Even a brief loss must end the old observations. Release the
+            # collector first; never invalidate a newer policy or sample.
+            with self.lock:
+                if generation == self.generation:
+                    self._set_scope(False)
+            raise
+
     def tick(self):
         started = time.monotonic()
         cpu = time.thread_time()
@@ -426,6 +451,8 @@ class Monitor:
                 return
             guest = policy.lxc_guest and lxc_guest_available()
             self._set_scope(guest)
+            if self.watch_guest is None:
+                raise BlockingIOError
             generation = self.generation
             due = {
                 s
@@ -440,7 +467,7 @@ class Monitor:
                 "integrity": [],
                 **self.reference,
             }
-        with self.scan_lock:
+        with self._scan(generation):
             if not policy.integrity_sec:
                 self.collector.close()
             else:
@@ -705,10 +732,10 @@ class Monitor:
     def overview(self):
         with self.lock:
             available = lxc_guest_available()
-            health = dict(self.health)
             expired = self.guest_active and not available
             if expired:
-                self.wake.set()
+                self._set_scope(False)
+            health = dict(self.health)
             counts = dict.fromkeys(RANK, 0)
             findings = []
             baseline = {"since": 0, "count": 0}
@@ -791,30 +818,28 @@ class Monitor:
             with self.lock:
                 self._check_snapshot(expected_installation_id)
                 policy = self.policy
-                generation = self.generation
-                if (
-                    not policy.enabled
-                    or self.suspended
-                    or self.stop.is_set()
-                    or not self.scan_lock.acquire(blocking=False)
-                ):
+                if not policy.enabled or self.suspended or self.stop.is_set():
                     raise BlockingIOError
-            try:
+                guest = policy.lxc_guest and lxc_guest_available()
+                if self.guest_active and not guest:
+                    self._set_scope(False)
+                generation = self.generation
+            with self._scan(generation, manual=True):
                 if time.monotonic() < self.next_manual_scan:
                     raise BlockingIOError
                 self.next_manual_scan = time.monotonic() + 5
                 config, managed = self.inputs(policy, False)
-                guest = policy.lxc_guest and lxc_guest_available()
                 config["_lxc_guest"] = guest
                 result = self.collector.collect({"network"}, config, managed, {})
-            finally:
-                self.scan_lock.release()
             with self.lock:
                 self._check_snapshot(expected_installation_id)
+                if generation != self.generation:
+                    raise StorageChanged
+                if guest and not lxc_guest_available():
+                    self._set_scope(False)
+                    raise StorageChanged
                 if (
-                    generation != self.generation
-                    or (guest and not lxc_guest_available())
-                    or self.suspended
+                    self.suspended
                     or not self.policy.enabled
                     or self.stop.is_set()
                     or not self.auth()

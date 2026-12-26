@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import project_path
-from utils.security_lxc import guest_account_file, lxc_guest_available
+from utils.security_lxc import GuestScopeLost, guest_account_file, lxc_guest_available
 from utils.security_inventory import MAX_ROWS, Inventory, label, service_label, services
 
 _HASH_BUDGET_BYTES = 256 * 1024 * 1024
@@ -630,7 +630,7 @@ class Collector:
         # scope. Keep a rescan pending until rebuilt watches are committed.
         self.close()
         self._watch_lost = True
-        raise BlockingIOError("Guest scope changed during collection")
+        raise GuestScopeLost("Guest scope changed during collection")
 
     def collect(self, sections, config, managed, previous):
         coverage = {}

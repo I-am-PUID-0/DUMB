@@ -133,6 +133,83 @@ class MonitoringTests(unittest.TestCase):
             manager.configure(PRESETS["disabled"], "operator")
             self.assertFalse(manager.policy.lxc_guest)
 
+    def test_transient_guest_loss_cannot_revive_the_old_snapshot(self):
+        from utils.security_history import StorageChanged
+        from utils.security_lxc import GuestScopeLost
+
+        manager = self.monitor
+        self.data["accounts"] = [sample("guest-user")]
+        with patch(
+            "utils.security_monitor.lxc_guest_available", return_value=True
+        ) as available:
+            self.configure(lxc_guest=True)
+            for origin in ("overview", "scheduled", "manual", "before", "after"):
+                with self.subTest(origin=origin):
+                    manager.tick()
+                    self.assertTrue(manager.overview()["inventory"]["accounts"])
+                    manager.next_manual_scan = 0
+                    if origin == "overview":
+                        available.return_value = False
+                        self.assertFalse(manager.overview()["inventory"])
+                    elif origin == "before":
+                        available.return_value = False
+                        manager.action("scan_network", "operator")
+                        self.assertFalse(
+                            self.collector.collect.call_args.args[1]["_lxc_guest"]
+                        )
+                    elif origin == "after":
+                        available.side_effect = [True, False]
+                        with self.assertRaises(StorageChanged):
+                            manager.action("scan_network", "operator")
+                    else:
+                        with (
+                            patch.object(
+                                self.collector, "collect", side_effect=GuestScopeLost
+                            ),
+                            self.assertRaises(GuestScopeLost),
+                        ):
+                            if origin == "manual":
+                                manager.action("scan_network", "operator")
+                            else:
+                                self.scan()
+                    available.side_effect = None
+                    available.return_value = True
+                    self.assertFalse(manager.overview()["inventory"])
+                    self.assertEqual(manager.history(status="observed")["total"], 0)
+                    self.assertFalse(manager.scan_lock.locked())
+            manager.tick()
+            self.assertEqual(
+                manager.history(section="accounts", status="observed")["total"], 1
+            )
+            self.assertEqual(
+                manager.history(section="accounts", status="last observed")["total"], 5
+            )
+
+    def test_busy_collector_does_not_invalidate_guest_scope(self):
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+            with self.monitor.scan_lock, self.assertRaises(BlockingIOError):
+                self.monitor.action("scan_network", "operator")
+            with (
+                patch.object(self.collector, "collect", side_effect=BlockingIOError),
+                self.assertRaises(BlockingIOError),
+            ):
+                self.scan()
+            self.assertTrue(self.monitor.guest_active)
+            self.assertTrue(self.monitor.overview()["inventory"]["processes"])
+            with (
+                self.monitor.scan_lock,
+                patch("utils.security_monitor.lxc_guest_available", return_value=False),
+            ):
+                self.assertFalse(self.monitor.overview()["inventory"])
+                with self.assertRaises(BlockingIOError):
+                    self.monitor.tick()
+            self.collector.close.reset_mock()
+            self.monitor.tick()
+            self.collector.close.assert_called_once()
+            self.assertTrue(self.monitor.overview()["inventory"]["processes"])
+
     def test_guest_loss_before_commit_retires_history_and_discards_batch(self):
         manager = self.monitor
         self.data["accounts"] = [sample("guest-user")]
