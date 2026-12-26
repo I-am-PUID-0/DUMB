@@ -24,12 +24,13 @@ export function requirements(issue, maintainer, actors, active = new Map()) {
   // claim becoming active again after a replacement is edited or deleted
   // cannot inherit the decision for that replacement.
   const ids = [...active.values()].map(c => c.commentId).sort((a, b) => a - b);
-  let brief, claimChanged = 0;
+  let brief, claimChanged = 0, claimSource = 0;
   for (const row of issue.discussion || []) {
     if (row.user?.type !== 'User' || typeof row.body !== 'string') continue;
     const body = row.body.replaceAll('\r\n', '\n').trimEnd();
     if (actors?.has(String(row.user.id)) && /^(?:Claim: .+|Release claim)(?:\n|$)/i.test(body.trim())) {
       claimChanged = Math.max(claimChanged, Date.parse(row.updated_at));
+      if (positive(row.id)) claimSource = Math.max(claimSource, row.id);
     }
     if (String(row.user.id) !== maintainer) continue;
     const [first] = body.split('\n', 1);
@@ -61,8 +62,11 @@ export function requirements(issue, maintainer, actors, active = new Map()) {
     brief.decision = fingerprint(row);
     brief.authorizedAt = Date.parse(row.created_at);
   }
+  // Remember an observed replacement even if it later becomes prose or
+  // disappears. Unrelated discussion does not advance this checkpoint.
+  if (brief) brief.source = Math.max(brief.source, claimSource);
   // A changed claim must not inherit a previous participant's clearance.
-  if (brief?.status === approved && !(brief.authorizedAt > claimChanged)) {
+  if (brief?.status === approved && (!(brief.authorizedAt > claimChanged) || brief.source === claimSource)) {
     brief.status = published;
     delete brief.decision;
   }
@@ -80,8 +84,13 @@ export function requirementsStatus(group, current, revision, stale) {
   // Compare public comment order, not the time a delayed board write landed.
   // Never let the disappearance of a later observed hold revive an older grant.
   const source = current['Requirements source'];
+  const displayed = current['Requirements status'];
+  // A successful withdrawal is itself evidence, even if the checkpoint
+  // write then failed. A nonpositive card needs a strictly newer grant.
+  const withdrawn = displayed && ![approved, accepted].includes(displayed);
   if (!group.active.size || (source && (!/^[1-9]\d*$/.test(source) ||
-      !positive(Number(source)) || brief.source < Number(source)))) return published;
+      !positive(Number(source)) || brief.source < Number(source) ||
+      (withdrawn && brief.source === Number(source))))) return published;
   const reviewed = current.Revision === revision && current['Reviewed revision'] === revision;
   if (reviewed && !stale.includes('Maintainer review')) {
     if (current['Maintainer review'] === accepted && current.Verification === 'Passed' &&

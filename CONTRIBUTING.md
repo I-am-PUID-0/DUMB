@@ -109,25 +109,34 @@ strings and private details. The format check does not replace human review.
 Before deployment, copy the reviewed `COORDINATION_ACTORS` (comma-separated
 numeric account IDs) and `COORDINATION_PLAN` (technical scope mapping) from
 Actions variables into **repository Actions secrets with the same names**.
-Both settings must be nonempty. For a new owner-only installation with no
-plan, use the owner's numeric account ID and `{}`, respectively. Never use
-these defaults to replace an existing roster or plan. Do not paste values
-into logs or PRs. These settings grant no access. The register reads only
-the encrypted copies; update them when the roster or plan changes.
+Both settings must be nonempty. For a new installation or an existing one
+with missing variables, use the owner's numeric account ID for an absent
+roster and `{}` for an absent plan. Never replace a populated value with
+a default. Do not paste values into logs or PRs. These settings grant no
+access. The register reads only the encrypted copies; update them when
+the roster or plan changes.
 
-After integration use the default branch. On an existing board, run
-**preview** and review proposed changes first wherever the schema allows.
-**Setup writes**: it provisions fields and views, then immediately reconciles
-cards and eligible issue statuses, including on an existing project. A new
-board may need setup before preview can run. Check both views and the
-source issues, then preview again and use sync to verify convergence.
-Requirements source records only the last observed public brief or decision
-comment number, not an account or comment body. Investigate unconfirmed
-writes in the run summary even when other cards succeeded.
+After integration, use **Coordination register** on the default branch:
 
-For rollback, pause the register and let active writes finish. Clear all Requirements status values
-and hide the column on both views before reverting to a version that does
-not maintain it. Confirm no obsolete approvals remain visible. Verify that
+1. On an existing board, run **preview** first and review the proposed
+   changes. A new board may need setup before preview can run.
+2. Run **setup** on new and existing boards when either requirements
+   field or a view column is missing. This is a write operation: it adds
+   missing fields and views and immediately reconciles cards and eligible
+   issue statuses.
+3. Check both views and the source issues. Run **preview** again and then
+   **sync** to verify convergence. Investigate unconfirmed writes in the
+   run summary even when other cards succeeded.
+
+Requirements source records only a public comment number, not the account
+or comment body. A withdrawal takes effect before progress recovery. If
+the register has withdrawn clearance, confirm the scope and post a fresh
+decision; never clear the checkpoint to restore a prior grant.
+
+For rollback, pause the register and let active writes finish. Clear all
+Requirements status values and hide the column on both views before
+reverting to a version that does not maintain it. Confirm no obsolete
+approvals remain visible. Verify that
 the old version's configuration is current and safe for its logging policy
 before resuming. A code rollback alone cannot revoke a project field.
 

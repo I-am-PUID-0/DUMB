@@ -403,8 +403,20 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       return false;
     }
   };
+  // A rejected read is not permission to write from the old snapshot. Keep
+  // that card deferred even if a later recovery step would read it again.
+  const unreadable = new Set();
   const fresh = async id => {
-    const { node } = await api(readItem, { id });
+    if (unreadable.has(id)) return;
+    let response;
+    try {
+      response = await api(readItem, { id });
+    } catch {
+      unreadable.add(id);
+      report('Card read unavailable; deferring this item until the next sync');
+      return;
+    }
+    const { node } = response;
     if (node?.project?.id !== project || node.isArchived || node.content?.state !== 'OPEN') return;
     return node;
   };
@@ -506,7 +518,9 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     if (item?.isArchived) continue;
     if (!item && apply) {
       const result = await api(add, { input: { projectId: project, contentId: issue.node_id } });
-      item = await fresh(result.addProjectV2ItemById.item.id);
+      const addedId = result.addProjectV2ItemById.item.id;
+      item = await fresh(addedId);
+      if (unreadable.has(addedId)) continue;
       if (!item || item.content.id !== issue.node_id) throw Error('Unconfirmed new project item');
     }
     const current = item ? values(item) : {};
@@ -524,17 +538,18 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       report(id + ': source changed; refresh on next sync');
     };
     const stale = staleEvidence(item);
+    const requested = retiring || issue.pull_request ? '' :
+      changes(group, current, config.maintainer, stale)[requirementsField] ?? current[requirementsField];
+    const target = !fields[sourceField] && positive(requested) ? 'Pending requirements' : requested;
     if (apply && fields[requirementsField] && positive(current[requirementsField])) {
       // Do this before a pending receipt, missing writer or unresolved handoff
       // can defer the rest of the card. Never downgrade Accepted to a positive
       // value without a fresh discussion and source check.
-      const target = retiring || issue.pull_request ? '' :
-        changes(group, current, config.maintainer, stale)[requirementsField];
-      if (target !== undefined && target !== 'Accepted') {
-        if (!await sourceOK() || (positive(target) && !await discussionOK())) {
-          await unconfirmed(current);
-          continue;
-        }
+      if (!await sourceOK() || (positive(target) && !await discussionOK())) {
+        await unconfirmed(current);
+        continue;
+      }
+      if (target !== current[requirementsField] && target !== 'Accepted') {
         if (!await downgrade(current, target)) {
           report(id + ': card changed; refresh on next sync');
           continue;
@@ -546,8 +561,11 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     // Incomplete discussions never advance this marker; a newer decision that
     // arrived while a run was pending remains eligible on the next complete read.
     const observed = group.requirements?.source;
-    if (apply && fields[requirementsField] && fields[sourceField] && !retiring &&
-        observed > Number(current[sourceField] || 0)) {
+    const advanceSource = fields[requirementsField] && fields[sourceField] && !retiring &&
+      observed > Number(current[sourceField] || 0);
+    // For new grants, commit the positive display first. Until that succeeds
+    // the previous checkpoint must not consume an uncommitted approval.
+    if (apply && advanceSource && !positive(target)) {
       if (config.throttle) await config.throttle();
       if (!await sourceOK() || !await discussionOK()) {
         await unconfirmed(current);
@@ -580,8 +598,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     if (!fields[requirementsField]) delete patch[requirementsField];
     else if (!fields[sourceField] && positive(patch[requirementsField] || current[requirementsField])) {
       patch[requirementsField] = 'Pending requirements';
-    }
-    else if ((retiring || issue.pull_request) && current[requirementsField]) patch[requirementsField] = '';
+    } else if ((retiring || issue.pull_request) && current[requirementsField]) patch[requirementsField] = '';
+    if (advanceSource && positive(target)) patch[sourceField] = String(observed);
     if (accepted != null) patch['Progress origin'] ??= accepted;
     // A claim can outlast its PR. Keep the last handoff independently of the
     // active display so a subsequent withdrawal cannot undo a merge.
@@ -628,8 +646,11 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     }
     const edits = Object.entries(patch).filter(([name, value]) => (current[name] || '') !== value);
     report(id + ': ' + (apply ? 'changes' : 'proposed') + ' ' + edits.length);
-    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id)) &&
-        await sourceOK()) {
+    if (!edits.length && !retiring && item && group.prs.some(pr => pending.has(pr.node_id))) {
+      if (!await sourceOK()) {
+        await unconfirmed(current);
+        continue;
+      }
       const latest = await fresh(item.id);
       if (latest?.content.id === issue.node_id && isDeepStrictEqual(values(latest), current)) confirm(group, current);
     }
@@ -638,7 +659,8 @@ export async function reconcile(api, board, source, config, { apply, report, mer
     // keep the previous handoff visible until recovery is complete.
     const progressFirst = retiring || abandoning || interrupted;
     const order = name => {
-      // Revoke before updating a revision; expose a positive decision only last.
+      // Positive decisions follow review data; their checkpoint follows them.
+      if (name === sourceField) return 9;
       if (name === requirementsField) return positive(patch[name]) ? 8 : -1;
       return ({ 'Progress origin': progressFirst ? 2 : 7, Status: progressFirst ? 1 : 6,
         'Active PRs': 3, Revision: 4, Coordination: 5 })[name] || 0;
@@ -671,10 +693,10 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (config.throttle) await config.throttle();
       const latest = await fresh(item.id);
       if (!latest || latest.content.id !== issue.node_id || !isDeepStrictEqual(values(latest), expected) ||
-          ((name === 'Status' || name === requirementsField) && !await sourceOK()) ||
-          (name === requirementsField && positive(value) && !await discussionOK()) ||
+          ((name === 'Status' || name === requirementsField || name === sourceField) && !await sourceOK()) ||
+          ((name === sourceField || (name === requirementsField && positive(value))) && !await discussionOK()) ||
           (name === 'Status' && abandoning && await merged(handoff, id))) {
-        if (name === requirementsField || name === 'Status') await downgrade(expected);
+        if ([requirementsField, sourceField, 'Status'].includes(name)) await downgrade(expected);
         complete = false;
         report(id + ': card changed; refresh on next sync');
         break;
@@ -706,8 +728,11 @@ export async function reconcile(api, board, source, config, { apply, report, mer
           report(id + ': native status not confirmed; refresh on next sync');
           break;
         }
-      } else if (name === requirementsField) {
+      } else if (name === requirementsField || name === sourceField) {
         if (!await writeRequirement(name, value)) {
+          // Lost acknowledgement: if the checkpoint actually landed the
+          // fresh-card guard sees a different snapshot and leaves it alone.
+          if (name === sourceField) await downgrade(expected);
           complete = false;
           break;
         }
