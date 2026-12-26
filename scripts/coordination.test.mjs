@@ -809,6 +809,48 @@ test('a withdrawn decision cannot resurrect a previously observed approval', asy
   assert.equal(valueOf(item, 'Requirements status'), 'Approved for development');
 });
 
+test('rollback records a hold even if the prior grant never finished checkpointing', async () => {
+  for (const checkpoint of ['3', '7']) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const original = requirementGroup('Approved for development');
+    await reconcile(api, board, data(original), config, options);
+    const field = name => item.fieldValues.nodes.find(v => v.field.name === name);
+    field('Requirements source').text = checkpoint;
+    // Operator verifies hold 5 and withdraws the grant while writes are paused.
+    field('Requirements status').text = 'Pending requirements';
+    if (Number(checkpoint) < 5) field('Requirements source').text = '5';
+    await reconcile(api, board, data(original), config, options);
+    assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+    assert.equal(valueOf(item, 'Requirements source'), checkpoint === '3' ? '5' : '7');
+  }
+});
+
+test('a checkpointed owner hold covers a replacement that disappears entirely between reads', async () => {
+  for (const edited of [false, true]) {
+    const { api, item } = mock();
+    const board = await setup(api, true, () => {});
+    const original = requirementGroup('Approved for development');
+    await reconcile(api, board, data(original), config, options);
+    const hold = requirementGroup('Pending requirements', [], 5);
+    await reconcile(api, board, data(hold), config, options);
+    assert.equal(valueOf(item, 'Requirements status'), 'Pending requirements');
+    assert.equal(valueOf(item, 'Requirements source'), '5');
+
+    // Neither the replacement command nor even the hold remains visible.
+    // The last confirmed hold, not the unseen event, protects the decision.
+    const ticket = structuredClone(original.issue);
+    const stamp = n => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+    if (edited) ticket.discussion.push({ id: 6, user: actor, body: 'Discussion only',
+      created_at: stamp(6), updated_at: stamp(7) });
+    await reconcile(api, board, { issues: [ticket], groups: assemble([ticket], [], config) }, config, options);
+    assert.equal(valueOf(item, 'Requirements status'), 'Requirements published');
+    assert.equal(valueOf(item, 'Requirements source'), '5');
+    await reconcile(api, board, data(requirementGroup('Approved for development', [], 8)), config, options);
+    assert.equal(valueOf(item, 'Requirements status'), 'Approved for development');
+  }
+});
+
 test('a confirmed hold survives a rejected or ambiguous checkpoint even if the hold disappears', async () => {
   for (const committed of [false, true]) {
     const { api, item } = mock();

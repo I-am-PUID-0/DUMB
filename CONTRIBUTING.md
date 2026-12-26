@@ -84,12 +84,30 @@ Claims: 123450
 
 To hold work, use only the first two lines, replacing the decision with
 `Changes requested` or `Pending requirements`. Publish a new brief for
-changed scope. Replace a claim with a fresh comment rather than editing
-it in place. An edited claim cannot be cleared. Do not edit or delete
-commands to change a decision. New or edited requirements, changed claims
-and incomplete discussions require fresh confirmation. A comment cannot
-declare acceptance. The maintainer records **Reviewed revision** matching
-**Revision**, **Verification: Passed** and **Maintainer review: Accepted**
+changed scope. Use a fresh claim comment rather than editing one in place.
+An edited claim cannot be cleared. Do not edit or delete commands to
+change a decision. New or edited requirements, changed claims and
+incomplete discussions require fresh confirmation.
+
+**Replacing a cleared claim:** stop work first. The owner must post a hold
+on the current brief and confirm the hold on the board **before** the
+contributor releases or replaces the claim. Verify that **Requirements
+status** shows the hold and **Requirements source** has reached at least
+the hold's comment number (inspect the item's fields, not just the view).
+Then post the replacement and wait for a new decision naming the exact
+active claim comments. Never treat the old decision as permission for a
+different scope.
+
+The register reads snapshots, not a complete event history. It remembers
+observed replacements, but cannot detect a comment created and deleted or
+edited into unrelated text between reads. Such a comment cannot replace a
+cleared scope or transfer its approval. If a change was attempted without
+a confirmed hold, stop, notify the maintainer on the issue and complete
+the hold procedure before resuming. Do not post private details.
+
+A comment cannot declare acceptance. The maintainer records **Reviewed
+revision** matching **Revision**, **Verification: Passed** and
+**Maintainer review: Accepted**
 after independent review. New revisions invalidate that evidence.
 
 The register uses roles rather than repeating account names. Read the
@@ -133,14 +151,22 @@ or comment body. A withdrawal takes effect before progress recovery. If
 the register has withdrawn clearance, confirm the scope and post a fresh
 decision; never clear the checkpoint to restore a prior grant.
 
-For rollback, pause the register and let active writes finish. Withdraw
-active grants with an owner hold on each affected issue and replace any
-positive badges with **Pending requirements**. Preserve both requirements
-fields and their values, including the source checkpoints. Hide both
-columns on both views and confirm no obsolete approvals remain visible.
-Do not resume an older version that logs unprotected configuration. On
-redeployment, preview first, run setup and require a fresh owner decision
-for withdrawn grants. A code rollback alone cannot revoke a project field.
+For rollback, pause the register and let active writes finish. A code
+rollback alone cannot revoke a project field.
+
+1. Check the source issues as well as the badges. Post an owner hold
+   (**Pending requirements**) for each outstanding grant. Verify the
+   unedited owner comment and its reference to the current brief.
+2. While paused, set each affected card to **Pending requirements** and
+   record the validated hold's comment number in **Requirements source**
+   if the field is blank or lower. Never decrease a checkpoint. Re-read
+   both fields to confirm the withdrawal, even if the badge was already
+   pending. If the source is invalid or either write fails, keep the
+   register paused and reconcile the affected issue before proceeding.
+3. Preserve both fields and their values. Hide both columns on both views
+   and confirm no obsolete approvals remain visible. Do not resume an
+   older version that logs unprotected configuration. On redeployment,
+   preview first, run setup and require fresh decisions for withdrawn grants.
 
 ## Handoff to the maintainer
 
