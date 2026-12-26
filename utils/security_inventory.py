@@ -23,6 +23,17 @@ def label(value, fallback="unknown"):
     return fallback
 
 
+def service_label(name):
+    """Stable public identity; never coalesce distinct private names as 'unknown'."""
+    safe = label(name)
+    if safe not in {"unknown", "DUMB", "Linux", "Unrecognized"}:
+        return safe
+    # '~' cannot appear in a literal label, so a configured name cannot
+    # impersonate one of these pseudonyms or a reserved controller identity.
+    digest = hashlib.sha256(str(name).encode(errors="surrogatepass")).hexdigest()
+    return "service~" + digest[:24]
+
+
 def services(config):
     """Yield instance profiles indexed by the names used in ProcessHandler."""
     for kind, group in config.items():
@@ -135,6 +146,7 @@ class Inventory:
         self.pid = pid or os.getpid()
         self.config = config
         self.profiles = dict(services(config))
+        self.service_names = {}
         self.managed = managed
         self.partial = set()
         self.rows = {}
@@ -265,7 +277,7 @@ class Inventory:
                         or self.boot + ticks / self.hz <= started + 1
                     )
                 ):
-                    return label(info.get("name")), (
+                    return info.get("name") or "unknown", (
                         "managed" if cursor == pid else "child"
                     )
             if parent not in self.stats or self.stats[parent][1] > ticks:
@@ -277,7 +289,12 @@ class Inventory:
         directory = self.proc / str(pid)
         parent, ticks = self.stats[pid]
         name, ownership = self._service(pid)
-        kind, settings = self.profiles.get(name, ("", {}))
+        kind, settings = "", {}
+        display = name
+        if ownership in {"managed", "child"}:
+            self.service_names[pid] = name
+            kind, settings = self.profiles.get(name, ("", {}))
+            display = service_label(name)
         if ownership == "controller":
             kind, settings = "dumb_api_service", self.config.get("dumb", {}).get(
                 "api_service", {}
@@ -309,7 +326,7 @@ class Inventory:
             user=uid,
             group=gid,
             capabilities=capabilities,
-            service=name,
+            service=display,
             ownership=ownership,
             executable=exe,
             summary=f"{exe} ({ownership}, PID {pid})",
@@ -504,7 +521,8 @@ class Inventory:
             if self._current(pid):
                 self.rows[pid] = row
             else:
-                self.executables.pop(row["service"], None)
+                if row["ownership"] == "managed":
+                    self.executables.pop(self.service_names[pid], None)
                 self.partial.add("process changed during sample")
         return list(self.rows.values())
 
@@ -610,7 +628,7 @@ class Inventory:
         for pid, inode, proto, status, local, remote in sockets:
             process = self.rows[pid]
             service = process["service"]
-            kind, settings = self.profiles.get(service, ("", {}))
+            kind, settings = self.profiles.get(self.service_names.get(pid), ("", {}))
             if process["ownership"] == "controller":
                 kind, settings = "dumb_api_service", self.config.get("dumb", {}).get(
                     "api_service", {}

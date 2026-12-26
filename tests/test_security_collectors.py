@@ -246,6 +246,38 @@ class Processes(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["extra_groups"], [])
         self.assertFalse(run.call_args.kwargs.get("shell"))
 
+    def test_private_service_names_keep_profile_and_distinct_evidence(self):
+        config = {
+            **PROFILE,
+            "postgres": {
+                **PROFILE["postgres"],
+                "process_name": "DB:private",
+                "config_file": "/example/postgres.conf",
+            },
+            "plex": {**PROFILE["plex"], "process_name": "Plex:private"},
+            "_versions": {"DB:private": "16.1"},
+        }
+        db = self.process(3, 2, "postgres", service="DB:private")
+        self.process(4, 2, "plex", service="Plex:private")
+        (db / "fd/8").symlink_to("/example/postgres.conf")
+        self.endpoint(3, 91, status="0A", local="00000000:1538", peer="00000000:0000")
+        source = Inventory(config, self.managed, self.proc, 2, True)
+        sensitive = collectors._sensitive(config, True)
+        processes = source.scan(True, sensitive)
+        self.assertEqual(source.rows[3]["version"], "16.1")
+        self.assertEqual(set(source.executables), {"DB:private", "Plex:private"})
+        display = source.rows[3]["service"]
+        self.assertNotEqual(display, source.rows[4]["service"])
+        self.assertNotEqual(display, collectors.service_label(display))
+        self.assertNotEqual(collectors.service_label("DUMB"), "DUMB")
+        (listener,) = source.network()
+        self.assertEqual(listener["rule"], "administrative-bind")
+        self.assertEqual(listener["service"], display)
+        (descriptor,) = source.files(sensitive)
+        self.assertEqual(descriptor["owner"], display)
+        self.assertNotIn("rule", descriptor)
+        self.assertNotIn(":private", json.dumps([processes, listener, descriptor]))
+
     def test_relative_auth_path_matches_absolute_descriptor(self):
         with patch.dict(
             os.environ, {"DUMB_AUTH_CONFIG_PATH": "./alternate/users.json"}
@@ -390,6 +422,9 @@ class Integrity(unittest.TestCase):
         second = self.previous["Second:executable"]
         self.assertEqual(first["baseline"], second["baseline"])
         runtime.write_text("changed runtime")
+        if self.monitor._watcher.fd < 0:
+            # Without file events the fallback relies on changed metadata.
+            os.utime(runtime, (1234, 1234))
         with patch.object(collectors, "_digest", wraps=collectors._digest) as digest:
             data, _ = self.monitor._integrity(
                 {"_updating": {"First"}}, self.source, self.previous
@@ -417,7 +452,7 @@ class Integrity(unittest.TestCase):
         data, _ = self.monitor._integrity(PROFILE, self.source, self.previous)
         self.previous = {r["key"]: r for r in data}
         self.assertEqual(self.previous["TV:executable"]["baseline"], baseline)
-        executable.write_text("new")
+        executable.write_text("new release")
         self.source.executables["TV"] = str(executable)
         self.assertEqual(self.inspect("TV:executable")["rule"], "executable-integrity")
 
@@ -435,6 +470,28 @@ class Integrity(unittest.TestCase):
         self.monitor.close()
         self.assertEqual(watcher.fd, -1)
         self.assertFalse(self.monitor.files_changed())
+
+    def test_privileged_membership_after_display_cutoff(self):
+        (self.path / "passwd").write_text("zznew:x:20:20::/:\n")
+        group = self.path / "group"
+        members = [f"user{i:03d}" for i in range(80)]
+
+        def sample(members, old=None):
+            group.write_text("sudo:x:27:" + ",".join(members) + "\n")
+            rows, _ = collectors._accounts(old or {}, self.path)
+            return {r["key"]: r for r in rows}
+
+        original = sample(members)
+        reordered = sample(list(reversed(members)), original)
+        self.assertEqual(reordered, original)
+        changed = sample(members + ["zznew"], original)
+        self.assertEqual(
+            actual := changed["group:sudo"]["members"],
+            original["group:sudo"]["members"],
+        )
+        self.assertEqual(len(actual), 512)
+        self.assertEqual(changed["group:sudo"]["rule"], "privileged-group-change")
+        self.assertEqual(changed["group:sudo"]["severity"], "high")
 
     def test_account_change_and_removal_without_private_fields(self):
         passwd = self.path / "passwd"

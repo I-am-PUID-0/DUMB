@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import project_path
-from utils.security_inventory import MAX_ROWS, Inventory, label, services
+from utils.security_inventory import MAX_ROWS, Inventory, label, service_label, services
 
 
 def _coverage(issues):
@@ -65,9 +65,13 @@ def _accounts(old, root=Path("/etc")):
                             principal in {"wheel", "root", "sudo", "docker", "adm"}
                             or gid == 0
                         ):
-                            row["members"] = ", ".join(
-                                sorted(label(m) for m in fields[3].split(",") if m)
-                            )[:512]
+                            # Compare the complete set, not a shortened display.
+                            # Sorting also makes ordering and repeats immaterial.
+                            members = sorted(set(fields[3].split(",")) - {""})
+                            row["membership_digest"] = hashlib.sha256(
+                                "\0".join(members).encode()
+                            ).hexdigest()
+                            row["members"] = ", ".join(label(m) for m in members)[:512]
                     prior = old.get(key)
                     if (
                         old
@@ -75,6 +79,11 @@ def _accounts(old, root=Path("/etc")):
                         and (
                             not prior
                             or prior.get("removed")
+                            or (
+                                "membership_digest" in prior
+                                and prior["membership_digest"]
+                                != row.get("membership_digest")
+                            )
                             or any(
                                 row.get(k) != prior.get(k)
                                 for k in ("uid", "gid", "members")
@@ -126,7 +135,7 @@ def _sensitive(config, expanded):
         for name, (_, app) in services(config):
             path = app.get("config_file")
             if app.get("enabled") and isinstance(path, str) and path.startswith("/"):
-                targets[path] = (label(name), "application settings")
+                targets[path] = (service_label(name), "application settings")
     return targets
 
 
@@ -143,6 +152,7 @@ class _Watcher:
         self.fd = -1
         self.names = defaultdict(set)
         self.lost = False
+        self.changed_names = set()
 
     def close(self):
         if self.fd >= 0:
@@ -190,6 +200,7 @@ class _Watcher:
                 self.lost = True
                 return True
             if name in self.names.get(wd, ()):
+                self.changed_names.add(name)
                 dirty = True
         return dirty
 
@@ -441,7 +452,7 @@ def _posture(config, inventory):
                 "Configured administrative bind is not a wildcard",
                 host in {"0.0.0.0", "::", "[::]", "*"} if host else None,
                 "Review actual listeners and host firewall. A wildcard bind is not proof of Internet exposure.",
-                service=label(name),
+                service=service_label(name),
             )
     return rows
 
@@ -477,12 +488,17 @@ class Collector:
         # update context and findings. Never promote a sensitive file to code.
         candidates = list(targets.items())
         candidates.extend(
-            (path, (service, "executable", True))
+            (path, (service_label(service), "executable", True))
             for service, path in inventory.executables.items()
             if path not in targets or targets[path][2]
         )
 
+        updating = {service_label(name) for name in config.get("_updating", ())}
         issues = set(inventory.partial)
+        self._watcher.changed()
+        changed_names = self._watcher.changed_names
+        self._watcher.changed_names = set()
+        lost = self._watcher.lost
         if self._watcher.lost:
             issues.add("file watch interrupted; rechecked current targets")
             self._watcher.lost = False
@@ -503,6 +519,10 @@ class Collector:
             key = f"{service}:{target}"
             row = dict(key=key, service=service, path=target, severity="info")
             prior = old.get(key, {})
+            # On coarse filesystems a same-size rewrite can preserve all
+            # sampled metadata. An observed write invalidates the digest cache.
+            if executable and (lost or os.fsencode(path.name) in changed_names):
+                prior = {**prior, "fingerprint": None}
             try:
                 with _directory(path, excluded) as directory:
                     if not self._watcher.watch(directory, path.name):
@@ -524,14 +544,14 @@ class Collector:
                 row.update(state="unavailable")
             if prior.get("baseline"):
                 row["baseline"] = prior["baseline"]
-            if executable and service in config.get("_updating", ()):
+            if executable and service in updating:
                 row["context"] = "service update; verify provenance separately"
             row["summary"] = f"{target}: {row.get('change', row['state'])}"
             rows.append(row)
         # Keep the expected hash even when an enabled application is stopped
         # or temporarily unreadable. Never consult a previously saved path.
         active = {
-            label(name)
+            service_label(name)
             for name, (_, profile) in services(config)
             if profile.get("enabled")
         }

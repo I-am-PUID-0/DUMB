@@ -630,7 +630,14 @@ class ManagerTests(unittest.TestCase):
         )
 
     def test_real_backup_restore_roundtrip_and_exact_rollback(self):
+        security = Path(self.config.file_path).parent / ".dumb-security"
+        security.mkdir(mode=0o700)
+        history = security / "history.sqlite3"
+        history.write_bytes(b"original")
+        history.chmod(0o600)
         job = self.start_backup()
+        history.write_bytes(b"local-only")
+        identity = history.stat().st_ino
         self.assertEqual(job["status"], "completed", job)
         self.assertFalse(self.manager.has_blocking_job())
         self.assertEqual(self.handler.events, [("stop", "App"), ("start", "App")])
@@ -657,6 +664,8 @@ class ManagerTests(unittest.TestCase):
         self.assertEqual(restored["status"], "completed", restored)
         self.assertTrue(restored["restart_required"])
         self.assertTrue(self.manager.has_blocking_job())
+        self.assertEqual(history.read_bytes(), b"local-only")
+        self.assertEqual(history.stat().st_ino, identity)
         with sqlite3.connect(self.payload) as database:
             self.assertEqual(
                 database.execute("SELECT value FROM records").fetchone()[0], "before"
@@ -664,6 +673,8 @@ class ManagerTests(unittest.TestCase):
         self.manager.rollback(
             restored["job_id"], {"confirmation": restored["rollback_confirmation_text"]}
         )
+        self.assertEqual(history.read_bytes(), b"local-only")
+        self.assertEqual(history.stat().st_ino, identity)
         with sqlite3.connect(self.payload) as database:
             self.assertEqual(
                 database.execute("SELECT value FROM records").fetchone()[0], "after"

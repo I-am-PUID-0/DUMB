@@ -102,6 +102,10 @@ def _admission():
         yield
 
 
+class SensorDisabled(Exception):
+    """Ingestion policy is closed, distinct from a storage access error."""
+
+
 class Monitor:
     def __init__(
         self,
@@ -327,13 +331,20 @@ class Monitor:
     def record_suspension(self, row):
         # Record the authenticated disabling request even if the scheduler
         # has already noticed that authentication is now off.
-        try:
-            with self.lock:
-                if self.policy.enabled and self.policy.audit:
-                    with self.admission(), self.store.transaction() as db:
-                        self.store.add(db, "audit", row, int(time.time()))
-        except Exception:
-            self.health["dropped"] += 1
+        with self.lock:
+            if not self.policy.enabled or not self.policy.audit:
+                return
+            # Queue before writing, even when ordinary capture is already off.
+            # On a transient lock/backup hold, _drain retries on the next wake.
+            if len(self.queue) == self.queue.maxlen:
+                self.queue.popleft()
+                self.health["dropped"] += 1
+            self.queue.append((int(time.time()), row))
+            try:
+                self._drain()
+            except Exception:
+                self.health["errors"] += 1
+                self.wake.set()
 
     def _run(self):
         try:
@@ -767,8 +778,14 @@ class Monitor:
         now = int(time.time())
         notices = set()
         with self.lock:
-            if not self.policy.enabled or not self.policy.sensors or self.suspended:
-                raise PermissionError
+            if (
+                not self.policy.enabled
+                or not self.policy.sensors
+                or self.suspended
+                or self.stop.is_set()
+                or not self.auth()
+            ):
+                raise SensorDisabled
             generation = self.generation
             if (
                 len(self.rate) == self.rate.maxlen

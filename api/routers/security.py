@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from utils.dependencies import get_optional_current_user
-from utils.security_monitor import Monitor, sensor_token
+from utils.security_monitor import Monitor, SensorDisabled, sensor_token
 from utils.security_history import StorageChanged
 from utils.security_policy import SensorEvent, parse_policy
 
@@ -221,11 +221,7 @@ def sensor(
         or not secrets.compare_digest(token.encode(), credentials.credentials.encode())
     ):
         raise HTTPException(401, "Sensor authorization required")
-    if (
-        not manager.auth()
-        or not manager.policy.enabled
-        or not manager.policy.sensors
-        or manager.suspended
-    ):
-        raise HTTPException(403, "Sensor integration is disabled")
-    return manager.sensor(event)
+    try:
+        return manager.sensor(event)
+    except SensorDisabled:
+        raise HTTPException(403, "Sensor integration is disabled") from None

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from utils.security_audit import audit_row
-from utils.security_monitor import Monitor
+from utils.security_monitor import Monitor, SensorDisabled
 from utils.security_policy import PRESETS, SensorEvent, parse_policy
 
 
@@ -298,7 +298,7 @@ class MonitoringTests(unittest.TestCase):
         with self.assertRaises(BlockingIOError):
             monitor.sensor(event)
         self.configure(sensors=False)
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(SensorDisabled):
             monitor.sensor(event)
 
     def test_read_only_auth_and_sensor_dependencies(self):
@@ -312,6 +312,23 @@ class MonitoringTests(unittest.TestCase):
             parse_policy({"profile": "custom", "sensors": True})
         with self.assertRaises(ValueError):
             parse_policy({})
+
+    def test_queued_disable_survives_writer_failure(self):
+        self.configure()
+        self.monitor.suspended = True
+        with patch.object(
+            self.monitor.store,
+            "transaction",
+            side_effect=sqlite3.OperationalError("locked"),
+        ):
+            self.monitor.record_suspension(audit_row("disable_auth", "accepted"))
+        self.assertEqual(len(self.monitor.queue), 1)
+        self.assertTrue(self.monitor.wake.is_set())
+        self.monitor._drain()
+        self.assertFalse(self.monitor.queue)
+        self.assertEqual(
+            self.monitor.history(section="audit", q="disable_auth")["total"], 1
+        )
 
     def test_suspension_and_pending_admin_action(self):
         self.configure()
@@ -651,6 +668,22 @@ class MonitoringTests(unittest.TestCase):
                     "POST", root + "sensor", json=event, headers=sensor
                 ).status_code,
                 200,
+            )
+            with patch.object(
+                self.monitor.store, "transaction", side_effect=PermissionError
+            ):
+                self.assertEqual(
+                    client.request(
+                        "POST", root + "sensor", json=event, headers=sensor
+                    ).status_code,
+                    503,
+                )
+            self.configure(sensors=False)
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=sensor
+                ).status_code,
+                403,
             )
         auth.config.users[0].disabled = True
         auth.save_config()
