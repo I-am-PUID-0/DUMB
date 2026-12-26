@@ -27,10 +27,10 @@
   <meta name="generator" content="zensical-0.1.1">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.23">
+    <meta name="dumb-docs-package-version" content="1.27.24">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="4ef28330f609ec1b504c4f052dfd724d8efc21ac">
-    <meta name="dumb-docs-release-tag" content="1.27.23">
+    <meta name="dumb-docs-build-commit" content="b48bd9c4af6bb905b89d3387d1fafafe9796cf9b">
+    <meta name="dumb-docs-release-tag" content="1.27.24">
   
 
     
@@ -6568,6 +6568,16 @@ checks may require approval before they start.</p>
 </ul>
 <p>Distinguish automated checks from any manual or operational testing that remains. For dependency updates, inspect the changed versions and the affected runtime path as well as the build result.</p>
 <p>For a larger feature, discuss the proposed behavior in an issue or the community before building it.</p>
+<h3 id="dependabot-updates-to-this-site">Dependabot updates to this site<a class="headerlink" href="#dependabot-updates-to-this-site" title="Permanent link">&para;</a></h3>
+<p>The <strong>Dependabot maintenance</strong> workflow can merge at most one eligible
+Dependabot PR per run into the <code>master</code> branch of <code>DUMB_docs</code>. Only stable Python package
+patches are candidates. GitHub Actions updates, larger version changes and
+ambiguous dependency changes need manual review. Checks must cover the current
+revision and target branch; a rebase requires fresh checks.</p>
+<p>Maintainers can preview decisions without merging. Add the <code>manual merge</code>
+label to hold a PR for human review. Automatic merging requires the repository
+variable <code>DEPENDABOT_MERGE_ENABLED</code> to be <code>true</code>; removing it disables automatic
+merges. Accepted changes follow the normal documentation release process.</p>
 </details>
 
 
@@ -6650,11 +6660,11 @@ checks may require approval before they start.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.23</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.23">Release notes</a>
+              <span>Documentation release 1.27.24</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.24">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4ef28330f609ec1b504c4f052dfd724d8efc21ac" title="Documentation source commit 4ef28330f609ec1b504c4f052dfd724d8efc21ac">Source 4ef28330</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b48bd9c4af6bb905b89d3387d1fafafe9796cf9b" title="Documentation source commit b48bd9c4af6bb905b89d3387d1fafafe9796cf9b">Source b48bd9c4</a>
             
             
           </div>
