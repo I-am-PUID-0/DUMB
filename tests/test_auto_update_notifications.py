@@ -757,7 +757,227 @@ class UpdateNotificationTests(unittest.TestCase):
             updater.process_handler.get_service_readiness.call_count,
             2,
         )
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
         updater._mark_update_service_ready.assert_called_once_with("Example")
+
+    def test_update_health_reports_late_probe_failure_reason(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater.process_handler = Mock()
+        clock = [0.0]
+
+        def late_failure(_process_name, force_probe=False):
+            self.assertTrue(force_probe)
+            clock[0] = 6.0
+            return {"state": "failed", "reason": "Database migration failed."}
+
+        updater.process_handler.get_service_readiness.side_effect = late_failure
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertEqual(error, "Database migration failed.")
+        updater.process_handler.get_service_readiness.assert_called_once_with(
+            "Example", force_probe=True
+        )
+        updater._mark_update_service_ready.assert_not_called()
+
+    def test_update_health_reports_late_forced_probe_failure_reason(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater.process_handler = Mock()
+        clock = [0.0]
+
+        def readiness(_process_name, force_probe=False):
+            if force_probe:
+                clock[0] = 6.0
+                return {"state": "failed", "reason": "Fresh probe found a failure."}
+            return {
+                "state": "starting",
+                "reason": "Application health probe is still running.",
+                "health_details": {"pending": True},
+            }
+
+        updater.process_handler.get_service_readiness.side_effect = readiness
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertEqual(error, "Fresh probe found a failure.")
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
+        updater._mark_update_service_ready.assert_not_called()
+
+    def test_update_health_rejects_success_completed_after_total_deadline(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater.process_handler = Mock()
+        clock = [0.0]
+
+        def late_success(_process_name, force_probe=False):
+            self.assertTrue(force_probe)
+            clock[0] = 6.0
+            return {"state": "ready", "health_status": "healthy", "reason": None}
+
+        updater.process_handler.get_service_readiness.side_effect = late_success
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertEqual(error, "Service became ready after the activation deadline.")
+        updater._mark_update_service_ready.assert_not_called()
+
+    def test_update_health_skips_probe_that_cannot_fit_activation_deadline(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.service_health_monitor.timeout_seconds = 5.0
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+
+        with (patch("utils.auto_update.CONFIG_MANAGER", config_manager),):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertEqual(
+            error,
+            "A fresh health sample could not complete before the activation deadline.",
+        )
+        updater.process_handler.get_service_readiness.assert_not_called()
+        updater._mark_update_service_ready.assert_not_called()
+        updater._mark_update_downtime_started.assert_not_called()
+
+    def test_pending_probe_preserves_update_stabilization_and_downtime(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.get_service_readiness.side_effect = [
+            {"state": "ready", "health_status": "healthy", "reason": None},
+            {
+                "state": "starting",
+                "reason": "Application health probe is still running.",
+                "health_details": {"probe": "application", "pending": True},
+            },
+            {"state": "ready", "health_status": "healthy", "reason": None},
+            {"state": "ready", "health_status": "healthy", "reason": None},
+            {"state": "ready", "health_status": "healthy", "reason": None},
+        ]
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 10,
+                "activation_stabilization_seconds": 4,
+            }
+        }
+        clock = [0.0]
+
+        def advance_clock(seconds):
+            clock[0] += seconds
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+            patch("utils.auto_update.time.sleep", side_effect=advance_clock),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertTrue(healthy)
+        self.assertIsNone(error)
+        self.assertEqual(
+            updater.process_handler.get_service_readiness.call_count,
+            5,
+        )
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
+        self.assertEqual(updater._mark_update_service_ready.call_count, 4)
+        updater._mark_update_downtime_started.assert_not_called()
+
+    def test_pending_fresh_probe_cannot_complete_update_health(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        pending = {
+            "state": "starting",
+            "reason": "Application health probe is still running.",
+            "health_details": {"probe": "application", "pending": True},
+        }
+        updater.process_handler.get_service_readiness.side_effect = [
+            pending.copy(),
+            pending.copy(),
+            pending.copy(),
+            pending.copy(),
+        ]
+        config_manager = Mock()
+        config_manager.get.return_value = {
+            "install_cache": {
+                "activation_health_timeout_seconds": 5,
+                "activation_stabilization_seconds": 0,
+            }
+        }
+        clock = [0.0]
+
+        def advance_clock(seconds):
+            clock[0] += seconds
+
+        with (
+            patch("utils.auto_update.CONFIG_MANAGER", config_manager),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+            patch("utils.auto_update.time.sleep", side_effect=advance_clock),
+        ):
+            healthy, error = updater._wait_for_update_health("Example")
+
+        self.assertFalse(healthy)
+        self.assertIn("still running", error)
+        updater._mark_update_service_ready.assert_not_called()
+        updater._mark_update_downtime_started.assert_not_called()
+        updater.process_handler.get_service_readiness.assert_any_call(
+            "Example", force_probe=True
+        )
 
     def test_update_timing_separates_install_time_from_observed_downtime(self):
         updater = self._updater()
@@ -825,7 +1045,9 @@ class UpdateNotificationTests(unittest.TestCase):
 
         self.assertFalse(healthy)
         self.assertEqual(error, "Process exited during startup.")
-        updater.process_handler.get_service_readiness.assert_called_once_with("Example")
+        updater.process_handler.get_service_readiness.assert_called_once_with(
+            "Example", force_probe=True
+        )
 
     def test_manual_update_check_records_missing_configuration(self):
         updater = self._updater()

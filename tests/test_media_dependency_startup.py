@@ -94,6 +94,7 @@ class MediaDependencyStartupTests(unittest.TestCase):
         self.handler = object.__new__(ProcessHandler)
         self.handler.logger = Mock()
         self.handler.startup_lock = threading.RLock()
+        self.handler.process_registry_lock = threading.RLock()
         self.handler._service_lifecycle_lock = threading.Lock()
         self.handler._service_start_inflight = 0
         self.handler._service_reset_in_progress = False

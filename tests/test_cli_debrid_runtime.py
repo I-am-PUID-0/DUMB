@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 import unittest
@@ -188,9 +189,7 @@ class CliDebridRuntimeTests(unittest.TestCase):
             cli, battery = self._configs(root)
             config = {"cli_debrid": cli, "cli_battery": battery}
             handler = object.__new__(processes.ProcessHandler)
-            handler._service_lifecycle_lock = processes.threading.Lock()
-            handler._service_start_inflight = 0
-            handler._service_reset_in_progress = False
+            handler.init_attributes(Mock())
             handler._start_process_admitted = Mock()
             for topology in ("embedded", "unknown"):
                 self._source(root, topology)
@@ -221,6 +220,7 @@ class CliDebridRuntimeTests(unittest.TestCase):
             root = Path(tmp)
             cli, battery = self._configs(root)
             handler = object.__new__(processes.ProcessHandler)
+            handler.process_registry_lock = threading.RLock()
             handler._prefixed_name = lambda name: name
             handler.process_names = {"CLI Battery": 123}
             handler.stop_process = Mock(

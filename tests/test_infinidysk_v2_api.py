@@ -1,7 +1,9 @@
 """Exercise the real router, auth dependency and admission middleware together."""
 
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import textwrap
 import unittest
@@ -247,14 +249,21 @@ class NativeMigrationAPITests(unittest.TestCase):
                         source_version = tomllib.load(metadata)['project']['version']
                     assert app.version == source_version
             """)
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            cwd=Path(__file__).resolve().parents[1],
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(
+            prefix="dumb-infinidysk-api-auth-"
+        ) as auth_root:
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "DUMB_AUTH_CONFIG_PATH": str(Path(auth_root) / "users.json"),
+                },
+                timeout=60,
+                check=False,
+            )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 

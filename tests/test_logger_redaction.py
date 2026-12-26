@@ -37,6 +37,20 @@ redact_sensitive_log_data = _logger.redact_sensitive_log_data
 
 
 class LoggerRedactionTests(unittest.TestCase):
+    def test_subprocess_logger_can_signal_stop_without_waiting_for_blocked_readers(
+        self,
+    ):
+        subprocess_logger = SubprocessLogger(Mock(), "Example")
+        subprocess_logger.stdout_thread = Mock()
+        subprocess_logger.stderr_thread = Mock()
+
+        subprocess_logger.stop_logging_stdout(timeout=0)
+        subprocess_logger.stop_monitoring_stderr(timeout=0)
+
+        self.assertTrue(subprocess_logger.stop_event.is_set())
+        subprocess_logger.stdout_thread.join.assert_called_once_with(timeout=0.0)
+        subprocess_logger.stderr_thread.join.assert_called_once_with(timeout=0.0)
+
     def test_header_takes_precedence_over_payload_and_short_zurg_line(self):
         line = "2026-01-01T00:00:00Z [warn] previous ERROR cleared"
         self.assertEqual(

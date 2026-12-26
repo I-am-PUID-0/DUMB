@@ -1156,7 +1156,8 @@ class UserManagementSecurityTests(unittest.TestCase):
                 backups.mkdir(parents=True)
                 database = backups / "retained.sqlite"
                 database.write_bytes(b"retained service database")
-                before = database.stat(), database.read_bytes()
+                before_bytes = database.read_bytes()
+                before_stat = database.stat()
                 info = os.stat(root)
                 with (
                     patch.object(
@@ -1183,7 +1184,23 @@ class UserManagementSecurityTests(unittest.TestCase):
                 )
                 recursive.assert_not_called()
                 generic.assert_not_called()
-                self.assertEqual(before, (database.stat(), database.read_bytes()))
+                after_bytes = database.read_bytes()
+                after_stat = database.stat()
+                self.assertEqual(before_bytes, after_bytes)
+                self.assertEqual(
+                    (
+                        before_stat.st_ino,
+                        before_stat.st_size,
+                        before_stat.st_mtime_ns,
+                        before_stat.st_ctime_ns,
+                    ),
+                    (
+                        after_stat.st_ino,
+                        after_stat.st_size,
+                        after_stat.st_mtime_ns,
+                        after_stat.st_ctime_ns,
+                    ),
+                )
 
     def test_controller_owned_tree_rejects_symlink(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -1,7 +1,9 @@
 """Exercise authenticated storage routes without probing a mounted destination."""
 
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import textwrap
 import unittest
@@ -127,14 +129,21 @@ class BackupStorageAPITests(unittest.TestCase):
                 assert capabilities['installation_backup_shared_permissions'] is True
                 assert isinstance(capabilities['backup_storage_kinds'], list)
             """)
-        result = subprocess.run(
-            [sys.executable, "-c", code],
-            cwd=Path(__file__).resolve().parents[1],
-            capture_output=True,
-            text=True,
-            timeout=90,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory(
+            prefix="dumb-backup-storage-api-auth-"
+        ) as auth_root:
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                env={
+                    **os.environ,
+                    "DUMB_AUTH_CONFIG_PATH": str(Path(auth_root) / "users.json"),
+                },
+                timeout=90,
+                check=False,
+            )
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 

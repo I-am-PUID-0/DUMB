@@ -10,6 +10,12 @@ from unittest.mock import patch
 import yaml
 from fastapi import HTTPException
 
+_AUTH_CONFIG_DIRECTORY = tempfile.TemporaryDirectory(prefix="dumb-test-auth-provider-")
+_previous_auth_config_path = os.environ.get("DUMB_AUTH_CONFIG_PATH")
+os.environ["DUMB_AUTH_CONFIG_PATH"] = str(
+    Path(_AUTH_CONFIG_DIRECTORY.name) / "users.json"
+)
+
 _previous_dependencies = sys.modules.get("utils.dependencies")
 _dependencies = types.ModuleType("utils.dependencies")
 _dependencies.get_logger = lambda: None
@@ -26,6 +32,10 @@ finally:
         sys.modules.pop("utils.dependencies", None)
     else:
         sys.modules["utils.dependencies"] = _previous_dependencies
+    if _previous_auth_config_path is None:
+        os.environ.pop("DUMB_AUTH_CONFIG_PATH", None)
+    else:
+        os.environ["DUMB_AUTH_CONFIG_PATH"] = _previous_auth_config_path
 
 from utils.auth_config import AuthConfigManager
 from utils.authelia_settings import (

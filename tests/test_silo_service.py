@@ -420,11 +420,14 @@ class SiloServiceTests(unittest.TestCase):
                     status_code=status_code,
                     headers={"content-type": "application/json"},
                 )
-                response.raw.read.return_value = json.dumps({"status": status}).encode()
+                body = json.dumps({"status": status}).encode()
+                response.raw.read.side_effect = [
+                    body[offset : offset + 1] for offset in range(len(body))
+                ] + [b""]
                 response.__enter__ = Mock(return_value=response)
                 response.__exit__ = Mock(return_value=False)
                 with patch(
-                    "utils.service_health.requests.request", return_value=response
+                    "utils.service_health._request_health_http", return_value=response
                 ) as request:
                     result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                         "silo", "Silo Server", {"port": 18070}

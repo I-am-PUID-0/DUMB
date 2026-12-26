@@ -11,6 +11,10 @@ import secrets
 
 CURRENT_READINESS_MAX_AGE_SECONDS = 30
 MAX_STARTUP_SERVICES = 200
+STARTUP_READINESS_FAILURE_KEY = "DUMB"
+STARTUP_READINESS_UNVERIFIED_REASON = (
+    "Current startup readiness could not be verified before the readiness deadline."
+)
 _HASH = re.compile(r"[a-f0-9]{64}")
 
 
@@ -193,7 +197,16 @@ def current_readiness_state(
         if not valid_expected_services(boot_expected, allow_empty=True):
             return "unknown"
         known.update(boot_expected)
-    if any(name not in known for name in failures):
+    # A later healthy scan can recover this exact aggregate timeout. Other
+    # non-roster failures must continue to keep the startup degraded.
+    if any(
+        name not in known
+        and not (
+            name == STARTUP_READINESS_FAILURE_KEY
+            and failures[name] == STARTUP_READINESS_UNVERIFIED_REASON
+        )
+        for name in failures
+    ):
         return "degraded"
     if not isinstance(services, dict) or set(services) != set(expected):
         return "unknown"
@@ -213,26 +226,68 @@ def current_readiness_state(
     return "ready"
 
 
-def snapshot_is_fresh(snapshot, context, now):
-    if not isinstance(snapshot, dict):
+def snapshot_context_matches(snapshot, context):
+    """Return whether scan metadata still matches the active startup context."""
+    if not isinstance(snapshot, dict) or not isinstance(context, dict):
         return False
     if (
         has_roster_proof(snapshot) or has_roster_proof(context)
     ) and not roster_proof_matches(snapshot, context):
         return False
+    expected = context.get("expected_services")
+    failures = context.get("failures")
+    return (
+        valid_expected_services(expected, allow_empty=True)
+        and isinstance(failures, dict)
+        and type(snapshot.get("protocol")) is int
+        and snapshot["protocol"] == 1
+        and snapshot.get("startup_id") == context.get("startup_id")
+        and snapshot.get("phase") == context.get("phase")
+        and snapshot.get("expected_services") == expected
+        and snapshot.get("history_sha256") == startup_failure_fingerprint(failures)
+    )
+
+
+def snapshot_context_is_current(snapshot, context, now):
+    """Return whether matching scan metadata is within the aggregate age limit."""
+    if not snapshot_context_matches(snapshot, context):
+        return False
     checked = snapshot.get("checked_at")
     return (
-        type(snapshot.get("protocol")) is int
-        and snapshot["protocol"] == 1
-        and snapshot.get("startup_id") == context["startup_id"]
-        and snapshot.get("phase") == context["phase"]
-        and snapshot.get("expected_services") == context["expected_services"]
-        and snapshot.get("history_sha256")
-        == startup_failure_fingerprint(context["failures"])
-        and type(checked) in {int, float}
+        type(checked) in {int, float}
         and math.isfinite(checked)
         and -1 <= now - checked <= CURRENT_READINESS_MAX_AGE_SECONDS
     )
+
+
+def snapshot_service_is_fresh(row, now):
+    """Return whether one retained service row contains fresh, valid evidence."""
+    if not isinstance(row, dict) or not isinstance(row.get("state"), str):
+        return False
+    pid = row.get("pid")
+    if pid is not None and (type(pid) is not int or pid <= 0):
+        return False
+    created = row.get("process_created_at")
+    if created is not None and (
+        type(created) not in {int, float} or not math.isfinite(created) or created <= 0
+    ):
+        return False
+    checked = row.get("checked_at")
+    return (
+        type(checked) in {int, float}
+        and math.isfinite(checked)
+        and -1 <= now - checked <= CURRENT_READINESS_MAX_AGE_SECONDS
+    )
+
+
+def snapshot_is_fresh(snapshot, context, now):
+    if not snapshot_context_is_current(snapshot, context, now):
+        return False
+    expected = snapshot["expected_services"]
+    services = snapshot.get("services")
+    if not isinstance(services, dict) or set(services) != set(expected):
+        return False
+    return all(snapshot_service_is_fresh(services.get(name), now) for name in expected)
 
 
 def startup_history_subject(context, generation):
