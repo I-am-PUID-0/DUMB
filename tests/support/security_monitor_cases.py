@@ -1,0 +1,426 @@
+"""Exercise the real store, scheduler, rules and admission without host sensors."""
+
+from contextlib import nullcontext
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from utils.security_audit import audit_row
+from utils.security_monitor import Monitor
+from utils.security_policy import PRESETS, SensorEvent, parse_policy
+
+
+def sample(key="listener", **changes):
+    return dict(
+        {
+            "key": key,
+            "service": "Example",
+            "summary": "Test observation",
+            "severity": "info",
+        },
+        **changes,
+    )
+
+
+class MonitoringTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "private"
+        self.data = {
+            "processes": [
+                sample("managed", ownership="managed", user=1000, image_id="test")
+            ],
+            "network": [
+                sample(
+                    direction="listener",
+                    port=8000,
+                    protocol="TCP",
+                    endpoint="127.0.0.1",
+                )
+            ],
+        }
+        self.collector = Mock()
+        self.collector.files_changed.return_value = False
+        self.collector.collect.side_effect = lambda sections, *_: {
+            **{s: deepcopy(self.data.get(s, [])) for s in sections},
+            "coverage": {s: "Available" for s in sections},
+        }
+        self.notify = Mock()
+        self.monitor = self.create()
+
+    def create(self, threaded=False):
+        monitor = Monitor(
+            self.root,
+            collector=self.collector,
+            auth=lambda: True,
+            inputs=lambda *_: ({}, {}),
+            admission=nullcontext,
+            notify=self.notify,
+        )
+        if not threaded:
+            monitor._schedule = Mock()
+        self.addCleanup(monitor.close)
+        monitor.start()
+        return monitor
+
+    def configure(self, **changes):
+        data = PRESETS["standard"].model_dump()
+        data.update(profile="custom", **changes)
+        self.monitor.configure(parse_policy(data), "operator")
+
+    def scan(self):
+        self.monitor.due.clear()
+        self.monitor.tick()
+
+    def test_disabled_and_presets(self):
+        self.scan()
+        self.assertFalse(self.root.exists())
+        self.assertEqual(self.monitor.overview()["health"]["state"], "disabled")
+        self.collector.collect.assert_not_called()
+        for key, value in PRESETS.items():
+            self.assertEqual(parse_policy({"profile": key}), value)
+        for data in (
+            {"profile": "standard", "audit": True},
+            {"processes_sec": 1},
+            {"sensor": True},
+            {"audit": "false"},
+            {"profile": "custom", "integrity_sec": 299},
+        ):
+            with self.assertRaises(ValueError):
+                parse_policy(data)
+
+    def test_no_viewer_required_and_shutdown(self):
+        m = self.create(threaded=True)
+        m.configure(PRESETS["minimal"], "operator")
+
+        def wait(condition):
+            end = time.monotonic() + 5
+            while not condition() and time.monotonic() < end:
+                time.sleep(0.01)
+            self.assertTrue(condition())
+
+        wait(lambda: bool(m.health["last_scan"]))
+        self.assertEqual(m.history(section="network")["total"], 0)
+        self.assertTrue(m.action("scan_network", "operator")["network"])
+        m.auth = lambda: False
+        m.wake.set()
+        wait(lambda: m.suspended)
+        self.assertFalse(m.inventory)
+        m.configure(PRESETS["disabled"], "operator")
+        wait(lambda: m.worker is None)
+        self.collector.close.assert_called()
+
+    def test_history_counts_filters_and_restart(self):
+        self.configure()
+        self.scan()
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="network")["items"][0]["count"], 2
+        )
+        self.data["network"] = [
+            sample(
+                "new-inode",
+                direction="listener",
+                endpoint="0.0.0.0",
+                port=8000,
+                protocol="TCP",
+            )
+        ]
+        self.scan()
+        self.assertEqual(self.monitor.overview()["counts"]["high"], 1)
+        self.assertEqual(self.monitor.history(rule="listener-widened")["total"], 1)
+        self.assertEqual(
+            self.monitor.history(section="network", service="Example", q="0.0.0.0")[
+                "total"
+            ],
+            1,
+        )
+        self.assertEqual(self.monitor.history(q="' OR 1=1")["total"], 0)
+        self.assertEqual(
+            self.monitor.history(section="network", since=int(time.time()) + 100)[
+                "total"
+            ],
+            0,
+        )
+        self.assertEqual(
+            len(self.monitor.history(section="network", offset=1, limit=1)["items"]), 1
+        )
+        self.monitor.configure(PRESETS["disabled"], "operator")
+        restarted = self.create()
+        self.assertFalse(restarted.policy.enabled)
+        self.assertEqual(restarted.history(section="network")["total"], 2)
+        self.assertEqual(restarted.installation_id, self.monitor.installation_id)
+        restarted.action("purge", "operator")
+        self.assertEqual(restarted.history()["total"], 0)
+
+    def test_finding_lifecycle_expiry_and_notification_threshold(self):
+        self.configure(notify="high")
+        self.data["posture"] = [sample(rule="unsafe", severity="high")]
+        self.scan()
+        self.scan()
+        self.notify.assert_called_once_with("high")
+        record = self.monitor.overview()["findings"][0]
+        self.assertEqual(record["count"], 2)
+
+        def action(name, **args):
+            self.monitor.action(name, "operator", record["id"], **args)
+
+        action("acknowledge")
+        self.assertEqual(
+            self.monitor.overview()["findings"][0]["status"], "acknowledged"
+        )
+        self.data["posture"][0]["severity"] = "critical"
+        self.scan()
+        self.notify.assert_called_with("critical")
+        self.assertEqual(self.monitor.overview()["findings"][0]["status"], "open")
+        action("resolve")
+        self.assertFalse(self.monitor.overview()["findings"])
+        action("reopen")
+        with self.assertRaises(ValueError):
+            action("suppress")
+        action("suppress", reason="during maintenance", hours=1)
+        self.data["posture"].append(
+            sample("second", service="Other", rule="unsafe", severity="high")
+        )
+        self.scan()
+        self.assertEqual(
+            self.monitor.history(section="findings", service="Example")["items"][0][
+                "count"
+            ],
+            3,
+        )
+        self.assertEqual(
+            self.monitor.history(section="findings", service="Other")["total"], 1
+        )
+        with self.monitor.store.transaction() as db:
+            self.monitor.store.prune(db, self.monitor.policy, int(time.time()) + 3602)
+        self.assertEqual(self.monitor.history(section="exceptions")["total"], 0)
+
+    def test_hash_reference_outlives_behavior_reset_and_restart(self):
+        self.configure()
+        self.data["integrity"] = [sample("test", baseline="abc")]
+        self.scan()
+        self.assertGreater(self.monitor.overview()["baseline"]["count"], 0)
+        self.monitor.action("reset_baseline", "operator")
+        self.assertEqual(self.monitor.overview()["baseline"]["count"], 0)
+        self.configure(history_days=0)
+        restarted = self.create()
+        restarted.tick()
+        self.assertEqual(
+            self.collector.collect.call_args.args[-1]["integrity"][0]["baseline"], "abc"
+        )
+        self.assertEqual(restarted.history(section="network")["total"], 0)
+
+    def test_storage_retention_and_pressure_prioritize_findings(self):
+        self.configure(max_mb=10)
+        store = self.monitor.store
+        now = int(time.time())
+        with store.transaction() as db:
+            store.add(db, "findings", sample(), now)
+            store.add(db, "audit", sample(), now - 100 * 86400)
+            for idx in range(1250):
+                store.add(db, "network", sample(str(idx), summary="x" * 10000), now)
+            store.prune(db, self.monitor.policy, now)
+        self.assertLessEqual(store.path.stat().st_size, 10 * 1024 * 1024)
+        self.assertGreater(store.evicted, 0)
+        self.assertEqual(self.monitor.history(section="findings")["total"], 1)
+        self.assertEqual(self.monitor.history(section="audit")["total"], 1)
+        self.assertEqual(store.path.stat().st_mode & 0o077, 0)
+
+    def test_unsafe_or_corrupt_storage_not_adopted(self):
+        self.root.symlink_to(self.root.parent)
+        with self.assertRaises(OSError):
+            self.create()
+        self.root.unlink()
+        self.root.mkdir(mode=0o700)
+        path = self.monitor.store.path
+        path.write_text("not a database")
+        path.chmod(0o600)
+        with self.assertRaises(sqlite3.Error):
+            self.create()
+        self.assertEqual(path.read_text(), "not a database")
+
+    def test_audit_failure_burst_and_bounded_queue(self):
+        self.configure()
+        for _ in range(520):
+            self.monitor.enqueue(
+                audit_row("login", "rejected", actor="invalid@example.invalid")
+            )
+        self.assertEqual(self.monitor.health["dropped"], 8)
+        self.scan()
+        self.assertNotIn("@", json.dumps(self.monitor.history()))
+        self.assertEqual(
+            self.monitor.history(section="findings", rule="repeated-signin-failure")[
+                "total"
+            ],
+            1,
+        )
+
+    def test_external_sensor_scope_replay_and_offline(self):
+        self.configure(sensors=True)
+        self.scan()
+        monitor = self.monitor
+        self.assertIn("offline", monitor.overview()["health"]["sensor_state"])
+        event = SensorEvent(
+            installation_id=monitor.installation_id,
+            event_id=str(uuid4()),
+            timestamp=int(time.time()),
+            kind="advisory",
+            service="Example",
+            severity="high",
+            indicator="CVE-2026-12345",
+        )
+        for changes in (
+            {"installation_id": str(uuid4())},
+            {"service": "other"},
+            {"timestamp": 0},
+            {"indicator": "private data"},
+        ):
+            with self.assertRaises(ValueError):
+                monitor.sensor(event.model_copy(update=changes))
+        monitor.sensor(event)
+        self.assertEqual(monitor.overview()["health"]["sensor_state"], "current")
+        with self.assertRaises(ValueError):
+            monitor.sensor(event)
+        self.assertEqual(monitor.history(section="intelligence")["total"], 1)
+        for _ in range(120):
+            monitor.rate.append(time.monotonic())
+        with self.assertRaises(BlockingIOError):
+            monitor.sensor(event)
+        self.configure(sensors=False)
+        with self.assertRaises(PermissionError):
+            monitor.sensor(event)
+
+    def test_read_only_auth_and_sensor_dependencies(self):
+        from utils.security_monitor import _auth_enabled
+
+        missing = self.root.parent / "missing.json"
+        with patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(missing)):
+            self.assertFalse(_auth_enabled())
+            self.assertFalse(missing.exists())
+        with self.assertRaises(ValueError):
+            parse_policy({"profile": "custom", "sensors": True})
+        with self.assertRaises(ValueError):
+            parse_policy({})
+
+    def test_suspension_and_pending_admin_action(self):
+        self.configure()
+        self.monitor.enqueue(audit_row("restart_service", "accepted", actor="operator"))
+        self.configure()
+        self.monitor.suspended = True
+        self.monitor.record_suspension(
+            audit_row("disable_auth", "accepted", actor="operator")
+        )
+        operations = {
+            r["operation"] for r in self.monitor.history(section="audit")["items"]
+        }
+        self.assertTrue({"restart_service", "disable_auth"} <= operations)
+
+    def test_api_privacy(self):
+        environment = patch.dict(
+            os.environ, DUMB_AUTH_CONFIG_PATH=str(self.root.parent / "users.json")
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        from fastapi import FastAPI
+        from api.routers.security import security_router
+        from tests.test_notice_preferences_api import AsgiClient
+        from utils.auth_config import AuthConfigManager, User
+        from utils.auth import create_access_token
+
+        app = FastAPI()
+        app.state.security = self.monitor
+        app.include_router(security_router, prefix="/security")
+        client = AsgiClient(app)
+        root = "/security/"
+        self.assertFalse(client.get(root + "status").json()["available"])
+        self.assertEqual(client.get(root + "overview").status_code, 403)
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", json={"profile": "standard"}
+            ).status_code,
+            403,
+        )
+        auth = AuthConfigManager()
+        auth.config.enabled = True
+        auth.config.mode = "hybrid"
+        auth.config.oidc = {"enabled": True, "allowed_groups": []}
+        auth.config.users = [User(username="operator", password="unused-fixture-hash")]
+        auth.save_config()
+        self.assertEqual(client.get(root + "overview").status_code, 401)
+        headers = {"Authorization": "Bearer " + create_access_token("operator")}
+        oidc = {
+            "Authorization": "Bearer "
+            + create_access_token("operator", provider="oidc")
+        }
+        for h in (headers, oidc):
+            response = client.get(root + "overview", headers=h)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIn("no-store", response.headers["cache-control"])
+        invalid = client.request(
+            "PUT",
+            root + "settings",
+            json={"untrusted": "private data"},
+            headers=headers,
+        )
+        self.assertEqual(invalid.status_code, 422)
+        self.assertNotIn("private data", invalid.text)
+        self.assertEqual(
+            client.request(
+                "POST", root + "history", headers=headers, content="x" * 17000
+            ).status_code,
+            413,
+        )
+        self.assertEqual(
+            client.request(
+                "PUT", root + "settings", headers=headers, json={"profile": "standard"}
+            ).status_code,
+            200,
+        )
+        self.scan()
+        self.assertTrue(
+            client.request("POST", root + "history", headers=headers, json={}).json()[
+                "items"
+            ]
+        )
+        event = dict(
+            installation_id=self.monitor.installation_id,
+            event_id=str(uuid4()),
+            timestamp=int(time.time()),
+            kind="heartbeat",
+            service="Example",
+            severity="info",
+        )
+        self.configure(sensors=True)
+        self.scan()
+        credential = uuid4().hex
+        with patch("utils.security_monitor._SENSOR_TOKEN", credential):
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=headers
+                ).status_code,
+                401,
+            )
+            sensor = {"Authorization": "Bearer " + credential}
+            self.assertEqual(
+                client.get(root + "overview", headers=sensor).status_code, 401
+            )
+            self.assertEqual(
+                client.request(
+                    "POST", root + "sensor", json=event, headers=sensor
+                ).status_code,
+                200,
+            )
+        auth.config.users[0].disabled = True
+        auth.save_config()
+        self.assertEqual(
+            client.get(root + "overview", headers=headers).status_code, 401
+        )

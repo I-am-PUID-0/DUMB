@@ -23,6 +23,8 @@ from utils.dependencies import (
     get_media_protection_manager,
 )
 from api.routers.process import process_router
+from api.routers.security import security_router, start_monitor
+from utils.security_audit import audit_request
 from api.routers.cleanuparr import cleanuparr_router
 from api.routers.infinidysk_v2 import infinidysk_v2_router
 from api.routers.backup_storage import backup_storage_router
@@ -78,7 +80,13 @@ def _requires_namespace_mutation_reservation(method: str, path: str) -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
+    await run_in_threadpool(start_monitor, app, CONFIG_MANAGER.file_path)
+    try:
+        yield
+    finally:
+        manager = getattr(app.state, "security", None)
+        if manager:
+            await run_in_threadpool(manager.close)
     shutdown_setup_coordinator()
     from utils.installation_backup import get_installation_backup_manager
 
@@ -159,7 +167,6 @@ def create_app() -> FastAPI:
     # its cleanup is queued behind other worker-pool work.
     admission_cleanups: set[asyncio.Task] = set()
 
-    @app.middleware("http")
     async def namespace_mutation_admission(request, call_next):
         """Serialize unsafe API work with full InfiniDysk namespace jobs.
 
@@ -265,6 +272,16 @@ def create_app() -> FastAPI:
                 with CancelScope(shield=True):
                     await asyncio.shield(cleanup)
 
+    # Preserve one middleware/task boundary for admission cancellation. An
+    # additional BaseHTTPMiddleware layer would change cleanup ownership.
+    @app.middleware("http")
+    async def admitted_request(request, call_next):
+        async def admitted(current):
+            return await namespace_mutation_admission(current, call_next)
+
+        return await audit_request(request, admitted)
+
+    app.include_router(security_router, prefix="/security", tags=["Security"])
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])
     app.include_router(

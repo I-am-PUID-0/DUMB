@@ -32,6 +32,7 @@ from utils.cli_debrid_runtime import (
     cli_battery_is_managed,
     cli_battery_topology,
 )
+from utils.security_audit import annotate
 from utils.cli_source_capabilities import cli_mount_backend, cli_source_capability
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
 from utils.project_metadata import get_project_version
@@ -2451,6 +2452,8 @@ async def start_service(
     logger=Depends(get_logger),
     current_user: str = Depends(get_optional_current_user),
 ):
+    annotate(target=request.process_name)
+
     def start_admitted():
         process_name = request.process_name
         service_config = find_service_config(CONFIG_MANAGER.config, process_name)
@@ -2620,6 +2623,8 @@ async def stop_service(
     api_state=Depends(get_api_state),
     media_protection=Depends(get_media_protection_manager),
 ):
+    annotate(target=request.process_name)
+
     def stop():
         process_name = request.process_name
         protection = None
@@ -2698,6 +2703,8 @@ async def restart_service(
     current_user: str = Depends(get_optional_current_user),
     media_protection=Depends(get_media_protection_manager),
 ):
+    annotate(target=request.process_name)
+
     def restart_admitted():
         process_name = request.process_name
         success = False
@@ -3387,6 +3394,7 @@ async def update_install(
     if not updater:
         raise HTTPException(status_code=500, detail="Updater not available")
 
+    annotate(target=request.process_name)
     payload = await run_in_threadpool(
         _run_migration_lifecycle_admitted,
         request.process_name,
@@ -7297,6 +7305,8 @@ def create_kometa_instance(
 async def get_capabilities(current_user: str = Depends(get_optional_current_user)):
     return {
         **versioned_capabilities(get_project_version(pyproject_file())),
+        "security_monitoring": True,
+        "security_monitoring_protocol": 1,
         "notice_preferences": True,
         "notice_preferences_protocol": 1,
         "setup_arrangements": True,

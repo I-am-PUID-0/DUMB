@@ -51,7 +51,7 @@ PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
 )
 STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})
 CONTROLLER_OWNED_CONFIG_ENTRIES = (
-    frozenset({"arr-postgres-migration", "migrations"})
+    frozenset({"arr-postgres-migration", "migrations", ".dumb-security"})
     | PRIVATE_CONTROLLER_CONFIG_ENTRIES
     | STRICT_CONTROLLER_CONFIG_ENTRIES
 )
@@ -944,6 +944,11 @@ def chown_startup_directory(
         with os.scandir(directory) as entries:
             for entry in entries:
                 if entry.name in controller_owned_entries:
+                    if entry.name == ".dumb-security":
+                        # Optional, controller-private evidence. Never adopt an
+                        # untrusted tree or block startup; its store checks access.
+                        skipped += 1
+                        continue
                     if entry.name in STRICT_CONTROLLER_CONFIG_ENTRIES:
                         # Executable authority is never eligible for legacy
                         # service-user adoption or generic ownership repair.
