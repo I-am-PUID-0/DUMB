@@ -137,7 +137,9 @@ the roster or plan changes.
 After integration, use **Coordination register** on the default branch:
 
 1. On an existing board, run **preview** first and review the proposed
-   changes. A new board may need setup before preview can run.
+   changes and each view's column check. A new board may need setup
+   before preview can run. Avoid concurrent view edits throughout setup:
+   GitHub replaces the column list and cannot apply it conditionally.
 2. Run **setup** on new and existing boards when either requirements
    field or a view column is missing. This is a write operation: it adds
    missing fields and views and immediately reconciles cards and eligible
@@ -151,8 +153,9 @@ or comment body. A withdrawal takes effect before progress recovery. If
 the register has withdrawn clearance, confirm the scope and post a fresh
 decision; never clear the checkpoint to restore a prior grant.
 
-For rollback, pause the register and let active writes finish. A code
-rollback alone cannot revoke a project field.
+For rollback, use **Actions → Coordination register → … → Disable workflow**
+and confirm there are no queued or running register jobs. A code rollback
+alone cannot revoke a project field.
 
 1. Check the source issues as well as the badges. Post an owner hold
    (**Pending requirements**) for each outstanding grant. Verify the
@@ -162,11 +165,13 @@ rollback alone cannot revoke a project field.
    if the field is blank or lower. Never decrease a checkpoint. Re-read
    both fields to confirm the withdrawal, even if the badge was already
    pending. If the source is invalid or either write fails, keep the
-   register paused and reconcile the affected issue before proceeding.
+   register disabled. Compare the issue comments to the two card fields
+   and correct them manually; there is no per-issue sync command.
 3. Preserve both fields and their values. Hide both columns on both views
    and confirm no obsolete approvals remain visible. Do not resume an
-   older version that logs unprotected configuration. On redeployment,
-   preview first, run setup and require fresh decisions for withdrawn grants.
+   older version that logs unprotected configuration. Once the configuration
+   is protected and all holds are verified, use **Enable workflow**, preview,
+   run setup and require fresh decisions for withdrawn grants.
 
 ## Handoff to the maintainer
 

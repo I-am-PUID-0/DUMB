@@ -49,12 +49,30 @@ const createView = `mutation View($input:CreateProjectV2ViewInput!){
 const filterView = `mutation Filter($input:UpdateProjectV2ViewInput!){
   updateProjectV2View(input:$input){projectV2View{id name number filter}}
 }`;
-const viewColumns = `query Columns($id:ID!){
-  node(id:$id){...on ProjectV2View{
-    id name number layout updatedAt filter project{id}
-    configuration{visibleFields(first:100){
-      totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id}}
-    }}
+// Resolve the view via the same owner and project as Registry. Resolving a
+// ProjectV2View as a global node can fail even when the project is editable.
+const viewColumns = `query Columns($login:String!,$number:Int!){
+  user(login:$login){projectV2(number:7){
+    id public viewerCanUpdate
+    view(number:$number){
+      id name number layout updatedAt filter
+      configuration{visibleFields(first:100){
+        totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id}}
+      }}
+    }
+  }}
+}`;
+// Some API versions expose positioned fields but reject the configuration
+// resolver. Use the alternate read only for a known, unmodified column order.
+const positionedColumns = `query PositionedColumns($login:String!,$number:Int!){
+  user(login:$login){projectV2(number:7){
+    id public viewerCanUpdate
+    view(number:$number){
+      id name number layout updatedAt filter
+      fields(first:100,orderBy:{field:POSITION,direction:ASC}){
+        totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id name}}
+      }
+    }
   }}
 }`;
 const updateColumns = `mutation Columns($input:UpdateProjectV2ViewInput!){
@@ -84,10 +102,21 @@ const clear = `mutation Clear($input:ClearProjectV2ItemFieldValueInput!){
 }`;
 
 async function readColumns(api, project, view) {
-  const { node } = await api(viewColumns, { id: view.id });
-  const page = node?.configuration?.visibleFields;
+  if (!Number.isSafeInteger(view.number) || view.number <= 0) throw Error('Invalid project view number');
+  const args = { login: owner, number: view.number };
+  let data, positioned = false;
+  try {
+    data = await api(viewColumns, args);
+  } catch (error) {
+    if (!error?.columnsUnavailable) throw error;
+    positioned = true;
+    data = await api(positionedColumns, args);
+  }
+  const parent = data?.user?.projectV2;
+  const node = parent?.view;
+  const page = positioned ? node?.fields : node?.configuration?.visibleFields;
   const ids = page?.nodes?.map(field => field?.id);
-  if (!node || node.project?.id !== project || node.id !== view.id ||
+  if (!node || parent.id !== project || !parent.public || !parent.viewerCanUpdate || node.id !== view.id ||
       node.name !== view.name || node.number !== view.number || node.filter !== view.filter ||
       node.layout !== 'TABLE_LAYOUT' || node.layout !== view.layout ||
       !node.updatedAt || page?.pageInfo?.hasNextPage !== false || !ids?.length ||
@@ -95,7 +124,15 @@ async function readColumns(api, project, view) {
       ids.some(id => typeof id !== 'string' || !id)) {
     throw Error('Incomplete or changed project view; check columns before retrying setup');
   }
-  return { ids, updatedAt: node.updatedAt };
+  if (positioned) {
+    const layout = views.find(([name]) => name === view.name || 'DUMB setup pending: ' + name === view.name)?.[2];
+    const names = page.nodes.map(field => field.name);
+    if (!layout || !(isDeepStrictEqual(names, layout) ||
+        isDeepStrictEqual(names, layout.filter(name => name !== requirementsField)))) {
+      throw Error('Cannot confirm custom project view order; preserve columns and check manually');
+    }
+  }
+  return { ids, updatedAt: node.updatedAt, positioned };
 }
 
 // GitHub replaces the entire column list; never reconstruct a live view from defaults.
@@ -118,7 +155,7 @@ async function addRequirementsColumn(api, project, view, fields) {
   }
 }
 
-export async function setup(api, provision, report) {
+export async function setup(api, provision, report, inspectViews = false) {
   const read = async () => {
     const data = await api(metadata, { login: owner });
     const board = data.user?.projectV2;
@@ -171,10 +208,19 @@ export async function setup(api, provision, report) {
     const staging = 'DUMB setup pending: ' + name;
     const candidates = snapshot => snapshot.views.nodes.filter(v => v.name === name || v.name === staging);
     const matches = candidates(board);
-    if (provision && matches.length > 1) throw Error('Ambiguous managed project view');
+    if ((provision || inspectViews) && matches.length > 1) throw Error('Ambiguous managed project view');
     let view = matches.find(v => v.name === name);
+    if (!provision && inspectViews && !view) {
+      report(name + (matches.length ? ': setup incomplete; run owner setup' : ': view missing; run owner setup'));
+      continue;
+    }
     if (view && provision) {
       await addRequirementsColumn(api, board.id, view, fields);
+    } else if (view && inspectViews) {
+      // Preflight the actual ordered read, not just the top-level view list.
+      const snapshot = await readColumns(api, board.id, view);
+      const present = snapshot.ids.includes(fields[requirementsField]?.id);
+      report(name + ': Requirements status ' + (present ? 'visible' : 'needs setup'));
     } else if (provision) {
       const visibleFieldIds = visible.map(n => fields[n].id);
       let pending = matches[0];
@@ -830,8 +876,13 @@ if (import.meta.main) {
       await new Promise(resolve => setTimeout(resolve, 900));
     }
     const response = await request('graphql', { token, method: 'POST', body: { query, variables } });
-    if (response.errors?.length || !response.data) throw Error('Project operation failed: ' + query.split('(')[0] +
-      ' (' + (response.errors?.[0]?.type || 'unknown') + ')');
+    if (response.errors?.length || !response.data) {
+      const error = Error('Project operation failed: ' + query.split('(')[0] +
+        ' (' + (response.errors?.[0]?.type || 'unknown') + ')');
+      // Do not fall back on a partial response, failed mutation or bad snapshot.
+      if (query === viewColumns && response.errors?.length && !response.data) error.columnsUnavailable = true;
+      throw error;
+    }
     return response.data;
   };
   const merged = (refs, id) => handoffState(refs, id, config, path => request(path, { token }));
@@ -847,7 +898,7 @@ if (import.meta.main) {
   };
   config.validateDiscussion = issue => discussionUnchanged(issue, path => request(path, { token }));
   const source = await discover(config);
-  const board = await setup(api, mode === 'setup', report);
+  const board = await setup(api, mode === 'setup', report, mode === 'preview');
   const outgoing = [];
   const receipts = receiptReader(path => request(path, { token }), report);
   await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged,

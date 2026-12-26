@@ -123,14 +123,16 @@ function mock() {
   const item = { id: 'card', project: { id: 'p' }, content: { id: 'issue', state: 'OPEN' },
     fieldValues: { ...conn(), nodes: [{ field: { name: 'Status' }, name: 'Todo' }] } };
   project.items.nodes.push(item);
-  const api = async (query, { input, id }) => {
+  const api = async (query, { input, login, number }) => {
     const op = query.split('(')[0];
     if (op === 'query Registry') return { user: { projectV2: structuredClone(project) } };
     if (op === 'query Columns') {
-      const view = project.views.nodes.find(v => v.id === id);
+      assert.ok(login && Number.isInteger(number));
+      const view = project.views.nodes.find(v => v.number === number);
       const nodes = view.configuration.visibleFieldIds.map(id => ({ id }));
       const visibleFields = { ...conn(), nodes, totalCount: nodes.length };
-      return { node: { ...view, project: { id: project.id }, configuration: { visibleFields } } };
+      return { user: { projectV2: { id: project.id, public: true, viewerCanUpdate: true,
+        view: { ...view, configuration: { visibleFields } } } } };
     }
     if (op === 'query Rows') return { node: structuredClone(project) };
     if (op === 'query Item') return { node: structuredClone(item) };
@@ -138,7 +140,7 @@ function mock() {
     if (op === 'mutation Field') {
       project.fields.nodes.push({ ...input, id: input.name, options: input.singleSelectOptions?.map(o => ({ ...o, id: o.name })) });
     } else if (op === 'mutation View') {
-      const view = { ...input, id: input.name, number: 1, updatedAt: 'v1' };
+      const view = { ...input, id: input.name, number: project.views.nodes.length + 1, updatedAt: 'v1' };
       project.views.nodes.push(view);
       return { createProjectV2View: { projectV2View: view } };
     } else if (op === 'mutation Filter') {

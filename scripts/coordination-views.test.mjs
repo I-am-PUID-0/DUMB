@@ -13,7 +13,7 @@ function fixture() {
   const writes = [];
   const reports = [];
   const columns = view => view.configuration.visibleFieldIds;
-  const api = async (query, { input, id }) => {
+  const api = async (query, { input, login, number }) => {
     const op = query.split('(')[0];
     if (op === 'query Registry') {
       const metadata = { id: 'project', public: true, viewerCanUpdate: true,
@@ -21,10 +21,15 @@ function fixture() {
       return { user: { projectV2: structuredClone(metadata) } };
     }
     if (op === 'query Columns') {
+      assert.match(query, /user\(login:\$login\)\{projectV2\(number:7\)\{/);
+      assert.match(query, /view\(number:\$number\)\{/);
       assert.match(query, /configuration\s*\{visibleFields\(first:100\)/);
-      const view = views.find(v => v.id === id);
+      assert.doesNotMatch(query, /node\(id:/);
+      assert.equal(login, 'I-am-PUID-0');
+      const view = views.find(v => v.number === number);
       const visibleFields = connection(columns(view).map(id => ({ id })));
-      return { node: structuredClone({ ...view, project: { id: 'project' }, configuration: { visibleFields } }) };
+      return { user: { projectV2: { id: 'project', public: true, viewerCanUpdate: true,
+        view: structuredClone({ ...view, configuration: { visibleFields } }) } } };
     }
     writes.push(structuredClone(input));
     if (op === 'mutation Field') {
@@ -184,7 +189,8 @@ test('reject partial, duplicate, wrong-project and racing snapshots without gues
     node => { node.configuration.visibleFields.totalCount++; },
     node => { node.configuration.visibleFields.nodes[0] = null; },
     node => { node.configuration.visibleFields.nodes[0].id = 'custom'; },
-    node => { node.project.id = 'other'; },
+    node => { node.id = 'other'; },
+    node => { node.number++; },
     node => { node.updatedAt = 'changed'; },
     (node, n) => { if (n === 2) node.configuration.visibleFields.nodes.reverse(); },
   ]) {
@@ -195,9 +201,92 @@ test('reject partial, duplicate, wrong-project and racing snapshots without gues
     let reads = 0;
     await assert.rejects(run(true, async (query, input) => {
       const result = await api(query, input);
-      if (query.startsWith('query Columns')) change(result.node, ++reads);
+      if (query.startsWith('query Columns')) change(result.user.projectV2.view, ++reads);
       return result;
     }), /project view|Project view/);
+    assert.deepEqual(writes, []);
+  }
+});
+
+test('preview checks both numbered views without writing; sync does not depend on view access', async () => {
+  const { run, api, views, writes, columns } = fixture();
+  await run();
+  views[0].number = 8;
+  views[1].number = 9;
+  columns(views[0]).splice(columns(views[0]).indexOf(column), 1);
+  writes.length = 0;
+  const reports = [], requests = [];
+  const inspect = (query, args) => {
+    if (query.startsWith('query Columns')) requests.push(args.number);
+    return api(query, args);
+  };
+  await setup(inspect, false, line => reports.push(line), true);
+  assert.deepEqual(requests, [8, 9]);
+  assert.ok(reports.includes('Coordination: Requirements status needs setup'));
+  assert.ok(reports.includes('Review queue: Requirements status visible'));
+  await run(false, inspect);
+  assert.deepEqual(requests, [8, 9]);
+  assert.deepEqual(writes, []);
+});
+
+test('preview reports missing and partially installed views without changing either', async () => {
+  const { run, api, views, writes } = fixture();
+  await run();
+  const preview = async () => {
+    const reports = [];
+    await setup(api, false, line => reports.push(line), true);
+    return reports;
+  };
+  writes.length = 0;
+  const review = views.pop();
+  let reports = await preview();
+  assert.ok(reports.includes('Coordination: Requirements status visible'));
+  assert.ok(reports.includes('Review queue: view missing; run owner setup'));
+  views[0].name = 'DUMB setup pending: Coordination';
+  reports = await preview();
+  assert.ok(reports.includes('Coordination: setup incomplete; run owner setup'));
+  assert.ok(reports.includes('Review queue: view missing; run owner setup'));
+  views.push({ ...review, name: 'Coordination' });
+  await assert.rejects(preview(), /Ambiguous managed project view/);
+  assert.deepEqual(writes, []);
+});
+
+test('positioned fallback accepts only the original managed order and never retries a mutation', async () => {
+  const { run, api, views, writes, columns } = fixture();
+  const { fields } = await run();
+  const names = new Map(Object.values(fields).map(field => [field.id, field.name]));
+  const fallback = async (query, args) => {
+    if (query.startsWith('query Columns')) throw Object.assign(Error('resolver unavailable'), { columnsUnavailable: true });
+    if (!query.startsWith('query PositionedColumns')) return api(query, args);
+    assert.match(query, /fields\(first:100,orderBy:\{field:POSITION,direction:ASC\}/);
+    const view = views.find(v => v.number === args.number);
+    const fields = connection(columns(view).map(id => ({ id, name: names.get(id) })));
+    return { user: { projectV2: { id: 'project', public: true, viewerCanUpdate: true,
+      view: structuredClone({ ...view, fields }) } } };
+  };
+  const ids = columns(views[0]);
+  ids.splice(ids.indexOf(column), 1);
+  writes.length = 0;
+  await run(true, fallback);
+  assert.equal(writes.length, 1);
+  assert.equal(columns(views[0]).filter(id => id === column).length, 1);
+  writes.length = 0;
+  columns(views[0]).reverse();
+  await assert.rejects(run(true, fallback), /custom project view order/);
+  assert.deepEqual(writes, []);
+});
+
+test('reject an inaccessible or substituted parent project before modifying either view', async () => {
+  const { run, api, views, writes } = fixture();
+  await run();
+  views[0].configuration.visibleFieldIds = ['title', 'custom'];
+  writes.length = 0;
+  for (const patch of [{ id: 'other' }, { public: false }, { viewerCanUpdate: false }, { view: null }]) {
+    await assert.rejects(run(true, async (query, args) => {
+      const result = await api(query, args);
+      if (query.startsWith('query Columns')) Object.assign(result.user.projectV2, patch);
+      return result;
+    }), /project view/);
     assert.deepEqual(writes, []);
   }
 });
