@@ -11,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 
 from utils import infinidysk_v2_releases as releases
 from utils import infinidysk_v2_runtime as runtime
@@ -213,6 +214,48 @@ class NativeRuntimeRebuildTests(unittest.TestCase):
         self.assertEqual(self.journal().read_bytes(), journal)
         self.assertTrue(Path(receipt["previous_runtime"]).is_dir())
         self.assertFalse(self.staged.exists())
+
+    def test_rate_limited_restore_preserves_exact_receipt_and_reports_reset(self):
+        self.completed_update(original_selector=runtime.RELEASE)
+        self.lose_container_program()
+        receipt = self.journal().read_bytes()
+        failure = HTTPError(
+            releases.API,
+            403,
+            "Forbidden",
+            {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000000"},
+            None,
+        )
+        with patch.object(
+            releases.urllib.request, "urlopen", side_effect=failure
+        ) as opened:
+            result, initial, _, stage = self.ensure(resolver=releases.resolve_release)
+        self.assertFalse(result[0])
+        self.assertIn("GitHub API rate limit", result[1])
+        self.assertIn("2027-01-15 08:00:00 UTC", result[1])
+        self.assertIn("no older release was installed", result[1])
+        self.assertEqual(opened.call_count, 1)
+        self.assertTrue(
+            opened.call_args.args[0].full_url.endswith(
+                "/releases/tags/" + self.accepted["release"]
+            )
+        )
+        self.assertEqual(self.journal().read_bytes(), receipt)
+        self.assertFalse(self.program.exists())
+        initial.assert_not_called()
+        stage.assert_not_called()
+
+    def test_rate_limited_selected_install_reports_retry_without_staging(self):
+        self.prepare_legacy_install()
+        failure = HTTPError(releases.API, 429, "Slow down", {"Retry-After": "30"}, None)
+        with patch.object(releases.urllib.request, "urlopen", side_effect=failure):
+            result, initial, _, stage = self.ensure(resolver=releases.resolve_release)
+        self.assertFalse(result[0])
+        self.assertIn("GitHub API rate limit", result[1])
+        self.assertIn("30 seconds", result[1])
+        self.assertIn("files were retained", result[1])
+        initial.assert_not_called()
+        stage.assert_not_called()
 
     def test_retained_old_pin_cannot_downgrade_already_upgraded_data(self):
         self.completed_update(original_selector=runtime.RELEASE)
