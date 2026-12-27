@@ -184,6 +184,36 @@ This README intentionally keeps the overview brief. See the DUMB
 [Features documentation](https://dumbarr.com/features/) for the comprehensive
 capability, configuration, and settings reference.
 
+### Optional standalone agent
+
+1. On each Linux peer, create a dedicated local directory owned by the running
+   account (0700; files 0600). Provision a private CA's public `ca.pem` and a
+   separate `cert.pem` and `key.pem` per peer. Use client and server certificates
+   for their respective roles, with the agent's IP in the server certificate SAN.
+2. In each directory, set `peer.json` fields `version` (1), `node` (same ID),
+   `address` (agent bind IP or controller destination IP), `port` (1024–65535)
+   and `peer_sha256` (the opposite leaf's DER SHA-256, lowercase hex).
+3. On the agent, start with `grants.json` set to `{"version":1,"targets":[]}`.
+   From the matching source checkout run `python -m utils.remote_agent DIRECTORY`.
+   On the controller check pairing with
+   `python -c 'from utils.remote_agent import RemoteAgent; print(RemoteAgent("DIRECTORY").inventory())'`.
+   Replace each `DIRECTORY` with that peer's absolute path. DUMB does not start
+   the listener automatically.
+
+Use the [agent guide](https://dumbarr.com/dev/features/remote-agents/) for storage
+grants and recovery. After an interrupted write, stop the agent, confirm that
+workers have exited, and reconcile the exact private scratch names recorded in
+`probe-*.json` on the original mounts. Never remove an unverified replacement.
+Even if both locations look empty, confirm successful directory syncs on both
+original storage parents before manually clearing the receipt, then sync the
+agent directory. Never replace the private worker lock files. Four inherited
+worker slots bound outstanding probes across listener restarts. Unreconciled
+receipts and pending workers prevent new write probes; independent read-only
+checks remain available. An unreadable receipt still blocks all write probes:
+preserve it for manual reconciliation. A busy or replaced directory can
+invalidate its review, including when its contents change. Verify the original
+locations and review again rather than retrying a stale approval.
+
 ## 🏷️ Container images
 
 The recommended prebuilt image is hosted on [GitHub Container Registry](https://github.com/I-am-PUID-0/DUMB/pkgs/container/dumb). Use `ghcr.io/i-am-puid-0/dumb:latest` for the stable channel or `ghcr.io/i-am-puid-0/dumb:dev` for development builds. Numbered release tags are also available.
