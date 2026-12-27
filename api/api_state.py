@@ -677,11 +677,28 @@ class APIState:
         restart_stats = self.process_handler.get_restart_stats(
             matched_name or process_name
         )
+        return self._status_with_recovery(status, health, restart_stats)
+
+    @staticmethod
+    def _status_with_recovery(status, health, restart_stats):
+        # A probe can be successful before the watchdog has verified recovery.
+        # Expose the outstanding decision, never mask a real unhealthy probe.
+        recovery = (restart_stats or {}).get("recovery") or {}
+        health_status = health["status"]
+        if health_status == "healthy":
+            if recovery.get("state") in {"deferred", "blocked", "escalated", "waiting"}:
+                health_status = "degraded"
+            elif recovery.get("state") == "starting":
+                health_status = "starting"
         return {
             "status": status,
             "healthy": health["healthy"],
-            "health_status": health["status"],
-            "health_reason": health["reason"],
+            "health_status": health_status,
+            "health_reason": (
+                health["reason"] or recovery.get("reason")
+                if health_status != health["status"]
+                else health["reason"]
+            ),
             "health_details": health.get("details"),
             "restart": restart_stats,
         }
@@ -713,12 +730,9 @@ class APIState:
             snapshot.append(
                 {
                     "process_name": name,
-                    "status": "running",
-                    "healthy": health["healthy"],
-                    "health_status": health["status"],
-                    "health_reason": health["reason"],
-                    "health_details": health.get("details"),
-                    "restart": self.process_handler.get_restart_stats(name),
+                    **self._status_with_recovery(
+                        "running", health, self.process_handler.get_restart_stats(name)
+                    ),
                 }
             )
         return snapshot

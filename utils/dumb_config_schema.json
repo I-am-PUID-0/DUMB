@@ -326,6 +326,43 @@
             "grace_period_seconds": {
               "type": "number"
             },
+            "pressure": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "enter_percent": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "exit_percent": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "max_defer_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "startup_budget_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "defer_updates": {
+                  "type": "boolean"
+                },
+                "sabnzbd_limit_kib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1048576
+                }
+              },
+              "additionalProperties": false
+            },
             "services": {
               "type": "array",
               "items": {
@@ -360,6 +397,11 @@
                   },
                   "grace_period_seconds": {
                     "type": "number"
+                  },
+                  "startup_budget_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
                   }
                 },
                 "required": [

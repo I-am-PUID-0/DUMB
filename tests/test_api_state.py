@@ -99,6 +99,33 @@ class APIStateHelperTests(unittest.TestCase):
         self.assertEqual(state._branch_commit_marker("dev-abcdef1"), "abcdef1")
         self.assertIsNone(state._branch_commit_marker("2.5.0"))
 
+    def test_pending_recovery_visible_in_single_and_batch_health(self):
+        state = self._state()
+        state._refresh_status_cache = lambda: {"Example": 42}
+        stats = {
+            "recovery": {"state": "deferred", "reason": "Sustained resource pressure"}
+        }
+        state.process_handler = types.SimpleNamespace(
+            get_restart_stats=lambda name: stats,
+            get_process_health=lambda name, pid: {
+                "healthy": True,
+                "status": "healthy",
+                "reason": None,
+            },
+        )
+        for result in (
+            state.get_status_details("Example", include_health=True),
+            state._build_health_snapshot({"Example": 42})[0],
+        ):
+            self.assertEqual(result["health_status"], "degraded")
+            self.assertEqual(result["health_reason"], stats["recovery"]["reason"])
+            self.assertEqual(result["restart"], stats)
+        stats["recovery"]["state"] = "recovered"
+        self.assertEqual(
+            state.get_status_details("Example", include_health=True)["health_status"],
+            "healthy",
+        )
+
     def test_get_status_details_checks_dumb_api_current_process_health(self):
         state = self._state()
         state._refresh_status_cache = lambda: {}

@@ -75,6 +75,15 @@
         120
       ],
       "grace_period_seconds": 30,
+      "pressure": {
+        "enabled": true,
+        "enter_percent": 15,
+        "exit_percent": 5,
+        "max_defer_seconds": 180,
+        "startup_budget_seconds": 180,
+        "defer_updates": true,
+        "sabnzbd_limit_kib": 0
+      },
       "services": []
     },
     "ai": {

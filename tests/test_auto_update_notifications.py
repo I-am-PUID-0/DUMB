@@ -720,6 +720,41 @@ class UpdateNotificationTests(unittest.TestCase):
         self.assertIn("previous runtime did not return to stable health", error)
         updater._recover_pending_snapshot.assert_called_once_with("Example")
 
+    def test_shared_pending_probe_does_not_reset_or_confirm_stabilization(self):
+        updater = self._updater()
+        updater._mark_update_service_ready = Mock()
+        updater._mark_update_downtime_started = Mock()
+        updater.process_handler = Mock()
+        updater.process_handler.get_service_readiness.side_effect = [
+            {"state": "ready"},
+            {"state": "starting", "health_details": {"pending": True}},
+            {"state": "ready"},
+        ]
+        clock = [0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        with (
+            patch(
+                "utils.auto_update.CONFIG_MANAGER",
+                {
+                    "dumb": {
+                        "install_cache": {
+                            "activation_health_timeout_seconds": 5,
+                            "activation_stabilization_seconds": 3,
+                        }
+                    }
+                },
+            ),
+            patch("utils.auto_update.time.sleep", side_effect=advance),
+            patch("utils.auto_update.time.monotonic", side_effect=lambda: clock[0]),
+            patch.object(updater, "_silo_lifecycle_config", return_value=None),
+        ):
+            self.assertEqual(updater._wait_for_update_health("Example"), (True, None))
+        self.assertEqual(updater.process_handler.get_service_readiness.call_count, 3)
+        updater._mark_update_downtime_started.assert_not_called()
+
     def test_update_health_allows_starting_probe_to_become_ready(self):
         updater = self._updater()
         updater._mark_update_service_ready = Mock()
