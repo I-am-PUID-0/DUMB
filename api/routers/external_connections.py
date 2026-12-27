@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from utils import external_connection_policy as policy
+from utils.external_activity import activity, ViewUnavailable, StaleView
 from utils.backup_storage import BackupStorageError
 from utils.external_credentials import (
     AccessDenied,
@@ -218,6 +219,7 @@ def inventory(principal=Depends(_principal)):
     with _authorized(principal, write=False) as (access, _):
         return {
             "can_manage": access.manage,
+            "can_view_activity": access.activity,
             "services": [
                 {
                     "id": row.id,
@@ -276,3 +278,32 @@ def disconnect(service_id: str, request: Request, principal=Depends(_principal))
             confirmed=request.headers.getlist("x-dumb-confirm") == ["disconnect"],
         )
         return Response(status_code=204)
+
+
+@external_connections_router.get("/{service_id}/activity")
+def embedded_activity(service_id: str, request: Request, principal=Depends(_principal)):
+    with _authorized(principal, write=False) as (access, _):
+        access.require_manage()
+        if not access.activity:
+            raise HTTPException(403, "External activity access is disabled.")
+        if request.query_params:
+            raise HTTPException(422, "Activity does not accept targets or parameters.")
+        values = request.headers.getlist("if-match")
+        if not values:
+            raise HTTPException(428, "A current registration revision is required.")
+        if len(values) != 1 or not re.fullmatch(r'"[0-9a-f]{32}"', values[0]):
+            raise HTTPException(412, "Refresh the connection before viewing activity.")
+        try:
+            return activity(
+                access,
+                ExternalRegistry(policy.ROOT / "registry"),
+                CredentialStore(policy.ROOT / "credentials"),
+                service_id,
+                values[0][1:-1],
+            )
+        except StaleView:
+            raise HTTPException(
+                412, "Connection unavailable or revision changed."
+            ) from None
+        except ViewUnavailable:
+            raise HTTPException(502, "Cannot read activity for this service.") from None

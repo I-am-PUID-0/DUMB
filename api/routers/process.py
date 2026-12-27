@@ -7307,6 +7307,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         **versioned_capabilities(get_project_version(pyproject_file())),
         "external_connections": True,
         "external_connections_protocol": 1,
+        "external_connection_activity": True,
+        "external_connection_activity_protocol": 1,
         "security_monitoring": True,
         "security_monitoring_protocol": 1,
         "notice_preferences": True,

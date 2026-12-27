@@ -37,13 +37,13 @@ def _policy(directory, principal):
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     if (
         not isinstance(data, dict)
-        or set(data) != {"version", "inspect", "manage"}
+        or set(data) - {"activity"} != {"version", "inspect", "manage"}
         or type(data["version"]) is not int
         or data["version"] != 1
     ):
         raise ValueError
-    for name in ("inspect", "manage"):
-        entries = data[name]
+    for name in ("inspect", "manage", "activity"):
+        entries = data.get(name, [])
         if not isinstance(entries, list) or any(
             not isinstance(entry, str)
             or not entry.startswith(("local:", "oidc:"))
@@ -59,6 +59,7 @@ def _policy(directory, principal):
         session_valid=True,
         inspect=manage or principal in data["inspect"],
         manage=manage,
+        activity=manage and principal in data.get("activity", []),
     ), (info.st_dev, info.st_ino, info.st_ctime_ns)
 
 

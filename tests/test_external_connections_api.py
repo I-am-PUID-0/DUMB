@@ -37,6 +37,60 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_activity_requires_separate_access_exact_revision_and_no_remote_headers(
+            self,
+        ):
+            self.provision()
+            row = self.call(
+                "POST",
+                "/confirm",
+                json={**self.payload, "confirmation": self.preview()},
+                status=201,
+            ).json()
+            target = "/" + row["id"] + "/activity"
+            headers = {
+                **self.manager,
+                "If-Match": '"' + row["revision"] + '"',
+                "Cookie": "private-marker",
+            }
+            self.call(path=target, headers=headers, status=403)
+            self.policy.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "manage": ["local:manager"],
+                        "inspect": ["local:reader"],
+                        "activity": ["local:manager", "local:reader"],
+                    }
+                )
+            )
+            self.assertFalse(self.call(headers=self.reader).json()["can_view_activity"])
+            self.assertTrue(self.call().json()["can_view_activity"])
+            self.call(path=target, headers=self.reader, status=403)
+            self.call(path=target, status=428)
+            self.call(
+                path=target,
+                headers={**headers, "If-Match": '"' + "f" * 32 + '"'},
+                status=412,
+            )
+            with patch(
+                "utils.external_activity._snapshot",
+                return_value={"service_key": "radarr"},
+            ) as observe:
+                self.assertEqual(
+                    self.call(path=target, headers=headers).json(),
+                    {"service_key": "radarr"},
+                )
+                observe.assert_called_once()
+                self.call(
+                    "DELETE",
+                    "/" + row["id"],
+                    headers={**headers, "X-DUMB-Confirm": "disconnect"},
+                    status=204,
+                )
+                self.call(path=target, headers=headers, status=412)
+                observe.assert_called_once()
+
         def setUp(self):
             tmp = tempfile.TemporaryDirectory()
             self.addCleanup(tmp.cleanup)
@@ -162,7 +216,10 @@ if __name__ == "__main__":
 
         def test_confirm_disconnect_and_replay(self):
             self.provision()
-            self.assertEqual(self.call().json(), {"services": [], "can_manage": True})
+            self.assertEqual(
+                self.call().json(),
+                {"services": [], "can_manage": True, "can_view_activity": False},
+            )
             ticket = self.preview()
             pending = self.preview()
             self.assertFalse(any((self.root / "credentials").iterdir()))
