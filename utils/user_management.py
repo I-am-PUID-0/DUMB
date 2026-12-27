@@ -1,5 +1,6 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
+from utils.managed_data_aliases import managed_data_aliases
 from utils.setup_storage import block_setup_storage
 from utils.security_storage_marker import (
     SECURITY_MARKER,
@@ -1306,47 +1307,7 @@ def migrate_symlinks():
             _prepare_managed_cli_runtime()
             cleanup_broken_symlinks(data_root)
 
-            symlink_map = [
-                ("/zurg/RD", os.path.join(data_root, "zurg_RD")),
-                ("/riven/backend/data", os.path.join(data_root, "riven")),
-                ("/postgres_data", os.path.join(data_root, "postgres")),
-                ("/pgadmin/data", os.path.join(data_root, "pgadmin")),
-                ("/zilean/app/data", os.path.join(data_root, "zilean")),
-                ("/phalanx_db/data", os.path.join(data_root, "phalanx_db")),
-                ("/decypharr", os.path.join(data_root, "decypharr")),
-                ("/plex", os.path.join(data_root, "plex")),
-                ("/tautulli", os.path.join(data_root, "tautulli")),
-                ("/bazarr", os.path.join(data_root, "bazarr")),
-                ("/seerr", os.path.join(data_root, "seerr")),
-                ("/jellyfin", os.path.join(data_root, "jellyfin")),
-                ("/silo", os.path.join(data_root, "silo")),
-                ("/emby", os.path.join(data_root, "emby")),
-                ("/sonarr", os.path.join(data_root, "sonarr")),
-                ("/radarr", os.path.join(data_root, "radarr")),
-                ("/sportarr", os.path.join(data_root, "sportarr")),
-                ("/lidarr", os.path.join(data_root, "lidarr")),
-                ("/prowlarr", os.path.join(data_root, "prowlarr")),
-                ("/readarr", os.path.join(data_root, "readarr")),
-                ("/whisparr", os.path.join(data_root, "whisparr")),
-                ("/traefik", os.path.join(data_root, "traefik")),
-                (
-                    "/traefik-proxy-admin",
-                    os.path.join(data_root, "traefik_proxy_admin"),
-                ),
-                ("/cloudflared", os.path.join(data_root, "cloudflared")),
-                ("/neutarr", os.path.join(data_root, "neutarr")),
-                ("/cleanuparr", os.path.join(data_root, "cleanuparr")),
-                ("/profilarr", os.path.join(data_root, "profilarr")),
-                ("/pulsarr", os.path.join(data_root, "pulsarr")),
-                ("/maintainerr", os.path.join(data_root, "maintainerr")),
-                ("/kometa", os.path.join(data_root, "kometa")),
-                ("/aiostreams", os.path.join(data_root, "aiostreams")),
-                ("/audiobookshelf", os.path.join(data_root, "audiobookshelf")),
-                ("/chaptarr", os.path.join(data_root, "chaptarr")),
-                ("/sabnzbd", os.path.join(data_root, "sabnzbd")),
-                ("/mediastorm", os.path.join(data_root, "mediastorm")),
-                ("/altmount", os.path.join(data_root, "altmount")),
-            ]
+            symlink_map = managed_data_aliases(data_root)
 
             legacy_nzbdav_data = os.path.join(data_root, "nzbdav")
             infinidysk_config = config.get("infinidysk") or {}

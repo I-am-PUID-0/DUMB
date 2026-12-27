@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -138,6 +139,153 @@ class Processes(unittest.TestCase):
         (self.proc / "1/exe").unlink()
         (self.proc / "1/exe").symlink_to("/sbin/init")
         self.assertFalse(self.inventory().container)
+
+    def health_probe(self):
+        script = self.proc / "healthcheck.py"
+        script.write_text("packaged fixture")
+        script.chmod(0o644)
+        image = Path(sys.executable).resolve()
+        path = self.process(3, 0, "python3.11", uid=0)
+        (path / "status").write_text("Uid: 0 0\nGid: 0 0\nCapEff: 0000\n")
+        (self.proc / "uptime").write_text("1.0 0.0")
+        for d in (path, self.proc / "2"):
+            (d / "exe").unlink()
+            (d / "exe").symlink_to(image)
+            (d / "root").symlink_to(self.proc)
+            for ns in ("pid", "user", "net"):
+                (d / "ns" / ns).symlink_to(self.proc / "stat")
+        (path / "fdinfo").mkdir()
+        (path / "fd/3").symlink_to(script)
+        (path / "fdinfo/3").write_text(
+            "flags: 02400000\nlock: 1: FLOCK ADVISORY READ 3 00:00:42 0 EOF\n"
+        )
+        self.enterContext(patch("utils.security_healthcheck.SCRIPT", script))
+        self.enterContext(
+            patch(
+                "utils.security_healthcheck._trusted",
+                side_effect=lambda info: info.st_uid == os.geteuid()
+                and not info.st_mode & 0o022,
+            )
+        )
+        return path, script
+
+    def test_packaged_health_check_only_explains_expected_readonly_handle(self):
+        path, script = self.health_probe()
+        sensitive = {}
+        for fd, role in ((4, "controller settings"), (5, "authentication database")):
+            leaf = self.proc / f"example-{fd}"
+            leaf.touch()
+            (path / f"fd/{fd}").symlink_to(leaf)
+            (path / f"fdinfo/{fd}").write_text("flags: 02100000\n")
+            sensitive[str(leaf)] = ("DUMB", role)
+        self.listen(3, 44, 7001)
+        self.endpoint(3, 45, peer="08080808:01BB")
+        source = self.inventory()
+        source.scan(True, sensitive)
+        self.assertEqual(source.rows[3]["ownership"], "healthcheck")
+        self.assertNotIn("rule", source.rows[3])
+        rows = {r["path"]: r for r in source.files(sensitive)}
+        self.assertNotIn("rule", rows["controller settings"])
+        self.assertIn("read-only", rows["controller settings"]["context"])
+        self.assertEqual(
+            rows["authentication database"]["rule"], "cross-service-descriptor"
+        )
+        self.assertEqual(
+            {r["rule"] for r in source.network()},
+            {"unexpected-listener", "unknown-public-peer"},
+        )
+        self.assertNotIn(str(script), json.dumps(source.rows))
+        (path / "fdinfo/4").write_text("flags: 02100002\n")
+        self.assertTrue(
+            all(
+                r.get("rule") == "cross-service-descriptor"
+                for r in source.files(sensitive)
+            )
+        )
+        (path / "fdinfo/4").write_text("flags: 02100000\n")
+        (path / "fd/3").unlink()
+        self.assertTrue(
+            all(
+                r.get("rule") == "cross-service-descriptor"
+                for r in source.files(sensitive)
+            )
+        )
+
+    def test_healthcheck_read_does_not_mask_a_second_writable_descriptor(self):
+        path, _ = self.health_probe()
+        leaf = self.proc / "settings"
+        leaf.touch()
+        for fd, flags in ((4, "02100002"), (5, "02100000")):
+            (path / f"fd/{fd}").symlink_to(leaf)
+            (path / f"fdinfo/{fd}").write_text(f"flags: {flags}\n")
+        sensitive = {str(leaf): ("DUMB", "controller settings")}
+        source = self.inventory()
+        source.scan(False, sensitive)
+        for _ in range(2):
+            [row] = source.files(sensitive)
+            self.assertEqual(row.get("rule"), "cross-service-descriptor")
+            source.holders.reverse()
+
+    def test_shared_service_config_does_not_make_a_co_owner_an_intruder(self):
+        path = self.process(3, 2, "rclone", service="Second")
+        other = self.process(4, 2, "Sonarr", service="TV")
+        common = self.proc / "rclone.config"
+        common.touch()
+        for target in (path, other):
+            (target / "fd/7").symlink_to(common)
+        config = {
+            **PROFILE,
+            "rclone": {
+                "instances": {
+                    name: dict(enabled=True, process_name=name, config_file=str(common))
+                    for name in ("First", "Second")
+                }
+            },
+        }
+        source = Inventory(config, self.managed, self.proc, 2, True)
+        issues = set()
+        sensitive, checks = collectors._descriptor_targets(config, issues)
+        source.scan(False, sensitive)
+        rows = {
+            r["pid"]: r
+            for r in collectors._verified_files(source, sensitive, checks, issues)
+        }
+        self.assertNotIn("rule", rows[3])
+        self.assertEqual(rows[3]["owner"], "Second")
+        self.assertEqual(rows[4]["rule"], "cross-service-descriptor")
+        self.assertNotIn(str(common), json.dumps(rows))
+
+    def test_untrusted_marker_and_lookalikes_are_not_health_checks(self):
+        path, script = self.health_probe()
+
+        def rejected():
+            source = self.inventory()
+            source.scan(False, {})
+            self.assertEqual(source.rows[3]["ownership"], "unrecognized")
+            self.assertIn(source.rows[3]["rule"], {"unknown-process", "unusual-image"})
+
+        for file, bad in (
+            (path / "fdinfo/3", "flags: 02400000\n"),
+            (
+                path / "fdinfo/3",
+                "flags: 02400000\nlock: 1: FLOCK ADVISORY READ 4 00:00:42 0 EOF\n",
+            ),
+            (self.proc / "uptime", "900 0"),
+            (path / "status", "Uid: 0 1234\nGid: 0 0\nCapEff: 0000\n"),
+        ):
+            old = file.read_text()
+            file.write_text(bad)
+            rejected()
+            file.write_text(old)
+        script.chmod(0o666)
+        rejected()
+        script.chmod(0o644)
+        (path / "ns/net").unlink()
+        rejected()
+        (path / "ns/net").symlink_to(self.proc / "stat")
+        (path / "exe").unlink()
+        (path / "exe").symlink_to("/usr/bin/env")
+        rejected()
 
     def test_scoped_socket_must_still_belong_to_same_process(self):
         path = self.process(3, 2, "Sonarr", service="TV")

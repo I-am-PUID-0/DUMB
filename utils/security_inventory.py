@@ -12,12 +12,14 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
+from utils import security_healthcheck
 from utils.security_listeners import (
     probe_listeners,
     silo_compatibility,
     traefik_api_port,
 )
 from utils.security_lxc import lxc_guest_available
+from utils.security_targets import managed_image_matches
 
 MAX_ROWS = 2000
 MAX_FDS = 32768
@@ -34,7 +36,14 @@ def label(value, fallback="unknown"):
 def service_label(name):
     """Stable public identity; never coalesce distinct private names as 'unknown'."""
     safe = label(name)
-    if safe not in {"unknown", "DUMB", "Linux", "Unrecognized", "LXC guest"}:
+    if safe not in {
+        "unknown",
+        "DUMB",
+        "Linux",
+        "Unrecognized",
+        "LXC guest",
+        "DUMB health check",
+    }:
         return safe
     # '~' cannot appear in a literal label, so a configured name cannot
     # impersonate one of these pseudonyms or a reserved controller identity.
@@ -355,6 +364,13 @@ class Inventory:
         deleted = path.endswith(" (deleted)")
         path = path.removesuffix(" (deleted)")
         exe = label(os.path.basename(path))
+        if (
+            ownership == "unrecognized"
+            and not deleted
+            and path
+            and security_healthcheck.attributed(self, pid, uid, gid)
+        ):
+            display, ownership = "DUMB health check", "healthcheck"
         if ownership == "child" and exe in _HELPERS.get(kind, ()):
             ownership = "helper"
         row = dict(
@@ -371,6 +387,10 @@ class Inventory:
             summary=f"{exe} ({ownership}, PID {pid})",
             severity="info",
         )
+        if ownership == "healthcheck":
+            row["context"] = (
+                "Packaged controller health check: interpreter, namespace and script lock matched."
+            )
         if ownership == "guest":
             # The shared display label isn't an application identity. Keep
             # the boot/PID/start generation on all evidence from this process.
@@ -589,6 +609,8 @@ class Inventory:
                 continue
             row = self.rows[pid]
             owner, target = sensitive[path]
+            if isinstance(owner, tuple):
+                owner = row["service"] if row["service"] in owner else owner[0]
             key = f"{row['key']}:{owner}:{target}"
             result = dict(
                 key=key,
@@ -602,14 +624,25 @@ class Inventory:
             )
             if "guest_process" in row:
                 result["guest_process"] = row["guest_process"]
-            if row["service"] not in {"DUMB", owner}:
+            if (
+                row.get("ownership") == "healthcheck"
+                and (owner, target) == ("DUMB", "controller settings")
+                and security_healthcheck.expected_settings_handle(self, pid, item, path)
+            ):
+                result["context"] = (
+                    "Packaged health check with a read-only controller settings descriptor."
+                )
+            elif row["service"] not in {"DUMB", owner}:
                 _flag(
                     result,
                     "cross-service-descriptor",
                     "medium",
                     "Review the integration; shared configuration can be intentional.",
                 )
-            rows[key] = result
+            # Multiple descriptors can name the same target. A verified
+            # read-only handle must never hide a concurrent writable one.
+            if key not in rows or result.get("rule"):
+                rows[key] = result
         return list(rows.values())
 
     def _owned_sockets(self):
@@ -720,7 +753,12 @@ class Inventory:
                 ):
                     self.partial.add("listener identity changed during sample")
                     continue
-                if image not in expected:
+                if image not in expected and not (
+                    kind == "traefik"
+                    and managed_image_matches(
+                        self.config, kind, app, Path("/traefik/traefik"), image
+                    )
+                ):
                     continue
             except _ERRORS:
                 self.partial.add("listener image unavailable")
@@ -848,7 +886,7 @@ class Inventory:
                         row["context"] = context
                 elif (pid, inode) in probes and port not in ports:
                     row["context"] = probes[pid, inode]
-                if process["ownership"] in {"unrecognized", "guest"} or (
+                if process["ownership"] in {"unrecognized", "guest", "healthcheck"} or (
                     not row.get("context")
                     and port not in ports
                     and (
@@ -874,6 +912,7 @@ class Inventory:
             elif scope == "public" and process["ownership"] in {
                 "unrecognized",
                 "guest",
+                "healthcheck",
             }:
                 _flag(
                     row,

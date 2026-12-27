@@ -3,7 +3,6 @@
 import ctypes
 import hashlib
 import os
-import re
 import stat
 import struct
 from functools import cached_property
@@ -12,6 +11,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import project_path
+from utils.security_targets import (
+    _excluded_mounts,
+    binding,
+    mapping_for,
+    safe_reason,
+    verified_target,
+)
 from utils.security_lxc import GuestScopeLost, guest_account_file, lxc_guest_available
 from utils.security_inventory import MAX_ROWS, Inventory, label, service_label, services
 
@@ -153,7 +159,16 @@ def _sensitive(config, expanded):
         for name, (_, app) in services(config):
             path = app.get("config_file")
             if app.get("enabled") and isinstance(path, str) and path.startswith("/"):
-                targets[path] = (service_label(name), "application settings")
+                label_name = service_label(name)
+                owner, target = targets.setdefault(
+                    path, (label_name, "application settings")
+                )
+                # Multiple instances can intentionally share one file (rclone).
+                # A service declaration never co-owns a controller target.
+                if target == "application settings" and label_name != owner:
+                    names = owner if isinstance(owner, tuple) else (owner,)
+                    if label_name not in names:
+                        targets[path] = ((*names, label_name), target)
     return targets
 
 
@@ -223,59 +238,68 @@ class _Watcher:
         return dirty
 
 
-def _excluded_mounts():
-    """Fail closed for unknown filesystems, even at a bind-mounted file."""
-    excluded = set()
-    with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as mounts:
-        for line in mounts:
-            head, _, tail = line.partition(" - ")
-            if tail.split()[0] not in {
-                "overlay",
-                "ext2",
-                "ext3",
-                "ext4",
-                "btrfs",
-                "xfs",
-                "zfs",
-                "tmpfs",
-                "ramfs",
-                "squashfs",
-                "f2fs",
-                "rootfs",
-                "bcachefs",
-            }:
-                excluded.add(
-                    Path(
-                        re.sub(
-                            r"\\([0-7]{3})",
-                            lambda m: chr(int(m[1], 8)),
-                            head.split()[4],
-                        )
-                    )
-                )
-    return excluded
+def _mappings(config):
+    return {
+        service_label(name): mapping_for(config, kind, settings)
+        for name, (kind, settings) in services(config)
+        if settings.get("enabled") is True
+    }
 
 
-@contextmanager
-def _directory(path, excluded):
-    if (
-        not path.is_absolute()
-        or path.anchor != "/"
-        or ".." in path.parts
-        or path in excluded
-        or any(parent in excluded for parent in path.parents)
-    ):
-        raise PermissionError
-    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_PATH
-    fd = os.open("/", flags)
+def _descriptor_targets(config, problems):
+    # procfs exposes the physical location rather than the DUMB alias. Pass
+    # only verified targets, including to the unprivileged descriptor probe.
     try:
-        for part in path.parts[1:-1]:
-            replacement = os.open(part, flags, dir_fd=fd)
-            os.close(fd)
-            fd = replacement
-        yield fd
-    finally:
-        os.close(fd)
+        excluded = _excluded_mounts()
+    except (OSError, IndexError):
+        problems.add("local mount scope unknown")
+        return {}, {}
+    mappings = _mappings(config)
+    targets, checks = {}, {}
+    conflicts = set()
+    for index, (location, owner) in enumerate(_sensitive(config, True).items()):
+        if index >= 256:
+            problems.add("sensitive target limit reached")
+            break
+        path = Path(location)
+        names = owner[0] if isinstance(owner[0], tuple) else (owner[0],)
+        mapping = mappings.get(names[0])
+        if any(mappings.get(name) != mapping for name in names):
+            problems.add("ambiguous protected target")
+            continue
+        try:
+            observed = binding(path, excluded, mapping)
+        except (OSError, ValueError):
+            problems.add("some protected targets unavailable")
+            continue
+        # An unlinked file may still have an open descriptor.
+        if observed.info is not None and not stat.S_ISREG(observed.info.st_mode):
+            problems.add("some protected targets unavailable")
+            continue
+        actual = str(observed.physical)
+        if actual in conflicts or (actual in targets and targets[actual] != owner):
+            conflicts.add(actual)
+            targets.pop(actual, None)
+            problems.add("ambiguous protected target")
+            continue
+        targets[actual] = owner
+        checks[owner] = (path, excluded, mapping, observed.identity)
+    return targets, checks
+
+
+def _verified_files(inventory, sensitive, checks, problems):
+    rows = inventory.files(sensitive)
+    invalid = set()
+    for owner, (path, excluded, mapping, identity) in checks.items():
+        try:
+            if binding(path, excluded, mapping).identity == identity:
+                continue
+        except (OSError, ValueError):
+            pass
+        names = owner[0] if isinstance(owner[0], tuple) else (owner[0],)
+        invalid.update((name, owner[1]) for name in names)
+        problems.add("protected target changed during inspection")
+    return [row for row in rows if (row["owner"], row["path"]) not in invalid]
 
 
 def _digest(directory, name, expected):
@@ -314,11 +338,13 @@ def _signature(metadata):
     )
 
 
-def _file_row(directory, name, row, prior, executable, budget, digests, issues):
-    try:
-        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
-    except FileNotFoundError:
-        row.update(state="absent")
+def _file_row(directory, name, info, row, prior, executable, budget, digests, issues):
+    if info is None:
+        row.update(
+            state="absent",
+            coverage="absent",
+            reason="No file at the monitored location.",
+        )
         if prior.get("state") == "present" or prior.get("rule") == "target-missing":
             row.update(
                 rule="target-missing",
@@ -329,6 +355,8 @@ def _file_row(directory, name, row, prior, executable, budget, digests, issues):
     if not stat.S_ISREG(info.st_mode):
         row.update(
             state="not a regular file",
+            coverage="unavailable",
+            reason="Not a regular file; links and devices are not followed.",
             rule="unexpected-file-type",
             severity="high",
             remediation="Review the file type. Symlinks and devices are not followed.",
@@ -343,8 +371,12 @@ def _file_row(directory, name, row, prior, executable, budget, digests, issues):
         group=info.st_gid,
         signature=signature,
     )
+    row["coverage"] = "metadata"
     if executable:
-        if signature in digests:
+        if info.st_nlink != 1:
+            row["reason"] = "Shared hard links are not hashed."
+            issues.add("some executable hashes unavailable")
+        elif signature in digests:
             row["fingerprint"] = digests[signature]
         elif prior.get("signature") == signature and prior.get("fingerprint"):
             row["fingerprint"] = prior["fingerprint"]
@@ -355,6 +387,11 @@ def _file_row(directory, name, row, prior, executable, budget, digests, issues):
             row["fingerprint"] = digests[signature] = _digest(directory, name, info)
         else:
             issues.add("hash budget reached; metadata only for remaining files")
+            row["reason"] = "Hash budget reached."
+        if row.get("fingerprint"):
+            row["coverage"] = "fingerprinted"
+    else:
+        row["reason"] = "Sensitive contents are not hashed."
     # Never store a digest of credentials. Metadata including inode and nanosecond
     # ctime detects replacements, ownership, permission and content changes.
     if (
@@ -520,11 +557,26 @@ class Collector:
         if inventory.container:
             for filename in ("passwd", "group", "crontab"):
                 targets[f"/etc/{filename}"] = ("Linux", filename, False)
+        mappings = _mappings(config)
+        # Never hash a protected file through its other, physical spelling,
+        # even if expanded settings inspection is currently off.
+        protected = set()
+        for location, (owner, _) in _sensitive(config, True).items():
+            path = Path(location)
+            protected.add(path)
+            for name in owner if isinstance(owner, tuple) else (owner,):
+                mapping = mappings.get(name)
+                if mapping and path.is_relative_to(mapping.logical):
+                    protected.add(mapping.translated(path))
         for filename in ("main.py", "utils/processes.py", "api/api_service.py"):
-            targets[str(project_path(filename))] = ("DUMB", filename, True)
+            targets.setdefault(str(project_path(filename)), ("DUMB", filename, True))
         # Shared runtimes (e.g. Node) still need independent service baselines,
         # update context and findings. Never promote a sensitive file to code.
-        candidates = list(targets.items())
+        candidates = [
+            (location, (name, target, executable))
+            for location, (owner, target, executable) in targets.items()
+            for name in (owner if isinstance(owner, tuple) else (owner,))
+        ]
         candidates.extend(
             (path, (service_label(service), "executable", True))
             for service, path in inventory.executables.items()
@@ -570,24 +622,43 @@ class Collector:
             ):
                 prior = {**prior, "fingerprint": None}
             try:
-                with _directory(path, excluded) as directory:
-                    if not self._watcher.watch(directory, path.name):
+                with verified_target(
+                    path, excluded, mappings.get(service), self._watcher.watch
+                ) as (directory, observed, watched):
+                    row["watch"] = "active" if watched else "periodic"
+                    if not watched:
                         issues.add(
                             "file notifications unavailable; periodic checks only"
                         )
                     _file_row(
                         directory,
                         path.name,
+                        observed.info,
                         row,
                         prior,
-                        executable,
+                        executable and observed.physical not in protected,
                         budget,
                         digests,
                         issues,
                     )
-            except (OSError, AttributeError, ValueError):
+                if not watched:
+                    row["reason"] = (
+                        row.get("reason", "")
+                        + " File notifications unavailable; periodic checks only."
+                    ).strip()
+            except (OSError, AttributeError, ValueError) as exc:
                 issues.add("some targets unavailable or excluded")
-                row.update(state="unavailable")
+                # Do not retain evidence captured through a changed binding.
+                row = dict(
+                    key=key,
+                    service=service,
+                    path=target,
+                    severity="info",
+                    state="unavailable",
+                    coverage="unavailable",
+                    watch="unavailable",
+                    reason=safe_reason(exc),
+                )
             if row.get("fingerprint") and row.get("state") == "present":
                 self._inspected[key] = row["fingerprint"]
             if prior.get("baseline"):
@@ -617,6 +688,9 @@ class Collector:
                         path="executable",
                         service=prior["service"],
                         state="unavailable",
+                        coverage="unavailable",
+                        watch="unavailable",
+                        reason="No verified running executable.",
                         summary="Executable not currently observed",
                         baseline=prior["baseline"],
                         severity="info",
@@ -665,7 +739,12 @@ class Collector:
                 )
 
         if sections - {"accounts"}:
-            sensitive = _sensitive(config, True) if "files" in sections else {}
+            file_problems = set()
+            sensitive, checks = (
+                _descriptor_targets(config, file_problems)
+                if "files" in sections
+                else ({}, {})
+            )
             processes = inventory.scan("network" in sections, sensitive)
             if "processes" in sections:
                 # Services launched after the initial scan need file watches
@@ -681,12 +760,16 @@ class Collector:
                 )
                 coverage["processes"] = _coverage(inventory.partial)
             if "files" in sections:
-                result["files"] = inventory.files(sensitive)
-                complete["files"] = getattr(
+                result["files"] = _verified_files(
+                    inventory, sensitive, checks, file_problems
+                )
+                complete["files"] = not file_problems and getattr(
                     inventory, "complete", not inventory.partial
                 )
                 coverage["files"] = _coverage(
-                    inventory.partial | {"sampled descriptors, not reads"}
+                    inventory.partial
+                    | file_problems
+                    | {"sampled descriptors, not reads"}
                 )
             if "network" in sections:
                 result["network"] = inventory.network(
