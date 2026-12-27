@@ -21,6 +21,7 @@ from utils.arrangement_http import ApiClient
 from utils.external_credentials import CredentialError, CredentialStore, ExternalAccess
 from utils.external_enrollment import EnrollmentReceipt
 from utils.external_registry import ExternalRegistry
+from utils.external_families import ARR_ACTIVITY
 
 
 class MappingError(ValueError):
@@ -212,6 +213,7 @@ class ExternalIntegrations:
             if (
                 not row
                 or row.id in selected
+                or row.service_key not in ARR_ACTIVITY
                 or (row.revision, row.service_key) != (ref.revision, ref.service_key)
             ):
                 raise MappingError("Missing, duplicate or changed registration.")

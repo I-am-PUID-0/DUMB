@@ -19,6 +19,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from utils.external_families import FAMILIES
 from utils.url_security import validate_url_scheme
 
 _FILENAME = "external-instances.json"
@@ -115,7 +116,7 @@ def _registration_destination(
     service_key, label, url, allow_private, verify_tls
 ) -> str:
     if (
-        service_key not in ("radarr", "sonarr")
+        service_key not in FAMILIES
         or not isinstance(label, str)
         or not 1 <= len(label) <= 120
         or label.strip() != label

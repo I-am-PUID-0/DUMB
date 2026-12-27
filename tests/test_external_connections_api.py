@@ -37,6 +37,25 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_extended_inventory_requires_negotiation(self):
+            self.provision()
+            self.payload["service_key"] = "plex"
+            self.inspect.return_value = ("1.40.0", 2, b"state")
+            row = self.call(
+                "POST",
+                "/confirm",
+                json={**self.payload, "confirmation": self.preview()},
+                status=201,
+            ).json()
+            self.assertEqual(self.call().json()["services"], [])
+            headers = {**self.manager, "X-DUMB-Inventory": "2"}
+            self.assertEqual(
+                self.call(headers=headers).json()["services"],
+                [{**row, "label": "Movies"}],
+            )
+            headers["If-Match"] = chr(34) + row["revision"] + chr(34)
+            self.call(path="/" + row["id"] + "/mappings", headers=headers, status=403)
+
         def test_declared_mapping_reviews_and_dependency_fence(self):
             self.provision()
             row = self.call(

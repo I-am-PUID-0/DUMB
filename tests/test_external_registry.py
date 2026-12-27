@@ -100,7 +100,7 @@ class ExternalRegistryTests(unittest.TestCase):
 
     def test_unknown_fields_invalid_inputs_and_addresses_do_not_leak(self):
         for values in (
-            {"service_key": "plex"},
+            {"service_key": "unsupported"},
             {"allow_private": 1},
             {"verify_tls": None},
             {"label": "\n"},
