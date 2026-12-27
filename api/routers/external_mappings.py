@@ -64,7 +64,7 @@ def _mapping(request, principal, service_id, *, write):
         if row is None or tags != ['"' + row.revision + '"']:
             raise HTTPException(412, "Refresh the selected connection.")
         try:
-            inventory = declarations(directory)
+            inventory = declarations(directory, read_only=not write)
             receipt = EnrollmentReceipt(row.id, row.revision, row.service_key)
             yield access, generation, inventory, receipt
         except MappingUncertain:

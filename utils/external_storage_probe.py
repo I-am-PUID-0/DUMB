@@ -17,6 +17,7 @@ from utils.external_credentials import AccessDenied
 from utils.storage_paths import CONTROLLER, root_for
 
 _BUSY = threading.Lock()
+_UNREAPED = None
 _TIMEOUT = 6
 
 
@@ -45,18 +46,36 @@ def _start(uid, gid):
     )
 
 
+def _retain(token, child):
+    global _UNREAPED
+    # Transfer responsibility to the next caller while still owning the slot.
+    _UNREAPED = token, child
+    _BUSY.release()
+
+
 def _release(token, child=None):
     if child is not None:
-        child.wait()
+        try:
+            child.wait()
+        except OSError:
+            _retain(token, child)
+            return
     admission.release_infinidysk_external_mutation(token)
     _BUSY.release()
 
 
 def _run(uid, gid, request):
+    global _UNREAPED
     if not _BUSY.acquire(blocking=False):
         raise ProbeUnavailable
     token = child = None
     try:
+        if _UNREAPED is not None:
+            held, prior = _UNREAPED
+            if prior.poll() is None:
+                raise ProbeUnavailable
+            admission.release_infinidysk_external_mutation(held)
+            _UNREAPED = None
         # The middleware's reservation ends with the request. This one belongs
         # to the worker, which may outlive a timeout on a stalled filesystem.
         token = admission.reserve_infinidysk_external_mutation("API storage diagnostic")
@@ -96,7 +115,7 @@ def _run(uid, gid, request):
                     name="storage-probe-reaper",
                 ).start()
             except RuntimeError:
-                # No reaper: fail closed rather than declare a live worker gone.
+                _retain(token, child)
                 raise ProbeUnavailable from None
         else:
             _release(token)

@@ -37,6 +37,8 @@ if __name__ == "__main__":
     from fastapi import FastAPI
     from api.routers.external_admin import external_admin_router
     from api.routers.external_connections import external_connections_router
+    from api.routers.external_mappings import external_mappings_router
+    from utils.external_credentials import CredentialStore, ExternalAccess
     from utils import external_connection_policy as policy
     from utils import external_admin as admin
     from utils import external_storage_probe as probe
@@ -81,6 +83,9 @@ if __name__ == "__main__":
                 external_connections_router, prefix="/process/external-connections"
             )
             app.include_router(external_admin_router, prefix=BASE)
+            app.include_router(
+                external_mappings_router, prefix="/process/external-connections"
+            )
             self.client = AsgiClient(app)
             self.grants = {
                 "version": 1,
@@ -450,6 +455,77 @@ if __name__ == "__main__":
             self.assertEqual(backup.read_bytes(), predecessor)
             self.assertEqual(json.loads(active.read_bytes()), review["document"])
 
+        def test_interrupted_detach_preserves_the_referenced_enrollment(self):
+            row = self.registry.register(
+                "radarr", "Library", "https://media.example.org"
+            )
+            access = ExternalAccess(auth_enabled=True, session_valid=True, manage=True)
+            store = CredentialStore(self.root / "credentials")
+            store.create(access, row.id, row.revision, "private-marker")
+            self.write("access", {**self.grants, "mappings": ["local:operator"]})
+            self.inventory["locations"][0]["views"].append(
+                {
+                    "provider": "external_api",
+                    "service_key": row.service_key,
+                    "key": row.id,
+                    "revision": row.revision,
+                    "path": "/incoming",
+                }
+            )
+            self.write("storage", self.inventory)
+            tag = self.call()["revision"]
+            review = self.preview("storage", {"version": 1, "locations": []}, tag)
+            replace = os.replace
+
+            def interrupt(src, dst, **kwargs):
+                if dst == "storage.previous.json":
+                    raise OSError("private-marker")
+                replace(src, dst, **kwargs)
+
+            with patch("os.replace", side_effect=interrupt):
+                self.call(
+                    "/storage", tag=tag, body={**review, "consent": True}, expected=503
+                )
+            self.assertEqual(self.call()["storage"]["locations"], [])
+            pending = self.root / "storage.pending.json"
+            self.assertEqual(json.loads(pending.read_bytes()), self.inventory)
+            target = "/process/external-connections/" + row.id
+            headers = {
+                "Authorization": "Bearer " + create_access_token("operator"),
+                "If-Match": '"' + row.revision + '"',
+                "X-DUMB-Confirm": "disconnect",
+            }
+            options = self.client.request("GET", target + "/mappings", headers=headers)
+            self.assertEqual(options.status_code, 200)
+            self.assertEqual(options.json(), {"options": []})
+            with patch(
+                "api.routers.external_mappings._reviews", side_effect=AssertionError
+            ):
+                for action in ("preview", "apply"):
+                    body = dict(
+                        storage_id="downloads",
+                        producer_key="Primary",
+                        producer_family="sabnzbd",
+                        client_id=1,
+                    )
+                    if action == "apply":
+                        body.update(confirmation="unused", consent=True)
+                    response = self.client.request(
+                        "POST",
+                        target + "/mappings/" + action,
+                        headers=headers,
+                        json=body,
+                    )
+                    self.assertEqual(response.status_code, 409)
+            response = self.client.request("DELETE", target, headers=headers)
+            self.assertEqual(response.status_code, 503)
+            self.assertTrue(store.is_current(access, row.id, row.revision))
+            self.assertEqual(self.registry.list(), (row,))
+            pending.unlink()
+            response = self.client.request("DELETE", target, headers=headers)
+            self.assertEqual(response.status_code, 204)
+            self.assertFalse(store.is_current(access, row.id, row.revision))
+
         def test_lost_fence_retirement_cannot_undo_a_committed_pair(self):
             pending = self.root / "access.pending.json"
             backup = self.root / "access.previous.json"
@@ -628,8 +704,9 @@ if __name__ == "__main__":
                                 else document
                             )
                             if document == "nested-access":
-                                (self.root / "access.json").write_text(
-                                    "[" * 2000 + "]" * 2000
+                                # The C decoder's nesting limit varies by interpreter.
+                                decoder.loads.side_effect = RecursionError(
+                                    "private-marker"
                                 )
                             else:
                                 self.write(path, {"bad": "private-marker"})
@@ -638,9 +715,12 @@ if __name__ == "__main__":
                                 "result": "private-marker",
                             }
 
-                        with patch(
-                            "api.routers.external_admin.diagnose",
-                            side_effect=invalidate,
+                        with (
+                            patch.object(policy, "json", wraps=json) as decoder,
+                            patch(
+                                "api.routers.external_admin.diagnose",
+                                side_effect=invalidate,
+                            ),
                         ):
                             status = (
                                 422 if complete and document == "nested-access" else 503
@@ -822,6 +902,27 @@ if __name__ == "__main__":
             self.assertFalse(admission.infinidysk_external_mutation_active())
             with self.assertRaises(probe.ProbeUnavailable):
                 probe._checked({"unexpected": "private-marker"})
+
+        def test_reaper_start_failure_recovers_after_child_exit(self):
+            stalled, retry = Mock(), Mock()
+            stalled.poll.return_value = None
+            stalled.communicate.side_effect = subprocess.TimeoutExpired("worker", 6)
+            stalled.wait.side_effect = subprocess.TimeoutExpired("worker", 0.25)
+            retry.communicate.return_value = (b"{}", None)
+            retry.poll.return_value = retry.returncode = 0
+            with (
+                patch.object(probe, "_start", side_effect=[stalled, retry]) as launch,
+                patch.object(probe.threading.Thread, "start", side_effect=RuntimeError),
+            ):
+                for _ in range(2):
+                    with self.assertRaises(probe.ProbeUnavailable):
+                        probe._run(1001, 1001, b"[]")
+                    self.assertTrue(admission.infinidysk_external_mutation_active())
+                launch.assert_called_once()
+                stalled.poll.return_value = -9
+                self.assertEqual(probe._run(1001, 1001, b"[]"), {})
+                self.assertEqual(launch.call_count, 2)
+            self.assertFalse(admission.infinidysk_external_mutation_active())
 
         def test_probe_admission_denial_and_launch_failure_leave_no_reservation(self):
             with patch.object(probe, "_start", side_effect=OSError) as launch:
