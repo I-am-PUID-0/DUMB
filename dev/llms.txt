@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: 919ee0510f153bacda73bbc2b20d7a585f4aefde.
+Guide snapshot: DUMB 2.27.0. Application source: e4c49da70c36cbe37a60b0d3ece1d042c210bd9b.
 
-Documentation artifact: release 1.27.44. Source commit: 9d04b07136ba1a84df4fe7ab16bd12893f899950. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.44.
+Documentation artifact: release 1.27.45. Source commit: 546823fecc2c9e5de1149b372acc2cd1a2dbd0c8. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.45.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -27,6 +27,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [PostgreSQL migration API](https://dumbarr.com/dev/api/postgres-migration/)
 - [Process Management API](https://dumbarr.com/dev/api/process/)
 - [Rclone optimizer API](https://dumbarr.com/dev/api/rclone-optimizer/)
+- [Remote agent API](https://dumbarr.com/dev/api/remote-agents/)
 - [Security monitoring API](https://dumbarr.com/dev/api/security/)
 - [Seerr Sync API](https://dumbarr.com/dev/api/seerr-sync/)
 - [Setup API](https://dumbarr.com/dev/api/setup/)
@@ -74,7 +75,8 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Backup Storage](https://dumbarr.com/dev/features/backup-storage/)
 - [Configuration](https://dumbarr.com/dev/features/configuration/)
 - [Embedded Service UIs](https://dumbarr.com/dev/features/embedded-ui/)
-- [External Radarr and Sonarr connections](https://dumbarr.com/dev/features/external-connections/)
+- [External connection administration](https://dumbarr.com/dev/features/external-administration/)
+- [External service connections](https://dumbarr.com/dev/features/external-connections/)
 - [FFprobe Monitor](https://dumbarr.com/dev/features/ffprobe-monitor/)
 - [Features Overview](https://dumbarr.com/dev/features/)
 - [InfiniDysk 2 Installation and Upgrade](https://dumbarr.com/dev/features/infinidysk-v2-migration/)
@@ -84,6 +86,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Metrics Collection](https://dumbarr.com/dev/features/metrics/)
 - [Notifications](https://dumbarr.com/dev/features/notifications/)
 - [Rclone Streaming Optimizer](https://dumbarr.com/dev/features/rclone-optimizer/)
+- [Remote agents](https://dumbarr.com/dev/features/remote-agents/)
 - [Security monitoring](https://dumbarr.com/dev/features/security/)
 - [Seerr Sync Guide](https://dumbarr.com/dev/features/seerr-sync/)
 - [Service Reset and Removal](https://dumbarr.com/dev/features/service-reset/)

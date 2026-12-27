@@ -19,7 +19,7 @@
     <link rel="prev" href="../health/">
   
   
-    <link rel="next" href="../setup/">
+    <link rel="next" href="../remote-agents/">
   
   
     
@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.44">
+    <meta name="dumb-docs-package-version" content="1.27.45">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9d04b07136ba1a84df4fe7ab16bd12893f899950">
-    <meta name="dumb-docs-release-tag" content="1.27.44">
+    <meta name="dumb-docs-build-commit" content="546823fecc2c9e5de1149b372acc2cd1a2dbd0c8">
+    <meta name="dumb-docs-release-tag" content="1.27.45">
   
 
     
@@ -1392,6 +1392,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1570,6 +1574,35 @@
   
   
     <li class="md-nav__item">
+      <a href="../../features/remote-agents/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-network" viewBox="0 0 24 24"><rect width="6" height="6" x="16" y="16" rx="1"/><rect width="6" height="6" x="2" y="16" rx="1"/><rect width="6" height="6" x="9" y="2" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Remote Agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../features/service-reset/" class="md-nav__link">
         
   
@@ -1725,6 +1758,35 @@
     
   
   External Connections
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/external-administration/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connection Administration
 
     
   </span>
@@ -5003,6 +5065,8 @@
       
         
       
+        
+      
     
     
     
@@ -5280,6 +5344,35 @@
   
   
   
+    <li class="md-nav__item">
+      <a href="../remote-agents/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01M6 18h.01"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  Remote Agents
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
     
     
       
@@ -5314,10 +5407,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_5" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3_6" >
         
           
-          <label class="md-nav__link" for="__nav_6_3_5" id="__nav_6_3_5_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_6_3_6" id="__nav_6_3_6_label" tabindex="0">
             
   
   
@@ -5335,8 +5428,8 @@
           </label>
         
         
-          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_5_label" aria-expanded="false">
-            <label class="md-nav__title" for="__nav_6_3_5">
+          <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_3_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6_3_6">
               <span class="md-nav__icon md-icon"></span>
               
   
@@ -6532,6 +6625,8 @@
       
         
       
+        
+      
     
     
     
@@ -6665,9 +6760,28 @@
 </tr>
 </tbody>
 </table>
-<p>Both POSTs and DELETE require management access. For preview, send JSON containing <code>service_key</code> (<code>radarr</code> or <code>sonarr</code>), <code>label</code>, <code>url</code>, <code>api_key</code>, and optionally <code>allow_private</code> (default <code>false</code>) and <code>verify_tls</code> (default <code>true</code>). To confirm, send the same inputs plus <code>confirmation</code> as the same principal within five minutes. Test again after changes, expiration or a controller restart. Keep request bodies and confirmation values out of logs.</p>
+<p>Both POSTs and DELETE require management access. For preview, send JSON containing an advertised <code>service_key</code>, <code>label</code>, <code>url</code>, <code>api_key</code>, and optionally <code>allow_private</code> (default <code>false</code>) and <code>verify_tls</code> (default <code>true</code>). To confirm, send the same inputs plus <code>confirmation</code> as the same principal within five minutes. Test again after changes, expiration or a controller restart. Keep request bodies and confirmation values out of logs.</p>
 <p>For DELETE send <code>If-Match: "revision"</code> with the current revision <strong>inside quotes</strong>, and <code>X-DUMB-Confirm: disconnect</code>. A missing <code>If-Match</code> returns <code>428</code>; a malformed or stale revision returns <code>412</code>. A missing connection returns <code>404</code>. Refresh and review the exact ID before confirming again.</p>
 <p>A missing or invalid session returns <code>401</code>; disabled authentication or insufficient permission returns <code>403</code>. On <code>422</code> correct invalid fields. On <code>409</code> check the current connections and any conflicting operation. On <code>502</code> test the connection again. On <code>503</code> check local storage and <a href="../../features/external-connections/#if-a-connection-fails">reconcile the result</a> before another write. Treat responses as private and do not cache them.</p>
+<h3 id="application-families-and-inventory-versions">Application families and inventory versions<a class="headerlink" href="#application-families-and-inventory-versions" title="Permanent link">&para;</a></h3>
+<p>When <code>external_connection_families_protocol: 1</code> is present, use the advertised <code>external_connection_families</code> list. Supported keys are <code>radarr</code>, <code>sonarr</code>, <code>lidarr</code>, <code>whisparr</code>, <code>prowlarr</code>, <code>plex</code>, <code>jellyfin</code>, <code>emby</code>, <code>sabnzbd</code>, <code>qbittorrent</code> and <code>seerr</code>. For the extended list send <code>X-DUMB-Inventory: 2</code> on the base GET. Without that header the list remains limited to Radarr and Sonarr. Only those two families support activity and download mappings.</p>
+<p>For qBittorrent, pass a JSON <strong>string</strong> encoding a username and password object in <code>api_key</code> (for example, the result of <code>JSON.stringify({username, password})</code>), not an object or a browser cookie. Plex uses a token; otherwise use the application's API key. The preview's <code>root_count</code> may be <code>null</code>; for Plex it counts sections.</p>
+<h3 id="recheck-or-edit-one-connection">Recheck or edit one connection<a class="headerlink" href="#recheck-or-edit-one-connection" title="Permanent link">&para;</a></h3>
+<p>Requires management access, <code>external_connection_edit: true</code> and <code>external_connection_edit_protocol: 1</code>. Use <code>/process/external-connections/{id}</code> as the base and send <code>If-Match: "revision"</code> using the current quoted revision on each POST.</p>
+<ol>
+<li><code>POST /test</code> with an empty JSON object checks the saved credential and returns <code>service_key</code>, <code>version</code> and <code>root_count</code>.</li>
+<li><code>POST /edit/preview</code> with <code>label</code> and optionally a fresh <code>api_key</code>. If supplying any of <code>url</code>, <code>allow_private</code> or <code>verify_tls</code>, include all three and a fresh credential. The result adds a single-use <code>confirmation</code> to the test fields.</li>
+<li><code>POST /edit/confirm</code> within five minutes as the same account with the same inputs plus <code>confirmation</code> and <code>consent: true</code>. Success returns <code>200</code> with <code>id</code>, <code>revision</code> and <code>service_key</code>. Remove storage references before editing; use the new revision for subsequent operations.</li>
+</ol>
+<h3 id="transfer-definitions">Transfer definitions<a class="headerlink" href="#transfer-definitions" title="Permanent link">&para;</a></h3>
+<p>Requires management access, <code>external_connection_transfer: true</code> and <code>external_connection_transfer_protocol: 1</code>. Use <code>/process/external-connections/transfer</code> as the base. These operations handle private addresses. Never log the request, archive, passphrase or returned definitions.</p>
+<ul>
+<li><code>POST /export</code> with <code>passphrase</code> (12–256 characters) returns <code>archive</code>, an authenticated encrypted text value of at most 256 KiB. Save it intact.</li>
+<li><code>POST /restore</code> with <code>archive</code> and <code>passphrase</code>, or <code>POST /setup</code> with the exact saved <code>plan_id</code>, returns <code>connections</code>. Each item has only <code>service_key</code>, <code>label</code>, <code>url</code>, <code>allow_private</code> and <code>verify_tls</code>.</li>
+</ul>
+<p>A successful <code>POST /setup</code> also returns <code>unavailable</code>, the number of entries omitted because the controller could not offer them for enrollment. Show this count separately from the eligible <code>connections</code>, which can be empty. A missing retained plan returns <code>404</code>. Duplicate destinations or unsafe metadata can reject the entire review with <code>422</code>.</p>
+<p>An archive can hold up to 32 definitions. Restore validates the complete archive and returns no partial list if validation fails. Keep the encrypted text unchanged. The transfer request limit is 264 KiB, including the JSON envelope; the archive itself is still limited to 256 KiB. A changed policy or registry can invalidate a review (<code>409</code>); if recovery is busy (<code>429</code>), wait for the active operation and request a fresh preview.</p>
+<p>These routes do not register a connection. <a href="../../features/external-connections/#back-up-or-adopt-connection-definitions">Review one definition</a> and obtain a fresh credential before starting ordinary preview and confirmation.</p>
 <h3 id="external-connection-activity">External connection activity<a class="headerlink" href="#external-connection-activity" title="Permanent link">&para;</a></h3>
 <p>Check <code>external_connection_activity: true</code> and <code>external_connection_activity_protocol: 1</code> in <a href="#capabilities">backend capabilities</a>. The connection list reports <code>can_view_activity</code>. Treat a missing flag as unavailable. The caller needs <a href="../../features/external-connections/#allow-activity-views">both management and activity permission</a>.</p>
 <p>For a user-requested snapshot, send <code>GET /process/external-connections/{id}/activity</code> with the current quoted <code>If-Match: "revision"</code> from the list and the DUMB bearer token. Refresh the list if the reference is stale. The response contains only:</p>
@@ -6686,6 +6800,15 @@
 <li>After reviewing the client and paths, <code>POST /apply</code> as the same account within five minutes. Repeat the selection exactly and add <code>confirmation</code> and <code>consent: true</code>. The result includes <code>outcome</code> (<code>created</code> or <code>already_present</code>), the numeric <code>mapping_id</code>, <code>storage_verified: false</code> and <code>import_verified: false</code>.</li>
 </ol>
 <p>Missing or stale revisions require a fresh selection. For a conflict, check declarations and native settings before previewing again. If apply times out or returns an uncertain result, inspect the remote app first. <strong>Never automatically retry a write.</strong> Keep paths and confirmation values out of logs.</p>
+<h3 id="external-connection-administration">External connection administration<a class="headerlink" href="#external-connection-administration" title="Permanent link">&para;</a></h3>
+<p>Requires <code>external_connection_admin: true</code>, <code>external_connection_admin_protocol: 1</code>, management permission and <a href="../../features/external-administration/">explicit host approval</a>. Use <code>/process/external-connections/admin</code> as the base with a DUMB bearer token.</p>
+<ul>
+<li><code>GET</code> returns <code>revision</code>, <code>access</code>, <code>storage</code>, <code>roots</code>, <code>protected_principals</code>, <code>allow_probes</code> and <code>allow_write_probes</code>. The two editable documents use the version 1 policy and storage formats. The response is not a copy of the host administrator file.</li>
+<li><code>POST /{kind}/preview</code> accepts a JSON object containing <code>document</code> for <code>access</code> or <code>storage</code>. It returns the normalized <code>document</code> and a single-use <code>confirmation</code>. Review this full replacement before saving.</li>
+<li><code>POST /{kind}</code> accepts the reviewed <code>document</code>, <code>confirmation</code> and <code>consent: true</code>. A successful replacement returns the updated administration view. The same account must confirm within five minutes.</li>
+<li><code>POST /diagnostics</code> accepts <code>source</code> and <code>destination</code> <strong>location IDs</strong>, <code>consent: true</code> and a boolean <code>allow_write</code>. It never takes a path or user ID. Results include <code>scope: controller_namespace</code>, source and destination directory, write and readback observations, same-device and same-mount indicators, link checks and <code>cleanup_complete</code>. <a href="../../features/external-administration/#check-two-storage-locations">Interpret the results</a> before repeating a test.</li>
+</ul>
+<p>Send the current quoted <code>If-Match: "revision"</code> header with every POST. The storage document is limited to 256 KiB and the access document to 16 KiB. The full request can use up to 262,656 bytes, including the confirmation envelope. Missing or stale revisions return <code>428</code> or <code>412</code>. On <code>409</code>, reload and review the latest state. On <code>503</code>, check private storage, prior copies or probe cleanup before retrying. Do not log submitted documents, paths or confirmations.</p>
 </div>
 <h2 id="service-endpoints">Service endpoints<a class="headerlink" href="#service-endpoints" title="Permanent link">&para;</a></h2>
 <h3 id="get-processprocesses"><code>GET /process/processes</code><a class="headerlink" href="#get-processprocesses" title="Permanent link">&para;</a></h3>
@@ -7279,10 +7402,10 @@ configured persistent cache directory. Clients should gate this endpoint on the
         
         
           
-          <a href="../setup/" class="md-footer__link md-footer__link--next" aria-label="Next: Setup automation">
+          <a href="../remote-agents/" class="md-footer__link md-footer__link--next" aria-label="Next: Remote Agents">
             <div class="md-footer__title">
               <span class="md-footer__direction">Next</span>
-              <div class="md-ellipsis">Setup automation</div>
+              <div class="md-ellipsis">Remote Agents</div>
             </div>
             <div class="md-footer__button md-icon">
               
@@ -7305,11 +7428,11 @@ configured persistent cache directory. Clients should gate this endpoint on the
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.44</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.44">Release notes</a>
+              <span>Documentation release 1.27.45</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.45">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9d04b07136ba1a84df4fe7ab16bd12893f899950" title="Documentation source commit 9d04b07136ba1a84df4fe7ab16bd12893f899950">Source 9d04b071</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;546823fecc2c9e5de1149b372acc2cd1a2dbd0c8" title="Documentation source commit 546823fecc2c9e5de1149b372acc2cd1a2dbd0c8">Source 546823fe</a>
             
             
           </div>
