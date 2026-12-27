@@ -4,7 +4,7 @@ The caller provisions a dedicated, controller-owned 0700 directory on a local
 filesystem outside setup, application, media and automatic backup roots. Records
 are private plaintext, not encrypted archives. Do not register this directory
 with backup selectors. Recover missing credentials by explicit re-enrollment
-with fresh IDs, never by replaying setup history or restoring old key files.
+or a verified edit with a fresh key. Never restore old key files or replay setup history.
 
 The registry supplies independent random UUID hex IDs and revisions. Publish
 metadata only after a successful mutation. A crash between stores, a missing
@@ -112,7 +112,7 @@ def _barrier(fd: int) -> None:
 
 @contextmanager
 def _locked(
-    directory: Path, service_id: str, *, create=False, write=False
+    directory: Path, service_id: str, *, create=False, write=False, recover=False
 ) -> Iterator[int]:
     """Pin a private directory per instance; do not lock replaceable key files."""
     _identifier(service_id)
@@ -127,13 +127,14 @@ def _locked(
                 os.close(fd)
                 fd = child
             _private(fd, stat.S_IFDIR | 0o700)
-            if create:
+            if create or recover:
                 try:
                     os.mkdir(service_id, 0o700, dir_fd=fd)
                 except FileExistsError:
-                    raise RevisionConflict(
-                        "External identity already reserved."
-                    ) from None
+                    if not recover:
+                        raise RevisionConflict(
+                            "External identity already reserved."
+                        ) from None
                 os.fsync(fd)
             child = os.open(service_id, _DIRECTORY, dir_fd=fd)
         finally:
@@ -246,6 +247,55 @@ class CredentialStore:
         _validate_key(key)
         with _locked(self._directory, service_id, create=True, write=True) as fd:
             _write(fd, service_id, [revision], key)
+
+    def stage_edit(self, access, service_id, revision, new_revision, replacement=None):
+        """Called only under the registry's exact revision lock.
+
+        Keep a private undo closure until metadata publication. Interrupted
+        publication leaves a mismatch, never permission to use the wrong key.
+        Fresh credentials can repair a missing record or an unpublished newer
+        revision, but cannot resurrect an intentionally retired registration.
+        """
+        access.require_manage()
+        _identifier(revision)
+        _identifier(new_revision)
+        fresh = replacement is not None
+        if fresh:
+            _validate_key(replacement)
+        with _locked(self._directory, service_id, write=True, recover=fresh) as fd:
+            _barrier(fd)
+            try:
+                revisions, previous = _read(fd, service_id)
+            except FileNotFoundError:
+                if not fresh:
+                    raise
+                revisions, previous = [revision], None
+            else:
+                if (
+                    previous is None
+                    or revision not in revisions
+                    or (not fresh and revisions[-1] != revision)
+                ):
+                    raise RevisionConflict("Inactive external revision.")
+            if new_revision in revisions:
+                raise RevisionConflict("Duplicate credential revision.")
+            _write(
+                fd,
+                service_id,
+                [*revisions, new_revision],
+                replacement if fresh else previous,
+            )
+
+        def undo():
+            with _locked(self._directory, service_id, write=True) as fd:
+                _active(fd, service_id, new_revision)
+                if previous is None:
+                    os.unlink(_RECORD, dir_fd=fd)
+                    _barrier(fd)
+                else:
+                    _write(fd, service_id, revisions, previous)
+
+        return undo
 
     def rotate(
         self,

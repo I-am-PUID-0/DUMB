@@ -342,6 +342,39 @@ class ExternalRegistry:
             raise RegistryConflict("Missing or changed external service.")
         return row
 
+    def revise(
+        self,
+        original: ExternalInstance,
+        *,
+        label,
+        url,
+        allow_private,
+        verify_tls,
+        prepare,
+    ):
+        """Replace reviewed metadata, atomically comparing against the observed row."""
+        with self._locked(write=True) as (directory, rows):
+            current = self._current(rows, original.id, original.revision)
+            if current != original:
+                raise RegistryConflict("External registration changed.")
+            updated = replace(
+                current,
+                revision=uuid.uuid4().hex,
+                label=label,
+                url=url,
+                allow_private=allow_private,
+                verify_tls=verify_tls,
+            )
+            destination = _identity(updated)
+            if updated.revision == current.revision or any(
+                other.id != current.id and _destination(other.url) == destination
+                for other in rows.values()
+            ):
+                raise RegistryConflict("Conflicting external registration.")
+            rows[current.id] = updated
+            _publish(directory, rows, updated, prepare)
+            return updated
+
     def rename(
         self, identifier, revision, label, *, on_change=None
     ) -> ExternalInstance:
