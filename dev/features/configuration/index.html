@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.50">
+    <meta name="dumb-docs-package-version" content="1.27.51">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="03659101ed1add40c469fd73ef7928e654da9786">
-    <meta name="dumb-docs-release-tag" content="1.27.50">
+    <meta name="dumb-docs-build-commit" content="5384e9825f8ec3b757cc172f226e27ad7a16a9ff">
+    <meta name="dumb-docs-release-tag" content="1.27.51">
   
 
     
@@ -1535,6 +1535,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Change a setting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-access-to-managed-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verify access to managed settings
       </span>
     </span>
   </a>
@@ -6477,6 +6488,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#verify-access-to-managed-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Verify access to managed settings
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#add-an-integration-token" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6778,17 +6800,41 @@
 </div>
 <figure class="docs-frontend-demo">
   <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
-         poster="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/dark/configuration.webm"
-         data-light-poster="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
-    <source src="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webm" type="video/webm">
-    <p><a href="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
+         poster="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/dark/configuration.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
+    <source src="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
   </video>
   <figcaption class="docs-visual-caption">
     <span>Find the settings managed by DUMB and the app&#39;s own configuration. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
-    <a href="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
+    <a href="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
   </figcaption>
 </figure>
 
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="verify-access-to-managed-settings">Verify access to managed settings<a class="headerlink" href="#verify-access-to-managed-settings" title="Permanent link">&para;</a></h2>
+<p>The file permissions and authentication storage behavior below apply to controllers that include the <a href="https://github.com/I-am-PUID-0/DUMB/issues/567">managed settings protections in DUMB #567</a>. On older controllers, verify access directly rather than assuming these protections are present.</p>
+<p>When DUMB saves supported settings, it restricts file access independently of <a href="../security/#what-file-checks-cover">Security monitoring</a>. Security reports what it can observe; it does not change permissions. DUMB does not continuously enforce permissions on files written by applications, host tools or other users.</p>
+<ol>
+<li>After a save, reopen the setting in the dashboard. Check the application's status and logs after it reloads the settings.</li>
+<li>If access fails, check the exact file and its parent directories as the account that needs them. A successful read as root does not prove the service can read the file. Compare the owner and group with the configured service account and check the host's access control lists (ACLs).</li>
+<li>Verify the mount and its write policy before changing anything. Correct only the affected file or grant on the host. Do not recursively change ownership or make the configuration tree public. If a file or link is unexpected, keep a private recovery copy and verify its target before retrying.</li>
+</ol>
+<div class="admonition warning">
+<p class="admonition-title">Mount the directory for editable authentication settings</p>
+<p>DUMB must replace the authentication database atomically. If <code>users.json</code> is bind-mounted as a single file, DUMB refuses the change and leaves the original intact. Mount its private containing directory instead. With these protections, an unreadable or malformed authentication database causes a storage error rather than silently disabling sign-in. Verify access before sharing the dashboard, especially on older versions.</p>
+</div>
+<details class="geek-details">
+<summary>Which files and permissions does DUMB manage?</summary>
+<p>New files created by these writers use <code>0600</code> (owner read/write). For an existing ordinary file, DUMB keeps at most the existing owner and group read/write bits. For example, <code>0644</code> becomes <code>0640</code>, while <code>0600</code> and <code>0400</code> stay as restrictive. The authentication database, controller migration backup and private AltMount credential writes allow at most <code>0600</code>.</p>
+<p>This applies to controller settings, generated Traefik configuration, supported Arr setup and database edits, Bazarr port synchronization, AltMount database changes, SABnzbd listener settings, existing Seerr settings during managed setup and supported <strong>Service Config</strong> saves. It does not apply to every file in an application's directory, <code>.env</code>, downloads or untouched legacy files. An application can replace its own files later.</p>
+<p>Inspect metadata without printing settings. For example, inside DUMB:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>stat<span class="w"> </span>-c<span class="w"> </span><span class="s1">'mode=%a owner=%u group=%g'</span><span class="w"> </span>/config/dumb_config.json
+</code></pre></div>
+<p>Substitute the affected file. Unix mode bits alone do not establish effective access on every NAS or mounted filesystem. DUMB checks for ordinary files without extra hard links and rejects unsafe paths or unexpected symlinks. Ordinary replacements use a private temporary file in the same directory. For a supported single-file bind mount, DUMB keeps the mounted file's identity and attempts recovery on write errors. An in-place write is not crash-atomic. Keep an independent, protected backup.</p>
+</details>
+</div>
 <h2 id="add-an-integration-token">Add an integration token<a class="headerlink" href="#add-an-integration-token" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Settings → Tokens</strong>.</li>
@@ -6837,12 +6883,12 @@
 <p><span id="configuration-file-structure"></span></p>
 <h2 id="general-settings">General settings<a class="headerlink" href="#general-settings" title="Permanent link">&para;</a></h2>
 <p>These fields live at the top level:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"puid"</span><span class="p">:</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"pgid"</span><span class="p">:</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">"tz"</span><span class="p">:</span><span class="w"> </span><span class="s2">"America/New_York"</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">"data_root"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/data"</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"puid"</span><span class="p">:</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"pgid"</span><span class="p">:</span><span class="w"> </span><span class="mi">1000</span><span class="p">,</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"tz"</span><span class="p">:</span><span class="w"> </span><span class="s2">"America/New_York"</span><span class="p">,</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"data_root"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/data"</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -6869,14 +6915,14 @@
 <p><code>puid</code> and <code>pgid</code> must be nonzero. Changing an ID or data root on an existing installation can affect ownership and application paths; verify the mounted directories before restarting.</p>
 <h2 id="logging-settings">Logging settings<a class="headerlink" href="#logging-settings" title="Permanent link">&para;</a></h2>
 <p>Logging settings live under <code>dumb</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"log_level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"INFO"</span><span class="p">,</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"log_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"DUMB"</span><span class="p">,</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"log_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/log"</span><span class="p">,</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"log_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"log_size"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10M"</span><span class="p">,</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"color_log"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"log_level"</span><span class="p">:</span><span class="w"> </span><span class="s2">"INFO"</span><span class="p">,</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"log_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"DUMB"</span><span class="p">,</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"log_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/log"</span><span class="p">,</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"log_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"log_size"</span><span class="p">:</span><span class="w"> </span><span class="s2">"10M"</span><span class="p">,</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nt">"color_log"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -6940,16 +6986,16 @@
 <p>Configuration files and backups can contain live credentials. Keep them private and redact values before sharing troubleshooting output.</p>
 <h2 id="service-and-instance-settings">Service and instance settings<a class="headerlink" href="#service-and-instance-settings" title="Permanent link">&para;</a></h2>
 <p>Each managed application has its own section. Some, including Arr apps, hold settings under <code>instances</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"sonarr"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="nt">"instances"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">      </span><span class="nt">"Default"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">        </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">        </span><span class="nt">"core_service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"decypharr"</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">      </span><span class="p">}</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"sonarr"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span><span class="nt">"instances"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">      </span><span class="nt">"Default"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">        </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">        </span><span class="nt">"core_service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"decypharr"</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">      </span><span class="p">}</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="p">}</span>
 </code></pre></div>
 <p>This is a partial example. Use the existing instance's complete configuration or the current default template when creating a new one. Ports, paths, process names, source selectors, and credentials vary by application; the <a href="../../services/">service catalog</a> links to each guide.</p>
 <h2 id="core_service-arr-integration"><code>core_service</code> (Arr integration)<a class="headerlink" href="#core_service-arr-integration" title="Permanent link">&para;</a></h2>
@@ -7077,11 +7123,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.50</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.50">Release notes</a>
+              <span>Documentation release 1.27.51</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.51">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;03659101ed1add40c469fd73ef7928e654da9786" title="Documentation source commit 03659101ed1add40c469fd73ef7928e654da9786">Source 03659101</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5384e9825f8ec3b757cc172f226e27ad7a16a9ff" title="Documentation source commit 5384e9825f8ec3b757cc172f226e27ad7a16a9ff">Source 5384e982</a>
             
             
           </div>

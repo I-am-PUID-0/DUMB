@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.50">
+    <meta name="dumb-docs-package-version" content="1.27.51">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="03659101ed1add40c469fd73ef7928e654da9786">
-    <meta name="dumb-docs-release-tag" content="1.27.50">
+    <meta name="dumb-docs-build-commit" content="5384e9825f8ec3b757cc172f226e27ad7a16a9ff">
+    <meta name="dumb-docs-release-tag" content="1.27.51">
   
 
     
@@ -6739,10 +6739,10 @@
   </div>
   <p>Review open findings and check which processes and connections DUMB can see.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/security.webp" aria-label="Open full-size image: Security monitoring">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/security.webp" aria-label="Open full-size image: Security monitoring">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/dark/security.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/886557f0f2a6-4f6546c3676e-6415c5703d4a/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/dark/security.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/51531dc84728-4f6546c3676e-61dc73b3630c/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6866,6 +6866,10 @@
 <li>Expand a matching record and compare the local address, peer, direction and process ID. Use <strong>Related activity</strong> to look at the same service around that observation. Choose <strong>Return to previous filters</strong> to go back.</li>
 </ol>
 <p><strong>Refresh snapshot</strong> refreshes current data, not a saved history search. Run <strong>Search history</strong> again for newer observations. Check <strong>Last scan</strong>, not just the time your browser retrieved the snapshot.</p>
+<h3 id="read-a-grouped-connection">Read a grouped connection<a class="headerlink" href="#read-a-grouped-connection" title="Permanent link">&para;</a></h3>
+<p>A <strong>Grouped</strong> row combines routine, unflagged TCP sessions that have ended. A record becomes eligible for grouping in five-minute windows only if it is still retained at least 15 minutes after its last observation. Storage pressure can remove it sooner. DUMB groups records only for the same managed process instance, peer and server port. Restarting a process creates a new identity even if Linux reuses its process ID.</p>
+<p>For example, if DUMB observed each of three connections twice, the grouped row shows <strong>3 sessions</strong> and <strong>6 samples</strong>. The group keeps the first and last observations, but not each temporary client port. These are observed connections, not a complete traffic log.</p>
+<p>Only outbound connections and local inbound traffic (loopback or a matching pair inside this installation or dedicated guest) qualify. External inbound connections, flagged activity, findings and audits are not folded into these groups. Live sockets stay separate. Older records without the required evidence may stay separate too.</p>
 <h3 id="check-why-a-connection-is-expected">Check why a connection is expected<a class="headerlink" href="#check-why-a-connection-is-expected" title="Permanent link">&para;</a></h3>
 <p>Expand a row in <strong>Network</strong>. Compare <strong>Context</strong> (when shown), the owning process, bind address and port. Expected sockets stay visible. A familiar port alone never identifies a service.</p>
 <ul>
@@ -6968,8 +6972,42 @@
 <p><strong>Detection sensitivity</strong> controls which rules produce findings. <strong>Balanced</strong> starts at medium severity. <strong>Strict</strong> includes low severity, while <strong>High only</strong> starts at high. This is distinct from which findings send a notification.</p>
 <p>Open <strong>Overview → Review baseline</strong> to see learned process identities and public peers. Learning requires activity history. Learned patterns describe previous observations; they do not grant trust. For example, a new content delivery address after an update can be normal. Verify the update and its source before dismissing an unexpected executable change.</p>
 <h3 id="what-file-checks-cover">What file checks cover<a class="headerlink" href="#what-file-checks-cover" title="Permanent link">&para;</a></h3>
-<p>DUMB checks selected controller files, managed executables and sensitive settings. <strong>Expanded integrity targets</strong> adds eligible application configuration files. It does not walk media libraries or download folders. Files on unsupported or remote mounts, symlinks, or files beyond the scan budget can have limited or no coverage.</p>
-<p>DUMB can fingerprint local executables and selected controller code. For sensitive settings it compares metadata such as identity, owner and modification time instead of hashing credentials. With open-file sampling enabled, <strong>Integrity</strong> also shows processes holding selected files open. Check integrations that legitimately share settings before treating this as unexpected access.</p>
+<ol>
+<li>Open <strong>Security → Overview → Integrity targets</strong> and select <strong>Inspect targets</strong>, or go directly to <strong>Integrity</strong>. If file checks are off, choose <strong>Standard</strong> or <strong>Enhanced</strong> in <strong>Security → Settings</strong>, review the retention limits and select <strong>Save settings</strong>.</li>
+<li>Expand a target. <strong>Integrity check</strong> explains what DUMB could verify. <strong>Change detection</strong> reports <strong>Watcher active</strong>, <strong>Periodic scans only</strong> or <strong>Watcher unavailable</strong>. A watcher can miss changes between scans.</li>
+<li>If a check is unavailable, read the reason and verify the service's data mapping, mount and permissions. Check again after the next scan. An unavailable check is not proof of removal.</li>
+</ol>
+<p><strong>Monitored</strong> includes both content hashes and metadata-only checks. If coverage is not reported, check the interval and last scan; an older controller may not provide these details.</p>
+<table>
+<thead>
+<tr>
+<th>Integrity check</th>
+<th>What it tells you</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Content hash and metadata</td>
+<td>DUMB can compare the content of selected controller code or executables. This does not establish that the original was safe.</td>
+</tr>
+<tr>
+<td>Metadata only</td>
+<td>DUMB checks file identity, ownership, permissions and timestamps. It does not hash sensitive settings.</td>
+</tr>
+<tr>
+<td>Absent</td>
+<td>DUMB could check the target location and found no file. An optional file may not exist yet.</td>
+</tr>
+<tr>
+<td>Unavailable</td>
+<td>DUMB could not safely check the target. Do not treat it as missing or unchanged.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Expanded integrity targets</strong> adds eligible application settings without walking the media library. DUMB checks direct files and recognizes a managed alias only when it matches the exact location declared for that service under the configured data root. It does not follow arbitrary symlinks. A changed mapping or an unsupported mount can limit coverage. <a href="../configuration/#verify-access-to-managed-settings">Check access to the affected file</a> rather than widening permissions across the directory.</p>
+<h3 id="interpret-open-files-and-health-checks">Interpret open files and health checks<a class="headerlink" href="#interpret-open-files-and-health-checks" title="Permanent link">&para;</a></h3>
+<p>With open-file sampling enabled, <strong>Integrity</strong> can show a process holding a monitored file open. DUMB uses the same verified target identity as the integrity check, so a service path and its managed data mapping can refer to one file. An open file alone does not prove a read or identify who changed it.</p>
+<p>In Docker, DUMB needs matching process evidence to identify its packaged probe as <strong>DUMB health check</strong>. A Python process name, user ID or timing alone is not enough. Only the verified probe's expected read-only file descriptor for controller settings is exempt from the cross-service warning. This does not exempt authentication files, other services' settings or network activity. Ambiguous processes remain subject to normal checks.</p>
 <h2 id="understand-network-scope">Understand network scope<a class="headerlink" href="#understand-network-scope" title="Permanent link">&para;</a></h2>
 <p>Security focuses on processes in this DUMB installation. A connection can show a remote peer without making that peer's other traffic part of the report. An address can belong to a proxy rather than the original client. Direction may be inferred or unknown. A UDP endpoint is not an established session.</p>
 <table>
@@ -7024,6 +7062,10 @@
 <p>Age and size limits both apply. Under storage pressure, older observations can expire before the requested number of days; even findings and audits may be discarded. Use <strong>Security → Settings → Collector health</strong> to check the current state. Expiry can run when the monitor starts or when you access saved data, even if background collection is off.</p>
 <p>Selecting <strong>Disabled</strong> stops monitoring but keeps the previous retention limits. You can still view retained history with DUMB authentication. The latest account and integrity comparison data is kept separately, even with monitoring disabled or activity history set to zero.</p>
 <p><strong>Reset baseline</strong> clears learned patterns, not account and file comparisons or the activity log. <strong>Purge history</strong> removes activity, audit records, findings, patterns, comparisons and exceptions. Review what you need to keep first. Deleting local history cannot recall copies in snapshots, older archives or delivered notifications.</p>
+<h3 id="how-much-activity-history-will-fit">How much activity history will fit?<a class="headerlink" href="#how-much-activity-history-will-fit" title="Permanent link">&para;</a></h3>
+<p>Open <strong>Security → Overview → History and storage</strong> or <strong>Security → Settings → History and storage</strong>. Compare <strong>Requested activity history</strong> with <strong>Estimated activity history</strong>, the space used, the budget and the oldest retained activity. The oldest activity is based on when a retained record was last observed, not when you enabled monitoring.</p>
+<p>DUMB measures <strong>net growth of the whole security database</strong>, including findings and audit records. It samples at five-minute intervals over at most 24 hours. The estimate needs at least one hour of usable measurements and never exceeds the requested activity period. For example, a seven-day setting can yield less than seven days of history on a busy installation.</p>
+<p>A missing estimate does not mean unlimited retention. History can be off, still measuring, stable without enough positive growth, or limited by pruning or the storage budget. Stale samples and changes to the measurement window can interrupt the estimate. DUMB does not increase your budget or switch profiles automatically.</p>
 <h3 id="require-the-original-security-store">Require the original security store<a class="headerlink" href="#require-the-original-security-store" title="Permanent link">&para;</a></h3>
 <p>After first setup, you can pin the security store to this installation. Copy the <code>installation_id</code> UUID from the <a href="../../api/security/#read-and-change-settings">Security overview</a> into <code>DUMB_SECURITY_EXPECTED_INSTALLATION_ID</code> in the controller's deployment environment, <strong>outside the managed volume</strong>. Restart DUMB and verify that Security opens with the expected history.</p>
 <p>With this setting, a missing or mismatched store makes Security unavailable instead of starting fresh. Check the original storage and mount before retrying. A move to another host with this setting requires retaining the original private store; an installation archive alone is not enough.</p>
@@ -7131,11 +7173,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.50</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.50">Release notes</a>
+              <span>Documentation release 1.27.51</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.51">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;03659101ed1add40c469fd73ef7928e654da9786" title="Documentation source commit 03659101ed1add40c469fd73ef7928e654da9786">Source 03659101</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5384e9825f8ec3b757cc172f226e27ad7a16a9ff" title="Documentation source commit 5384e9825f8ec3b757cc172f226e27ad7a16a9ff">Source 5384e982</a>
             
             
           </div>
