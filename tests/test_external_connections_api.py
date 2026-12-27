@@ -69,6 +69,26 @@ if __name__ == "__main__":
             )
             headers["If-Match"] = chr(34) + row["revision"] + chr(34)
             self.call(path="/" + row["id"] + "/mappings", headers=headers, status=403)
+            self.policy.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "manage": ["local:manager"],
+                        "inspect": [],
+                        "activity": ["local:manager"],
+                        "mappings": ["local:manager"],
+                    }
+                )
+            )
+            with patch.object(
+                routes.CredentialStore, "use", side_effect=AssertionError
+            ):
+                self.call(
+                    path="/" + row["id"] + "/mappings", headers=headers, status=409
+                )
+                self.call(
+                    path="/" + row["id"] + "/activity", headers=headers, status=412
+                )
 
         def test_declared_mapping_reviews_and_dependency_fence(self):
             self.provision()

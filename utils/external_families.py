@@ -185,6 +185,10 @@ def _probe(candidate):
 
 
 def inspect_family(candidate, secret):
+    """Compare bounded observations, not machine ownership. SABnzbd and
+    qBittorrent expose versions here, and Seerr an account, not a unique host.
+    Operator-controlled DNS and TLS trust remain authoritative.
+    """
     try:
         version, count, identity = _probe(candidate)
         fingerprint = hmac.digest(
