@@ -1,0 +1,296 @@
+"""Real disposable Security stores with a deterministic clock and synthetic sockets."""
+
+from contextlib import nullcontext
+from pathlib import Path
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from utils import security_storage as storage
+from utils.security_monitor import Monitor
+from utils.security_policy import PRESETS
+
+MIB = 1024 * 1024
+
+
+def socket_row(inode, **changes):
+    return dict(
+        {
+            "key": f"1234:12:345:TCP:{inode}",
+            "service": "Example",
+            "managed_socket": True,
+            "pid": 12,
+            "start_ticks": 345,
+            "user": 1000,
+            "confidence": "inferred",
+            "protocol": "TCP",
+            "scope": "public",
+            "state": "ESTABLISHED",
+            "direction": "outbound",
+            "endpoint": "192.0.2.1",
+            "port": 443,
+            "local_address": "192.0.2.2",
+            "local_port": 40000 + inode,
+            "summary": "Example connection",
+            "severity": "info",
+        },
+        **changes,
+    )
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name) / "private"
+        self.now = int(time.time()) // 300 * 300 - 3600
+        self.monitor = self.create()
+        self.monitor.configure(PRESETS["enhanced"], "operator")
+        self.store = self.monitor.store
+
+    def create(self):
+        m = Monitor(
+            self.root,
+            collector=Mock(),
+            auth=lambda: True,
+            inputs=lambda *_: ({}, {}),
+            admission=nullcontext,
+            notify=Mock(),
+        )
+        m._schedule = Mock()
+        m.collector.files_changed.return_value = False
+        self.addCleanup(m.close)
+        m.start()
+        return m
+
+    def test_schedule_preserves_current_and_recent_details_across_restart(self):
+        m = self.monitor
+
+        def scan(stamp, rows):
+            m.collector.collect.return_value = {
+                "coverage": {"network": "Available"},
+                "network": rows,
+            }
+            m.due.clear()
+            with patch("utils.security_monitor.time.time", return_value=stamp):
+                m.tick()
+
+        scan(self.now, [socket_row(i) for i in range(10)])
+        scan(self.now + 2, [socket_row(i) for i in range(10)])
+        scan(self.now + 5, [socket_row(9)])
+        scan(self.now + 600, [socket_row(9)])
+        self.assertEqual(
+            m.history(section="network", status="last observed")["total"], 9
+        )
+        scan(self.now + 1250, [socket_row(9)])
+        [row] = m.history(section="network", status="grouped")["items"]
+        self.assertEqual((row["occurrences"], row["count"]), (9, 18))
+        self.assertEqual(
+            (row["first_seen"], row["last_seen"]), (self.now, self.now + 2)
+        )
+        self.assertEqual((row["port"], row["pid"], row["start_ticks"]), (443, 12, 345))
+        self.assertNotIn("local_port", row)
+        self.assertEqual(m.overview()["inventory"]["network"][0]["local_port"], 40009)
+        self.assertEqual(m.history(section="network", status="observed")["total"], 1)
+        self.assertEqual(
+            self.create().history(section="network", status="grouped")["items"], [row]
+        )
+
+    def test_active_first_seen_changed_unsafe_and_ambiguous_rows_preserved(self):
+        with self.store.transaction() as db:
+            for i in range(10):
+                self.store.add(db, "network", socket_row(i), self.now, "last observed")
+            for i, status in enumerate(("changed", "first seen", "observed")):
+                self.store.add(db, "network", socket_row(i), self.now, status)
+            for index, changes in enumerate(
+                (
+                    {"rule": "incident"},
+                    {"severity": "high"},
+                    {"direction": "listener"},
+                    {"guest_process": "123"},
+                    {"context": "review"},
+                    {"managed_socket": False},
+                    {"direction": "unknown"},
+                    {"direction": "inbound"},
+                    {"local_port": 80},
+                )
+            ):
+                for i in (22 + 2 * index, 23 + 2 * index):
+                    self.store.add(
+                        db,
+                        "network",
+                        socket_row(i, **changes),
+                        self.now,
+                        "last observed",
+                    )
+            self.store.add(
+                db, "findings", socket_row(0, rule="unsafe"), self.now, "open"
+            )
+            self.store.add(db, "audit", socket_row(0), self.now)
+            storage.compact(db, self.now + 1800)
+        m = self.monitor
+        [row] = m.history(section="network", status="grouped")["items"]
+        self.assertEqual(row["occurrences"], 7)
+        self.assertEqual(
+            m.history(section="network", status="last observed")["total"], 21
+        )
+        self.assertEqual(m.history(section="findings")["total"], 1)
+        # Initial configuration was audited too.
+        self.assertEqual(m.history(section="audit")["total"], 2)
+
+    def test_multiple_pages_isolate_peer_owner_generation_and_bucket(self):
+        with self.store.transaction() as db:
+            for stamp, peer, pid in (
+                (0, "192.0.2.1", 12),
+                (0, "192.0.2.8", 12),
+                (300, "192.0.2.1", 12),
+                (300, "192.0.2.1", 13),
+            ):
+                for i in range(320):
+                    row = socket_row(
+                        i,
+                        endpoint=peer,
+                        pid=pid,
+                        key=f"1234:{pid}:345:TCP:{i+stamp*100+int(peer[-1])*1000}",
+                    )
+                    self.store.add(
+                        db, "network", row, self.now + stamp, "last observed"
+                    )
+            before = self.store.size(db)
+            for i in range(4):
+                storage.compact(db, self.now + 1500 + i * 30)
+            self.assertLess(self.store.size(db), before // 2)
+        groups = self.monitor.history(section="network", status="grouped")["items"]
+        self.assertEqual(sorted(r["occurrences"] for r in groups), [320] * 4)
+        self.assertEqual(
+            self.monitor.history(section="network", status="last observed")["total"], 0
+        )
+
+    def test_inbound_local_traffic_keeps_fixed_port_and_client_ip(self):
+        with self.store.transaction() as db:
+            for i in range(3):
+                row = socket_row(
+                    i,
+                    scope="installation",
+                    direction="inbound",
+                    local_port=3000,
+                    port=40000 + i,
+                )
+                self.store.add(db, "network", row, self.now, "last observed")
+            storage.compact(db, self.now + 2000)
+        [row] = self.monitor.history(section="network", status="grouped")["items"]
+        self.assertNotIn("port", row)
+        self.assertEqual(
+            (row["local_port"], row["endpoint"], row["occurrences"]),
+            (3000, "192.0.2.1", 3),
+        )
+
+    def test_storage_projections_require_sufficient_uninterrupted_evidence(self):
+        policy = self.monitor.policy
+        with self.store.transaction() as db:
+
+            def measure(seconds):
+                return storage.storage(
+                    db, policy, self.store.size(db), self.now + seconds
+                )
+
+            for i in range(12):
+                storage.sample_usage(db, i * MIB, self.now + i * 300)
+            self.assertIsNone(measure(3300)["estimated_days"])
+            storage.sample_usage(db, 12 * MIB, self.now + 3600)
+            value = measure(3600)
+            self.assertEqual(value["state"], "estimating")
+            self.assertEqual(value["growth_bytes_per_day"], 288 * MIB)
+            self.assertAlmostEqual(value["estimated_days"], 500 / 288, places=3)
+            self.assertIsNone(measure(3599)["estimated_days"])
+            self.assertIsNone(measure(5000)["estimated_days"])
+            storage.sample_usage(db, 50 * MIB, self.now + 300)
+            self.assertEqual(measure(300)["measured_seconds"], 0)
+            for i in range(1, 13):
+                storage.sample_usage(db, 50 * MIB, self.now + 300 + i * 300)
+            self.assertEqual(measure(3900)["state"], "stable")
+            self.assertIsNone(measure(3900)["estimated_days"])
+            storage.note_limit(db, self.now + 3900)
+            self.assertEqual(measure(3901)["state"], "limited")
+            self.assertIsNone(measure(3901)["growth_bytes_per_day"])
+
+    def test_measurements_survive_restart_but_not_policy_change_or_gap(self):
+        m = self.monitor
+        now = int(time.time())
+        with self.store.transaction() as db:
+            for i in range(13):
+                storage.sample_usage(db, i * 32768, now - 3600 + i * 300)
+        restarted = self.create()
+        metrics = restarted.overview()["health"]["storage"]
+        self.assertEqual(metrics["estimated_days"], 30)
+        self.assertEqual(metrics["measured_seconds"], 3600)
+        restarted.configure(PRESETS["standard"], "operator")
+        self.assertIsNone(restarted.overview()["health"]["storage"]["estimated_days"])
+        with restarted.store.transaction() as db:
+            storage.sample_usage(db, MIB, self.now)
+            storage.sample_usage(db, 5 * MIB, self.now + 3600)
+            self.assertEqual(
+                storage.storage(db, restarted.policy, 5 * MIB, self.now + 3600)[
+                    "state"
+                ],
+                "measuring",
+            )
+
+    def test_store_pressure_reset_purge_and_disabled_policy(self):
+        m = self.monitor
+        m.configure(
+            PRESETS["standard"].model_copy(update={"profile": "custom", "max_mb": 10}),
+            "operator",
+        )
+        with self.store.transaction() as db:
+            for i in range(1050):
+                self.store.add(
+                    db,
+                    "network",
+                    socket_row(i, summary="x" * 10000),
+                    self.now,
+                    "last observed",
+                )
+            self.store.add(
+                db, "findings", socket_row(4, rule="fixture"), self.now, "open"
+            )
+            self.store.add(db, "audit", socket_row(4), self.now)
+            self.store.prune(db, m.policy, int(time.time()))
+        state = m.overview()["health"]["storage"]
+        self.assertLessEqual(state["used_bytes"], 10 * MIB)
+        self.assertEqual(state["state"], "limited")
+        self.assertEqual(state["oldest_activity"], self.now)
+        self.assertEqual(m.history(section="findings")["total"], 1)
+        self.assertGreaterEqual(m.history(section="audit")["total"], 1)
+        self.assertEqual(
+            self.create().overview()["health"]["storage"]["state"], "limited"
+        )
+        m.action("purge", "operator")
+        state = m.overview()["health"]["storage"]
+        self.assertEqual(state["state"], "measuring")
+        self.assertIsNone(state["oldest_activity"])
+        m.configure(PRESETS["minimal"], "operator")
+        self.assertEqual(m.overview()["health"]["storage"]["state"], "off")
+        m.configure(PRESETS["disabled"], "operator")
+        self.assertEqual(m.overview()["health"]["storage"]["state"], "off")
+
+    def test_rollback_preserves_source_records_and_checkpoint(self):
+        with self.store.transaction() as db:
+            for i in range(8):
+                self.store.add(db, "network", socket_row(i), self.now, "last observed")
+        with (
+            self.assertRaises(sqlite3.OperationalError),
+            self.store.transaction() as db,
+        ):
+            storage.compact(db, self.now + 2000)
+            raise sqlite3.OperationalError
+        self.assertEqual(
+            self.monitor.history(section="network", status="last observed")["total"], 8
+        )
+        with self.store.transaction() as db:
+            storage.compact(db, self.now + 2001)
+        self.assertEqual(
+            self.monitor.history(section="network", status="grouped")["total"], 1
+        )

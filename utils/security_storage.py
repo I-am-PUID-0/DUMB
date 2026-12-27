@@ -1,0 +1,284 @@
+"""Bounded history maintenance inside the monitor's existing SQLite transaction."""
+
+from collections import defaultdict
+import hashlib
+import json
+
+DAY = 86400
+BUCKET = 300
+DETAIL = 900
+PAGE = 512
+WINDOW = 24 * 3600
+MIN_WINDOW = 3600
+ACTIVITY = ("network", "processes", "accounts", "integrity", "files", "posture")
+
+
+def _load(db, key):
+    row = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    if row:
+        try:
+            return json.loads(row[0])
+        except (ValueError, TypeError):
+            pass
+    return None
+
+
+def _save(db, key, value):
+    db.execute(
+        "INSERT OR REPLACE INTO metadata VALUES (?,?)",
+        (key, json.dumps(value, separators=(",", ":"))),
+    )
+
+
+def _identity(record):
+    """Only unflagged short TCP observations; never infer a direction from ports."""
+    try:
+        row = json.loads(record["payload"])
+    except (TypeError, ValueError):
+        return None
+    if (
+        not isinstance(row, dict)
+        or row.get("managed_socket") is not True
+        or row.get("rule")
+        or row.get("context")
+        or row.get("guest_process")
+        or row.get("state") != "ESTABLISHED"
+        or row.get("protocol") not in ("TCP", "TCP6")
+        or row.get("direction") not in ("inbound", "outbound")
+        or record["first_seen"] // BUCKET != record["last_seen"] // BUCKET
+        or record["first_seen"] > record["last_seen"]
+        or not all(
+            row.get(field) is not None
+            for field in (
+                "pid",
+                "start_ticks",
+                "user",
+                "port",
+                "local_port",
+                "endpoint",
+                "local_address",
+                "confidence",
+                "scope",
+            )
+        )
+    ):
+        return None
+    inbound = row["direction"] == "inbound"
+    # Keep external ingress and non-ephemeral client endpoints individually.
+    if any(
+        type(row[k]) is not int or not 1 <= row[k] <= 65535
+        for k in ("port", "local_port")
+    ):
+        return None
+    if (inbound and row["scope"] not in {"installation", "host-local", "guest"}) or row[
+        "port" if inbound else "local_port"
+    ] < 1024:
+        return None
+    # Include boot, PID and start ticks, but not the ephemeral socket inode.
+    parts = record["key"].split(":")
+    if (
+        len(parts) != 5
+        or parts[1:4] != [str(row["pid"]), str(row["start_ticks"]), row["protocol"]]
+        or not parts[0].isdecimal()
+        or int(parts[0]) <= 0
+    ):
+        return None
+    summary = {
+        field: row[field]
+        for field in (
+            "pid",
+            "start_ticks",
+            "user",
+            "endpoint",
+            "local_address",
+            "direction",
+            "protocol",
+            "state",
+            "scope",
+            "confidence",
+        )
+    }
+    fixed = "local_port" if inbound else "port"
+    summary[fixed] = row[fixed]
+    summary["service"] = record["service"]
+    if row.get("infinidysk_native") is True:
+        summary["infinidysk_native"] = True
+    signature = json.dumps(
+        [record["last_seen"] // BUCKET, parts[0], summary], sort_keys=True
+    )
+    key = "group:" + hashlib.sha256(signature.encode()).hexdigest()
+    summary["summary"] = (
+        f"{row['protocol']} {row['direction']} · {row['endpoint']} · {'local' if inbound else 'remote'} port {row[fixed]}"
+    )
+    return key, summary
+
+
+def compact(db, now):
+    """One page per 30 seconds. Recent, current and changed evidence stays exact."""
+    cursor = _load(db, "network_cursor")
+    if (
+        not isinstance(cursor, list)
+        or len(cursor) != 3
+        or not all(type(i) is int and 0 <= i < 2**63 for i in cursor)
+        or now < cursor[0]
+    ):
+        cursor = [0, 0, 0]
+    last, stamp, record_id = cursor
+    if last and now - last < 30:
+        return
+    # Finish whole five-minute buckets only. An indexed seek, not a scan
+    # of all historical sockets on every dashboard poll.
+    until = (now - DETAIL) // BUCKET * BUCKET
+    rows = db.execute(
+        """
+        SELECT id,key,service,first_seen,last_seen,count,payload,severity,rule
+        FROM records WHERE section='network' AND status='last observed'
+          AND (last_seen,id)>(?,?) AND last_seen<?
+        ORDER BY last_seen,id LIMIT ?
+        """,
+        (stamp, record_id, until, PAGE),
+    ).fetchall()
+    groups = defaultdict(list)
+    for row in rows:
+        if row["rule"] or row["severity"] != "info":
+            continue
+        identity = _identity(row)
+        if identity is None:
+            continue
+        key, data = identity
+        groups[key].append((row, data))
+    for key, items in groups.items():
+        prior = db.execute(
+            "SELECT id,first_seen,last_seen,count,payload FROM records WHERE section='network' AND key=? AND status='grouped'",
+            (key,),
+        ).fetchone()
+        if len(items) == 1 and not prior:
+            continue
+        # Do not fold a changed connection, first-seen evidence or a
+        # reappearing observation that has other history under the same key.
+        keep = [
+            r
+            for r, _ in items
+            if not db.execute(
+                "SELECT 1 FROM records WHERE section='network' AND key=? AND id!=? LIMIT 1",
+                (r["key"], r["id"]),
+            ).fetchone()
+        ]
+        if len(keep) + int(prior is not None) < 2:
+            continue
+        data = items[0][1]
+        data["occurrences"] = len(keep) + (
+            json.loads(prior["payload"])["occurrences"] if prior else 0
+        )
+        combined = keep + ([prior] if prior else [])
+        target = prior or keep[0]
+        db.execute(
+            """UPDATE records SET key=?,first_seen=?,last_seen=?,count=?,status='grouped',payload=? WHERE id=?""",
+            (
+                key,
+                min(r["first_seen"] for r in combined),
+                max(r["last_seen"] for r in combined),
+                sum(r["count"] for r in combined),
+                json.dumps(data, separators=(",", ":")),
+                target["id"],
+            ),
+        )
+        db.executemany(
+            "DELETE FROM records WHERE id=? AND section='network' AND status='last observed'",
+            [(r["id"],) for r in keep if r["id"] != target["id"]],
+        )
+    if rows:
+        stamp, record_id = rows[-1]["last_seen"], rows[-1]["id"]
+    _save(db, "network_cursor", [now, stamp, record_id])
+
+
+def reset(db):
+    db.execute(
+        "DELETE FROM metadata WHERE key IN ('network_cursor','usage_samples','usage_limit')"
+    )
+
+
+def note_limit(db, now):
+    """Do not mistake discarded evidence for low growth."""
+    db.execute("DELETE FROM metadata WHERE key='usage_samples'")
+    _save(db, "usage_limit", now)
+
+
+def _samples(db):
+    data = _load(db, "usage_samples")
+    if not isinstance(data, list) or len(data) > WINDOW // BUCKET + 1:
+        return []
+    if any(
+        not isinstance(r, list)
+        or len(r) != 2
+        or not all(type(i) is int and 0 <= i < 2**63 for i in r)
+        for r in data
+    ):
+        return []
+    if any(not BUCKET <= b[0] - a[0] <= 2 * BUCKET for a, b in zip(data, data[1:])):
+        return []
+    return data
+
+
+def sample_usage(db, used, now):
+    """Keep at most a day of five-minute measurements, including across restart."""
+    samples = _samples(db)
+    if samples and (now < samples[-1][0] or now - samples[-1][0] > 2 * BUCKET):
+        samples = []
+    if samples and now - samples[-1][0] < BUCKET:
+        return
+    _save(
+        db,
+        "usage_samples",
+        [s for s in samples if now - s[0] <= WINDOW] + [[now, used]],
+    )
+
+
+def storage(db, policy, used, now):
+    """Net database growth is a planning estimate, never a duration guarantee."""
+    oldest = min(
+        (
+            t
+            for (t,) in (
+                db.execute(
+                    "SELECT min(last_seen) FROM records WHERE section=?", (section,)
+                ).fetchone()
+                for section in ACTIVITY
+            )
+            if t is not None
+        ),
+        default=None,
+    )
+    budget = policy.max_mb * 1024 * 1024
+    result = dict(
+        used_bytes=used,
+        budget_bytes=budget,
+        history_days=policy.history_days,
+        oldest_activity=oldest,
+        growth_bytes_per_day=None,
+        estimated_days=None,
+        measured_seconds=0,
+        state="measuring",
+    )
+    if not policy.enabled or not policy.history_days:
+        return dict(result, state="off")
+    limited = _load(db, "usage_limit")
+    if used >= budget or (type(limited) is int and 0 <= now - limited < MIN_WINDOW):
+        return dict(result, state="limited")
+    samples = _samples(db)
+    if not samples or not 0 <= now - samples[-1][0] <= 2 * BUCKET:
+        return result
+    duration = samples[-1][0] - samples[0][0]
+    result["measured_seconds"] = duration
+    if duration < MIN_WINDOW:
+        return result
+    growth = samples[-1][1] - samples[0][1]
+    if growth < 65536:
+        return dict(result, state="stable")
+    daily = round(growth * DAY / duration)
+    return dict(
+        result,
+        state="estimating",
+        growth_bytes_per_day=daily,
+        estimated_days=min(policy.history_days, budget / daily),
+    )

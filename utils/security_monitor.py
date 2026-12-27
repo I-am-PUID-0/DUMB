@@ -7,6 +7,7 @@ import os
 from threading import Event, Lock, RLock, Thread
 import time
 
+from utils import security_storage
 from utils.security_audit import audit_row
 from uuid import uuid4
 from utils.security_bursts import burst_events
@@ -575,6 +576,10 @@ class Monitor:
                     else:
                         self._flag(db, event, now, notices)
                 failures = self._flush(db, notices, policy)
+                if policy.history_days and "network" in result and policy.network_sec:
+                    security_storage.compact(db, now)
+                if policy.history_days:
+                    security_storage.sample_usage(db, self.store.size(db), now)
                 self._expire(db, now, bool(result) or bool(self.queue))
             self._committed(failures)
             if result.get("integrity"):
@@ -792,6 +797,9 @@ class Monitor:
                 with self.admission(), self.store.transaction() as db:
                     self._expire(db, int(time.time()))
                     health["size_bytes"] = self.store.size(db)
+                    health["storage"] = security_storage.storage(
+                        db, self.policy, health["size_bytes"], int(time.time())
+                    )
                     counts.update(
                         dict(
                             db.execute(

@@ -831,6 +831,10 @@ class Inventory:
             )
             if "guest_process" in process:
                 row["guest_process"] = process["guest_process"]
+            # Retention may only group routine records with affirmative
+            # managed process evidence. Older rows never gain this marker.
+            if process["ownership"] == "managed" and not process.get("rule"):
+                row["managed_socket"] = True
             owner = owners.get(pid)
             if owner == "infinidysk":
                 row["infinidysk_native"] = True
