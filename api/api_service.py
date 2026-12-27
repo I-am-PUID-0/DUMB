@@ -27,6 +27,7 @@ from api.routers.security import security_router, start_monitor
 from api.routers.external_connections import external_connections_router
 from api.routers.external_mappings import external_mappings_router
 from utils.security_audit import audit_request
+from api.routers.external_edits import edit_router
 from api.routers.cleanuparr import cleanuparr_router
 from api.routers.infinidysk_v2 import infinidysk_v2_router
 from api.routers.backup_storage import backup_storage_router
@@ -295,6 +296,11 @@ def create_app() -> FastAPI:
         tags=["External connections"],
     )
     app.include_router(security_router, prefix="/security", tags=["Security"])
+    app.include_router(
+        edit_router,
+        prefix="/process/external-connections",
+        tags=["External connection edits"],
+    )
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])
     app.include_router(

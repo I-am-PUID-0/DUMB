@@ -240,6 +240,32 @@ def _merge_inputs(saved, edits, fields):
     return merged
 
 
+def _unsafe_external_metadata(store, plan_id, previous, current):
+    """Check the selected plan and both sides of an edit before losing a key."""
+    from utils.external_metadata import contains_secret
+
+    try:
+        plan = store.read("plan", plan_id)
+        published = plan["values"].get("setup::external_arrs", [])
+        if plan["plan_id"] != plan_id or any(
+            not isinstance(rows, list) or len(rows) > 32
+            for rows in (previous, current, published)
+        ):
+            return True
+        keys = [row["api_key"] for row in (*previous, *current) if row.get("api_key")]
+        metadata = (
+            row.get(name)
+            for row in (*previous, *current, *published)
+            for name in ("id", "label", "url", "service_key")
+        )
+        return any(not isinstance(key, str) for key in keys) or contains_secret(
+            metadata, keys
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        # Unreadable history must not stop setup or reveal private input data.
+        return True
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -809,6 +835,22 @@ class SetupCoordinator:
             bind_action_fields(current)
             self.store.write("run", identifier, current)
 
+    def _replace_inputs(self, plan_id, private, previous_external):
+        # The caller owns the state lock. Commit a sticky private refusal with
+        # the replacement, even if publishing the corresponding run later fails.
+        current = private["payload"]["arrangement"]["values"].get(
+            "setup::external_arrs", []
+        )
+        if (
+            previous_external != current
+            and private.get("external_metadata_unsafe") is not True
+            and _unsafe_external_metadata(
+                self.store, plan_id, previous_external, current
+            )
+        ):
+            private["external_metadata_unsafe"] = True
+        self.store.write("inputs", plan_id, private)
+
     def operate(self, identifier, operation, *, action_id=None, values=None):
         operation_consents = {}
         if operation not in {
@@ -977,13 +1019,16 @@ class SetupCoordinator:
                                 for key in edits
                                 if saved.get(key) != merged.get(key)
                             }
+                            previous_external = saved.get("setup::external_arrs", [])
                             saved.clear()
                             saved.update(merged)
                             refresh_external_resources(record, private["payload"])
                             refresh_link_actions(
                                 record, private["payload"], self.configuration()
                             )
-                            self.store.write("inputs", record["plan_id"], private)
+                            self._replace_inputs(
+                                record["plan_id"], private, previous_external
+                            )
                             record["values"] = public_values(saved, schema)
                             record["revision"] = record.get("revision", 1) + 1
                             refresh_requirements(record, private["payload"])
@@ -1237,6 +1282,7 @@ class SetupCoordinator:
                 .setdefault("arrangement", {})
                 .setdefault("values", {})
             )
+            previous_external = values.get("setup::external_arrs", [])
             values.update(copy.deepcopy(minted))
             for key in _transient_keys(fields):
                 values.pop(key, None)
@@ -1252,7 +1298,7 @@ class SetupCoordinator:
             ):
                 for key in clear:
                     values.pop(key, None)
-            self.store.write("inputs", record["plan_id"], private)
+            self._replace_inputs(record["plan_id"], private, previous_external)
             record["values"] = public_values(values, fields)
             self.store.write("run", identifier, record)
             return copy.deepcopy(private["payload"])

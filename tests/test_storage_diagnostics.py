@@ -241,3 +241,82 @@ class StorageDiagnosticsTests(unittest.TestCase):
         self.assertTrue(result.cleanup_complete)
         self.assertEqual(result.source.readback, "verified")
         self.assertEqual(list(self.src.iterdir()), [])
+
+    def test_cleanup_is_incomplete_if_either_storage_parent_cannot_sync(self):
+        sync = os.fsync
+        for failed in (self.src, self.dst):
+            parents = {self.src.stat().st_ino, self.dst.stat().st_ino}
+            seen = set()
+
+            def fail_sync(fd):
+                info = os.fstat(fd)
+                if info.st_ino in parents:
+                    seen.add(info.st_ino)
+                    if info.st_ino == failed.stat().st_ino:
+                        raise OSError(errno.EIO, "fixture")
+                return sync(fd)
+
+            with patch("os.fsync", side_effect=fail_sync):
+                result = self.probe(active=True)
+            self.assertFalse(result.cleanup_complete)
+            self.assertEqual(seen, parents)
+            self.assertFalse(list(self.src.iterdir()))
+            self.assertEqual(list(self.dst.iterdir()), [self.existing])
+
+    def test_both_directories_are_pinned_before_the_first_write(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        self.dst.rename(self.base / "previous")
+        self.dst.mkdir()
+        with (
+            patch("os.mkdir", side_effect=AssertionError),
+            self.assertRaises(ValueError),
+        ):
+            measure(
+                self.data,
+                CONTROLLER,
+                "client",
+                "media",
+                allow_write=True,
+                _approved_roots=approved,
+            )
+        self.assertFalse(list(self.src.iterdir()))
+        self.assertFalse(list(self.dst.iterdir()))
+
+    def test_reused_root_inode_with_changed_ctime_cannot_authorize_marker(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        self.dst.rename(self.base / "old")
+        self.dst.mkdir()
+        # Simulate inode reuse in an otherwise unchanged lineage.
+        replacement = self.dst.stat()
+        approved[1][-1][:2] = [replacement.st_dev, replacement.st_ino]
+        self.assertEqual(len(approved[1][-1]), 3)
+        approved[1][-1][2] = replacement.st_ctime_ns - 1
+        with self.assertRaises(ValueError):
+            measure(
+                self.data,
+                CONTROLLER,
+                "client",
+                "media",
+                allow_write=True,
+                _approved_roots=approved,
+            )
+
+    def test_read_only_identity_ignores_content_change_but_not_root_replacement(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        approved[0][-1][2] -= 1
+        self.assertEqual(
+            measure(
+                self.data, CONTROLLER, "client", "media", _approved_roots=approved
+            ).source.directory,
+            "verified",
+        )
+        self.dst.rename(self.base / "prior")
+        self.dst.mkdir()
+        with self.assertRaises(ValueError):
+            measure(self.data, CONTROLLER, "client", "media", _approved_roots=approved)

@@ -1,0 +1,194 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_notice_preferences_api import AsgiClient
+from utils.external_credentials import CredentialStore, ExternalAccess, CredentialError
+from utils.external_registry import ExternalRegistry
+
+
+class EditTests(unittest.TestCase):
+    def test_edits_in_isolated_interpreter(self):
+        run = subprocess.run(
+            [sys.executable, "-B", "-m", "tests.test_external_edits"],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+
+if __name__ == "__main__":
+    from fastapi import FastAPI
+    from api.routers import external_edits as edits
+    from utils import external_connection_policy as policy
+
+    class Cases(unittest.TestCase):
+        def setUp(self):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            self.root = Path(tmp.name)
+            for folder in ("credentials", "registry"):
+                (self.root / folder).mkdir(mode=0o700)
+            access = self.root / "access.json"
+            access.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "manage": ["local:manager", "local:other"],
+                        "inspect": ["local:reader"],
+                    }
+                )
+            )
+            access.chmod(0o600)
+            self.enterContext(patch.object(policy, "ROOT", self.root))
+            self.enterContext(patch.object(policy, "check_storage"))
+            self.manager = ExternalAccess(True, True, True, True)
+            self.app = FastAPI()
+            self.app.include_router(edits.edit_router)
+            self.actor = "local:manager"
+            self.app.dependency_overrides[edits._principal] = lambda: self.actor
+            self.client = AsgiClient(self.app)
+            self.registry = ExternalRegistry(self.root / "registry")
+            self.keys = CredentialStore(self.root / "credentials")
+            self.row = self.registry.register(
+                "radarr", "Movies", "https://old.example.org"
+            )
+            self.keys.create(self.manager, self.row.id, self.row.revision, "old-marker")
+            self.body = {"label": "Renamed", "api_key": "fresh-marker"}
+            self.probe = self.enterContext(
+                patch.object(edits, "_inspect", return_value=("6.0", 3, b"observation"))
+            )
+
+        def call(self, path, body, expected=200, *, revision=True):
+            headers = {"If-Match": '"' + self.row.revision + '"'} if revision else {}
+            result = self.client.post(
+                "/" + self.row.id + path, json=body, headers=headers
+            )
+            self.assertEqual(result.status_code, expected, result.text)
+            self.assertNotIn("marker", result.text)
+            self.assertNotIn("example.org", result.text)
+            self.assertIn("no-store", result.headers["cache-control"])
+            return result.json()
+
+        def preview(self):
+            return {
+                **self.body,
+                "consent": True,
+                "confirmation": self.call("/edit/preview", self.body)["confirmation"],
+            }
+
+        def test_retest_then_rename_preserves_private_key(self):
+            before = next(self.root.rglob("credential.json")).read_bytes()
+            self.assertEqual(self.call("/test", {})["version"], "6.0")
+            self.assertEqual(
+                before, next(self.root.rglob("credential.json")).read_bytes()
+            )
+            self.body.pop("api_key")
+            updated = self.call("/edit/confirm", self.preview())
+            self.assertEqual(updated["id"], self.row.id)
+            self.assertNotEqual(updated["revision"], self.row.revision)
+            self.call("/test", {}, 412)
+            self.assertFalse(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+            self.row = self.registry.list()[0]
+            self.call("/test", {})
+            self.assertEqual(self.probe.call_args.args[0].api_key, "old-marker")
+
+        def test_new_destination_never_receives_old_secret(self):
+            self.call(
+                "/edit/preview",
+                {"label": "New", "url": "https://other.example.org"},
+                422,
+            )
+            self.call("/edit/preview", {"label": "New", "verify_tls": False}, 422)
+            self.probe.assert_not_called()
+            self.body.update(
+                url="https://other.example.org", allow_private=False, verify_tls=True
+            )
+            review = self.preview()
+            self.call("/edit/confirm", {**review, "label": "altered"}, 409)
+            self.call("/edit/confirm", {**review, "consent": False}, 422)
+            self.actor = "local:other"
+            self.call("/edit/confirm", review, 409)
+            self.actor = "local:manager"
+            self.call("/edit/confirm", review)
+            self.call("/edit/confirm", review, 412)
+            for call in self.probe.call_args_list:
+                self.assertEqual(call.args[0].api_key, "fresh-marker")
+            self.assertEqual(self.registry.list()[0].url, self.body["url"])
+
+        def test_denied_absent_or_referenced_do_not_probe(self):
+            self.actor = "local:reader"
+            with patch.object(ExternalRegistry, "list", side_effect=AssertionError):
+                self.call("/test", {}, 403)
+            self.actor = "local:manager"
+            self.call("/test", {}, 428, revision=False)
+            with patch.object(edits, "references", return_value=True):
+                self.call("/edit/preview", self.body, 409)
+            self.probe.assert_not_called()
+
+        def test_duplicate_target_refuses_changes(self):
+            self.registry.register("radarr", "Other", "https://other.example.org")
+            self.body.update(
+                url="https://other.example.org/", allow_private=False, verify_tls=True
+            )
+            self.call("/edit/confirm", self.preview(), 409)
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+
+        def test_missing_key_can_be_replaced_but_tombstone_cannot(self):
+            next(self.root.rglob("credential.json")).unlink()
+            self.call("/test", {}, 502)
+            result = self.call("/edit/confirm", self.preview())
+            self.row = self.registry.list()[0]
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, result["revision"])
+            )
+            self.keys.revoke(self.manager, self.row.id, self.row.revision)
+            self.call("/edit/confirm", self.preview(), 503)
+            self.assertFalse(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+
+        def test_failed_publication_restores_previous_key_and_record(self):
+            review = self.preview()
+            original = os.replace
+
+            def replace(src, dst, **kwargs):
+                if dst == "external-instances.json":
+                    raise OSError("private-marker")
+                return original(src, dst, **kwargs)
+
+            with patch("os.replace", side_effect=replace):
+                self.call("/edit/confirm", review, 503)
+            self.assertEqual(self.registry.list(), (self.row,))
+            seen = []
+            self.keys.use(self.manager, self.row.id, self.row.revision, seen.append)
+            self.assertEqual(seen, ["old-marker"])
+
+        def test_crash_after_staging_requires_fresh_verification(self):
+            self.keys.stage_edit(
+                self.manager, self.row.id, self.row.revision, "b" * 32, "unpublished"
+            )
+            with self.assertRaises(CredentialError):
+                self.keys.use(self.manager, self.row.id, self.row.revision, self.fail)
+            self.call("/test", {}, 502)
+            self.call("/edit/confirm", self.preview())
+            updated = self.registry.list()[0]
+            seen = []
+            self.keys.use(self.manager, updated.id, updated.revision, seen.append)
+            self.assertEqual(seen, ["fresh-marker"])
+
+    result = unittest.TextTestRunner().run(
+        unittest.defaultTestLoader.loadTestsFromTestCase(Cases)
+    )
+    sys.exit(not result.wasSuccessful())

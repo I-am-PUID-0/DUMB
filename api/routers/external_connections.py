@@ -16,6 +16,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from utils import external_connection_policy as policy
 from utils.external_activity import activity, ViewUnavailable, StaleView
+from utils.external_families import (
+    ARR_ACTIVITY,
+    FAMILIES,
+    CredentialTooLong,
+    form_secret,
+)
 from utils.external_mapping_policy import declarations, references
 from utils.backup_storage import BackupStorageError
 from utils.external_credentials import (
@@ -157,7 +163,7 @@ def _principal(
 
 class ConnectionInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    service_key: str = Field(pattern="^(radarr|sonarr)$")
+    service_key: str = Field(max_length=32)
     label: str = Field(min_length=1, max_length=120, repr=False)
     url: str = Field(min_length=1, max_length=2048, repr=False)
     api_key: SecretStr = Field(min_length=1, max_length=8192, repr=False)
@@ -165,6 +171,16 @@ class ConnectionInput(BaseModel):
     verify_tls: bool = True
 
     def candidate(self):
+        if self.service_key not in FAMILIES:
+            raise HTTPException(422, "Unsupported application.")
+        try:
+            key = form_secret(
+                self.service_key, self.api_key.get_secret_value(), self.label
+            )
+        except CredentialTooLong:
+            raise HTTPException(422, "Credential is too long after encoding.") from None
+        except ValueError:
+            raise HTTPException(422, "Invalid credentials.") from None
         # The label is visible to inspectors; never copy a key or endpoint into it.
         try:
             host = urlsplit(self.url).hostname
@@ -184,7 +200,7 @@ class ConnectionInput(BaseModel):
             self.service_key,
             self.label,
             self.url,
-            self.api_key.get_secret_value(),
+            key,
             self.allow_private,
             self.verify_tls,
         )
@@ -218,7 +234,7 @@ def _authorized(principal, *, write=True):
 
 
 @external_connections_router.get("")
-def inventory(principal=Depends(_principal)):
+def inventory(request: Request, principal=Depends(_principal)):
     with _authorized(principal, write=False) as (access, _, _):
         return {
             "can_manage": access.manage,
@@ -232,6 +248,8 @@ def inventory(principal=Depends(_principal)):
                     "label": row.label,
                 }
                 for row in ExternalRegistry(policy.ROOT / "registry").list()
+                if row.service_key in ARR_ACTIVITY
+                or request.headers.getlist("x-dumb-inventory") == ["2"]
             ],
         }
 

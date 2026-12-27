@@ -17,6 +17,7 @@ from utils.external_integrations import (
 )
 from utils.external_mapping_policy import choices, declarations
 from utils.external_registry import ExternalRegistry
+from utils.external_families import ARR_ACTIVITY
 from utils.service_instances import Provider, ServiceInstance
 from utils.shared_storage import StorageError
 from utils.storage_mapping import StorageBinding, StorageMappings
@@ -61,6 +62,8 @@ def _mapping(request, principal, service_id, *, write):
             ),
             None,
         )
+        if row is not None and row.service_key not in ARR_ACTIVITY:
+            raise HTTPException(409, "Unsupported mapping provider.")
         if row is None or tags != ['"' + row.revision + '"']:
             raise HTTPException(412, "Refresh the selected connection.")
         try:

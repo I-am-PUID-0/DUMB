@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from utils import external_transfer as transfer
-from utils.external_credentials import ExternalAccess, AccessDenied
+from utils.external_credentials import ExternalAccess, AccessDenied, CredentialStore
 from utils.external_registry import ExternalRegistry
 
 
@@ -20,13 +20,23 @@ class TransferTests(unittest.TestCase):
         self.store = ExternalRegistry(self.base)
         self.manager = ExternalAccess(True, True, manage=True)
         self.password = "example transfer passphrase"
+        private = self.base / "keys"
+        private.mkdir(mode=0o700)
+        self.credentials = CredentialStore(private)
 
     def test_authenticated_archive_has_only_reviewable_definitions(self):
         row = self.store.register(
             "sonarr", "Series", "https://media.example.org/tv", allow_private=True
         )
-        first = transfer.export_definitions(self.manager, self.store, self.password)
-        second = transfer.export_definitions(self.manager, self.store, self.password)
+        self.credentials.create(
+            self.manager, row.id, row.revision, "fixture-access-value"
+        )
+        first = transfer.export_definitions(
+            self.manager, self.store, self.password, credentials=self.credentials
+        )
+        second = transfer.export_definitions(
+            self.manager, self.store, self.password, credentials=self.credentials
+        )
         self.assertNotEqual(first, second)
         self.assertNotIn("example.org", first)
         with patch("socket.getaddrinfo", side_effect=AssertionError):
@@ -53,6 +63,40 @@ class TransferTests(unittest.TestCase):
                 transfer.restore_definitions(self.manager, archive, passphrase)
             self.assertIsNone(failure.exception.__context__)
 
+    def test_export_refuses_unverifiable_or_credential_bearing_destinations(self):
+        from utils.external_families import form_secret
+
+        first = self.store.register(
+            "radarr", "Films", "https://movies.example.org/Ex%50osed-key"
+        )
+        other = self.store.register(
+            "qbittorrent", "Downloads", "https://downloader.example.org"
+        )
+        self.credentials.create(self.manager, first.id, first.revision, "separate-key")
+        with patch.object(transfer, "_cipher", side_effect=AssertionError):
+            with self.assertRaises(transfer.TransferError):
+                transfer.export_definitions(
+                    self.manager,
+                    self.store,
+                    self.password,
+                    credentials=self.credentials,
+                )
+            key = form_secret(
+                "qbittorrent",
+                json.dumps({"username": "reader", "password": "exposed-key"}),
+                "Downloads",
+            )
+            self.credentials.create(self.manager, other.id, other.revision, key)
+            with self.assertRaises(transfer.TransferError) as refused:
+                transfer.export_definitions(
+                    self.manager,
+                    self.store,
+                    self.password,
+                    credentials=self.credentials,
+                )
+            self.assertNotIn("exposed-key", str(refused.exception))
+            self.assertIsNone(refused.exception.__context__)
+
     def test_denial_before_store_and_passphrase_processing(self):
         user = ExternalAccess(True, True, inspect=True)
         with (
@@ -60,7 +104,9 @@ class TransferTests(unittest.TestCase):
             patch.object(transfer, "_cipher", side_effect=AssertionError),
         ):
             with self.assertRaises(AccessDenied):
-                transfer.export_definitions(user, self.store, self.password)
+                transfer.export_definitions(
+                    user, self.store, self.password, credentials=self.credentials
+                )
             with self.assertRaises(AccessDenied):
                 transfer.restore_definitions(user, "abc", self.password)
             with self.assertRaises(AccessDenied):
@@ -241,7 +287,10 @@ class TransferTests(unittest.TestCase):
                 with self.assertRaises(transfer.TransferError):
                     review()
                 first[field] = previous
-            for hidden in ("th%69rd-key", "%74%68%69%72%64%2d%6b%65%79"):
+            first["url"] = "https://THIRD-KEY.example.org"
+            with self.assertRaises(transfer.TransferError):
+                review()
+            for hidden in ("th%69rd-key", "%74%68%69%72%64%2d%6b%65%79", "ThiRd%2DKey"):
                 first["url"] = "https://movies.example.org/" + hidden
                 with self.assertRaises(transfer.TransferError):
                     review()
@@ -255,6 +304,35 @@ class TransferTests(unittest.TestCase):
             second["url"] = first["url"] + "/"
             with self.assertRaises(transfer.TransferError):
                 review()
+
+    def test_redacted_entries_do_not_hide_other_connections(self):
+        directory = self.base / ".dumb-setup"
+        plan = "d" * 32
+        movie = dict(
+            id="movies",
+            url="https://media.example.org",
+            service_key="radarr",
+            label="media.example.org",
+        )
+        for invalid in (
+            {"url": "https://series.example.org/#/queue"},
+            {"url": "https://series.example.org/?query=private"},
+            {"label": "See https://series.example.org/?token=private"},
+        ):
+            other = {
+                "id": "two",
+                "url": "https://series.example.org",
+                "service_key": "sonarr",
+                **invalid,
+            }
+            payload = {
+                "arrangement": {"values": {"setup::external_arrs": [movie, other]}}
+            }
+            self.publish(directory, plan, payload)
+            with patch.object(transfer, "SETUP_DIRECTORY", directory):
+                offered, unavailable = transfer.setup_definitions(self.manager, plan)
+            self.assertEqual(unavailable, 1)
+            self.assertEqual([item["label"] for item in offered], ["movies"])
 
     def test_asgi_contract(self):
         run = subprocess.run(
@@ -352,12 +430,22 @@ if __name__ == "__main__":
         # A real, valid archive can exceed the generic connection request cap.
         registry = ExternalRegistry(root / "registry")
         for index in range(32):
-            registry.register(
+            row = registry.register(
                 "sonarr",
                 f"Series {index}",
                 f"https://archive{index}.example.org/" + "x" * 1980,
             )
+            manager = ExternalAccess(True, True, manage=True)
+            CredentialStore(root / "credentials").create(
+                manager, row.id, row.revision, "unique-fixture-key"
+            )
         archive = post("/export", json=body).json()["archive"]
+        CredentialStore(root / "credentials").ensure_revoked(
+            manager, row.id, row.revision
+        )
+        blocked = post("/export", json=body)
+        assert blocked.status_code == 409 and "archive" not in blocked.json()
+        assert "unique-fixture-key" not in blocked.text
         assert 32768 < len(archive) < transfer.MAX_ARCHIVE
         restored = post("/restore", json={**body, "archive": archive})
         assert restored.status_code == 200

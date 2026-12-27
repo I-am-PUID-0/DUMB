@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from api.routers.external_connections import PrivateRoute, _authorized, _principal
 from utils import external_connection_policy as policy
+from utils.external_credentials import CredentialStore
 from utils.external_registry import ExternalRegistry
 from utils.external_transfer import (
     MAX_ARCHIVE,
@@ -72,11 +73,19 @@ class SetupInput(BaseModel):
 def export(body: BackupInput, credentials: Bearer):
     with _review(credentials) as access:
         registry = ExternalRegistry(policy.ROOT / "registry")
-        return {
-            "archive": export_definitions(
-                access, registry, body.passphrase.get_secret_value()
-            )
-        }
+        try:
+            return {
+                "archive": export_definitions(
+                    access,
+                    registry,
+                    body.passphrase.get_secret_value(),
+                    credentials=CredentialStore(policy.ROOT / "credentials"),
+                )
+            }
+        except TransferError:
+            raise HTTPException(
+                409, "Check saved addresses and credentials before exporting."
+            ) from None
 
 
 @transfer_router.post("/restore")

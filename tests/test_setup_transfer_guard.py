@@ -1,0 +1,156 @@
+"""Setup may rotate external keys without making unsafe definitions portable."""
+
+from copy import deepcopy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests.test_arrangement_extended_contract import DEFAULTS
+from utils import external_transfer as transfer
+from utils.arrangement_state import SetupCoordinator
+from utils.external_credentials import ExternalAccess
+
+EXTERNAL = "setup::external_arrs"
+FLAG = "external_metadata_unsafe"
+OLD_KEY = "Original-Fixture-Token"
+
+
+class SetupTransferGuardTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name) / ".dumb-setup"
+        self.enterContext(patch.object(transfer, "SETUP_DIRECTORY", folder))
+        self.manager = ExternalAccess(
+            auth_enabled=True, session_valid=True, manage=True
+        )
+        self.setup = SetupCoordinator(
+            folder,
+            configuration=lambda: DEFAULTS,
+            defaults=lambda: DEFAULTS,
+            start_services=lambda *_: None,
+            inspect_action=lambda *_: {
+                "execution": "already_present",
+                "verification": "passed",
+            },
+            autostart=False,
+        )
+        self.addCleanup(self.setup.shutdown)
+        self.store = self.setup.store
+        self.entries = [
+            dict(
+                id="movies",
+                service_key="radarr",
+                url="https://movies.example.org",
+                api_key="another-fixture-key",
+            ),
+            dict(
+                id="shows",
+                service_key="sonarr",
+                url="https://shows.example.org",
+                api_key=OLD_KEY,
+            ),
+        ]
+
+    def start(self):
+        plan = self.setup.plan(
+            {
+                "core_services": [{"name": "radarr", "instance_name": "Local"}],
+                "arrangement": {"values": {EXTERNAL: deepcopy(self.entries)}},
+            }
+        )
+        self.plan = plan["plan_id"]
+        self.run = self.setup.start(self.plan, "fixture-request")["run_id"]
+        self.setup.run_pending(self.run)
+
+    def edit(self, key):
+        self.entries[1]["api_key"] = key
+        self.setup.operate(
+            self.run, "recheck", values={EXTERNAL: deepcopy(self.entries)}
+        )
+        self.setup.run_pending(self.run)
+
+    def assert_blocked(self, key):
+        private = self.store.read("inputs", self.plan)
+        self.assertEqual(set(private), {"payload", FLAG})
+        self.assertIs(private[FLAG], True)
+        self.assertEqual(
+            private["payload"]["arrangement"]["values"][EXTERNAL][1]["api_key"], key
+        )
+        self.assertNotIn(FLAG, repr(self.setup.get_run(self.run)))
+        self.assertNotIn(FLAG, repr(self.setup.get_plan(self.plan)))
+        with self.assertRaises(transfer.TransferError):
+            transfer.setup_definitions(self.manager, self.plan)
+
+    def test_prior_key_keeps_an_encoded_cross_entry_url_ineligible(self):
+        self.entries[0]["url"] += "/%4FrIgInAl-FiXtUrE-token"
+        self.start()
+        with self.assertRaises(transfer.TransferError):
+            transfer.setup_definitions(self.manager, self.plan)
+        self.edit("first-replacement")
+        self.assert_blocked("first-replacement")
+        self.edit("second-replacement")
+        self.assert_blocked("second-replacement")
+
+    def test_temporarily_edited_metadata_cannot_hide_a_later_key(self):
+        self.entries[0]["label"] = "Movies intermediate-key"
+        self.start()
+        self.entries[0]["label"] = "Renamed"
+        self.edit(OLD_KEY)
+        self.edit("intermediate-key")
+        self.edit("final-replacement")
+        self.entries[0]["label"] = "Movies intermediate-key"
+        self.edit("final-replacement")
+        self.assert_blocked("final-replacement")
+
+    def test_unrelated_metadata_remains_adoptable_after_rotation(self):
+        self.start()
+        original = transfer.setup_definitions(self.manager, self.plan)
+        self.assertEqual(len(original[0]), 2)
+        self.edit("first-replacement")
+        private = self.store.read("inputs", self.plan)
+        self.assertNotIn(OLD_KEY, repr(private))
+        self.assertFalse(private.get(FLAG))
+        self.assertEqual(transfer.setup_definitions(self.manager, self.plan), original)
+
+    def test_legacy_inputs_and_interrupted_publication_keep_the_guard(self):
+        self.entries[0]["label"] = "Movies " + OLD_KEY.upper()
+        self.start()
+        with self.store.state_lock():
+            private = self.store.read("inputs", self.plan)
+            self.store.write("inputs", self.plan, {"payload": private["payload"]})
+        write = self.store.write
+
+        def interrupt(kind, identifier, value):
+            if kind == "run":
+                raise OSError("simulated interruption")
+            write(kind, identifier, value)
+
+        with (
+            patch.object(self.store, "write", side_effect=interrupt),
+            self.assertRaises(OSError),
+        ):
+            self.edit("replacement")
+        self.assert_blocked("replacement")
+
+    def test_callback_rotation_does_not_forget_the_published_definition(self):
+        self.entries[0]["label"] = "Movies " + OLD_KEY
+        self.start()
+        private = self.store.read("inputs", self.plan)
+        self.entries[1]["api_key"] = "minted-replacement"
+        self.setup._consume_private(
+            self.run,
+            {"_private_values": {EXTERNAL: self.entries}},
+            private["payload"],
+        )
+        self.assert_blocked("minted-replacement")
+
+    def test_unreadable_prior_metadata_does_not_block_setup(self):
+        self.start()
+        with self.store.state_lock():
+            self.store.write(
+                "plan", self.plan, {"plan_id": self.plan, "values": {EXTERNAL: [None]}}
+            )
+        self.edit("replacement")
+        self.assert_blocked("replacement")

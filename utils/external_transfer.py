@@ -9,13 +9,16 @@ import base64
 import json
 import secrets
 from pathlib import Path
-from urllib.parse import unquote_to_bytes
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
+from utils.external_credentials import CredentialError
+from utils.external_families import _credentials
+from utils.external_metadata import contains_secret
 from utils.external_registry import InvalidRegistration, validate_registration
 
 SETUP_DIRECTORY = Path("/config/.dumb-setup")
@@ -49,9 +52,32 @@ def _validated(definitions):
     return definitions
 
 
-def export_definitions(access, registry, passphrase):
+def _check_retained(access, credentials, row, values):
+    # Existing records predate exports. Do not assume their proxy paths or
+    # labels are safe just because the credential field itself is excluded.
+    def validate(key):
+        secrets_to_check = [key]
+        if row.service_key == "qbittorrent":
+            raw = base64.b64decode(key, altchars=b"-_", validate=True).decode()
+            secrets_to_check.append(_credentials(raw, row.label)["password"])
+        if contains_secret(values, secrets_to_check):
+            raise ValueError
+
+    try:
+        credentials.use(access, row.id, row.revision, validate)
+        return
+    except (CredentialError, OSError):
+        pass
+    raise TransferError("Check saved addresses and credentials before exporting.")
+
+
+def export_definitions(access, registry, passphrase, *, credentials):
     access.require_manage()
-    rows = [{name: getattr(row, name) for name in _FIELDS} for row in registry.list()]
+    instances = registry.list()
+    values = [text for row in instances for text in (row.label, row.url)]
+    for row in instances:
+        _check_retained(access, credentials, row, values)
+    rows = [{name: getattr(row, name) for name in _FIELDS} for row in instances]
     raw = json.dumps(
         _validated(rows), sort_keys=True, ensure_ascii=False, separators=(",", ":")
     ).encode()
@@ -107,6 +133,8 @@ def setup_definitions(access, plan_id):
     finally:
         store.close()
     try:
+        if record.get("external_metadata_unsafe", False) is not False:
+            raise ValueError
         sources = rows(record["payload"])
         # A run may update private inputs under an existing plan ID. Only
         # offer metadata from the immutable plan the operator selected.
@@ -121,17 +149,23 @@ def setup_definitions(access, plan_id):
             raise ValueError
         definitions = []
         for row, approved in zip(sources, published, strict=True):
-            if any(row.get(name) != approved.get(name) for name in ("id", *_FIELDS)):
+            if any(
+                row.get(name) != approved.get(name) for name in ("id", "service_key")
+            ):
+                raise ValueError
+            # Setup intentionally redacts URL-like private content in public
+            # fields. Do not substitute the private value for that placeholder.
+            if "[configured URL]" in (approved.get("url"), approved.get("label")):
+                continue
+            if any(row.get(name) != approved.get(name) for name in _FIELDS):
                 raise ValueError
             url = row.get("url")
             original = row.get("label") or ""
             if not isinstance(url, str) or not isinstance(original, str):
                 continue
             label = original.strip()[:120].rstrip() or row["id"]
-            for value in (original, label, url):
-                decoded = unquote_to_bytes(value)
-                if any(key in value or key.encode() in decoded for key in keys):
-                    raise ValueError
+            if contains_secret((original, label, url), keys):
+                raise ValueError
             item = dict(
                 service_key=row["service_key"],
                 label=label,
@@ -145,6 +179,16 @@ def setup_definitions(access, plan_id):
                 # Setup has its own family and syntax rules. Never offer an
                 # incompatible record or discard unrelated eligible entries.
                 continue
+            host = urlsplit(url).hostname
+            if "://" in label or (
+                host
+                and ("." in host or ":" in host)
+                and host.casefold().rstrip(".") in label.casefold()
+            ):
+                # Enrollment doesn't permit endpoints in inspector-visible names.
+                if contains_secret((row["id"],), keys):
+                    raise ValueError
+                item["label"] = row["id"]
             definitions.append(item)
         return _validated(definitions), len(sources) - len(definitions)
     except (KeyError, ValueError, InvalidRegistration, TypeError, AttributeError):

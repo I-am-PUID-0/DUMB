@@ -19,9 +19,11 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from utils.external_families import ARR_ACTIVITY, FAMILIES
 from utils.url_security import validate_url_scheme
 
 _FILENAME = "external-instances.json"
+_APPLICATIONS = "external-applications.json"
 _LIMIT = 32
 _MAX_BYTES = 256 * 1024
 _TOKEN = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
@@ -115,7 +117,7 @@ def _registration_destination(
     service_key, label, url, allow_private, verify_tls
 ) -> str:
     if (
-        service_key not in ("radarr", "sonarr")
+        service_key not in FAMILIES
         or not isinstance(label, str)
         or not 1 <= len(label) <= 120
         or label.strip() != label
@@ -160,12 +162,12 @@ def _unique_object(pairs):
     return result
 
 
-def _read(directory):
+def _read_group(directory, filename, rows, destinations):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
-        descriptor = os.open(_FILENAME, flags, dir_fd=directory)
+        descriptor = os.open(filename, flags, dir_fd=directory)
     except FileNotFoundError:
-        return {}
+        return
     with os.fdopen(descriptor, "rb") as stream:
         info = os.fstat(descriptor)
         if (
@@ -189,24 +191,43 @@ def _read(directory):
         or len(state["services"]) > _LIMIT
     ):
         raise ValueError
-    rows = {}
-    destinations = set()
     for item in state["services"]:
         row = ExternalInstance(**item)
         destination = _identity(row)
+        if _filename(row) != filename or len(rows) >= _LIMIT:
+            raise ValueError
         if row.id in rows or destination in destinations:
             raise ValueError
         rows[row.id] = row
         destinations.add(destination)
+
+
+def _filename(row):
+    return _FILENAME if row.service_key in ARR_ACTIVITY else _APPLICATIONS
+
+
+def _read(directory):
+    rows = {}
+    destinations = set()
+    for filename in (_FILENAME, _APPLICATIONS):
+        _read_group(directory, filename, rows, destinations)
     return rows
 
 
-def _publish(directory, rows, candidate=None, prepare=None):
-    data = {"version": 1, "services": [asdict(row) for row in rows.values()]}
+def _publish(directory, rows, candidate, prepare=None):
+    # Each transaction changes exactly one family group. Never rewrite the
+    # legacy inventory with a row an older controller cannot understand.
+    filename = _filename(candidate)
+    data = {
+        "version": 1,
+        "services": [
+            asdict(row) for row in rows.values() if _filename(row) == filename
+        ],
+    }
     encoded = json.dumps(data).encode("utf-8")
     if len(encoded) > _MAX_BYTES:
         raise RegistryConflict("External registry size limit exceeded.")
-    temporary = f".{_FILENAME}.{uuid.uuid4().hex}"
+    temporary = f".{filename}.{uuid.uuid4().hex}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     descriptor = os.open(temporary, flags, 0o600, dir_fd=directory)
     try:
@@ -218,7 +239,7 @@ def _publish(directory, rows, candidate=None, prepare=None):
         rollback = prepare(candidate) if prepare is not None else None
         failure = None
         try:
-            os.replace(temporary, _FILENAME, src_dir_fd=directory, dst_dir_fd=directory)
+            os.replace(temporary, filename, src_dir_fd=directory, dst_dir_fd=directory)
         except OSError:
             failure = RegistryUnavailable("External registry storage unavailable.")
             if rollback is not None:
@@ -341,6 +362,39 @@ class ExternalRegistry:
         if row is None or row.revision != revision:
             raise RegistryConflict("Missing or changed external service.")
         return row
+
+    def revise(
+        self,
+        original: ExternalInstance,
+        *,
+        label,
+        url,
+        allow_private,
+        verify_tls,
+        prepare,
+    ):
+        """Replace reviewed metadata, atomically comparing against the observed row."""
+        with self._locked(write=True) as (directory, rows):
+            current = self._current(rows, original.id, original.revision)
+            if current != original:
+                raise RegistryConflict("External registration changed.")
+            updated = replace(
+                current,
+                revision=uuid.uuid4().hex,
+                label=label,
+                url=url,
+                allow_private=allow_private,
+                verify_tls=verify_tls,
+            )
+            destination = _identity(updated)
+            if updated.revision == current.revision or any(
+                other.id != current.id and _destination(other.url) == destination
+                for other in rows.values()
+            ):
+                raise RegistryConflict("Conflicting external registration.")
+            rows[current.id] = updated
+            _publish(directory, rows, updated, prepare)
+            return updated
 
     def rename(
         self, identifier, revision, label, *, on_change=None
