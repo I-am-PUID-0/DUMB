@@ -90,7 +90,7 @@ class FamilyTests(TestCase):
                 ],
                 "10.10.0",
                 None,
-                "X-Emby-Token",
+                "Authorization",
             ),
             "emby": (
                 [
@@ -128,11 +128,49 @@ class FamilyTests(TestCase):
                     self.assertNotIn("fixture-key", path)
                     if header:
                         self.assertEqual(method, "GET")
-                        self.assertEqual(headers[header], "fixture-key")
+                        if family == "jellyfin":
+                            self.assertTrue(headers[header].startswith("MediaBrowser "))
+                            self.assertIn('Token="fixture-key"', headers[header])
+                            self.assertNotIn("X-Emby-Token", headers)
+                        else:
+                            self.assertEqual(headers[header], "fixture-key")
                     else:
                         self.assertEqual(method, "POST")
                         self.assertIn(b"mode=queue", body)
                         self.assertIn(b"apikey=fixture-key", body)
+
+    def test_current_media_server_contracts(self):
+        jelly = {"productName": "Jellyfin Server", "version": "12.4.0", "id": "fixture"}
+        self.assertEqual(self.inspect("jellyfin", jelly)[:2], ("12.4.0", None))
+        with self.assertRaises(EnrollmentError):
+            self.inspect("jellyfin", dict(jelly, Id="other"))
+        emby = {"Id": "fixture", "Version": "4.10.3.0"}
+        self.assertEqual(
+            self.inspect("emby", emby, emby, Response(body=b"Emby Server"))[:2],
+            ("4.10.3.0", None),
+        )
+        self.assertTrue(self.calls[-1][1].endswith("/System/Ping"))
+        with self.assertRaises(EnrollmentError):
+            self.inspect("emby", emby, emby, Response(body=b"Jellyfin Server"))
+        with self.assertRaises(EnrollmentError):
+            self.inspect("emby", emby, dict(emby, Id="other"))
+        self.calls.clear()
+        with self.assertRaises(EnrollmentError):
+            self.inspect("emby", Response(401))
+        self.assertEqual(len(self.calls), 1)
+        for marker in ('"', ",", "\\"):
+            with self.assertRaises(EnrollmentError):
+                _inspect(
+                    Candidate(
+                        "jellyfin",
+                        "Media",
+                        "http://media.example.org",
+                        "x" + marker + "y",
+                        True,
+                    ),
+                    b"fixture",
+                )
+        self.assertEqual(len(self.calls), 1)
 
     def test_saved_login_cannot_expose_password_on_a_label_only_edit(self):
         key = form_secret(

@@ -75,15 +75,33 @@ def _ok(response):
     return response
 
 
+def _media_field(data, name):
+    # A MediaBrowser authorization header can negotiate camelCase; legacy
+    # versions return PascalCase. Never accept conflicting representations.
+    alternate = name[0].lower() + name[1:]
+    value = data.get(name, data.get(alternate))
+    if alternate in data and value != data[alternate]:
+        raise ValueError
+    return value
+
+
 def _probe(candidate):
     family = candidate.service_key
     key = candidate.api_key
     header = {
         "plex": "X-Plex-Token",
-        "jellyfin": "X-Emby-Token",
         "emby": "X-Emby-Token",
     }.get(family, "X-Api-Key")
     headers = {} if family in ("qbittorrent", "sabnzbd") else {header: key}
+    if family == "jellyfin":
+        if any(ch in key for ch in ('"', "\\", ",")):
+            raise ValueError
+        headers = {
+            "Authorization": (
+                'MediaBrowser Client="DUMB", Device="Controller", '
+                f'DeviceId="DUMB-External", Version="1.0", Token="{key}"'
+            )
+        }
     client = ApiClient(
         candidate.url,
         headers=headers,
@@ -146,15 +164,22 @@ def _probe(candidate):
         )
     if family in ("emby", "jellyfin"):
         info = get("/System/Info")
-        product = info.get("ProductName")
-        if not product:
-            public = get("/System/Info/Public")
-            if not info.get("Id") or public.get("Id") != info["Id"]:
-                raise ValueError
-            product = public.get("ProductName")
-        if not info.get("Id") or product.lower() not in (family, family + " server"):
+        identity = _media_field(info, "Id")
+        if not isinstance(identity, str) or not identity:
             raise ValueError
-        return _version(info["Version"]), None, info["Id"]
+        product = _media_field(info, "ProductName")
+        if product is None:
+            public = get("/System/Info/Public")
+            if _media_field(public, "Id") != identity:
+                raise ValueError
+            product = _media_field(public, "ProductName")
+            if product is None and family == "emby":
+                # Emby 4.10 omits ProductName from both info DTOs. Its ping
+                # is a product marker only, never proof of authentication.
+                product = _ok(client.get("/System/Ping", **_LIMITS)).text.strip()
+        if product.lower() not in (family, family + " server"):
+            raise ValueError
+        return _version(_media_field(info, "Version")), None, identity
     if family == "seerr":
         identity = get("/api/v1/auth/me")
         status = get("/api/v1/status")
