@@ -50,6 +50,7 @@ from api.routers.media_protection import media_protection_router
 from api.routers.preferences import preferences_router
 from api.routers.service_policies import service_policies_router
 from utils.config_loader import CONFIG_MANAGER
+from utils.managed_config_files import AuthenticationStorageError
 from utils.project_metadata import get_project_version
 from utils.runtime_paths import pyproject_file
 import threading
@@ -150,6 +151,14 @@ def create_app() -> FastAPI:
         redoc_url=None,
         lifespan=lifespan,
     )
+
+    @app.exception_handler(AuthenticationStorageError)
+    async def authentication_storage_unavailable(_request, error):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(error)},
+            headers={"Cache-Control": "no-store"},
+        )
 
     app.dependency_overrides[get_process_handler] = get_process_handler
     app.dependency_overrides[get_logger] = get_logger

@@ -1,5 +1,6 @@
-import os, shutil, copy, time, tempfile, json, re
-from json import load, dump, JSONDecodeError
+import os, copy, time, json, re
+from json import load, JSONDecodeError
+from utils.managed_config_files import read_config, restrict_config, write_config
 from jsonschema import validate, ValidationError
 from dotenv import load_dotenv, find_dotenv
 from collections import OrderedDict
@@ -31,7 +32,12 @@ class ConfigManager:
         if not os.path.exists(file_path):
             file_parent = os.path.dirname(os.path.abspath(file_path))
             if os.path.isdir(file_parent):
-                shutil.copyfile(default_config_path, file_path)
+                try:
+                    write_config(
+                        file_path, read_config(default_config_path), exclusive=True
+                    )
+                except FileExistsError:
+                    pass
             elif file_path == "/config/dumb_config.json":
                 file_path = default_config_path
 
@@ -48,6 +54,11 @@ class ConfigManager:
         if not os.path.exists(self.schema_path):
             raise FileNotFoundError(f"Schema file not found: {self.schema_path}")
 
+        if self.file_path != self.default_config_path:
+            # The source template is not operator state. Never chmod it when
+            # running the controller with no mounted config directory.
+            restrict_config(self.file_path)
+            restrict_config(self.file_path + ".bak", private=True)
         self.update_config_with_defaults()
         # self.update_config_with_top_level_defaults()
         self.schema = self._load_schema()
@@ -152,34 +163,10 @@ class ConfigManager:
         self._legacy_infinidysk_identity = True
 
     def _atomic_write(self, data):
-        """Write config atomically to prevent corruption on crash or kill signal.
-
-        Writes to a temp file in the same directory, then calls os.replace()
-        which maps to a single rename(2) syscall that cannot be interrupted.
-        The previous file remains intact until the rename succeeds.
-
-        Preserves the original file's mode and ownership (when permitted) so
-        permissions don't silently degrade to mkstemp's default 0o600 over time.
-        """
-        dir_name = os.path.dirname(self.file_path)
-        fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
-        try:
-            try:
-                st = os.stat(self.file_path)
-                os.fchmod(fd, st.st_mode & 0o777)
-                if hasattr(os, "fchown"):
-                    os.fchown(fd, st.st_uid, st.st_gid)
-            except OSError:
-                pass
-            with os.fdopen(fd, "w") as tmp_file:
-                dump(self._serialize_config_for_disk(data), tmp_file, indent=4)
-            os.replace(tmp_path, self.file_path)
-        except Exception:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-            raise
+        """Publish the complete document, retaining stricter operator modes."""
+        write_config(
+            self.file_path, json.dumps(self._serialize_config_for_disk(data), indent=4)
+        )
 
     def _load_schema(self):
         with open(self.schema_path, "r") as schema_file:
@@ -187,8 +174,7 @@ class ConfigManager:
 
     def _load_config(self):
         try:
-            with open(self.file_path, "r") as config_file:
-                return load(config_file)
+            return json.loads(read_config(self.file_path))
         except JSONDecodeError as e:
             raise ValueError(
                 f"JSON syntax error in {self.file_path}: {e.msg} at line {e.lineno}, column {e.colno}"
@@ -425,7 +411,7 @@ class ConfigManager:
                 or clyde_repository_migrated
             ):
                 backup_path = self.file_path + ".bak"
-                shutil.copyfile(self.file_path, backup_path)
+                write_config(backup_path, read_config(self.file_path), private=True)
                 self._atomic_write(pruned_config)
 
             self.config = pruned_config
@@ -715,8 +701,7 @@ class ConfigManager:
             full_config = None
             for attempt in range(3):
                 try:
-                    with open(self.file_path, "r") as config_file:
-                        full_config = load(config_file)
+                    full_config = json.loads(read_config(self.file_path))
                     break
                 except JSONDecodeError as e:
                     if attempt == 2:

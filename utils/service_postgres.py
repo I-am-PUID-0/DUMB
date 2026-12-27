@@ -23,6 +23,7 @@ from utils.infinidysk_postgres_contracts import (
     INFINIDYSK_TRANSIENT_SCHEMA_OBJECTS,
 )
 from utils.private_files import atomic_write_private_text
+from utils.managed_config_files import read_config, restrict_config, write_config
 
 SERVICE_POSTGRES_KEYS = ("altmount", "bazarr", "infinidysk", "pulsarr", "seerr", "silo")
 _INFINIDYSK_MIGRATION_CONTEXT = threading.local()
@@ -1638,9 +1639,8 @@ def apply_service_postgres_config(
             return False
         data = {}
         try:
-            with open(config_file, "r", encoding="utf-8") as handle:
-                loaded = yaml.safe_load(handle) or {}
-                data = loaded if isinstance(loaded, dict) else {}
+            loaded = yaml.safe_load(read_config(config_file)) or {}
+            data = loaded if isinstance(loaded, dict) else {}
         except (OSError, yaml.YAMLError) as exc:
             logger.warning("Could not update AltMount database config: %s", exc)
             return False
@@ -1664,16 +1664,11 @@ def apply_service_postgres_config(
         if not enabled and database_config.pop("dsn", None) is not None:
             changed = True
         if changed:
-            temporary = f"{config_file}.tmp"
-            with open(temporary, "w", encoding="utf-8") as handle:
-                yaml.safe_dump(data, handle, sort_keys=False)
-            try:
-                stat = os.stat(config_file)
-                os.chmod(temporary, stat.st_mode & 0o777)
-                os.chown(temporary, stat.st_uid, stat.st_gid)
-            except OSError:
-                pass
-            os.replace(temporary, config_file)
+            write_config(
+                config_file, yaml.safe_dump(data, sort_keys=False), private=True
+            )
+        elif enabled:
+            restrict_config(config_file, private=True)
         return changed
 
     env = service.setdefault("env", {})

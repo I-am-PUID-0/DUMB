@@ -5,6 +5,7 @@ import xml.etree.ElementTree as StdET
 import defusedxml.ElementTree as ET
 
 from utils.global_logger import logger
+from utils.managed_config_files import read_config, write_config
 
 ARR_POSTGRES_KEYS = ("sonarr", "radarr", "lidarr", "prowlarr", "whisparr")
 ARR_POSTGRES_XML_TAGS = (
@@ -17,6 +18,10 @@ ARR_POSTGRES_XML_TAGS = (
 )
 
 
+class ArrConfigurationUnavailable(ValueError):
+    """Existing native database selectors cannot safely be established."""
+
+
 def arr_postgres_enabled(instance: dict) -> bool:
     """Only explicit true opts an Arr instance into PostgreSQL."""
     return isinstance(instance, dict) and instance.get("postgres_enabled") is True
@@ -26,15 +31,23 @@ def read_arr_postgres_xml_values(instance: dict) -> dict[str, str]:
     if not isinstance(instance, dict):
         return {}
     config_file = instance.get("config_file")
-    if not config_file or not os.path.exists(config_file):
+    if not config_file:
         return {}
     try:
-        root = ET.parse(config_file).getroot()
-    except Exception as exc:
-        logger.debug(
-            "Unable to inspect Arr PostgreSQL XML config %s: %s", config_file, exc
-        )
+        document = read_config(config_file)
+    except FileNotFoundError:
+        # No native file on first install: declared selectors still apply.
         return {}
+    except (OSError, ValueError, TypeError):
+        raise ArrConfigurationUnavailable(
+            "Cannot verify the Arr database selection. Review configuration ownership and aliases."
+        ) from None
+    try:
+        root = ET.fromstring(document)
+    except (ET.ParseError, ValueError):
+        raise ArrConfigurationUnavailable(
+            "Cannot verify the Arr database selection. Review the native configuration XML."
+        ) from None
 
     values = {}
     for tag in ARR_POSTGRES_XML_TAGS:
@@ -113,15 +126,23 @@ def configure_arr_postgres_runtime(config_manager) -> bool:
         for instance_name, instance in instances.items():
             if not isinstance(instance, dict) or not instance.get("enabled"):
                 continue
-            if ensure_arr_postgres_enabled_flag(instance_name, instance):
-                changed = True
-                logger.info(
-                    "Persisted postgres_enabled=true for Arr PostgreSQL instance: %s",
-                    instance.get("process_name") or instance_name,
+            try:
+                if ensure_arr_postgres_enabled_flag(instance_name, instance):
+                    changed = True
+                    logger.info(
+                        "Persisted postgres_enabled=true for Arr PostgreSQL instance: %s",
+                        instance.get("process_name") or instance_name,
+                    )
+                if not arr_postgres_enabled(instance):
+                    continue
+                main_db, log_db = arr_postgres_database_names(
+                    key, instance_name, instance
                 )
-            if not arr_postgres_enabled(instance):
+            except ArrConfigurationUnavailable as error:
+                # Do not register inferred databases or prevent other services
+                # from starting. This instance's setup rechecks the exact file.
+                logger.warning("%s: %s", key, error)
                 continue
-            main_db, log_db = arr_postgres_database_names(key, instance_name, instance)
             arr_databases.extend([main_db, log_db])
 
     if not arr_databases:
@@ -196,14 +217,15 @@ def apply_arr_postgres_config(
         "PostgresLogDb": log_db,
     }
 
-    tree = ET.parse(config_file)
-    root = tree.getroot()
+    root = ET.fromstring(read_config(config_file))
     changed = False
     for tag, value in values.items():
         changed = _set_xml_text(root, tag, value) or changed
 
     if changed:
-        tree.write(config_file, encoding="utf-8", xml_declaration=True)
+        write_config(
+            config_file, StdET.tostring(root, encoding="utf-8", xml_declaration=True)
+        )
         logger.info(
             "[%s] Updated config.xml for PostgreSQL databases %s and %s.",
             instance.get("process_name") or key.capitalize(),
