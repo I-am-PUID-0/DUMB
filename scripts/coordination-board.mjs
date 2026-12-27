@@ -845,6 +845,7 @@ export async function reconcile(api, board, source, config, { apply, report, mer
       if (after?.content.id === issue.node_id && isDeepStrictEqual(values(after), expected)) confirm(group, expected);
     }
   }
+  if (!apply && board.viewReadFailed) throw Error('Preview could not verify all project views');
   if (writerFailed) throw Error('Native issue updates failed; check issue permissions and retry');
 }
 
@@ -905,6 +906,5 @@ if (import.meta.main) {
   const receipts = receiptReader(path => request(path, { token }), report);
   await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged,
     writer: statusWriter(env), enqueue: item => outgoing.push(item), receipts });
-  if (board.viewReadFailed) throw Error('Preview could not verify all project views');
   if (mode !== 'preview') publish(outgoing);
 }

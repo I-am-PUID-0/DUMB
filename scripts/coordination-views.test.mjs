@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { setup } from './coordination-board.mjs';
+import { reconcile, setup } from './coordination-board.mjs';
 
 const column = 'Requirements status';
 const labels = ['Pending requirements', 'Requirements published', 'Approved for development',
@@ -298,7 +298,31 @@ test('positioned fallback preserves a custom order and rejects an inconsistent p
   assert.equal(preview.viewReadFailed, true);
   assert.ok(reports.includes('Coordination: column order unconfirmed; do not run setup'));
   assert.ok(reports.includes('Review queue: Requirements status visible'));
+  let inspected = false;
+  const readOnly = async query => {
+    assert.match(query, /^query Rows/);
+    inspected = true;
+    return { node: { items: connection() } };
+  };
+  await assert.rejects(reconcile(readOnly, preview, { issues: [], groups: new Map() }, {},
+    { apply: false, writer: assert.fail, enqueue: assert.fail }), /Preview could not verify all project views/);
+  assert.equal(inspected, true);
   assert.deepEqual(writes, []);
+});
+
+test('a failed confirmation after a saved column change resumes without repeating that change', async () => {
+  const { run, api, views, writes, columns } = fixture();
+  await run();
+  for (const view of views) columns(view).splice(columns(view).indexOf(column), 1);
+  writes.length = 0;
+  await assert.rejects(run(true, (query, args) => {
+    if (query.startsWith('query Columns') && writes.length) throw Error('confirmation unavailable');
+    return api(query, args);
+  }), /confirmation unavailable/);
+  assert.deepEqual(writes.map(w => w.viewId), [views[0].id]);
+  await run();
+  assert.deepEqual(writes.map(w => w.viewId), views.map(view => view.id));
+  for (const view of views) assert.equal(columns(view).filter(id => id === column).length, 1);
 });
 
 test('reject an inaccessible or substituted parent project before modifying either view', async () => {

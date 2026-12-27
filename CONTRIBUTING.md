@@ -142,12 +142,15 @@ After integration, use **Coordination register** on the default branch:
    GitHub replaces the column list and cannot apply it conditionally.
    If the ordered API read fails, the register can use the public GitHub
    table for ordering only. The view identity, timestamp and exact field
-   membership must agree with the authenticated API. If preview cannot
-   verify both views, do not run setup. Normal sync does not read layouts.
-2. Run **setup** on new and existing boards when either requirements
-   field or a view column is missing. This is a write operation: it adds
-   missing fields and views and immediately reconciles cards and eligible
-   issue statuses.
+   membership must agree with the authenticated API. If preview reports
+   **column order unconfirmed**, stop and inspect the affected view. Wait
+   for a successful preview before retrying. Normal sync does not read layouts.
+2. Run **setup** for a missing or partially installed view, missing
+   requirements field or missing column. This is a write operation: it
+   adds missing fields and views and then reconciles cards and eligible
+   issue statuses. A saved column may remain live even if its confirmation
+   fails. Inspect both views, preview again and resume setup once the
+   reads succeed. Setup skips columns already present.
 3. Check both views and the source issues. Run **preview** again and then
    **sync** to verify convergence. Investigate unconfirmed writes in the
    run summary even when other cards succeeded.
