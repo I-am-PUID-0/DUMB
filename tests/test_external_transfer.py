@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -65,6 +66,75 @@ class TransferTests(unittest.TestCase):
             with self.assertRaises(AccessDenied):
                 transfer.setup_definitions(user, "a" * 32)
 
+    @staticmethod
+    def publish(folder, plan, payload):
+        from utils.arrangement_state import SetupStore
+        from utils.arrangement_external import global_fields
+        from utils.arrangement_plan import public_values
+
+        store = SetupStore(folder)
+        try:
+            with store.state_lock():
+                values = public_values(
+                    payload["arrangement"]["values"], global_fields({}, payload)
+                )
+                store.write("inputs", plan, {"payload": payload})
+                store.write("plan", plan, {"plan_id": plan, "values": values})
+        finally:
+            store.close()
+
+    def test_review_requires_the_selected_published_metadata(self):
+        from utils.arrangement_state import SetupCoordinator
+        from tests.test_arrangement_extended_contract import DEFAULTS
+
+        folder = self.base / ".dumb-setup"
+        coordinator = SetupCoordinator(
+            folder,
+            configuration=lambda: DEFAULTS,
+            defaults=lambda: DEFAULTS,
+            start_services=lambda *_: None,
+            inspect_action=lambda *_: None,
+            autostart=False,
+        )
+        self.addCleanup(coordinator.shutdown)
+        entry = dict(
+            id="one",
+            service_key="radarr",
+            url="https://movies.example.org",
+            api_key="secret-example",
+        )
+        incomplete = dict(id="other", service_key="lidarr", api_key="never-forward")
+        payload = {
+            "core_services": [{"name": "radarr", "instance_name": "Local"}],
+            "arrangement": {"values": {"setup::external_arrs": [entry, incomplete]}},
+        }
+        plan = coordinator.plan(payload)["plan_id"]
+        with patch.object(transfer, "SETUP_DIRECTORY", folder):
+            selected, unavailable = transfer.setup_definitions(self.manager, plan)
+            self.assertEqual(unavailable, 1)
+            self.assertEqual([row["url"] for row in selected], [entry["url"]])
+            with coordinator.store.state_lock(), self.assertRaises(BlockingIOError):
+                transfer.setup_definitions(self.manager, plan)
+            original = coordinator.store.read("inputs", plan)
+            for changed in (
+                {"url": "https://new.example.org"},
+                {"allow_private": True},
+                {"verify_tls": False},
+            ):
+                staged = json.loads(json.dumps(original))
+                staged["payload"]["arrangement"]["values"]["setup::external_arrs"][
+                    0
+                ].update(changed)
+                with coordinator.store.state_lock():
+                    coordinator.store.write("inputs", plan, staged)
+                with self.assertRaises(transfer.TransferError):
+                    transfer.setup_definitions(self.manager, plan)
+            with coordinator.store.state_lock():
+                coordinator.store.write("inputs", plan, original)
+            self.assertEqual(
+                transfer.setup_definitions(self.manager, plan), (selected, 1)
+            )
+
     def test_setup_read_has_no_initialization_or_credential_transfer(self):
         directory = self.base / ".dumb-setup"
         plan = "a" * 32
@@ -84,7 +154,7 @@ class TransferTests(unittest.TestCase):
             payload = {"arrangement": {"values": {"setup::external_arrs": [source]}}}
             path.write_text(json.dumps({"payload": payload}))
             path.chmod(0o600)
-            before = path.read_bytes()
+            (directory / ".state-lock").touch(mode=0o600)
             # Setup publishes private inputs before its public plan. A crash
             # between the two writes must not make orphan inputs adoptable.
             with self.assertRaises(FileNotFoundError):
@@ -94,7 +164,8 @@ class TransferTests(unittest.TestCase):
             manifest.chmod(0o600)
             with self.assertRaises(transfer.TransferError):
                 transfer.setup_definitions(self.manager, plan)
-            manifest.write_text(json.dumps({"plan_id": plan}))
+            self.publish(directory, plan, payload)
+            before = path.read_bytes()
             rows, unavailable = transfer.setup_definitions(self.manager, plan)
             self.assertEqual(unavailable, 0)
             self.assertEqual(
@@ -111,7 +182,7 @@ class TransferTests(unittest.TestCase):
             )
             self.assertEqual(before, path.read_bytes())
             source["label"] = source["api_key"]
-            path.write_text(json.dumps({"payload": payload}))
+            self.publish(directory, plan, payload)
             with self.assertRaises(transfer.TransferError):
                 transfer.setup_definitions(self.manager, plan)
             directory.chmod(0o750)
@@ -123,10 +194,7 @@ class TransferTests(unittest.TestCase):
         folder = self.base / ".dumb-setup"
         folder.mkdir(mode=0o700)
         plan = "c" * 32
-        path = folder / f"inputs-{plan}.json"
-        manifest = folder / f"plan-{plan}.json"
-        manifest.write_text(json.dumps({"plan_id": plan}))
-        manifest.chmod(0o600)
+        # The setup manifest and its private inputs must represent one snapshot.
         first = dict(
             id="one",
             label="   ",
@@ -150,8 +218,7 @@ class TransferTests(unittest.TestCase):
         }
 
         def review():
-            path.write_text(json.dumps({"payload": payload}))
-            path.chmod(0o600)
+            self.publish(folder, plan, payload)
             with patch.object(transfer, "SETUP_DIRECTORY", folder):
                 return transfer.setup_definitions(self.manager, plan)
 
@@ -174,6 +241,17 @@ class TransferTests(unittest.TestCase):
                 with self.assertRaises(transfer.TransferError):
                     review()
                 first[field] = previous
+            for hidden in ("th%69rd-key", "%74%68%69%72%64%2d%6b%65%79"):
+                first["url"] = "https://movies.example.org/" + hidden
+                with self.assertRaises(transfer.TransferError):
+                    review()
+            first["url"] = "https://movies.example.org/@public"
+            del third["url"]
+            self.assertEqual(review()[1], 1)
+            third["url"] = 42
+            self.assertEqual(review()[1], 1)
+            third["label"] = 42
+            self.assertEqual(review()[1], 1)
             second["url"] = first["url"] + "/"
             with self.assertRaises(transfer.TransferError):
                 review()
@@ -193,6 +271,8 @@ if __name__ == "__main__":
     from fastapi import FastAPI
     from tests.test_notice_preferences_api import AsgiClient
     from api.routers import external_transfer as routes
+    from utils.auth import create_access_token
+    from utils.auth_config import AuthConfigManager, User
     from utils import external_connection_policy as policy
 
     with tempfile.TemporaryDirectory() as work:
@@ -210,26 +290,63 @@ if __name__ == "__main__":
         app = FastAPI()
         app.include_router(routes.transfer_router)
         client = AsgiClient(app)
-        app.dependency_overrides[routes._principal] = lambda: "local:reader"
+        os.environ["DUMB_AUTH_CONFIG_PATH"] = str(root / "users.json")
+        auth = AuthConfigManager()
+        auth.config.enabled = True
+        auth.config.mode = "local"
+        auth.config.users = [
+            User(username=name, password="fixture") for name in ("reader", "manager")
+        ]
+        auth.save_config()
+
+        def post(path, *, json, user="manager"):
+            return client.post(
+                path,
+                json=json,
+                headers={"Authorization": "Bearer " + create_access_token(user)},
+            )
+
         body = {"passphrase": "synthetic test passphrase"}
-        assert client.post("/export", json=body).status_code == 403
-        app.dependency_overrides[routes._principal] = lambda: "local:manager"
-        assert client.post("/setup", json={"plan_id": "a" * 32}).status_code == 404
-        result = client.post("/export", json=body)
+        assert client.post("/export", json=body).status_code == 401
+        assert post("/export", json=body, user="reader").status_code == 403
+        assert post("/setup", json={"plan_id": "a" * 32}).status_code == 404
+        from utils.arrangement_state import SetupStore
+
+        plan = "a" * 32
+        source = dict(
+            id="movies", service_key="radarr", url="https://movies.example.org"
+        )
+        unavailable = dict(id="later", service_key="sonarr", api_key="sealed-key")
+        items = [source, unavailable]
+        payload = {"arrangement": {"values": {"setup::external_arrs": items}}}
+        TransferTests.publish(transfer.SETUP_DIRECTORY, plan, payload)
+        selected = post("/setup", json={"plan_id": plan})
+        assert selected.status_code == 200 and selected.json()["unavailable"] == 1
+        assert (
+            len(selected.json()["connections"]) == 1
+            and "sealed-key" not in selected.text
+        )
+        store = SetupStore(transfer.SETUP_DIRECTORY, existing_only=True)
+        try:
+            with store.state_lock():
+                assert post("/setup", json={"plan_id": plan}).status_code == 409
+        finally:
+            store.close()
+        source["url"] += "/%73ealed-key"
+        TransferTests.publish(transfer.SETUP_DIRECTORY, plan, payload)
+        refused = post("/setup", json={"plan_id": plan})
+        assert refused.status_code == 422 and "ealed-key" not in refused.text
+        result = post("/export", json=body)
         assert (
             result.status_code == 200 and "no-store" in result.headers["cache-control"]
         )
-        restored = client.post("/restore", json={**body, **result.json()})
+        restored = post("/restore", json={**body, **result.json()})
         assert restored.json() == {"connections": []}
         assert (
-            client.post(
-                "/restore", json={**body, "archive": "not-an-archive"}
-            ).status_code
+            post("/restore", json={**body, "archive": "not-an-archive"}).status_code
             == 422
         )
-        assert (
-            client.post("/export", json={"passphrase": "too short"}).status_code == 422
-        )
+        assert post("/export", json={"passphrase": "too short"}).status_code == 422
         assert not any((root / "registry").iterdir())
 
         # A real, valid archive can exceed the generic connection request cap.
@@ -240,18 +357,29 @@ if __name__ == "__main__":
                 f"Series {index}",
                 f"https://archive{index}.example.org/" + "x" * 1980,
             )
-        archive = client.post("/export", json=body).json()["archive"]
+        archive = post("/export", json=body).json()["archive"]
         assert 32768 < len(archive) < transfer.MAX_ARCHIVE
-        restored = client.post("/restore", json={**body, "archive": archive})
+        restored = post("/restore", json={**body, "archive": archive})
         assert restored.status_code == 200
         assert len(restored.json()["connections"]) == 32
         assert (
-            client.post(
+            post(
                 "/restore",
                 json={**body, "archive": "x" * (transfer.MAX_ARCHIVE + 8192)},
             ).status_code
             == 413
         )
+
+        def disable_account(*args):
+            auth.config.users[1].disabled = True
+            auth.save_config()
+            return [{"label": "private-marker"}]
+
+        with patch.object(routes, "restore_definitions", side_effect=disable_account):
+            denied = post("/restore", json={**body, "archive": archive})
+        assert denied.status_code == 401 and "private-marker" not in denied.text
+        auth.config.users[1].disabled = False
+        auth.save_config()
 
         # Exercise exclusive access during derivation, not just a mocked flag.
         def change_policy(*args):
@@ -262,6 +390,6 @@ if __name__ == "__main__":
             return []
 
         with patch.object(routes, "restore_definitions", side_effect=change_policy):
-            denied = client.post("/restore", json={**body, "archive": archive})
+            denied = post("/restore", json={**body, "archive": archive})
         assert denied.status_code == 403
         assert "connections" not in denied.json()

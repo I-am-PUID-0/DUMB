@@ -2,8 +2,10 @@
 
 from contextlib import contextmanager
 from threading import BoundedSemaphore
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from api.routers.external_connections import PrivateRoute, _authorized, _principal
@@ -24,10 +26,14 @@ class TransferRoute(PrivateRoute):
 
 transfer_router = APIRouter(route_class=TransferRoute)
 _slots = BoundedSemaphore(2)
+Bearer = Annotated[
+    HTTPAuthorizationCredentials | None, Depends(HTTPBearer(auto_error=False))
+]
 
 
 @contextmanager
-def _review(principal):
+def _review(credentials):
+    principal = _principal(credentials)
     # Derivation is deliberately expensive. Limit parallel memory use but do
     # not hold a controller policy lease across it or setup filesystem I/O.
     with _authorized(principal, write=False) as (access, generation, _):
@@ -36,6 +42,10 @@ def _review(principal):
         raise HTTPException(429, "Connection recovery is busy.")
     try:
         yield access
+        # Revalidate the original bearer, not just the principal's grants.
+        # Account revocation and token expiry do not change the policy file.
+        if _principal(credentials) != principal:
+            raise HTTPException(401, "Authentication required.")
         with _authorized(principal, write=False) as (current, latest, _):
             current.require_manage()
             if latest != generation:
@@ -59,8 +69,8 @@ class SetupInput(BaseModel):
 
 
 @transfer_router.post("/export")
-def export(body: BackupInput, principal=Depends(_principal)):
-    with _review(principal) as access:
+def export(body: BackupInput, credentials: Bearer):
+    with _review(credentials) as access:
         registry = ExternalRegistry(policy.ROOT / "registry")
         return {
             "archive": export_definitions(
@@ -70,8 +80,8 @@ def export(body: BackupInput, principal=Depends(_principal)):
 
 
 @transfer_router.post("/restore")
-def restore(body: RestoreInput, principal=Depends(_principal)):
-    with _review(principal) as access:
+def restore(body: RestoreInput, credentials: Bearer):
+    with _review(credentials) as access:
         try:
             return {
                 "connections": restore_definitions(
@@ -85,8 +95,8 @@ def restore(body: RestoreInput, principal=Depends(_principal)):
 
 
 @transfer_router.post("/setup")
-def setup(body: SetupInput, principal=Depends(_principal)):
-    with _review(principal) as access:
+def setup(body: SetupInput, credentials: Bearer):
+    with _review(credentials) as access:
         try:
             definitions, unavailable = setup_definitions(access, body.plan_id)
             return {"connections": definitions, "unavailable": unavailable}

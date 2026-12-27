@@ -394,10 +394,11 @@ class SetupStore:
         return descriptor
 
     @contextmanager
-    def state_lock(self):
+    def state_lock(self, *, read_only=False):
+        flags = os.O_RDONLY if read_only else os.O_RDWR | os.O_CREAT
         descriptor = os.open(
             ".state-lock",
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+            flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
             0o600,
             dir_fd=self.fd,
         )
@@ -410,6 +411,10 @@ class SetupStore:
                 or info.st_nlink != 1
             ):
                 raise PermissionError("Unsafe setup state lock.")
+            if read_only:
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                yield
+                return
             deadline = time.monotonic() + 5
             while True:
                 try:

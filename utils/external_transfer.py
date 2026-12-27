@@ -9,6 +9,7 @@ import base64
 import json
 import secrets
 from pathlib import Path
+from urllib.parse import unquote_to_bytes
 from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
@@ -98,25 +99,39 @@ def setup_definitions(access, plan_id):
         identifier = UUID(hex=plan_id).hex
         # Setup writes inputs first, and prunes them before the plan. Require
         # the published plan as well; never adopt a stranded private input.
-        record = store.read("inputs", identifier)
-        if store.read("plan", identifier).get("plan_id") != identifier:
-            raise TransferError("Check the selected setup plan.")
+        with store.state_lock(read_only=True):
+            record = store.read("inputs", identifier)
+            plan = store.read("plan", identifier)
+            if plan.get("plan_id") != identifier:
+                raise TransferError("Check the selected setup plan.")
     finally:
         store.close()
     try:
         sources = rows(record["payload"])
+        # A run may update private inputs under an existing plan ID. Only
+        # offer metadata from the immutable plan the operator selected.
+        # A lock excludes live writers but not an interrupted input update.
+        published = rows({"arrangement": {"values": plan["values"]}})
+        if len(sources) != len(published):
+            raise ValueError
         # Metadata from one entry can contain another one's credential. Check
         # the complete source, including entries this version cannot enroll.
         keys = [row["api_key"] for row in sources if row.get("api_key")]
         if not all(isinstance(key, str) for key in keys):
             raise ValueError
         definitions = []
-        for row in sources:
-            url = row["url"]
-            original = row.get("label") or ""
-            label = original.strip()[:120].rstrip() or row["id"]
-            if any(key in original or key in label or key in url for key in keys):
+        for row, approved in zip(sources, published, strict=True):
+            if any(row.get(name) != approved.get(name) for name in ("id", *_FIELDS)):
                 raise ValueError
+            url = row.get("url")
+            original = row.get("label") or ""
+            if not isinstance(url, str) or not isinstance(original, str):
+                continue
+            label = original.strip()[:120].rstrip() or row["id"]
+            for value in (original, label, url):
+                decoded = unquote_to_bytes(value)
+                if any(key in value or key.encode() in decoded for key in keys):
+                    raise ValueError
             item = dict(
                 service_key=row["service_key"],
                 label=label,
