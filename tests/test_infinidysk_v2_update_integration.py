@@ -338,6 +338,34 @@ class NativeUpdateIntegrationTests(unittest.TestCase):
         self.manager.save_config.assert_not_called()
 
     @isolated_update_test
+    def test_rate_limited_check_and_manual_update_report_retry_without_downtime(self):
+        from urllib.error import HTTPError
+        from utils import infinidysk_v2_releases as releases
+
+        updater = self.fixture(running=True)
+        self.patches["resolve"].side_effect = releases.resolve_release
+
+        self.manager.config["dumb"] = {"github_token": "fixture-only"}
+
+        def limited(request, **kwargs):
+            self.assertEqual(request.get_header("Authorization"), "token fixture-only")
+            raise HTTPError(releases.API, 429, "Slow down", {"Retry-After": "30"}, None)
+
+        with (
+            patch("utils.config_loader.CONFIG_MANAGER", self.manager),
+            patch.object(releases.urllib.request, "urlopen", side_effect=limited),
+        ):
+            check = updater._native_runtime_update_status("InfiniDysk", self.config)
+            install = self.update(manual=True)
+        for result in (check, install):
+            self.assertEqual(result["status"], "error")
+            self.assertIn("GitHub API rate limit", result["message"])
+            self.assertIn("30 seconds", result["message"])
+        self.patches["stage"].assert_not_called()
+        updater.process_handler.stop_process.assert_not_called()
+        self.manager.save_config.assert_not_called()
+
+    @isolated_update_test
     def test_disabled_release_control_ignores_dormant_v1_value(self):
         from utils.infinidysk_v2_releases import selected_release
 

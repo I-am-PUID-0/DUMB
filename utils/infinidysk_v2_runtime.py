@@ -161,6 +161,15 @@ def remember_installed_v2_runtime(service):
         return False, str(error)
 
 
+def _release_failure(message, error):
+    from utils.infinidysk_v2_releases import GitHubRateLimitError
+
+    # Never expose arbitrary transport, filesystem or verification errors.
+    return False, (
+        f"{error} {message}" if isinstance(error, GitHubRateLimitError) else message
+    )
+
+
 def install_selected_v2_runtime(
     process_handler, process_name, service, *, replace_verified=False
 ):
@@ -271,10 +280,11 @@ def install_selected_v2_runtime(
             "Installed verified InfiniDysk native runtime %s", plan["release"]
         )
         return True, None
-    except (OSError, ValueError, TypeError):
-        return False, (
+    except (OSError, ValueError, TypeError) as error:
+        return _release_failure(
             "The selected InfiniDysk 2 release could not be installed. "
-            "Existing program and data files were retained."
+            "Existing program and data files were retained.",
+            error,
         )
 
 
@@ -420,10 +430,11 @@ def _restore_accepted_v2_runtime(
             "Restored accepted InfiniDysk native runtime %s", accepted["release"]
         )
         return True, None
-    except (OSError, ValueError, TypeError, KeyError):
-        return (
-            False,
-            "The exact accepted native runtime could not be restored. Its receipt and database were preserved; no older release was installed.",
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return _release_failure(
+            "The exact accepted native runtime could not be restored. "
+            "Its receipt and database were preserved; no older release was installed.",
+            error,
         )
 
 
