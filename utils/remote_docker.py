@@ -536,6 +536,20 @@ class DockerProvider:
         self._project(result)
         return result
 
+    @staticmethod
+    def _failed_replacement(candidate, operation, old_id, release):
+        return (
+            candidate
+            and candidate["operation"] == operation
+            and candidate["id"] != old_id
+            and candidate["release"] == _digest(release)
+            and candidate["image"] == release["image"]
+            and (
+                candidate["state"] in ("exited", "dead")
+                or candidate["health"] == "unhealthy"
+            )
+        )
+
     def _stage(self, action, release, prior, *, failed=None):
         # The authenticated host can recover a completed replacement even if
         # the agent dies before receiving or persisting the new Docker ID.
@@ -548,7 +562,8 @@ class DockerProvider:
             "release": _digest(release),
             "prior": prior,
             "observed_id": None,
-            "failed_operation": failed,
+            "failed_operation": failed["operation"] if failed else None,
+            "failed_id": failed["id"] if failed else None,
         }
         self._write(self.pending, intent)
         require(self.approved == self._authority(), "uncertain")
@@ -572,21 +587,13 @@ class DockerProvider:
                 raise AgentError("uncertain") from None
             replacement = self._current()
             require(
-                replacement
-                and replacement["operation"] == operation
-                and replacement["id"] != old["id"]
-                and replacement["release"] == _digest(desired)
-                and replacement["image"] == desired["image"]
-                and (
-                    replacement["state"] in ("exited", "dead")
-                    or replacement["health"] == "unhealthy"
-                ),
+                self._failed_replacement(replacement, operation, old["id"], desired),
                 "uncertain",
             )
             self._project(replacement)
             require(self._authority() == authority, "uncertain")
             desired = self.compose["previous"]
-            intent = self._stage("rollback", desired, adoption, failed=operation)
+            intent = self._stage("rollback", desired, adoption, failed=replacement)
             operation = intent["operation"]
             self._up(desired, operation)
             outcome = "rolled_back"
@@ -641,10 +648,11 @@ class DockerProvider:
             raise AgentError("unauthorized")
         return {**_status(actual, True, self.compose), "outcome": "applied"}
 
-    def reconcile(self, expected_id, expected_operation):
+    def reconcile(self, expected_id, expected_operation, *, retain_failed_update=False):
         """Local operator action only. Never issue a Docker mutation."""
         require(
             self.recovery
+            and type(retain_failed_update) is bool
             and (expected_id == "absent" or matches(DIGEST, expected_id))
             and matches(_NONCE, expected_operation),
             "invalid",
@@ -654,6 +662,10 @@ class DockerProvider:
         original = load(self.directory, self.pending, 4096)
         intent = decode(original[0])
         check_version(intent)
+        # Older receipts did not bind the failed replacement ID. They can
+        # still prove a completed restore or absence, never the failed handoff.
+        intent.setdefault("failed_id", None)
+        failed_id = intent["failed_id"]
         require(
             set(intent)
             == {
@@ -666,6 +678,7 @@ class DockerProvider:
                 "prior",
                 "observed_id",
                 "failed_operation",
+                "failed_id",
             }
             and intent["action"] in ("deploy", "update", "rollback")
             and intent["owner"] == self.owner
@@ -675,10 +688,12 @@ class DockerProvider:
                 intent["observed_id"] is None or matches(DIGEST, intent["observed_id"])
             )
             and (
-                intent["failed_operation"] is None
+                (intent["failed_operation"] is None and failed_id is None)
                 or (
                     intent["action"] == "rollback"
                     and matches(_NONCE, intent["failed_operation"])
+                    and intent["failed_operation"] != expected_operation
+                    and (failed_id is None or matches(DIGEST, failed_id))
                 )
             ),
             "conflict",
@@ -701,7 +716,8 @@ class DockerProvider:
             require(
                 source
                 and prior == self._record(prior, _digest(source))
-                and prior["id"] != intent["observed_id"],
+                and prior["id"] != intent["observed_id"]
+                and prior["id"] != failed_id,
                 "conflict",
             )
 
@@ -709,7 +725,26 @@ class DockerProvider:
         candidate = self._current()
         self._project(candidate)
         require((candidate["id"] if candidate else "absent") == expected_id, "conflict")
-        if candidate is None:
+        adopted_release = intent["release"]
+        if failed_id and (retain_failed_update or intent["observed_id"] == failed_id):
+            adopted_release = _digest(self.compose["current"])
+        if retain_failed_update:
+            # A failed update is not a successful restore. A matching image
+            # or a container name is insufficient: require both recorded IDs.
+            require(
+                failed_id == expected_id
+                and intent["observed_id"] in (None, failed_id)
+                and self._failed_replacement(
+                    candidate,
+                    intent["failed_operation"],
+                    prior["id"],
+                    self.compose["current"],
+                )
+                and current in (prior, self._record(candidate, adopted_release)),
+                "conflict",
+            )
+            outcome = "failed_update_retained"
+        elif candidate is None:
             # A previous interrupted absent reconciliation may already have
             # retired the old link. Never erase an unrelated adoption.
             require(
@@ -718,7 +753,7 @@ class DockerProvider:
                 or (
                     intent["observed_id"] is not None
                     and current
-                    == self._record({"id": intent["observed_id"]}, intent["release"])
+                    == self._record({"id": intent["observed_id"]}, adopted_release)
                 ),
                 "conflict",
             )
@@ -734,7 +769,8 @@ class DockerProvider:
             outcome = "original_retained"
         else:
             require(
-                intent["observed_id"] in (None, expected_id)
+                expected_id != failed_id
+                and intent["observed_id"] in (None, expected_id)
                 and current in (prior, self._record(candidate, intent["release"])),
                 "conflict",
             )
@@ -761,8 +797,20 @@ class DockerProvider:
                 and original == load(self.directory, self.pending, 4096),
                 "conflict",
             )
-            if outcome == "verified_release":
-                self._save(candidate, intent["release"])
+            if outcome in ("verified_release", "failed_update_retained"):
+                if intent["observed_id"] is None:
+                    # A second interruption after adoption must leave proof
+                    # of the exact saved identity, including for later absence.
+                    intent["observed_id"] = candidate["id"]
+                    self._write(self.pending, intent)
+                    require(
+                        self.approved == self._authority()
+                        and self._adoption() == current
+                        and load(self.directory, self.pending, 4096)[0]
+                        == encode(intent),
+                        "conflict",
+                    )
+                self._save(candidate, adopted_release)
             elif outcome == "confirmed_absent" and current is not None:
                 os.unlink(self.state, dir_fd=self.directory)
                 os.fsync(self.directory)
@@ -781,23 +829,33 @@ class DockerProvider:
 _NONCE = re.compile(r"[0-9a-f]{32}")
 
 
-def reconcile(root, target, expected_id, expected_operation):
+def reconcile(
+    root, target, expected_id, expected_operation, *, retain_failed_update=False
+):
     """Metadata-only reconciliation with the listener stopped; no remote route."""
     with private_directory(root) as directory:
         provider = DockerProvider(
             directory, {"id": target, "actions": []}, recovery=True
         )
-        return provider.reconcile(expected_id, expected_operation)
+        return provider.reconcile(
+            expected_id, expected_operation, retain_failed_update=retain_failed_update
+        )
 
 
 def _recover_cli():
     parser = argparse.ArgumentParser(
-        description="Verify one pending Docker operation with the agent stopped."
+        description="Verify one pending Docker operation with the agent stopped.",
+        allow_abbrev=False,
     )
     parser.add_argument("directory")
     parser.add_argument("--reconcile", required=True)
     parser.add_argument("--expect-id", required=True)
     parser.add_argument("--expect-operation", required=True)
+    parser.add_argument(
+        "--retain-failed-update",
+        action="store_true",
+        help="Record a verified failed update for a separate rollback review. Never submit a deployment.",
+    )
     options = parser.parse_args()
     try:
         print(
@@ -806,6 +864,7 @@ def _recover_cli():
                 options.reconcile,
                 options.expect_id,
                 options.expect_operation,
+                retain_failed_update=options.retain_failed_update,
             )
         )
     except (AgentError, OSError, ValueError, subprocess.SubprocessError):

@@ -505,12 +505,16 @@ class DockerProviderTests(unittest.TestCase):
     def pending(self):
         return self.host / "pending-media.json"
 
-    def recover(self, expected_id=None, operation=None):
+    def recover(self, expected_id=None, operation=None, *, retain=False):
         proof = json.loads(self.pending.read_text())
         if expected_id is None:
             expected_id = self.engine.item["id"] if self.engine.item else "absent"
         return docker.reconcile(
-            self.host, "media", expected_id, operation or proof["operation"]
+            self.host,
+            "media",
+            expected_id,
+            operation or proof["operation"],
+            retain_failed_update=retain,
         )
 
     def interrupted(self, action="deploy"):
@@ -660,6 +664,138 @@ class DockerProviderTests(unittest.TestCase):
         self.assertEqual(self.pending.read_bytes(), b"{")
         self.pending.write_bytes(saved)
         self.assertEqual(self.recover(), "verified_release")
+
+    def test_archive_failure_after_newly_verified_adoption_then_absence(self):
+        self.engine.item = None
+        self.managed(release("a"))
+        with (
+            patch.object(
+                docker.DockerProvider,
+                "_observe_release",
+                side_effect=AgentError("unavailable"),
+            ),
+            self.assertRaises(AgentError),
+        ):
+            self.apply("deploy")
+        self.assertIsNone(json.loads(self.pending.read_text())["observed_id"])
+        with (
+            patch.object(docker.os, "rename", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.recover()
+        saved = json.loads((self.host / "adopted-media.json").read_text())
+        self.assertEqual(saved["id"], self.engine.item["id"])
+        self.engine.item = None
+        self.assertEqual(self.recover(), "confirmed_absent")
+        (archive,) = self.host.glob("reconciled-media-*.json")
+        self.assertEqual(json.loads(archive.read_text())["observed_id"], saved["id"])
+        self.assertFalse((self.host / "adopted-media.json").exists())
+        self.assertEqual(len(self.engine.up), 1)
+
+    def interrupt_before_restore(self):
+        self.engine.item = None
+        self.managed(release("a"))
+        self.apply("deploy")
+        self.managed(release("b"), release("a"))
+        self.engine.failed = True
+        original = docker.DockerProvider._up
+
+        def interrupt(provider, spec, nonce):
+            if spec == release("a"):
+                raise TimeoutError
+            return original(provider, spec, nonce)
+
+        with (
+            patch.object(docker.DockerProvider, "_up", interrupt),
+            self.assertRaises(AgentError),
+        ):
+            self.apply("update", rollback=True)
+        self.assertEqual(len(self.engine.up), 2)
+        self.assertEqual(self.engine.item["state"], "exited")
+        proof = json.loads(self.pending.read_text())
+        self.assertEqual(proof["action"], "rollback")
+        self.assertEqual(proof["failed_operation"], self.engine.item["operation"])
+        return proof
+
+    def test_retain_only_proven_failed_update_and_allow_separate_rollback(self):
+        proof = self.interrupt_before_restore()
+        actual = self.engine.item.copy()
+        self.assertEqual(proof["failed_id"], actual["id"])
+        with self.assertRaises(AgentError):
+            self.recover()
+        for changes in (
+            {"id": "a" * 64},
+            {"operation": "b" * 32},
+            {"image": "unrelated"},
+            {"state": "running"},
+            {"release": "f" * 64},
+            {"project": "other"},
+        ):
+            self.engine.item = dict(actual, **changes)
+            with self.assertRaises(AgentError):
+                self.recover(retain=True)
+            self.assertEqual(json.loads(self.pending.read_text()), proof)
+        self.engine.item = actual
+        with self.assertRaises(AgentError):
+            self.recover(operation=proof["failed_operation"], retain=True)
+        self.assertEqual(self.recover(retain=True), "failed_update_retained")
+        self.assertEqual(self.engine.item, actual)
+        self.assertEqual(len(self.engine.up), 2)
+        self.assertEqual(self.client.read("media", "status")["state"], "exited")
+        self.assertEqual(self.apply("rollback")["outcome"], "applied")
+        self.assertEqual(self.engine.item["image"], release("a")["image"])
+        self.assertEqual(len(self.engine.up), 3)
+
+    def test_legacy_handoff_cannot_retain_unrecorded_failed_identity(self):
+        legacy = self.interrupt_before_restore()
+        legacy.pop("failed_id", None)
+        write(self.pending, legacy)
+        with self.assertRaises(AgentError):
+            self.recover(retain=True)
+        self.assertEqual(json.loads(self.pending.read_text()), legacy)
+        self.engine.item = None
+        self.assertEqual(self.recover(), "confirmed_absent")
+        self.assertEqual(len(self.engine.up), 2)
+
+    def test_legacy_handoff_can_still_verify_a_completed_restoration(self):
+        self.engine.item = None
+        self.managed(release("a"))
+        self.apply("deploy")
+        self.managed(release("b"), release("a"))
+        self.engine.failed = True
+        self.interrupted("update")
+        legacy = json.loads(self.pending.read_text())
+        legacy.pop("failed_id")
+        write(self.pending, legacy)
+        with self.assertRaises(AgentError):
+            self.recover(retain=True)
+        self.assertEqual(self.recover(), "verified_release")
+        self.assertEqual(len(self.engine.up), 3)
+
+    def test_invalidating_receipt_sync_prevents_adoption(self):
+        self.interrupt_before_restore()
+        adopted = self.host / "adopted-media.json"
+        original = adopted.read_bytes()
+        with (
+            patch.object(docker.DockerProvider, "_write", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.recover(retain=True)
+        self.assertEqual(adopted.read_bytes(), original)
+        self.assertTrue(self.pending.exists())
+
+    def test_failed_handoff_archive_failure_then_absence(self):
+        self.interrupt_before_restore()
+        with (
+            patch.object(docker.os, "rename", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.recover(retain=True)
+        self.engine.item = None
+        with self.assertRaises(AgentError):
+            self.recover(retain=True)
+        self.assertEqual(self.recover(), "confirmed_absent")
+        self.assertEqual(len(self.engine.up), 2)
 
 
 class DockerRunnerTests(unittest.TestCase):
