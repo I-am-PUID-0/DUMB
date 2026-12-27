@@ -7,6 +7,7 @@ one service; existing, externally managed Compose projects remain external.
 
 from __future__ import annotations
 
+import argparse
 import fcntl
 import hashlib
 import os
@@ -16,6 +17,7 @@ import selectors
 import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 
@@ -28,6 +30,7 @@ from utils.agent_protocol import (
     encode,
     load,
     matches,
+    private_directory,
     require,
 )
 from utils.remote_agent import main
@@ -264,12 +267,14 @@ def _metrics(container, directory):
 class DockerProvider:
     """Only agent-local configuration may name a container or compose project."""
 
-    def __init__(self, directory, grant):
+    def __init__(self, directory, grant, *, recovery=False):
+        self.recovery = recovery
         self.directory = directory
         self.grant = grant
         require(matches(NAME, grant["id"]))
         self.policy = "docker-" + grant["id"] + ".json"
         self.state = "adopted-" + grant["id"] + ".json"
+        self.pending = "pending-" + grant["id"] + ".json"
         raw, self.stamp = load(directory, self.policy, 4096)
         self.config = _configuration(raw)
         self.approved = self._authority()
@@ -288,15 +293,13 @@ class DockerProvider:
     def _authority(self):
         # A controller pin, target or rollback grant may be revoked during a
         # slow engine inspection. Never use an old approval after a file change.
+        files = [(self.policy, 4096)]
+        if not self.recovery:
+            files.extend([("peer.json", 2048), ("grants.json", 16384)])
         return [
             (stamp, hashlib.sha256(raw).hexdigest())
             for raw, stamp in (
-                load(self.directory, name, limit)
-                for name, limit in (
-                    (self.policy, 4096),
-                    ("peer.json", 2048),
-                    ("grants.json", 16384),
-                )
+                load(self.directory, name, limit) for name, limit in files
             )
         ]
 
@@ -347,13 +350,18 @@ class DockerProvider:
         )
         return record
 
-    def _save(self, actual, release):
-        state = {
+    def _record(self, actual, release):
+        return {
             "version": 1,
             "owner": self.owner,
             "id": actual["id"],
             "release": release,
         }
+
+    def _save(self, actual, release):
+        self._write(self.state, self._record(actual, release))
+
+    def _write(self, destination, state):
         name = ".adopt-" + secrets.token_hex(16)
         fd = os.open(
             name,
@@ -368,7 +376,7 @@ class DockerProvider:
                 stream.flush()
                 os.fsync(fd)
             os.replace(
-                name, self.state, src_dir_fd=self.directory, dst_dir_fd=self.directory
+                name, destination, src_dir_fd=self.directory, dst_dir_fd=self.directory
             )
         except BaseException:
             try:
@@ -395,7 +403,13 @@ class DockerProvider:
         require(ids == ([actual["id"]] if actual else []), "conflict")
 
     def snapshot(self, action):
-        require(action in self.grant["actions"], "unauthorized")
+        require(not self.recovery and action in self.grant["actions"], "unauthorized")
+        try:
+            os.stat(self.pending, dir_fd=self.directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AgentError("conflict")
         require(load(self.directory, self.policy, 4096)[1] == self.stamp, "conflict")
         os.fsync(self.directory)
         actual, adoption = self._current(), self._adoption()
@@ -522,9 +536,28 @@ class DockerProvider:
         self._project(result)
         return result
 
-    def _compose(self, action, old, authority):
+    def _stage(self, action, release, prior, *, failed=None):
+        # The authenticated host can recover a completed replacement even if
+        # the agent dies before receiving or persisting the new Docker ID.
+        intent = {
+            "version": 1,
+            "action": action,
+            "owner": self.owner,
+            "policy": _digest(self.config),
+            "operation": secrets.token_hex(16),
+            "release": _digest(release),
+            "prior": prior,
+            "observed_id": None,
+            "failed_operation": failed,
+        }
+        self._write(self.pending, intent)
+        require(self.approved == self._authority(), "uncertain")
+        return intent
+
+    def _compose(self, action, old, authority, adoption):
         desired = self.compose["previous" if action == "rollback" else "current"]
-        operation = secrets.token_hex(16)
+        intent = self._stage(action, desired, adoption)
+        operation = intent["operation"]
         outcome = "applied"
         try:
             self._up(desired, operation)
@@ -553,12 +586,19 @@ class DockerProvider:
             self._project(replacement)
             require(self._authority() == authority, "uncertain")
             desired = self.compose["previous"]
-            operation = secrets.token_hex(16)
+            intent = self._stage("rollback", desired, adoption, failed=operation)
+            operation = intent["operation"]
             self._up(desired, operation)
             outcome = "rolled_back"
         # An inconclusive read after a successful up is never rollback authority.
         actual = self._observe_release(desired, operation)
+        require(not old or actual["id"] != old["id"], "uncertain")
+        require(self._authority() == authority, "uncertain")
+        intent["observed_id"] = actual["id"]
+        self._write(self.pending, intent)
         self._save(actual, _digest(desired))
+        os.unlink(self.pending, dir_fd=self.directory)
+        os.fsync(self.directory)
         return {**_status(actual, True, self.compose), "outcome": outcome}
 
     def execute(self, action, snapshot):
@@ -596,11 +636,186 @@ class DockerProvider:
                 "uncertain",
             )
         elif action in ("deploy", "update", "rollback"):
-            return self._compose(action, actual, authority)
+            return self._compose(action, actual, authority, adoption)
         else:
             raise AgentError("unauthorized")
         return {**_status(actual, True, self.compose), "outcome": "applied"}
 
+    def reconcile(self, expected_id, expected_operation):
+        """Local operator action only. Never issue a Docker mutation."""
+        require(
+            self.recovery
+            and (expected_id == "absent" or matches(DIGEST, expected_id))
+            and matches(_NONCE, expected_operation),
+            "invalid",
+        )
+        fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.fsync(self.directory)
+        original = load(self.directory, self.pending, 4096)
+        intent = decode(original[0])
+        check_version(intent)
+        require(
+            set(intent)
+            == {
+                "version",
+                "action",
+                "owner",
+                "policy",
+                "operation",
+                "release",
+                "prior",
+                "observed_id",
+                "failed_operation",
+            }
+            and intent["action"] in ("deploy", "update", "rollback")
+            and intent["owner"] == self.owner
+            and intent["policy"] == _digest(self.config)
+            and intent["operation"] == expected_operation
+            and (
+                intent["observed_id"] is None or matches(DIGEST, intent["observed_id"])
+            )
+            and (
+                intent["failed_operation"] is None
+                or (
+                    intent["action"] == "rollback"
+                    and matches(_NONCE, intent["failed_operation"])
+                )
+            ),
+            "conflict",
+        )
+        desired = self.compose.get(
+            "previous" if intent["action"] == "rollback" else "current"
+        )
+        require(desired and _digest(desired) == intent["release"], "conflict")
+        prior = intent["prior"]
+        if intent["action"] == "deploy":
+            require(prior is None, "conflict")
+        else:
+            check_version(prior)
+            require(matches(DIGEST, prior.get("id")), "conflict")
+            source = self.compose.get(
+                "previous"
+                if intent["action"] == "update" or intent["failed_operation"]
+                else "current"
+            )
+            require(
+                source
+                and prior == self._record(prior, _digest(source))
+                and prior["id"] != intent["observed_id"],
+                "conflict",
+            )
+
+        current = self._adoption()
+        candidate = self._current()
+        self._project(candidate)
+        require((candidate["id"] if candidate else "absent") == expected_id, "conflict")
+        if candidate is None:
+            # A previous interrupted absent reconciliation may already have
+            # retired the old link. Never erase an unrelated adoption.
+            require(
+                current is None
+                or current == prior
+                or (
+                    intent["observed_id"] is not None
+                    and current
+                    == self._record({"id": intent["observed_id"]}, intent["release"])
+                ),
+                "conflict",
+            )
+            outcome = "confirmed_absent"
+        elif prior and candidate["id"] == prior["id"]:
+            require(
+                current == prior
+                and candidate["release"] == prior["release"]
+                and candidate["image"] == source["image"]
+                and intent["observed_id"] is None,
+                "conflict",
+            )
+            outcome = "original_retained"
+        else:
+            require(
+                intent["observed_id"] in (None, expected_id)
+                and current in (prior, self._record(candidate, intent["release"])),
+                "conflict",
+            )
+            require(
+                self._observe_release(desired, expected_operation) == candidate,
+                "conflict",
+            )
+            outcome = "verified_release"
+
+        archive = "reconciled-" + self.grant["id"] + "-" + expected_operation + ".json"
+        try:
+            os.stat(archive, dir_fd=self.directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise AgentError("conflict")
+        require(self._current() == candidate, "conflict")
+        self._project(candidate)
+        lease = _lease(self.directory)
+        try:
+            require(
+                self.approved == self._authority()
+                and self._adoption() == current
+                and original == load(self.directory, self.pending, 4096),
+                "conflict",
+            )
+            if outcome == "verified_release":
+                self._save(candidate, intent["release"])
+            elif outcome == "confirmed_absent" and current is not None:
+                os.unlink(self.state, dir_fd=self.directory)
+                os.fsync(self.directory)
+            os.rename(
+                self.pending,
+                archive,
+                src_dir_fd=self.directory,
+                dst_dir_fd=self.directory,
+            )
+            os.fsync(self.directory)
+        finally:
+            os.close(lease)
+        return outcome
+
+
+_NONCE = re.compile(r"[0-9a-f]{32}")
+
+
+def reconcile(root, target, expected_id, expected_operation):
+    """Metadata-only reconciliation with the listener stopped; no remote route."""
+    with private_directory(root) as directory:
+        provider = DockerProvider(
+            directory, {"id": target, "actions": []}, recovery=True
+        )
+        return provider.reconcile(expected_id, expected_operation)
+
+
+def _recover_cli():
+    parser = argparse.ArgumentParser(
+        description="Verify one pending Docker operation with the agent stopped."
+    )
+    parser.add_argument("directory")
+    parser.add_argument("--reconcile", required=True)
+    parser.add_argument("--expect-id", required=True)
+    parser.add_argument("--expect-operation", required=True)
+    options = parser.parse_args()
+    try:
+        print(
+            reconcile(
+                options.directory,
+                options.reconcile,
+                options.expect_id,
+                options.expect_operation,
+            )
+        )
+    except (AgentError, OSError, ValueError, subprocess.SubprocessError):
+        raise SystemExit(
+            "Reconciliation unconfirmed. Preserve the private records and inspect Docker locally."
+        ) from None
+
 
 if __name__ == "__main__":
-    main(docker=DockerProvider)
+    if "--reconcile" in sys.argv:
+        _recover_cli()
+    else:
+        main(docker=DockerProvider)

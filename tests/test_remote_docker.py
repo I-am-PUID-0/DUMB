@@ -1,4 +1,8 @@
+import ctypes
 import json
+import signal
+import subprocess
+import sys
 import os
 import threading
 import time
@@ -378,6 +382,9 @@ class DockerProviderTests(unittest.TestCase):
         self.assertTrue(failed)
         self.assertEqual(len(self.engine.up), 2)
         self.assertEqual(self.engine.item["image"], release("b")["image"])
+        self.assertIsNone(json.loads(self.pending.read_text())["observed_id"])
+        self.assertEqual(self.recover(), "verified_release")
+        self.assertEqual(len(self.engine.up), 2)
 
     def test_host_grant_alone_never_authorizes_rollback(self):
         self.engine.item = None
@@ -491,9 +498,188 @@ class DockerProviderTests(unittest.TestCase):
                 self.apply("update", rollback=True)
             self.assertEqual(error.exception.code, "uncertain")
             self.assertEqual(len(self.engine.up), before + 1)
+            self.engine.item = old.copy()
+            self.assertEqual(self.recover(), "original_retained")
+
+    @property
+    def pending(self):
+        return self.host / "pending-media.json"
+
+    def recover(self, expected_id=None, operation=None):
+        proof = json.loads(self.pending.read_text())
+        if expected_id is None:
+            expected_id = self.engine.item["id"] if self.engine.item else "absent"
+        return docker.reconcile(
+            self.host, "media", expected_id, operation or proof["operation"]
+        )
+
+    def interrupted(self, action="deploy"):
+        if action == "deploy":
+            self.engine.item = None
+            self.managed(release("a"))
+        with (
+            patch.object(
+                docker.DockerProvider, "_save", side_effect=OSError("fixture")
+            ),
+            self.assertRaises(AgentError) as caught,
+        ):
+            self.apply(action, rollback=action == "update")
+        self.assertEqual(caught.exception.code, "uncertain")
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
+
+    def test_deploy_and_update_recovery_never_repeat_compose_or_approve_foreign_replacement(
+        self,
+    ):
+        self.interrupted()
+        original = self.engine.item.copy()
+        for changes in (
+            {"id": "e" * 64},
+            {"project": "other"},
+            {"service": "other"},
+            {"image": "foreign"},
+            {"operation": "another"},
+            {"release": "wrong"},
+            {"state": "exited"},
+            {"health": "unhealthy"},
+        ):
+            self.engine.item = dict(original, **changes)
+            with self.assertRaises(AgentError):
+                self.recover()
+            self.assertTrue(self.pending.exists())
+        self.engine.item = original
+        for args in (("f" * 64, None), ("absent", None), (None, "0" * 32)):
+            with self.assertRaises(AgentError):
+                self.recover(*args)
+        self.engine.extra = True
+        with self.assertRaises(AgentError):
+            self.recover()
+        self.engine.extra = False
+        with self.assertRaises(AgentError):
+            self.apply("deploy")
+        with self.assertRaises(AgentError):
+            self.client.preview("media", "reconcile", "operator")
+        self.assertEqual(self.recover(), "verified_release")
+        self.assertEqual(len(self.engine.up), 1)
+        self.assertFalse(self.pending.exists())
+        self.assertTrue(self.client.read("media", "status")["adopted"])
+        self.managed(release("b"), release("a"))
+        self.interrupted("update")
+        self.assertEqual(self.recover(), "verified_release")
+        self.assertEqual(len(self.engine.up), 2)
+        self.assertEqual(self.apply("rollback")["outcome"], "applied")
+
+    def test_interrupted_automatic_rollback_and_repeated_host_interruption(self):
+        self.engine.item = None
+        self.managed(release("a"))
+        self.apply("deploy")
+        self.managed(release("b"), release("a"))
+        self.engine.failed = True
+        self.interrupted("update")
+        proof = json.loads(self.pending.read_text())
+        self.assertEqual(proof["action"], "rollback")
+        self.assertTrue(proof["failed_operation"])
+        with (
+            patch.object(docker.os, "rename", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            self.recover()
+        self.assertTrue(self.pending.exists())
+        self.assertEqual(self.recover(), "verified_release")
+        self.assertEqual(len(self.engine.up), 3)
+
+    def test_recovery_preserves_evidence_when_original_or_absent(self):
+        self.engine.item = None
+        self.managed(release("a"))
+        with (
+            patch.object(docker.DockerProvider, "_up", side_effect=TimeoutError),
+            self.assertRaises(AgentError),
+        ):
+            self.apply("deploy")
+        self.assertEqual(self.recover(), "confirmed_absent")
+        self.apply("deploy")
+        self.managed(release("b"), release("a"))
+        with (
+            patch.object(docker.DockerProvider, "_up", side_effect=TimeoutError),
+            self.assertRaises(AgentError),
+        ):
+            self.apply("update")
+        self.assertEqual(self.recover(), "original_retained")
+        self.interrupted("update")
+        self.engine.item = None
+        self.engine.extra = True
+        with self.assertRaises(AgentError):
+            self.recover()
+        self.assertTrue((self.host / "adopted-media.json").exists())
+        self.engine.extra = False
+        evidence = self.pending.read_bytes()
+        self.assertEqual(self.recover(), "confirmed_absent")
+        self.assertIn(
+            evidence,
+            [p.read_bytes() for p in self.host.glob("reconciled-media-*.json")],
+        )
+        self.assertFalse((self.host / "adopted-media.json").exists())
+        self.assertEqual(len(self.engine.up), 2)
+
+    def test_recovery_rejects_tampered_policy_or_invalid_intent_and_fences_before_up(
+        self,
+    ):
+        self.engine.item = None
+        self.managed(release("a"))
+        with (
+            patch.object(docker.os, "replace", side_effect=OSError),
+            self.assertRaises(AgentError),
+        ):
+            self.apply("deploy")
+        self.assertEqual(len(self.engine.up), 0)
+        self.interrupted()
+        saved = self.pending.read_bytes()
+        write(self.host / "docker-other.json", self.policy.read_text())
+        write(self.host / "pending-other.json", self.pending.read_text())
+        with self.assertRaises(AgentError):
+            docker.reconcile(
+                self.host,
+                "other",
+                self.engine.item["id"],
+                self.engine.item["operation"],
+            )
+        self.managed(release("b"))
+        with self.assertRaises(AgentError):
+            self.recover()
+        self.managed(release("a"))
+        with docker.private_directory(self.host) as directory:
+            lease = docker._lease(directory)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    self.recover()
+            finally:
+                os.close(lease)
+        self.pending.write_bytes(b"{")
+        with self.assertRaises(AgentError):
+            docker.reconcile(self.host, "media", "absent", "a" * 32)
+        self.assertEqual(self.pending.read_bytes(), b"{")
+        self.pending.write_bytes(saved)
+        self.assertEqual(self.recover(), "verified_release")
 
 
 class DockerRunnerTests(unittest.TestCase):
+    def test_real_cli_timeout_kills_descendant_before_releasing_lease(self):
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-m",
+                "tests.test_remote_docker",
+                "--timeout-fixture",
+            ],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=18,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("group exited before lease release", run.stdout)
+
     def test_unreaped_cli_is_bounded_and_holds_only_docker_lease(self):
         with tempfile.TemporaryDirectory() as base:
             directory = os.open(base, os.O_DIRECTORY | os.O_RDONLY)
@@ -554,3 +740,78 @@ class DockerRunnerTests(unittest.TestCase):
         with patch.object(docker, "_DOCKER", ("/bin/sleep",)):
             with self.assertRaises(TimeoutError):
                 docker._run("3", timeout=0.05)
+
+
+def _timeout_fixture():
+    # This isolated interpreter, not the test runner or controller, reaps the
+    # grandchild even on hosts whose PID 1 does not promptly reap orphans.
+    if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
+        raise RuntimeError("Could not enable child subreaping")
+    case = unittest.TestCase()
+    with (
+        tempfile.TemporaryDirectory() as base,
+        docker.private_directory(base) as directory,
+    ):
+        record = Path(base) / "pids"
+        # Docker's production working directory is /. Use an absolute
+        # disposable helper rather than depending on module search paths.
+        helper = Path(base) / "family.py"
+        helper.write_text(
+            "from pathlib import Path\nimport os,subprocess,sys\n"
+            "child=subprocess.Popen(['/bin/sleep','12'])\n"
+            "Path(sys.argv[1]).write_text(f'{os.getpid()} {child.pid}')\n"
+            "child.wait()\n"
+        )
+        command = (sys.executable, "-B", str(helper), str(record))
+        reaped = False
+        try:
+            with (
+                patch.object(docker, "_DOCKER", command),
+                case.assertRaises(TimeoutError),
+            ):
+                docker._run(directory=directory, timeout=1.5)
+            leader, descendant = map(int, record.read_text().split())
+            case.assertGreater(leader, 1)
+            case.assertGreater(descendant, 1)
+            case.assertEqual(os.getpgid(descendant), leader)
+            with case.assertRaises(BlockingIOError):
+                os.close(docker._lease(directory))
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    pid, status = os.waitpid(descendant, os.WNOHANG)
+                except ChildProcessError:
+                    pid = 0
+                if pid:
+                    reaped = True
+                    case.assertTrue(os.WIFSIGNALED(status))
+                    case.assertEqual(os.WTERMSIG(status), signal.SIGKILL)
+                    break
+                if time.monotonic() >= deadline:
+                    case.fail("CLI descendant did not terminate")
+                time.sleep(0.01)
+            while True:
+                try:
+                    lease = docker._lease(directory)
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        case.fail("CLI lease remained held after exit")
+                    time.sleep(0.01)
+                else:
+                    os.close(lease)
+                    break
+            with case.assertRaises(ProcessLookupError):
+                os.killpg(leader, 0)
+            print("group exited before lease release")
+        finally:
+            if not reaped and record.exists():
+                leader, child = map(int, record.read_text().split())
+                try:
+                    if os.getpgid(child) == leader and leader > 1:
+                        os.killpg(leader, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--timeout-fixture"]:
+    _timeout_fixture()
