@@ -20,21 +20,27 @@ def _unique(pairs):
     return result
 
 
-def _policy(directory, principal):
+def read_private(directory, name, limit):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    with os.fdopen(os.open("access.json", flags, dir_fd=directory), "rb") as stream:
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
         info = os.fstat(stream.fileno())
         if (
             info.st_uid != os.geteuid()
             or info.st_mode != stat.S_IFREG | 0o600
             or info.st_nlink != 1
-            or info.st_size > 16384
+            or info.st_size > limit
         ):
             raise PermissionError
-        raw = stream.read(16385)
-        if len(raw) != info.st_size:
+        raw = stream.read(limit + 1)
+        if (
+            len(raw) != info.st_size
+            or os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
+        ):
             raise ValueError
-    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    return raw, (info.st_dev, info.st_ino, info.st_ctime_ns)
+
+
+def validate_grants(data):
     if (
         not isinstance(data, dict)
         or set(data) - {"activity", "mappings"} != {"version", "inspect", "manage"}
@@ -53,15 +59,26 @@ def _policy(directory, principal):
             for entry in entries
         ):
             raise ValueError
+
+
+def _policy(directory, principal):
+    # Do not trust a visible grant after an interrupted policy replacement.
+    os.fsync(directory)
+    raw, identity = read_private(directory, "access.json", 16384)
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+    validate_grants(data)
     manage = principal in data["manage"]
-    return ExternalAccess(
-        auth_enabled=True,
-        session_valid=True,
-        inspect=manage or principal in data["inspect"],
-        manage=manage,
-        activity=manage and principal in data.get("activity", []),
-        mappings=manage and principal in data.get("mappings", []),
-    ), (info.st_dev, info.st_ino, info.st_ctime_ns)
+    return (
+        ExternalAccess(
+            auth_enabled=True,
+            session_valid=True,
+            inspect=manage or principal in data["inspect"],
+            manage=manage,
+            activity=manage and principal in data.get("activity", []),
+            mappings=manage and principal in data.get("mappings", []),
+        ),
+        identity,
+    )
 
 
 def check_storage():

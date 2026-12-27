@@ -7311,6 +7311,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "external_connection_activity_protocol": 1,
         "external_connection_mappings": True,
         "external_connection_mappings_protocol": 1,
+        "external_connection_admin": True,
+        "external_connection_admin_protocol": 1,
         "security_monitoring": True,
         "security_monitoring_protocol": 1,
         "notice_preferences": True,
