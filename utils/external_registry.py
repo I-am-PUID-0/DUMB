@@ -134,9 +134,9 @@ def _registration_destination(
 
 def validate_registration(
     service_key, label, url, allow_private=False, verify_tls=True
-) -> None:
-    """Validate syntax before discovery. Does not resolve, connect or access storage."""
-    _registration_destination(service_key, label, url, allow_private, verify_tls)
+) -> str:
+    """Return a canonical comparison key without contacting the destination."""
+    return _registration_destination(service_key, label, url, allow_private, verify_tls)
 
 
 def _identity(row: ExternalInstance) -> str:

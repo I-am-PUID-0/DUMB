@@ -85,7 +85,8 @@ class TransferTests(unittest.TestCase):
             path.write_text(json.dumps({"payload": payload}))
             path.chmod(0o600)
             before = path.read_bytes()
-            rows = transfer.setup_definitions(self.manager, plan)
+            rows, unavailable = transfer.setup_definitions(self.manager, plan)
+            self.assertEqual(unavailable, 0)
             self.assertEqual(
                 rows,
                 [
@@ -107,6 +108,62 @@ class TransferTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 transfer.setup_definitions(self.manager, plan)
             self.assertEqual(directory.stat().st_mode & 0o777, 0o750)
+
+    def test_mixed_setup_normalizes_labels_and_checks_every_secret(self):
+        folder = self.base / ".dumb-setup"
+        folder.mkdir(mode=0o700)
+        plan = "c" * 32
+        path = folder / f"inputs-{plan}.json"
+        first = dict(
+            id="one",
+            label="   ",
+            service_key="radarr",
+            url="https://movies.example.org",
+        )
+        second = dict(
+            id="two",
+            label="  " + "X" * 130,
+            service_key="sonarr",
+            url="https://series.example.org",
+        )
+        third = dict(
+            id="three",
+            service_key="lidarr",
+            url="https://audio.example.org",
+            api_key="third-key",
+        )
+        payload = {
+            "arrangement": {"values": {"setup::external_arrs": [first, second, third]}}
+        }
+
+        def review():
+            path.write_text(json.dumps({"payload": payload}))
+            path.chmod(0o600)
+            with patch.object(transfer, "SETUP_DIRECTORY", folder):
+                return transfer.setup_definitions(self.manager, plan)
+
+        original = transfer.validate_registration
+
+        def limited(**item):
+            if item["service_key"] == "lidarr":
+                raise transfer.InvalidRegistration
+            return original(**item)
+
+        with patch.object(transfer, "validate_registration", side_effect=limited):
+            definitions, unavailable = review()
+            self.assertEqual(unavailable, 1)
+            self.assertEqual(
+                [item["label"] for item in definitions], ["one", "X" * 120]
+            )
+            for field in ("url", "label"):
+                previous = first[field]
+                first[field] += "third-key"
+                with self.assertRaises(transfer.TransferError):
+                    review()
+                first[field] = previous
+            second["url"] = first["url"] + "/"
+            with self.assertRaises(transfer.TransferError):
+                review()
 
     def test_asgi_contract(self):
         run = subprocess.run(
@@ -161,3 +218,37 @@ if __name__ == "__main__":
             client.post("/export", json={"passphrase": "too short"}).status_code == 422
         )
         assert not any((root / "registry").iterdir())
+
+        # A real, valid archive can exceed the generic connection request cap.
+        registry = ExternalRegistry(root / "registry")
+        for index in range(32):
+            registry.register(
+                "sonarr",
+                f"Series {index}",
+                f"https://archive{index}.example.org/" + "x" * 1980,
+            )
+        archive = client.post("/export", json=body).json()["archive"]
+        assert 32768 < len(archive) < transfer.MAX_ARCHIVE
+        restored = client.post("/restore", json={**body, "archive": archive})
+        assert restored.status_code == 200
+        assert len(restored.json()["connections"]) == 32
+        assert (
+            client.post(
+                "/restore",
+                json={**body, "archive": "x" * (transfer.MAX_ARCHIVE + 8192)},
+            ).status_code
+            == 413
+        )
+
+        # Exercise exclusive access during derivation, not just a mocked flag.
+        def change_policy(*args):
+            with routes._authorized("local:manager"):
+                settings.write_text(
+                    '{"version":1,"inspect":["local:manager"],"manage":[]}'
+                )
+            return []
+
+        with patch.object(routes, "restore_definitions", side_effect=change_policy):
+            denied = client.post("/restore", json={**body, "archive": archive})
+        assert denied.status_code == 403
+        assert "connections" not in denied.json()

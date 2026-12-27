@@ -1,5 +1,8 @@
 """Private definition export and review only. No restore route may enroll."""
 
+from contextlib import contextmanager
+from threading import BoundedSemaphore
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
@@ -20,6 +23,25 @@ class TransferRoute(PrivateRoute):
 
 
 transfer_router = APIRouter(route_class=TransferRoute)
+_slots = BoundedSemaphore(2)
+
+
+@contextmanager
+def _review(principal):
+    # Derivation is deliberately expensive. Limit parallel memory use but do
+    # not hold a controller policy lease across it or setup filesystem I/O.
+    with _authorized(principal, write=False) as (access, generation, _):
+        access.require_manage()
+    if not _slots.acquire(blocking=False):
+        raise HTTPException(429, "Connection recovery is busy.")
+    try:
+        yield access
+        with _authorized(principal, write=False) as (current, latest, _):
+            current.require_manage()
+            if latest != generation:
+                raise HTTPException(409, "Connection state changed. Review again.")
+    finally:
+        _slots.release()
 
 
 class BackupInput(BaseModel):
@@ -38,7 +60,7 @@ class SetupInput(BaseModel):
 
 @transfer_router.post("/export")
 def export(body: BackupInput, principal=Depends(_principal)):
-    with _authorized(principal) as (access, _, _):
+    with _review(principal) as access:
         registry = ExternalRegistry(policy.ROOT / "registry")
         return {
             "archive": export_definitions(
@@ -49,7 +71,7 @@ def export(body: BackupInput, principal=Depends(_principal)):
 
 @transfer_router.post("/restore")
 def restore(body: RestoreInput, principal=Depends(_principal)):
-    with _authorized(principal) as (access, _, _):
+    with _review(principal) as access:
         try:
             return {
                 "connections": restore_definitions(
@@ -64,9 +86,10 @@ def restore(body: RestoreInput, principal=Depends(_principal)):
 
 @transfer_router.post("/setup")
 def setup(body: SetupInput, principal=Depends(_principal)):
-    with _authorized(principal) as (access, _, _):
+    with _review(principal) as access:
         try:
-            return {"connections": setup_definitions(access, body.plan_id)}
+            definitions, unavailable = setup_definitions(access, body.plan_id)
+            return {"connections": definitions, "unavailable": unavailable}
         except FileNotFoundError:
             raise HTTPException(404, "Setup plan unavailable.") from None
         except TransferError:

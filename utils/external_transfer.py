@@ -37,10 +37,14 @@ def _cipher(passphrase, salt):
 def _validated(definitions):
     if not isinstance(definitions, list) or len(definitions) > 32:
         raise TransferError("Invalid definition list.")
+    destinations = set()
     for item in definitions:
         if not isinstance(item, dict) or set(item) != _FIELDS:
             raise TransferError("Unsupported connection definition.")
-        validate_registration(**item)
+        destination = validate_registration(**item)
+        if destination in destinations:
+            raise TransferError("Duplicate external destination.")
+        destinations.add(destination)
     return definitions
 
 
@@ -95,23 +99,34 @@ def setup_definitions(access, plan_id):
     finally:
         store.close()
     try:
+        sources = rows(record["payload"])
+        # Metadata from one entry can contain another one's credential. Check
+        # the complete source, including entries this version cannot enroll.
+        keys = [row["api_key"] for row in sources if row.get("api_key")]
+        if not all(isinstance(key, str) for key in keys):
+            raise ValueError
         definitions = []
-        for row in rows(record["payload"]):
+        for row in sources:
             url = row["url"]
-            label = row.get("label") or row["id"]
-            secret = row.get("api_key")
-            if secret and (secret in label or secret in url):
+            original = row.get("label") or ""
+            label = original.strip()[:120].rstrip() or row["id"]
+            if any(key in original or key in label or key in url for key in keys):
                 raise ValueError
-            definitions.append(
-                dict(
-                    service_key=row["service_key"],
-                    label=label,
-                    url=url,
-                    allow_private=row.get("allow_private", False),
-                    verify_tls=row.get("verify_tls", True),
-                )
+            item = dict(
+                service_key=row["service_key"],
+                label=label,
+                url=url,
+                allow_private=row.get("allow_private", False),
+                verify_tls=row.get("verify_tls", True),
             )
-        return _validated(definitions)
+            try:
+                validate_registration(**item)
+            except InvalidRegistration:
+                # Setup has its own family and syntax rules. Never offer an
+                # incompatible record or discard unrelated eligible entries.
+                continue
+            definitions.append(item)
+        return _validated(definitions), len(sources) - len(definitions)
     except (KeyError, ValueError, InvalidRegistration, TypeError, AttributeError):
         pass
     raise TransferError("Review the original setup definitions.")
