@@ -5,10 +5,13 @@ import errno
 import time
 import json
 import socket
+import selectors
+import sys
 import ssl
 import subprocess
 import threading
 from contextlib import contextmanager
+from pathlib import Path
 
 from utils.remote_agent import AgentServer
 
@@ -145,3 +148,37 @@ def running(root, *, docker=None):
                     timeout=max(0, deadline - time.monotonic())
                 ):
                     raise AssertionError("Agent request handler did not terminate.")
+
+
+@contextmanager
+def restarted(root):
+    """Reuse only the on-disk fixture, never the first listener's interpreter."""
+    child = subprocess.Popen(
+        [sys.executable, "-B", "-m", "tests.agent_fixture", str(root)],
+        cwd=Path(__file__).resolve().parents[1],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(child.stdout, selectors.EVENT_READ)
+            if not ready.select(10) or child.stdout.read(1) != b"1":
+                raise AssertionError("Replacement agent did not start.")
+        yield
+    finally:
+        try:
+            # EOF asks the fixture to drain every request and close the listener.
+            child.communicate(timeout=8)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.communicate(timeout=3)
+            raise
+        if child.returncode:
+            raise AssertionError("Replacement agent exited unsuccessfully.")
+
+
+if __name__ == "__main__":
+    with running(Path(sys.argv[1])):
+        sys.stdout.buffer.write(b"1")
+        sys.stdout.buffer.flush()
+        sys.stdin.buffer.read(1)

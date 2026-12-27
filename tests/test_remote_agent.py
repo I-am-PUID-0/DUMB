@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 
-from tests.agent_fixture import pair, running, write
+from tests.agent_fixture import pair, restarted, running, write
 from utils import agent_protocol as protocol
 from utils import agent_probes
 from utils.remote_agent import AgentError, RemoteAgent
@@ -445,7 +445,7 @@ class AgentTests(unittest.TestCase):
         )
         self.server.shutdown()
         self.server.server_close()
-        with running(self.host):
+        with restarted(self.host):
             self.error("conflict", self.client.read, "storage", "visibility")
             self.assertEqual(
                 self.client.read("other", "visibility")["source"]["directory"],
@@ -476,7 +476,7 @@ class AgentTests(unittest.TestCase):
             try:
                 self.server.shutdown()
                 self.server.server_close()
-                with running(self.host):
+                with restarted(self.host):
                     self.error("conflict", self.preview)
                     self.assertEqual(
                         self.client.read("storage", "visibility")["source"][
