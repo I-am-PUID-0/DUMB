@@ -62,16 +62,23 @@ def diagnostics(request: Request, principal=Depends(_principal), body=Depends(_b
         if set(body) != {"source", "destination", "allow_write", "consent"}:
             raise InvalidEdit
         result = diagnose(snapshot, **body)
+        try:
+            with _authorized(principal, write=False) as (access, _, directory):
+                access.require_manage()
+                _check(request, Administration(directory, principal))
+                return result
+        except (HTTPException, OSError):
+            # A 403/409/412 normally means no write took place. If cleanup
+            # failed, withhold stale details but preserve the operator warning.
+            if body["allow_write"] and not result["cleanup_complete"]:
+                raise ProbeUnavailable from None
+            raise
     except InvalidEdit:
         raise HTTPException(422, "Review the selected storage checks.") from None
     except ProbeUnavailable:
         raise HTTPException(
             503, "Storage check incomplete. Verify temporary marker cleanup."
         ) from None
-    with _authorized(principal, write=False) as (access, _, directory):
-        access.require_manage()
-        _check(request, Administration(directory, principal))
-        return result
 
 
 @external_admin_router.post("/{kind}/preview")

@@ -491,6 +491,36 @@ if __name__ == "__main__":
             ):
                 self.call("/diagnostics", tag=tag, body=body, expected=412)
 
+        def test_incomplete_write_cleanup_survives_post_probe_denial(self):
+            rules = {
+                **self.rules,
+                "allow_probes": True,
+                "allow_write_probes": True,
+                "probe_uid": os.geteuid() or 1001,
+                "probe_gid": os.getegid() or 1001,
+            }
+            body = {
+                "source": "downloads",
+                "destination": "library",
+                "consent": True,
+                "allow_write": True,
+            }
+            self.save("storage", self.inventory)
+            for revoke in (False, True):
+                self.write("admin", rules)
+                tag = self.call()["revision"]
+
+                def change(*args, **kwargs):
+                    current = dict(rules)
+                    if revoke:
+                        current["admins"] = ["local:second"]
+                    self.write("admin", current)
+                    return {"cleanup_complete": False, "result": "private-marker"}
+
+                with patch("api.routers.external_admin.diagnose", side_effect=change):
+                    result = self.call("/diagnostics", tag=tag, body=body, expected=503)
+                    self.assertIn("cleanup", result["detail"])
+
         def test_only_the_two_fixed_document_pairs_can_be_published(self):
             with (
                 patch.object(admin, "_replace") as replace,
