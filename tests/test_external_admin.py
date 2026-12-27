@@ -521,6 +521,55 @@ if __name__ == "__main__":
                     result = self.call("/diagnostics", tag=tag, body=body, expected=503)
                     self.assertIn("cleanup", result["detail"])
 
+        def test_probe_revalidation_preserves_cleanup_status_on_storage_errors(self):
+            self.write(
+                "admin",
+                {
+                    **self.rules,
+                    "allow_probes": True,
+                    "allow_write_probes": True,
+                    "probe_uid": os.geteuid() or 1001,
+                    "probe_gid": os.getegid() or 1001,
+                },
+            )
+            body = dict(
+                source="downloads",
+                destination="library",
+                consent=True,
+                allow_write=True,
+            )
+            for document in ("storage", "registry", "access"):
+                for complete in (True, False):
+                    with self.subTest(document=document, complete=complete):
+                        self.write("storage", self.inventory)
+                        self.write("access", self.grants)
+                        self.write(
+                            "registry/external-instances",
+                            {"version": 1, "services": []},
+                        )
+                        tag = self.call()["revision"]
+
+                        def invalidate(*args, **kwargs):
+                            path = (
+                                "registry/external-instances"
+                                if document == "registry"
+                                else document
+                            )
+                            self.write(path, {"bad": "private-marker"})
+                            return {
+                                "cleanup_complete": complete,
+                                "result": "private-marker",
+                            }
+
+                        with patch(
+                            "api.routers.external_admin.diagnose",
+                            side_effect=invalidate,
+                        ):
+                            result = self.call(
+                                "/diagnostics", tag=tag, body=body, expected=503
+                            )
+                        self.assertEqual("cleanup" in result["detail"], not complete)
+
         def test_only_the_two_fixed_document_pairs_can_be_published(self):
             with (
                 patch.object(admin, "_replace") as replace,
