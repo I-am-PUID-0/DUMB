@@ -251,28 +251,53 @@ test('preview reports missing and partially installed views without changing eit
   assert.deepEqual(writes, []);
 });
 
-test('positioned fallback accepts only the original managed order and never retries a mutation', async () => {
+test('positioned fallback preserves a custom order and rejects an inconsistent public snapshot', async () => {
   const { run, api, views, writes, columns } = fixture();
   const { fields } = await run();
-  const names = new Map(Object.values(fields).map(field => [field.id, field.name]));
+  const database = new Map(Object.values(fields).map((field, i) => [field.id, i + 1]));
+  for (const view of views) {
+    view.databaseId = view.number + 10;
+    view.updatedAt = '2026-12-25T05:55:38Z';
+  }
   const fallback = async (query, args) => {
     if (query.startsWith('query Columns')) throw Object.assign(Error('resolver unavailable'), { columnsUnavailable: true });
+    if (query.startsWith('mutation Columns')) {
+      await api(query, args);
+      views[0].updatedAt = '2026-12-25T05:56:00Z';
+      return;
+    }
     if (!query.startsWith('query PositionedColumns')) return api(query, args);
-    assert.match(query, /fields\(first:100,orderBy:\{field:POSITION,direction:ASC\}/);
+    assert.match(query, /id databaseId name number layout/);
+    assert.match(query, /ProjectV2FieldCommon\{id databaseId\}/);
     const view = views.find(v => v.number === args.number);
-    const fields = connection(columns(view).map(id => ({ id, name: names.get(id) })));
+    const fields = connection(columns(view).map(id => ({ id, databaseId: database.get(id) })).reverse());
     return { user: { projectV2: { id: 'project', public: true, viewerCanUpdate: true,
       view: structuredClone({ ...view, fields }) } } };
   };
-  const ids = columns(views[0]);
-  ids.splice(ids.indexOf(column), 1);
+  let inconsistent = false;
+  const page = async () => {
+    const data = views.map(v => ({ ...v, id: v.databaseId, layout: 'table_layout',
+      visibleFields: columns(v).map(id => database.get(id)) }));
+    if (inconsistent) data[0].visibleFields.pop();
+    return new Response('<script type="application/json" id="memex-relay-ids">{"memexProject":"project"}</script>' +
+      '<script type="application/json" id="memex-views">' + JSON.stringify(data) + '</script>',
+    { headers: { 'content-type': 'text/html' } });
+  };
+  views[0].configuration.visibleFieldIds = ['title', 'Risk', 'Coordination', 'Component', 'status'];
   writes.length = 0;
-  await run(true, fallback);
+  await setup(fallback, true, () => {}, false, page);
   assert.equal(writes.length, 1);
-  assert.equal(columns(views[0]).filter(id => id === column).length, 1);
+  assert.deepEqual(columns(views[0]), ['title', 'Risk', 'Coordination', column, 'Component', 'status']);
   writes.length = 0;
-  columns(views[0]).reverse();
-  await assert.rejects(run(true, fallback), /custom project view order/);
+  await setup(fallback, true, () => {}, false, page);
+  assert.deepEqual(writes, []);
+  inconsistent = true;
+  await assert.rejects(setup(fallback, true, () => {}, false, page), /public project view order/);
+  const reports = [];
+  const preview = await setup(fallback, false, line => reports.push(line), true, page);
+  assert.equal(preview.viewReadFailed, true);
+  assert.ok(reports.includes('Coordination: column order unconfirmed; do not run setup'));
+  assert.ok(reports.includes('Review queue: Requirements status visible'));
   assert.deepEqual(writes, []);
 });
 

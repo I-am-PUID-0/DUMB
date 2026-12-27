@@ -6,6 +6,7 @@ import { request } from './community.mjs';
 import { proposal, publish, readBatch } from './coordination-status.mjs';
 import { bases, owner, configuration, discover, discussionUnchanged, record, progress, references } from './coordination.mjs';
 import { requirementsOptions, requirementsStatus } from './coordination-requirements.mjs';
+import { publicViewOrder } from './coordination-view-order.mjs';
 
 const requirementsField = 'Requirements status';
 const sourceField = 'Requirements source'; // public comment number, never the account ID
@@ -62,15 +63,15 @@ const viewColumns = `query Columns($login:String!,$number:Int!){
     }
   }}
 }`;
-// Some API versions expose positioned fields but reject the configuration
-// resolver. Use the alternate read only for a known, unmodified column order.
+// When the configuration resolver is unavailable, verify membership here
+// and use the independently checked public view only for display order.
 const positionedColumns = `query PositionedColumns($login:String!,$number:Int!){
   user(login:$login){projectV2(number:7){
     id public viewerCanUpdate
     view(number:$number){
-      id name number layout updatedAt filter
+      id databaseId name number layout updatedAt filter
       fields(first:100,orderBy:{field:POSITION,direction:ASC}){
-        totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id name}}
+        totalCount pageInfo{hasNextPage} nodes{...on ProjectV2FieldCommon{id databaseId}}
       }
     }
   }}
@@ -101,7 +102,7 @@ const clear = `mutation Clear($input:ClearProjectV2ItemFieldValueInput!){
   clearProjectV2ItemFieldValue(input:$input){projectV2Item{id}}
 }`;
 
-async function readColumns(api, project, view) {
+async function readColumns(api, project, view, fetcher) {
   if (!Number.isSafeInteger(view.number) || view.number <= 0) throw Error('Invalid project view number');
   const args = { login: owner, number: view.number };
   let data, positioned = false;
@@ -124,20 +125,13 @@ async function readColumns(api, project, view) {
       ids.some(id => typeof id !== 'string' || !id)) {
     throw Error('Incomplete or changed project view; check columns before retrying setup');
   }
-  if (positioned) {
-    const layout = views.find(([name]) => name === view.name || 'DUMB setup pending: ' + name === view.name)?.[2];
-    const names = page.nodes.map(field => field.name);
-    if (!layout || !(isDeepStrictEqual(names, layout) ||
-        isDeepStrictEqual(names, layout.filter(name => name !== requirementsField)))) {
-      throw Error('Cannot confirm custom project view order; preserve columns and check manually');
-    }
-  }
-  return { ids, updatedAt: node.updatedAt, positioned };
+  const ordered = positioned ? await publicViewOrder(project, node, fetcher) : ids;
+  return { ids: ordered, updatedAt: node.updatedAt, positioned };
 }
 
 // GitHub replaces the entire column list; never reconstruct a live view from defaults.
-async function addRequirementsColumn(api, project, view, fields) {
-  const read = () => readColumns(api, project, view);
+async function addRequirementsColumn(api, project, view, fields, fetcher) {
+  const read = () => readColumns(api, project, view, fetcher);
   const before = await read();
   const id = fields[requirementsField].id;
   if (before.ids.includes(id)) return;
@@ -155,7 +149,8 @@ async function addRequirementsColumn(api, project, view, fields) {
   }
 }
 
-export async function setup(api, provision, report, inspectViews = false) {
+export async function setup(api, provision, report, inspectViews = false, fetcher = fetch) {
+  let viewReadFailed = false;
   const read = async () => {
     const data = await api(metadata, { login: owner });
     const board = data.user?.projectV2;
@@ -215,12 +210,19 @@ export async function setup(api, provision, report, inspectViews = false) {
       continue;
     }
     if (view && provision) {
-      await addRequirementsColumn(api, board.id, view, fields);
+      await addRequirementsColumn(api, board.id, view, fields, fetcher);
     } else if (view && inspectViews) {
       // Preflight the actual ordered read, not just the top-level view list.
-      const snapshot = await readColumns(api, board.id, view);
-      const present = snapshot.ids.includes(fields[requirementsField]?.id);
-      report(name + ': Requirements status ' + (present ? 'visible' : 'needs setup'));
+      try {
+        const snapshot = await readColumns(api, board.id, view, fetcher);
+        const present = snapshot.ids.includes(fields[requirementsField]?.id);
+        report(name + ': Requirements status ' + (present ? 'visible' : 'needs setup'));
+      } catch (error) {
+        // Report the other view and the card dry run before failing preview.
+        viewReadFailed = true;
+        report(name + ': column order unconfirmed; do not run setup');
+        if (error?.viewPhase) report(name + ': check ' + error.viewPhase);
+      }
     } else if (provision) {
       const visibleFieldIds = visible.map(n => fields[n].id);
       let pending = matches[0];
@@ -233,7 +235,7 @@ export async function setup(api, provision, report, inspectViews = false) {
       const [latest, other] = candidates(snapshot);
       if (snapshot.id !== board.id || other || !latest || latest.id !== pending.id ||
           latest.name !== staging || latest.filter) throw Error('Unexpected pending project view');
-      const columns = await readColumns(api, board.id, latest);
+      const columns = await readColumns(api, board.id, latest, fetcher);
       if (columns.updatedAt !== latest.updatedAt || !isDeepStrictEqual(columns.ids, visibleFieldIds)) {
         throw Error('Changed pending project view; check before retrying setup');
       }
@@ -245,7 +247,7 @@ export async function setup(api, provision, report, inspectViews = false) {
     }
     if (view) report(name + ': view ' + view.number);
   }
-  return { project: board.id, fields };
+  return { project: board.id, fields, viewReadFailed };
 }
 
 function values(item) {
@@ -903,5 +905,6 @@ if (import.meta.main) {
   const receipts = receiptReader(path => request(path, { token }), report);
   await reconcile(api, board, source, config, { apply: mode !== 'preview', report, merged,
     writer: statusWriter(env), enqueue: item => outgoing.push(item), receipts });
+  if (board.viewReadFailed) throw Error('Preview could not verify all project views');
   if (mode !== 'preview') publish(outgoing);
 }

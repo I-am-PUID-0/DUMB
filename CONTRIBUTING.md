@@ -140,6 +140,10 @@ After integration, use **Coordination register** on the default branch:
    changes and each view's column check. A new board may need setup
    before preview can run. Avoid concurrent view edits throughout setup:
    GitHub replaces the column list and cannot apply it conditionally.
+   If the ordered API read fails, the register can use the public GitHub
+   table for ordering only. The view identity, timestamp and exact field
+   membership must agree with the authenticated API. If preview cannot
+   verify both views, do not run setup. Normal sync does not read layouts.
 2. Run **setup** on new and existing boards when either requirements
    field or a view column is missing. This is a write operation: it adds
    missing fields and views and immediately reconciles cards and eligible
