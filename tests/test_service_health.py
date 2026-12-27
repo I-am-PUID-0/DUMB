@@ -1,6 +1,8 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -573,6 +575,116 @@ class ServiceHealthMonitorTests(unittest.TestCase):
                 {"port": 1234},
             )
         )
+
+
+class ConcurrentHealthTests(unittest.TestCase):
+    def setUp(self):
+        self.monitor = ServiceHealthMonitor(cache_ttl_seconds=0)
+        self.probe = self.enterContext(patch.object(self.monitor, "_probe_http"))
+
+    def check(self, *, fresh=False):
+        return self.monitor.check(
+            "emby", "Example", {"port": 8096}, (123, 4.5), fresh=fresh
+        )
+
+    def start_probe(self, *, fail=False):
+        entered = threading.Event()
+        release = threading.Event()
+        executor = self.enterContext(ThreadPoolExecutor(max_workers=1))
+        self.addCleanup(release.set)
+
+        def run(*args):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("test probe was never released")
+            if fail:
+                raise ValueError("probe failed")
+            return {"status": "unhealthy"}
+
+        self.probe.side_effect = run
+        leader = executor.submit(self.check)
+        self.assertTrue(entered.wait(3))
+        done = next(iter(self.monitor._running.values())).done
+        return leader, release, done
+
+    def test_followers_share_inflight_result_even_without_settled_cache(self):
+        leader, release, done = self.start_probe()
+        self.monitor.invalidate(["Unrelated"])
+        wait = done.wait
+
+        def release_when_joined(timeout):
+            release.set()
+            return wait(timeout=timeout)
+
+        with patch.object(done, "wait", side_effect=release_when_joined):
+            follower = self.check()
+        self.assertEqual(follower["status"], "unhealthy")
+        self.assertEqual(leader.result(3), follower)
+        self.probe.assert_called_once()
+
+    def test_bounded_wait_and_fresh_caller_do_not_confirm_an_older_probe(self):
+        leader, release, done = self.start_probe()
+        with patch.object(done, "wait", return_value=False) as wait:
+            self.assertTrue(self.check(fresh=True)["details"]["pending"])
+            wait.assert_not_called()
+            self.assertTrue(self.check()["details"]["pending"])
+            wait.assert_called_once_with(timeout=self.monitor.timeout_seconds + 1)
+        release.set()
+        self.assertEqual(leader.result(3)["status"], "unhealthy")
+        self.probe.assert_called_once()
+
+    def test_invalidation_discards_leader_and_follower_evidence(self):
+        leader, release, done = self.start_probe()
+        self.monitor.cache_ttl_seconds = 60
+        wait = done.wait
+
+        def invalidate_when_joined(timeout):
+            self.monitor.invalidate(["Example"])
+            return wait(timeout=timeout)
+
+        with patch.object(done, "wait", side_effect=invalidate_when_joined):
+            self.assertTrue(self.check()["details"]["pending"])
+        self.probe.side_effect = None
+        self.probe.return_value = {"status": "healthy"}
+        self.assertEqual(self.check()["status"], "healthy")
+        release.set()
+        self.assertTrue(leader.result(3)["details"]["pending"])
+        self.assertEqual(self.check()["status"], "healthy")
+        self.assertEqual(self.probe.call_count, 2)
+
+    def test_failed_probe_wakes_waiters_and_allows_retry(self):
+        leader, release, done = self.start_probe(fail=True)
+        release.set()
+        with self.assertRaises(ValueError):
+            leader.result(3)
+        self.assertTrue(done.is_set())
+        self.probe.side_effect = None
+        self.probe.return_value = {"status": "healthy"}
+        self.assertEqual(self.check()["status"], "healthy")
+
+    def test_slow_probe_does_not_extend_settled_cache_lifetime(self):
+        self.monitor.cache_ttl_seconds = 10
+        with patch("utils.service_health.time.monotonic", return_value=10) as clock:
+
+            def slow_probe(*args):
+                clock.return_value = 19
+                return {"status": "unhealthy"}
+
+            self.probe.side_effect = slow_probe
+            self.assertEqual(self.check()["status"], "unhealthy")
+            self.probe.side_effect = None
+            self.probe.return_value = {"status": "healthy"}
+            clock.return_value = 21
+            self.assertEqual(self.check()["status"], "healthy")
+        self.assertEqual(self.probe.call_count, 2)
+
+    def test_fresh_check_bypasses_and_supersedes_settled_failure(self):
+        self.monitor.cache_ttl_seconds = 60
+        self.probe.side_effect = [{"status": "unhealthy"}, {"status": "healthy"}]
+        self.assertEqual(self.check()["status"], "unhealthy")
+        self.assertEqual(self.check(fresh=True)["status"], "healthy")
+        self.assertEqual(self.check()["status"], "healthy")
+        self.assertEqual(self.probe.call_count, 2)
 
 
 class ClydeReadinessTests(unittest.TestCase):
