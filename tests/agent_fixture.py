@@ -1,6 +1,8 @@
 """Ephemeral test-only CA, pins and leaf identities. Never use a system trust store."""
 
 import hashlib
+import errno
+import time
 import json
 import socket
 import ssl
@@ -108,7 +110,24 @@ def pair(path):
 
 @contextmanager
 def running(root, *, docker=None):
-    with AgentServer(root, docker=docker) as server:
+    for attempt in range(5):
+        try:
+            server = AgentServer(root, docker=docker)
+            break
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or attempt == 4:
+                raise
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                for path in (
+                    root / "peer.json",
+                    root.parent / "controller" / "peer.json",
+                ):
+                    write(
+                        path,
+                        dict(json.loads(path.read_text()), port=probe.getsockname()[1]),
+                    )
+    with server:
         listener = threading.Thread(
             target=server.serve_forever, args=(0.035,), daemon=True
         )
@@ -120,3 +139,9 @@ def running(root, *, docker=None):
             listener.join(timeout=4)
             if listener.is_alive():
                 raise AssertionError("Agent listener did not terminate.")
+            deadline = time.monotonic() + 5
+            for _ in range(4):
+                if not server.slots.acquire(
+                    timeout=max(0, deadline - time.monotonic())
+                ):
+                    raise AssertionError("Agent request handler did not terminate.")

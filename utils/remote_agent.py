@@ -16,7 +16,6 @@ import secrets
 import socket
 import socketserver
 import ssl
-import subprocess
 import sys
 import threading
 import time
@@ -48,7 +47,8 @@ from utils.agent_protocol import (
 )
 from utils.shared_storage import StorageInventory
 from utils.storage_diagnostics import measure
-from utils.storage_paths import CONTROLLER, root_for
+from utils.storage_paths import CONTROLLER
+from utils.agent_probes import ProbeWorkers, StorageProbe
 
 _ACTOR_SECRET = secrets.token_bytes(32)
 
@@ -205,39 +205,9 @@ def _storage_worker():
         command["source"],
         command["destination"],
         allow_write=command["write"],
+        _scratch_token=command["token"],
     )
     sys.stdout.buffer.write(encode(asdict(observation)))
-
-
-class _Storage:
-    def __init__(self, directory, grant):
-        self.grant = grant
-        raw, stamp = load(directory, "storage.json", 256 * 1024)
-        self.data = StorageInventory.loads(raw)
-        self.revision = stamp
-        for name in ("source", "destination"):
-            root_for(self.data, grant[name], CONTROLLER)
-
-    def snapshot(self, action):
-        return [self.revision, self.data.dumps()]
-
-    def execute(self, action, snapshot):
-        request = {
-            "inventory": self.data.dumps(),
-            "write": action == "probe",
-            "source": self.grant["source"],
-            "destination": self.grant["destination"],
-        }
-        worker = subprocess.run(
-            [sys.executable, "-B", "-m", "utils.remote_agent", "--storage-worker"],
-            cwd=Path(__file__).resolve().parents[1],
-            input=encode(request),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            check=True,
-            timeout=7,
-        )
-        return decode(worker.stdout)
 
 
 class _Dispatcher:
@@ -245,6 +215,7 @@ class _Dispatcher:
         self.root = root
         self.docker = docker
         self.pending = {}
+        self.workers = ProbeWorkers()
         self.lock = threading.Lock()
 
     def process(self, request, expected_peer):
@@ -292,8 +263,10 @@ class _Dispatcher:
             # second approval behind slow host work or retain work offline.
             require(self.lock.acquire(blocking=False), "conflict")
             try:
-                provider = (_Storage if grant["kind"] == "storage" else self.docker)(
-                    directory, grant
+                provider = (
+                    StorageProbe(directory, grant, self.workers)
+                    if grant["kind"] == "storage"
+                    else self.docker(directory, grant)
                 )
                 if request["op"] == "read":
                     return result(action, provider.execute(action, None))

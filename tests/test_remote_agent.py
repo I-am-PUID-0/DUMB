@@ -1,10 +1,13 @@
 import json
 import socket
+import subprocess
+import threading
+import time
 import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 from tests.agent_fixture import pair, running, write
 from utils import agent_protocol as protocol
@@ -107,7 +110,7 @@ class AgentTests(unittest.TestCase):
         self.grant["actions"] = ["visibility"]
         write(self.host / "grants.json", {"version": 1, "targets": [self.grant]})
         with patch(
-            "utils.remote_agent.subprocess.run", side_effect=AssertionError
+            "utils.agent_probes.subprocess.Popen", side_effect=AssertionError
         ) as work:
             self.error("unauthorized", self.apply, review)
             self.error("unauthorized", self.client.read, "other", "visibility")
@@ -154,17 +157,20 @@ class AgentTests(unittest.TestCase):
             tls = protocol.tls(directory, server=False)
         for payload, reason in (
             (b'{"version":2,"op":"inventory"}', "incompatible"),
-            (b'{"version":1,"op":"inventory","path":"/etc"}', "invalid"),
-            (b'{"version":1,"op":"inventory","op":"inventory"}', "invalid"),
+            (b'{"version":1,"node":"test","op":"inventory","path":"/etc"}', "invalid"),
             (
-                b'{"version":1,"op":"read","action":"exec","target":"storage"}',
+                b'{"version":1,"node":"test","op":"inventory","op":"inventory"}',
                 "invalid",
             ),
             (
-                b'{"version":1,"op":"read","action":"visibility","target":"../"}',
+                b'{"version":1,"node":"test","op":"read","action":"exec","target":"storage"}',
                 "invalid",
             ),
-            (b'{"version":1,"op":"inventory","x":NaN}', "invalid"),
+            (
+                b'{"version":1,"node":"test","op":"read","action":"visibility","target":"../"}',
+                "invalid",
+            ),
+            (b'{"version":1,"node":"test","op":"inventory","x":NaN}', "invalid"),
             (b"", "invalid"),
         ):
             with socket.create_connection(self.server.server_address, timeout=3) as raw:
@@ -187,7 +193,7 @@ class AgentTests(unittest.TestCase):
                 self.client.inventory()
             self.assertNotIn("private-marker", repr(ctx.exception))
 
-    def test_dropped_apply_result_is_uncertain_and_not_retried(self):
+    def test_failed_apply_validation_is_uncertain_and_not_retried(self):
         review = self.preview()
         with patch(
             "utils.remote_agent.result", side_effect=RuntimeError("private-marker")
@@ -230,3 +236,116 @@ class AgentTests(unittest.TestCase):
         self.error("unauthorized", self.client.read, "storage", "visibility")
         write(path, endpoint)
         self.error("conflict", self.apply, review)
+
+    def test_bad_json_cannot_hide_behind_request_validation(self):
+        for raw in (b'{"a":1,"a":1}', b'{"a":NaN}', b'{"a":Infinity}'):
+            self.error("invalid", protocol.decode, raw)
+
+    def test_lost_response_after_apply_never_retries(self):
+        review = self.preview()
+        original = protocol.receive
+
+        def drop(channel, timeout):
+            reply = original(channel, timeout)
+            if timeout == 90:
+                raise ConnectionError
+            return reply
+
+        with patch("utils.remote_agent.receive", side_effect=drop):
+            self.error("uncertain", self.apply, review)
+        self.error("conflict", self.apply, review)
+
+    def test_storage_change_after_snapshot_rejected_before_dispatch(self):
+        review = self.preview()
+        original = protocol.load
+
+        def replace(directory, name, limit):
+            previous = original(directory, name, limit)
+            if name == "storage.json":
+                self.storage["locations"][0]["label"] = "Different"
+                write(self.host / "storage.json", self.storage)
+            return previous
+
+        with (
+            patch("utils.agent_probes.load", side_effect=replace),
+            patch(
+                "utils.agent_probes.subprocess.Popen", side_effect=AssertionError
+            ) as started,
+        ):
+            self.error("conflict", self.apply, review)
+            started.assert_not_called()
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+
+    def test_pending_uninterruptible_child_fences_only_affected_storage(self):
+        # Simulate kernel-side I/O that does not finish when SIGKILL is sent.
+        for name in ("other", "scratch"):
+            (self.path / name).mkdir()
+            self.storage["locations"].append(
+                {
+                    "id": name,
+                    "label": name,
+                    "kind": "library",
+                    "controller_path": str(self.path / name),
+                    "views": [],
+                }
+            )
+        another = dict(self.grant, id="second", source="other", destination="scratch")
+        shared = dict(self.grant, id="overlap", source="other")
+        write(
+            self.host / "grants.json",
+            {"version": 1, "targets": [self.grant, another, shared]},
+        )
+        write(self.host / "storage.json", self.storage)
+        worker = Mock()
+        worker.communicate.side_effect = subprocess.TimeoutExpired("fixture", 7)
+        finish = threading.Event()
+        worker.wait.side_effect = lambda: finish.wait(10)
+        try:
+            with patch("utils.agent_probes.subprocess.Popen", return_value=worker):
+                self.error("unavailable", self.client.read, "storage", "visibility")
+            worker.kill.assert_called_once()
+            self.error("conflict", self.client.read, "overlap", "visibility")
+            self.assertEqual(
+                self.client.read("second", "visibility")["source"]["directory"],
+                "verified",
+            )
+        finally:
+            finish.set()
+        deadline = time.monotonic() + 3
+        while self.server.dispatcher.workers.pending and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(self.server.dispatcher.workers.pending)
+        self.assertEqual(
+            self.client.read("storage", "visibility")["source"]["directory"], "verified"
+        )
+
+    def test_interrupted_probe_leaves_durable_operator_handoff(self):
+        review = self.preview()
+        with patch("utils.agent_probes.ProbeWorkers.run", side_effect=TimeoutError):
+            self.error("uncertain", self.apply, review)
+        (receipt,) = self.host.glob("probe-*.json")
+        handoff = json.loads(receipt.read_text())
+        self.assertEqual(handoff["locations"], ["incoming", "library"])
+        self.assertEqual(handoff["roots"], [str(self.source), str(self.dest)])
+        self.assertEqual(
+            handoff["scratch"],
+            [".dumb-check-" + receipt.stem[6:] + str(i) for i in (0, 1)],
+        )
+        self.assertEqual(receipt.stat().st_mode & 0o777, 0o600)
+        self.error("conflict", self.client.read, "storage", "visibility")
+        self.assertTrue(receipt.exists())
+        receipt.unlink()
+        self.assertTrue(self.apply(self.preview())["cleanup_complete"])
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+
+    def test_retry_fixture_bind_if_another_listener_acquires_port(self):
+        path = self.path / "collision"
+        path.mkdir(mode=0o700)
+        other, controller = pair(path)
+        endpoint = json.loads((other / "peer.json").read_text())
+        write(other / "grants.json", {"version": 1, "targets": []})
+        with socket.socket() as reserved:
+            reserved.bind((endpoint["address"], endpoint["port"]))
+            reserved.listen()
+            with running(other):
+                self.assertEqual(RemoteAgent(controller).inventory()["node"], "test")

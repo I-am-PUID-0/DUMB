@@ -184,6 +184,29 @@ This README intentionally keeps the overview brief. See the DUMB
 [Features documentation](https://dumbarr.com/features/) for the comprehensive
 capability, configuration, and settings reference.
 
+### Optional standalone agent
+
+1. On each Linux peer, create a dedicated local directory owned by the running
+   account (0700; files 0600). Provision a private CA's public `ca.pem` and a
+   separate `cert.pem` and `key.pem` per peer. Use client and server certificates
+   for their respective roles, with the agent's IP in the server certificate SAN.
+2. In each directory, set `peer.json` fields `version` (1), `node` (same ID),
+   `address` (agent bind IP or controller destination IP), `port` (1024–65535)
+   and `peer_sha256` (the opposite leaf's DER SHA-256, lowercase hex).
+3. On the agent, start with `grants.json` set to `{"version":1,"targets":[]}`.
+   From the matching source checkout run `python -m utils.remote_agent DIRECTORY`.
+   On the controller check pairing with
+   `python -c 'from utils.remote_agent import RemoteAgent; print(RemoteAgent("DIRECTORY").inventory())'`.
+   Replace each `DIRECTORY` with that peer's absolute path. DUMB does not start
+   the listener automatically.
+
+Use the [agent guide](https://dumbarr.com/dev/features/remote-agents/) for storage
+grants and recovery. After an interrupted write, stop the agent, confirm that
+workers have exited, and reconcile the exact private scratch names recorded in
+`probe-*.json` on the original mounts. Never remove an unverified replacement.
+Clear the receipt only after checking both locations; overlapping probes are
+blocked while it remains.
+
 ## 🏷️ Container images
 
 The recommended prebuilt image is hosted on [GitHub Container Registry](https://github.com/I-am-PUID-0/DUMB/pkgs/container/dumb). Use `ghcr.io/i-am-puid-0/dumb:latest` for the stable channel or `ghcr.io/i-am-puid-0/dumb:dev` for development builds. Numbered release tags are also available.

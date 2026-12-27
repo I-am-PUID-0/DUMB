@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import os
+import re
 import secrets
 import stat
 from contextlib import ExitStack
@@ -231,11 +232,17 @@ def measure(
     destination: str,
     *,
     allow_write: bool = False,
+    _scratch_token: str | None = None,
 ) -> Compatibility:
     """Check explicitly selected roots in the caller's actual namespace only."""
     paths = [root_for(inventory, key, namespace) for key in (source, destination)]
     payload = secrets.token_bytes(32)
-    prefix = ".dumb-check-" + secrets.token_hex(16)
+    if _scratch_token is not None and (
+        not isinstance(_scratch_token, str)
+        or not re.fullmatch("[0-9a-f]{32}", _scratch_token)
+    ):
+        raise ValueError("Invalid diagnostic scratch token.")
+    prefix = ".dumb-check-" + (_scratch_token or secrets.token_hex(16))
     clean = True
     with ExitStack() as stack:
         fds, results, identities, areas = [], [], [], []
