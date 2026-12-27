@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 
 from utils.arrangement_http import ApiClient, ApiError
+from utils.external_families import ARR_ACTIVITY, inspect_family
 from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
@@ -66,12 +67,18 @@ class Candidate:
 class ConnectionPreview:
     service_key: str
     version: str
-    root_count: int
+    root_count: int | None
     confirmation: str = field(repr=False)
 
 
-def _inspect(candidate: Candidate, secret: bytes) -> tuple[str, int, bytes]:
+def _inspect(candidate: Candidate, secret: bytes) -> tuple[str, int | None, bytes]:
     """Verify API compatibility and compare observed identity, not physical host ownership."""
+    if candidate.service_key not in ARR_ACTIVITY:
+        try:
+            return inspect_family(candidate, secret)
+        except ValueError:
+            pass
+        raise EnrollmentError("Unsupported application or invalid credential.")
     client = ApiClient(
         candidate.url,
         headers={"X-Api-Key": candidate.api_key},
@@ -140,7 +147,7 @@ class Enrollment:
         self._credentials = credentials
         self._clock = clock
         self._secret = secrets.token_bytes(32)
-        self._pending: dict[str, tuple[float, bytes, str, int, bytes]] = {}
+        self._pending: dict[str, tuple[float, bytes, str, int | None, bytes]] = {}
         self._lock = threading.Lock()
 
     def _binding(

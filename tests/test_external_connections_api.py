@@ -37,6 +37,59 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_encoded_credential_limit_is_a_field_error(self):
+            self.provision()
+            login = json.dumps(
+                {"username": "é" * 2048, "password": "é" * 2048}, ensure_ascii=False
+            )
+            error = self.call(
+                "POST",
+                "/preview",
+                json={**self.payload, "service_key": "qbittorrent", "api_key": login},
+                status=422,
+            )
+            self.assertIn("too long", error.json()["detail"])
+            self.inspect.assert_not_called()
+
+        def test_extended_inventory_requires_negotiation(self):
+            self.provision()
+            self.payload["service_key"] = "plex"
+            self.inspect.return_value = ("1.40.0", 2, b"state")
+            row = self.call(
+                "POST",
+                "/confirm",
+                json={**self.payload, "confirmation": self.preview()},
+                status=201,
+            ).json()
+            self.assertEqual(self.call().json()["services"], [])
+            headers = {**self.manager, "X-DUMB-Inventory": "2"}
+            self.assertEqual(
+                self.call(headers=headers).json()["services"],
+                [{**row, "label": "Movies"}],
+            )
+            headers["If-Match"] = chr(34) + row["revision"] + chr(34)
+            self.call(path="/" + row["id"] + "/mappings", headers=headers, status=403)
+            self.policy.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "manage": ["local:manager"],
+                        "inspect": [],
+                        "activity": ["local:manager"],
+                        "mappings": ["local:manager"],
+                    }
+                )
+            )
+            with patch.object(
+                routes.CredentialStore, "use", side_effect=AssertionError
+            ):
+                self.call(
+                    path="/" + row["id"] + "/mappings", headers=headers, status=409
+                )
+                self.call(
+                    path="/" + row["id"] + "/activity", headers=headers, status=412
+                )
+
         def test_declared_mapping_reviews_and_dependency_fence(self):
             self.provision()
             row = self.call(
