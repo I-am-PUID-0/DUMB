@@ -16,7 +16,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from utils import external_connection_policy as policy
 from utils.external_activity import activity, ViewUnavailable, StaleView
-from utils.external_families import ARR_ACTIVITY, FAMILIES, form_secret
+from utils.external_families import (
+    ARR_ACTIVITY,
+    FAMILIES,
+    CredentialTooLong,
+    form_secret,
+)
 from utils.external_mapping_policy import declarations, references
 from utils.backup_storage import BackupStorageError
 from utils.external_credentials import (
@@ -170,6 +175,8 @@ class ConnectionInput(BaseModel):
             key = form_secret(
                 self.service_key, self.api_key.get_secret_value(), self.label
             )
+        except CredentialTooLong:
+            raise HTTPException(422, "Credential is too long after encoding.") from None
         except ValueError:
             raise HTTPException(422, "Invalid credentials.") from None
         # The label is visible to inspectors; never copy a key or endpoint into it.

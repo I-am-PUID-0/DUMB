@@ -37,6 +37,20 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_encoded_credential_limit_is_a_field_error(self):
+            self.provision()
+            login = json.dumps(
+                {"username": "é" * 2048, "password": "é" * 2048}, ensure_ascii=False
+            )
+            error = self.call(
+                "POST",
+                "/preview",
+                json={**self.payload, "service_key": "qbittorrent", "api_key": login},
+                status=422,
+            )
+            self.assertIn("too long", error.json()["detail"])
+            self.inspect.assert_not_called()
+
         def test_extended_inventory_requires_negotiation(self):
             self.provision()
             self.payload["service_key"] = "plex"

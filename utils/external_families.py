@@ -42,6 +42,10 @@ def _credentials(value):
     raise ValueError("Invalid login fields.")
 
 
+class CredentialTooLong(ValueError):
+    """The private printable representation cannot fit in credential custody."""
+
+
 def form_secret(family, value, label):
     """Use a printable representation for private custody, not encryption."""
     if family != "qbittorrent":
@@ -50,7 +54,10 @@ def form_secret(family, value, label):
     if fields["password"] in label:
         raise ValueError("Choose a label without credentials.")
     raw = json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()
-    return base64.urlsafe_b64encode(raw).decode()
+    encoded = base64.urlsafe_b64encode(raw).decode()
+    if len(encoded) > 8192:
+        raise CredentialTooLong
+    return encoded
 
 
 def _version(raw):
@@ -93,10 +100,15 @@ def _probe(candidate):
         fields = _credentials(
             base64.b64decode(key, altchars=b"-_", validate=True).decode()
         )
-        login = _ok(client.post("/api/v2/auth/login", data=fields, **_LIMITS))
-        if login.text.strip() != "Ok." or not client.cookies.get("SID"):
+        login = client.post("/api/v2/auth/login", data=fields, **_LIMITS)
+        if login.status_code not in (200, 204) or not any(client.cookies.values()):
             raise ValueError
         try:
+            if not (
+                (login.status_code == 200 and login.text.strip() == "Ok.")
+                or (login.status_code == 204 and not login.content)
+            ):
+                raise ValueError
             version = _ok(client.get("/api/v2/app/version", **_LIMITS)).text.strip()
             protocol = _ok(
                 client.get("/api/v2/app/webapiVersion", **_LIMITS)
@@ -104,7 +116,9 @@ def _probe(candidate):
             return _version(version), None, _version(protocol)
         finally:
             # Retire only the temporary session this check created.
-            _ok(client.post("/api/v2/auth/logout", **_LIMITS))
+            logout = client.post("/api/v2/auth/logout", **_LIMITS)
+            if logout.status_code not in (200, 204):
+                raise ApiError(status_code=logout.status_code)
     if family == "sabnzbd":
         response = _ok(
             client.post(

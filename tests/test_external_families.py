@@ -173,3 +173,34 @@ class FamilyTests(TestCase):
             self.inspect("seerr", {"user": "unknown"}, {"version": "3.0.0"})
         with self.assertRaises(EnrollmentError):
             self.inspect("plex", {"MediaContainer": {"version": "1.0"}})
+
+    def test_scoped_login_supports_new_and_custom_cookie_contracts(self):
+        for code, body, name in (
+            (204, b"", "QBT_SID_8080"),
+            (200, b"Ok.", "CustomSession"),
+        ):
+            with self.subTest(cookie=name):
+                self.calls.clear()
+                login = Response(
+                    code, body, headers=[("Set-Cookie", name + "=temporary; HttpOnly")]
+                )
+                result = self.inspect(
+                    "qbittorrent",
+                    login,
+                    Response(body=b"v5.3.2"),
+                    Response(body=b"2.11.0"),
+                    Response(204),
+                )
+                self.assertEqual(result[:2], ("5.3.2", None))
+                self.assertEqual(self.calls[-1][3]["Cookie"], name + "=temporary")
+                self.assertTrue(self.calls[-1][1].endswith("/auth/logout"))
+        for code, body in ((200, b"Fails."), (204, b"unexpected")):
+            with self.assertRaises(EnrollmentError):
+                self.inspect(
+                    "qbittorrent",
+                    Response(code, body, headers=[("Set-Cookie", "custom=temp")]),
+                    Response(204),
+                )
+            self.assertTrue(self.calls[-1][1].endswith("/auth/logout"))
+        with self.assertRaises(EnrollmentError):
+            self.inspect("qbittorrent", Response(204))
