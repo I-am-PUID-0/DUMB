@@ -131,6 +131,9 @@ class Processes(unittest.TestCase):
         self.assertIsNone(source.rows[2]["parent"])
         self.assertEqual(source.network(), [])
         self.assertIn("descendants", str(source.partial))
+        self.assertTrue(source.complete)
+        source.partial.add("an inspection gap")
+        self.assertFalse(source.complete)
         # The Docker marker alone proves nothing with a shared PID namespace.
         (self.proc / "1/exe").unlink()
         (self.proc / "1/exe").symlink_to("/sbin/init")
@@ -144,6 +147,7 @@ class Processes(unittest.TestCase):
         source.scan(True, {})
         (path / "fd/31").unlink()
         self.assertEqual(len(source.network()), 1)
+        self.assertTrue(any("socket ownership" in issue for issue in source.partial))
         (path / "stat").write_text("3 (changed) S 2 " + "0 " * 17 + "999999")
         self.assertEqual(source.network(), [])
         new = self.inventory()
@@ -195,6 +199,232 @@ class Processes(unittest.TestCase):
         rows = {row["port"]: row for row in source.network()}
         self.assertNotIn("rule", rows[8989])
         self.assertEqual(rows[8990]["rule"], "unexpected-listener")
+
+    def launch(self, pid, image, service=None, parent=2):
+        path = self.process(pid, parent, "fixture", service=service)
+        (path / "exe").unlink()
+        (path / "exe").symlink_to(image)
+        if service:
+            self.managed[pid]["managed_service"] = True
+        return path
+
+    def sockets(self, kind, profile):
+        source = Inventory(
+            {**PROFILE, kind: {"enabled": True, "process_name": "Example", **profile}},
+            self.managed,
+            self.proc,
+            2,
+            True,
+        )
+        source.scan(True, {})
+        return source
+
+    def listen(self, pid, inode, port, host="0100007F"):
+        self.endpoint(
+            pid, inode, status="0A", local=f"{host}:{port:04X}", peer="00000000:0000"
+        )
+
+    def test_silo_compatibility_ports_are_bound_to_the_service_and_effective_settings(
+        self,
+    ):
+        self.launch(3, "/opt/silo/silo", "Example")
+        self.launch(4, "/opt/silo/silo", parent=3)
+        self.launch(5, "/opt/silo/silo", parent=1)
+        for i, port in enumerate([8000, 8101, 8102, 8071, 9000]):
+            self.listen(3, 100 + i, port)
+        self.listen(4, 200, 8101)
+        self.listen(5, 201, 8102)
+        profile = dict(
+            port=8000,
+            jellyfin_port=8101,
+            audiobookshelf_port=8102,
+            env={"JF_PORT": "9000"},
+        )
+        rows = {
+            (r["pid"], r["port"]): r for r in self.sockets("silo", profile).network()
+        }
+        self.assertEqual(len(rows), 7)
+        self.assertIn("Jellyfin", rows[3, 8101]["context"])
+        self.assertIn("Audiobookshelf", rows[3, 8102]["context"])
+        for port in (8000, 8101, 8102):
+            self.assertNotIn("rule", rows[3, port])
+        for key in ((3, 8071), (3, 9000), (4, 8101), (5, 8102)):
+            self.assertEqual(rows[key]["rule"], "unexpected-listener")
+        for invalid in (
+            {"jellyfin_port": 8102},
+            {"port": False},
+            {"audiobookshelf_port": "8102"},
+            {"enabled": False},
+        ):
+            with self.subTest(invalid=invalid):
+                rows = self.sockets("silo", {**profile, **invalid}).network()
+                self.assertFalse(any("context" in row for row in rows))
+
+    def test_traefik_api_uses_synchronized_web_entrypoint_and_warns_on_exposure(self):
+        self.launch(3, "/traefik/traefik", "Example")
+        self.launch(4, "/traefik/traefik", parent=3)
+        self.listen(3, 101, 22346)
+        self.listen(3, 102, 22346, "00000000")
+        self.listen(3, 103, 18081)
+        self.listen(4, 104, 22346)
+
+        def rows(address):
+            profile = {"port": 22345, "entrypoints": {"web": {"address": address}}}
+            return {
+                int(row["key"].split(":")[-1]): row
+                for row in self.sockets("traefik", profile).network()
+            }
+
+        for address in (":22345", "127.0.0.1:22345", "[::1]:22345"):
+            listeners = rows(address)
+            self.assertNotIn("rule", listeners[101])
+            self.assertIn("Traefik", listeners[101]["context"])
+            self.assertEqual(listeners[102]["rule"], "administrative-bind")
+            self.assertEqual(listeners[102]["severity"], "high")
+            for inode in (103, 104):
+                self.assertEqual(listeners[inode]["rule"], "unexpected-listener")
+        for invalid in (None, ":18080", "malformed:22345", ":22345/udp", {}):
+            self.assertEqual(rows(invalid)[101]["rule"], "unexpected-listener")
+
+    def mount_probe(self):
+        self.launch(3, "/opt/infinidysk-v2/infinidysk", "Example")
+        child = self.launch(4, "/usr/bin/ffprobe", parent=3)
+        self.listen(3, 100, 41000)
+        self.endpoint(4, 101, local="0100007F:C001", peer="0100007F:A028")
+        return child
+
+    def native(self, **overrides):
+        return self.sockets(
+            "infinidysk",
+            {"runtime_generation": "2", "frontend_port": 3000, **overrides},
+        )
+
+    def test_verified_probe_explains_only_the_exact_listener_preserving_all_sockets(
+        self,
+    ):
+        self.mount_probe()
+        self.listen(3, 102, 41001)
+        self.endpoint(3, 103, peer="010200C0:01BB")
+
+        def by_inode(rows):
+            return {int(row["key"].split(":")[-1]): row for row in rows}
+
+        source = self.native()
+        rows = by_inode(source.network())
+        self.assertEqual(len(rows), 4)
+        self.assertNotIn("rule", rows[100])
+        self.assertIn("FFprobe", rows[100]["context"])
+        self.assertIn("not sampled", rows[100]["context"])
+        self.assertNotIn("infinidysk_native", rows[101])
+        self.assertEqual(rows[102]["rule"], "unexpected-listener")
+        self.assertTrue(all(rows[i]["infinidysk_native"] for i in (100, 102, 103)))
+        self.assertNotIn("/usr/bin", json.dumps(rows))
+        self.assertNotIn("do-not-read-this", json.dumps(rows))
+        self.endpoint(3, 104, local="0100007F:A028", peer="0100007F:C001")
+        source = self.native()
+        rows = by_inode(source.network(listeners_only=True))
+        self.assertEqual(set(rows), {100, 102})
+        self.assertIn("paired sockets", rows[100]["context"])
+        self.assertEqual(len(source.network()), 5)
+
+    def test_probe_requires_revalidated_service_identity_with_docker_uid_fallback(self):
+        self.mount_probe()
+        links = {
+            "3": ["/opt/infinidysk-v2/infinidysk", {"100": "socket:[100]"}],
+            "4": ["/usr/bin/ffprobe", {"101": "socket:[101]"}],
+        }
+        profile = dict(
+            process_name="Example",
+            enabled=True,
+            runtime_generation="2",
+            frontend_port=3000,
+        )
+        source = Inventory(
+            {**PROFILE, "infinidysk": profile}, self.managed, self.proc, 2, True
+        )
+        # Exercise the same descriptor representation as the unprivileged helper.
+        source.request = {"targets": {"3": [2, 3], "4": [3, 4]}}
+        source.as_service = links
+        source.scan(True, {})
+        with patch.object(source, "_service_links", return_value=links):
+            self.assertIn("FFprobe", source.network(listeners_only=True)[0]["context"])
+        with patch.object(source, "_service_links", return_value={"3": links["3"]}):
+            self.assertEqual(
+                source.network(listeners_only=True)[0]["rule"], "unexpected-listener"
+            )
+            self.assertFalse(source.complete)
+
+    def test_probe_rejects_wrong_generation_image_parent_or_runtime(self):
+        child = self.mount_probe()
+
+        def rejected(source):
+            rows = source.network(listeners_only=True)
+            self.assertEqual(rows[0]["rule"], "unexpected-listener")
+            self.assertNotIn("context", rows[0])
+
+        for override in (
+            {"runtime_generation": "1"},
+            {"enabled": False},
+            {"v2_runtime_dir": "/elsewhere"},
+        ):
+            source = self.native(**override)
+            rejected(source)
+            self.assertFalse(
+                any("infinidysk_native" in row for row in source.network())
+            )
+        self.managed[3]["managed_service"] = False
+        rejected(self.native())
+        self.managed[3]["managed_service"] = True
+        self.managed[3]["process_obj"].returncode = 0
+        rejected(self.native())
+        self.managed[3]["process_obj"].returncode = None
+        source = self.native()
+        (child / "exe").unlink()
+        (child / "exe").symlink_to("/unrelated/ffprobe")
+        rejected(source)
+        rejected(self.native())
+        (child / "exe").unlink()
+        (child / "exe").symlink_to("/usr/bin/ffprobe")
+        source = self.native()
+        (child / "stat").write_text("4 (changed) S 3 " + "0 " * 17 + "99999")
+        rejected(source)
+        self.launch(6, "/bin/sh", parent=3)
+        (child / "stat").write_text("4 (changed) S 6 " + "0 " * 17 + "99999")
+        rejected(self.native())
+
+    def test_probe_rejects_wildcards_and_ambiguous_connections(self):
+        self.mount_probe()
+        self.launch(5, "/usr/bin/ffprobe", parent=1)
+        self.endpoint(5, 102, local="0100007F:A028", peer="0100007F:C001")
+
+        def unexpected():
+            for row in self.native().network(listeners_only=True):
+                self.assertEqual(row["rule"], "unexpected-listener")
+
+        unexpected()
+        (self.proc / "5/fd/102").unlink()
+        self.endpoint(5, 105, local="0100007F:C005", peer="0100007F:A028")
+        unexpected()
+        (self.proc / "5/fd/105").unlink()
+        self.listen(5, 103, 41000)
+        unexpected()
+        (self.proc / "5/fd/103").unlink()
+        self.listen(3, 104, 41000, "00000000")
+        unexpected()
+        (self.proc / "3/fd/100").unlink()
+        unexpected()
+
+    def test_probe_needs_established_loopback_child_connection(self):
+        self.mount_probe()
+        (self.proc / "4/fd/101").unlink()
+        self.endpoint(4, 102, local="0100007F:C002", peer="0100007F:A028", status="02")
+        self.endpoint(4, 103, local="0100007F:C003", peer="010200C0:A028")
+        self.endpoint(4, 104, local="0100007F:C004", peer="0100007F:A029")
+        self.endpoint(4, 105, local="010200C0:C005", peer="0100007F:A028")
+        self.endpoint(4, 106, local="0100007F:C006", peer="0100007F:A028", proto="udp")
+        self.assertEqual(
+            self.native().network(listeners_only=True)[0]["rule"], "unexpected-listener"
+        )
 
     def test_version_cache_does_not_confuse_configured_target_with_installed(self):
         self.process(3, 2, "Sonarr", service="TV")

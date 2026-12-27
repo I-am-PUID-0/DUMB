@@ -1,6 +1,6 @@
 """One local, observation-only monitor per controller; independent of dashboard viewers."""
 
-from collections import Counter, deque
+from collections import deque
 from contextlib import contextmanager
 import json
 import os
@@ -9,6 +9,8 @@ import time
 
 from utils.security_audit import audit_row
 from uuid import uuid4
+from utils.security_bursts import burst_events
+from utils.security_evidence import annotate_findings
 from utils.security_history import History, StorageChanged
 from utils.security_lxc import GuestScopeLost, lxc_guest_available
 from utils.security_policy import PRESETS, Policy, RANK, SECTIONS
@@ -139,6 +141,7 @@ class Monitor:
         self.worker = None
         self.reference = {}
         self.inventory = {}
+        self.samples = {}
         self.guest_active = False
         self.coverage = {}
         self.due = {}
@@ -289,6 +292,7 @@ class Monitor:
         self.watch_pending = False
         self.guest_active = False
         self.inventory.clear()
+        self.samples.clear()
         self.record_ids.clear()
         self.coverage.clear()
         self.failures.clear()
@@ -493,10 +497,18 @@ class Monitor:
             if policy.profile == "minimal" and "processes" in due:
                 due.add("network")
             result = {}
+            bursts = []
             if due:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
                 config["_lxc_guest"] = guest
                 result = self.collector.collect(due, config, managed, previous)
+                if "network" in due and policy.network_sec and result.get("network"):
+                    bursts = burst_events(
+                        config,
+                        previous.get("network", []),
+                        result["network"],
+                        result.get("_complete", {}).get("network", False),
+                    )
         now = int(time.time())
         if not due and not self.queue and 0 <= now - self.pruned_at < 60:
             return
@@ -510,6 +522,7 @@ class Monitor:
             with self.admission(), self.store.transaction() as db:
                 ids = self.record_ids.copy()
                 coverage = result.pop("coverage", {})
+                complete = result.pop("_complete", {})
                 references = {}
                 for section, rows in result.items():
                     if section in due:
@@ -546,6 +559,12 @@ class Monitor:
                                     "INSERT OR REPLACE INTO metadata VALUES(?,?)",
                                     (section, json.dumps(rows)),
                                 )
+                for event in bursts:
+                    if event["rule"] == "provider-pool":
+                        if policy.history_days:
+                            self.store.add(db, "network", event, now)
+                    else:
+                        self._flag(db, event, now, notices)
                 failures = self._flush(db, notices, policy)
                 self._expire(db, now, bool(result) or bool(self.queue))
             self._committed(failures)
@@ -577,7 +596,20 @@ class Monitor:
                 elif elapsed < minimum * 0.2:
                     multiplier = max(1, multiplier // 2)
                 for s in due:
-                    self.due[s] = started + policy.interval(s) * multiplier
+                    interval = policy.interval(s)
+                    if s == "network" and policy.profile == "minimal":
+                        interval = policy.processes_sec
+                    self.due[s] = started + interval * multiplier
+                    # Allow one worker wake for scheduler jitter. Only promote
+                    # a supplied section after its storage transaction commits.
+                    if s in result:
+                        self.samples[s] = (
+                            now,
+                            self.due[s] + 2 * multiplier,
+                            complete.get(s, coverage.get(s) == "Available"),
+                        )
+                    else:
+                        self.samples.pop(s, None)
                 self.health.update(
                     last_scan=now,
                     duration_ms=round(1000 * elapsed, 2),
@@ -643,10 +675,6 @@ class Monitor:
         def subject(row):
             return row["service"], row.get("guest_process")
 
-        destinations = Counter()
-        previous_destinations = Counter(
-            subject(r) for r in old.values() if r.get("scope") == "public"
-        )
         previous_binds = {
             (subject(r), r.get("protocol"), r.get("port"))
             for r in old.values()
@@ -659,7 +687,6 @@ class Monitor:
             prior = old.get(key)
             identity = None
             if section == "network" and row.get("scope") == "public":
-                destinations[subject(row)] += 1
                 identity = [
                     section,
                     service,
@@ -718,23 +745,6 @@ class Monitor:
                     now,
                     notices,
                 )
-        for (service, guest_process), count in destinations.items():
-            before = previous_destinations[service, guest_process]
-            if before and count >= max(50, before * 5):
-                self._flag(
-                    db,
-                    dict(
-                        service=service,
-                        key=guest_process or service,
-                        **({"guest_process": guest_process} if guest_process else {}),
-                        rule="connection-burst",
-                        severity="medium",
-                        summary=f"Public sockets increased from {before} to {count} between samples.",
-                        remediation="Compare with downloads and current stream activity.",
-                    ),
-                    now,
-                    notices,
-                )
         ended = [
             (value,)
             for key, value in self.record_ids.get(section, {}).items()
@@ -742,6 +752,22 @@ class Monitor:
         ]
         db.executemany("UPDATE records SET status='last observed' WHERE id=?", ended)
         ids[section] = seen
+
+    def _annotate_findings(self, rows):
+        live = (
+            self.policy.enabled
+            and not self.suspended
+            and not self.stop.is_set()
+            and self.health["state"] in {"monitoring", "backoff", "degraded"}
+        )
+        annotate_findings(
+            rows,
+            self.samples if live else {},
+            self.inventory,
+            guest=self.guest_active,
+            listeners_only=self.policy.profile == "minimal",
+            now=time.monotonic(),
+        )
 
     def overview(self):
         with self.lock:
@@ -775,6 +801,7 @@ class Monitor:
                             "SELECT coalesce(min(first_seen),0) AS since,count(*) AS count FROM records WHERE section='baseline'"
                         ).fetchone()
                     )
+            self._annotate_findings(findings)
             health["evicted"] = self.store.evicted
             health["storage_sync_pending"] = self.store.sync_pending
             if self.store.sync_pending:
@@ -818,7 +845,9 @@ class Monitor:
                 self._set_scope(False)
             with self.admission(), self.store.transaction() as db:
                 self._expire(db, int(time.time()))
-                return self.store.search(db, **filters)
+                page = self.store.search(db, **filters)
+            self._annotate_findings(page["items"])
+            return page
 
     def action(
         self,
@@ -865,6 +894,7 @@ class Monitor:
                     or not self.auth()
                 ):
                     raise StorageChanged
+                result.pop("_complete", None)
                 return {"ok": True, **result}
         with self.lock, self.admission(), self.store.transaction() as db:
             self._check_snapshot(expected_installation_id)

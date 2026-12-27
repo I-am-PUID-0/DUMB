@@ -405,6 +405,157 @@ class MonitoringTests(unittest.TestCase):
         restarted.action("purge", "operator")
         self.assertEqual(restarted.history()["total"], 0)
 
+    def test_evidence_recency_is_independent_of_operator_review_and_history(self):
+        m = self.monitor
+        self.configure(history_days=0)
+        self.data["network"][0].update(rule="unexpected-listener", severity="medium")
+        self.scan()
+        [finding] = m.overview()["findings"]
+        self.assertEqual(finding["observation_state"], "current")
+        self.assertGreater(finding["observation_at"], 0)
+        self.assertEqual(m.history(section="network")["total"], 0)
+        m.action("acknowledge", "operator", finding["id"])
+        self.data["network"] = []
+        self.scan()
+        [old] = m.history(section="findings")["items"]
+        self.assertEqual(
+            (old["observation_state"], old["status"]), ("historical", "acknowledged")
+        )
+        self.assertEqual(m.overview()["findings"], [old])
+        m.action("resolve", "operator", old["id"])
+        self.assertFalse(m.overview()["findings"])
+        self.assertEqual(
+            m.history(section="findings")["items"][0]["observation_state"], "historical"
+        )
+        m = self.create()
+        self.assertEqual(
+            m.history(section="findings")["items"][0]["observation_state"], "unknown"
+        )
+
+    def test_absence_requires_fresh_comparable_coverage(self):
+        self.configure()
+        m = self.monitor
+        row = self.data["network"][0]
+        row.update(rule="unexpected-listener", severity="medium")
+        self.scan()
+
+        def state():
+            return m.overview()["findings"][0]["observation_state"]
+
+        self.assertEqual(state(), "current")
+        with patch(
+            "utils.security_monitor.time.monotonic", return_value=time.monotonic() + 600
+        ):
+            self.assertEqual(state(), "unknown")
+        self.collector.collect.side_effect = None
+        self.collector.collect.return_value = {
+            "network": [],
+            "coverage": {"network": "Partial: truncated"},
+        }
+        self.scan()
+        self.assertEqual(state(), "unknown")
+        self.collector.collect.return_value = {
+            "network": [dict(row, service="Other", rule="")],
+            "coverage": {"network": "Available"},
+        }
+        self.scan()
+        self.assertEqual(state(), "historical")
+        self.configure(network_sec=0)
+        self.assertEqual(state(), "unknown")
+        m.configure(PRESETS["disabled"], "operator")
+        self.assertEqual(state(), "unknown")
+
+    def test_unavailable_target_is_not_a_cleared_condition(self):
+        self.configure()
+        m = self.monitor
+        self.data["integrity"] = [
+            sample("config", state="present", rule="unsafe-mode", severity="high")
+        ]
+        self.scan()
+        self.data["integrity"] = [
+            sample("config", state="present", rule="settings-changed", severity="low")
+        ]
+        self.scan()
+        self.assertEqual(m.overview()["findings"][0]["observation_state"], "unknown")
+        self.data["integrity"] = [sample("config", state="unavailable")]
+        self.scan()
+        self.assertEqual(m.overview()["findings"][0]["observation_state"], "unknown")
+        self.data["integrity"] = [sample("config", state="present")]
+        self.scan()
+        self.assertEqual(m.overview()["findings"][0]["observation_state"], "historical")
+        self.data["integrity"] = []
+        self.scan()
+        self.assertEqual(m.overview()["findings"][0]["observation_state"], "unknown")
+
+    def test_guest_evidence_does_not_become_historical_on_narrowing(self):
+        m = self.monitor
+        self.data["network"] = [
+            sample(
+                service="LXC guest",
+                guest_process="1:7:42",
+                direction="listener",
+                port=1234,
+                endpoint="127.0.0.1",
+                rule="unexpected-listener",
+                severity="medium",
+            )
+        ]
+        with patch("utils.security_monitor.lxc_guest_available", return_value=True):
+            self.configure(lxc_guest=True)
+            self.scan()
+            self.assertEqual(
+                m.overview()["findings"][0]["observation_state"], "current"
+            )
+            self.configure(lxc_guest=False)
+            self.data["network"] = []
+            self.scan()
+            self.assertEqual(
+                m.overview()["findings"][0]["observation_state"], "unknown"
+            )
+
+    def test_burst_activity_and_finding_review_follow_provider_evidence(self):
+        from tests.test_security_providers import CONFIG, sample as sockets
+
+        self.configure(notify="medium")
+        m = self.monitor
+        m.inputs = lambda *_: (dict(CONFIG), {})
+
+        def capture(sections, *_):
+            return {
+                "network": [
+                    sample(str(i), **row) for i, row in enumerate(self.data["network"])
+                ],
+                "coverage": {"network": "Available"},
+                "_complete": {"network": True},
+            }
+
+        self.collector.collect.side_effect = capture
+        self.data["network"] = sockets(10)
+        self.scan()
+        self.data["network"] = sockets(50)
+        with patch(
+            "utils.security_bursts._pool", return_value=[["192.0.2.1", 563, 60, 50]]
+        ):
+            self.scan()
+        self.notify.assert_not_called()
+        self.assertEqual(m.history(section="network", rule="provider-pool")["total"], 1)
+        self.assertEqual(
+            m.history(section="findings", rule="connection-burst")["total"], 0
+        )
+        self.assertEqual(len(m.overview()["inventory"]["network"]), 51)
+        self.data["network"] = sockets(10)
+        self.scan()
+        self.data["network"] = sockets(50)
+        with patch("utils.security_bursts._pool", return_value=[[None, 563, 60, 50]]):
+            self.scan()
+        self.notify.assert_called_once_with("medium")
+        [event] = m.history(section="findings", rule="connection-burst")["items"]
+        self.assertEqual(event["observation_state"], "event")
+        self.assertNotIn("observation_at", event)
+        self.assertIn("60", event["context"])
+        self.assertNotIn("_complete", m.action("scan_network", "operator"))
+        self.assertNotIn("observation_state", m.history(section="network")["items"][0])
+
     def test_finding_lifecycle_expiry_and_notification_threshold(self):
         self.configure(notify="high")
         self.data["posture"] = [sample(rule="unsafe", severity="high")]
@@ -1174,12 +1325,29 @@ with patch("utils.security_history.os.fsync",side_effect=lambda fd:os._exit(17))
             ).status_code,
             409,
         )
+        self.data["network"][0].update(rule="unexpected-listener", severity="medium")
         self.scan()
-        self.assertTrue(
-            client.request("POST", root + "history", headers=headers, json={}).json()[
-                "items"
-            ]
+        overview = client.get(root + "overview", headers=headers).json()
+        self.assertEqual(overview["findings"][0]["observation_state"], "current")
+        self.assertNotIn("_complete", overview)
+        self.data["network"] = []
+        self.scan()
+        history = client.request(
+            "POST",
+            root + "history",
+            headers=oidc,
+            json={
+                "section": "findings",
+                "rule": "unexpected-listener",
+                "status": "open",
+            },
         )
+        self.assertEqual(history.status_code, 200)
+        self.assertIn("no-store", history.headers["cache-control"])
+        [prior] = history.json()["items"]
+        self.assertEqual(prior["observation_state"], "historical")
+        self.assertEqual(prior["status"], "open")
+        self.assertEqual(prior["id"], overview["findings"][0]["id"])
         for h in (headers, oidc):
             self.assertEqual(
                 client.request("POST", "/process/audit-proof", headers=h).status_code,

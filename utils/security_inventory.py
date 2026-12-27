@@ -12,10 +12,16 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
+from utils.security_listeners import (
+    probe_listeners,
+    silo_compatibility,
+    traefik_api_port,
+)
 from utils.security_lxc import lxc_guest_available
 
 MAX_ROWS = 2000
 MAX_FDS = 32768
+_DESCENDANTS_ONLY = "controller descendants only; other processes not attributed"
 
 
 def label(value, fallback="unknown"):
@@ -214,6 +220,11 @@ class Inventory:
             # Never widen to all visible PIDs on inspection failure.
             pass
 
+    @property
+    def complete(self):
+        """A deliberately narrower scope is not a failed sample within it."""
+        return not self.partial.difference({_DESCENDANTS_ONLY})
+
     def _belongs(self, directory):
         if self.lxc_guest:
             # procfs is rooted at the verified guest namespace. Descendant
@@ -250,7 +261,7 @@ class Inventory:
 
         # Shared PID or ambiguous boundary (including native deployments):
         # follow *only* this controller's children. Do not scan host processes.
-        self.partial.add("controller descendants only; other processes not attributed")
+        self.partial.add(_DESCENDANTS_ONLY)
         stack = [(self.pid, None)]
         while stack:
             if len(self.stats) >= MAX_ROWS:
@@ -614,14 +625,19 @@ class Inventory:
                             continue
                         for pid, item in owners:
                             if pid not in self.rows:
+                                self.partial.add("socket owner unavailable")
                                 continue
                             try:
                                 if (
                                     isinstance(item, Path)
                                     and os.readlink(item) != f"socket:[{fields[9]}]"
                                 ) or not self._current(pid):
+                                    self.partial.add(
+                                        "socket ownership changed during sample"
+                                    )
                                     continue
                             except OSError:
+                                self.partial.add("socket ownership unavailable")
                                 continue
                             yield pid, fields[9], proto.upper(), fields[3], _endpoint(
                                 fields[1]
@@ -632,22 +648,110 @@ class Inventory:
             except _ERRORS:
                 self.partial.add("incomplete socket table")
 
+    def _listener_owners(self, sockets, verified):
+        """Verify the live launch and image, not a service label or port alone."""
+        owners = {}
+        children = {}
+        for pid in {record[0] for record in sockets}:
+            row = self.rows[pid]
+            name = self.service_names.get(pid)
+            kind, app = self.profiles.get(name, ("", {}))
+            if (
+                kind not in {"silo", "traefik", "infinidysk"}
+                or app.get("enabled") is not True
+            ):
+                continue
+            if (
+                row["ownership"] == "child"
+                and kind == "infinidysk"
+                and row["executable"] == "ffprobe"
+            ):
+                expected = {"/usr/bin/ffprobe", "/usr/lib/jellyfin-ffmpeg/ffprobe"}
+            elif row["ownership"] == "managed":
+                manifest = self.managed.get(pid, {})
+                if (
+                    manifest.get("managed_service") is not True
+                    or not manifest.get("start_time")
+                    or not self.boot
+                    or row["parent"] != self.pid
+                    or self._service(pid) != (name, "managed")
+                ):
+                    continue
+                if kind == "infinidysk":
+                    if str(app.get("runtime_generation")) != "2":
+                        continue
+                    expected = {
+                        os.path.join(
+                            app.get("v2_runtime_dir") or "/opt/infinidysk-v2",
+                            "infinidysk",
+                        )
+                    }
+                elif kind == "silo":
+                    expected = {
+                        os.path.join(app.get("runtime_dir") or "/opt/silo", "silo")
+                    }
+                else:
+                    expected = {"/traefik/traefik"}
+            else:
+                continue
+            if (
+                row["user"] is None
+                or row["group"] is None
+                or row.get("rule")
+                or (row["user"], row["group"])
+                != (self.config.get("puid"), self.config.get("pgid"))
+            ):
+                continue
+            try:
+                image = (
+                    verified[str(pid)][0]
+                    if str(pid) in self.as_service
+                    else os.readlink(self.proc / str(pid) / "exe")
+                )
+                if (
+                    not self._current(pid)
+                    or row.get("image_id")
+                    != hashlib.sha256(os.fsencode(image)).hexdigest()[:16]
+                ):
+                    self.partial.add("listener identity changed during sample")
+                    continue
+                if image not in expected:
+                    continue
+            except _ERRORS:
+                self.partial.add("listener image unavailable")
+                continue
+            if row["ownership"] == "managed":
+                owners[pid] = kind
+            else:
+                children[pid] = row["parent"]
+        return owners, {
+            pid: parent
+            for pid, parent in children.items()
+            if owners.get(parent) == "infinidysk"
+        }
+
     def network(self, listeners_only=False):
         sockets = list(islice(self._owned_sockets(), MAX_FDS + 1)) if self.fds else []
         if len(sockets) > MAX_FDS:
             self.partial.add("socket limit reached")
             sockets.pop()
+        verified = {}
         if self.request and self.as_service and sockets:
             # Re-sample only after the shared table has been read. A stale
             # descriptor or recycled inode must never publish a foreign peer.
             verified = self._service_links(self.request)
             links = {pid: set(values[1].values()) for pid, values in verified.items()}
+            before = len(sockets)
             sockets = [
                 record
                 for record in sockets
                 if str(record[0]) not in self.as_service
                 or f"socket:[{record[1]}]" in links.get(str(record[0]), ())
             ]
+            if len(sockets) != before:
+                self.partial.add("socket ownership changed during sample")
+        owners, children = self._listener_owners(sockets, verified)
+        probes = probe_listeners(sockets, children)
         listeners = {
             (pid, proto, local)
             for pid, _, proto, state, local, _ in sockets
@@ -716,10 +820,26 @@ class Inventory:
             )
             if "guest_process" in process:
                 row["guest_process"] = process["guest_process"]
+            owner = owners.get(pid)
+            if owner == "infinidysk":
+                row["infinidysk_native"] = True
             if direction == "listener":
                 ports = _ports(settings)
+                api = owner == "traefik" and port == traefik_api_port(settings)
+                if api:
+                    row["context"] = "Configured Traefik administrative API listener"
+                elif owner == "silo":
+                    if context := silo_compatibility(settings).get(port):
+                        row["context"] = context
+                elif (pid, inode) in probes and port not in ports:
+                    row["context"] = probes[pid, inode]
                 if process["ownership"] in {"unrecognized", "guest"} or (
-                    ports and port not in ports and kind != "plex"
+                    not row.get("context")
+                    and port not in ports
+                    and (
+                        kind in {"silo", "traefik", "infinidysk"}
+                        or (ports and kind != "plex")
+                    )
                 ):
                     _flag(
                         row,
@@ -728,9 +848,8 @@ class Inventory:
                         "Compare with the service's configured ports and optional listeners.",
                     )
                 if (
-                    kind in {"postgres", "dumb_api_service", "pgadmin"}
-                    and not ipaddress.ip_address(endpoint).is_loopback
-                ):
+                    api or kind in {"postgres", "dumb_api_service", "pgadmin"}
+                ) and not ipaddress.ip_address(endpoint).is_loopback:
                     _flag(
                         row,
                         "administrative-bind",
