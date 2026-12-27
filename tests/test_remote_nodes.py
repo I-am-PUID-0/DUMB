@@ -329,6 +329,49 @@ if __name__ == "__main__":
                 response = self.call("/test/apply", review, 503)
                 self.assertIn("uncertain", response["detail"])
 
+        def test_replaced_peer_directory_invalidates_inflight_response(self):
+            from utils import remote_agent
+
+            receive = remote_agent.receive
+            old = self.peer.with_name("withdrawn")
+
+            def withdraw(channel, timeout):
+                result = receive(channel, timeout)
+                if "result" in result:
+                    self.peer.rename(old)
+                    self.peer.mkdir(mode=0o700)
+                return result
+
+            with patch.object(remote_agent, "receive", side_effect=withdraw):
+                self.call("/test", status=403)
+            self.peer.rmdir()
+            old.rename(self.peer)
+            review = self.review()
+            with patch.object(remote_agent, "receive", side_effect=withdraw):
+                response = self.call("/test/apply", review, 503)
+                self.assertIn("uncertain", response["detail"])
+
+        def test_preview_capacity_is_shared_fairly(self):
+            actors = ["local:manager", "local:second", "local:third"]
+            self.node["manage"] = actors
+            self.save()
+            write(
+                self.root / "access.json",
+                {"version": 1, "inspect": [], "manage": actors},
+            )
+            reviews = [self.review() for _ in range(8)]
+            self.call("/test/preview", self.probe, 409)
+            self.actor = actors[1]
+            for _ in range(8):
+                self.review()
+            self.actor = actors[2]
+            self.call("/test/preview", self.probe, 409)
+            # A saturated admission limit must not invalidate an existing ticket.
+            self.actor = actors[0]
+            self.assertTrue(self.call("/test/apply", reviews[0])["cleanup_complete"])
+            self.actor = actors[2]
+            self.review()
+
         def test_unpaired_and_corrupt_config_do_not_connect(self):
             file = self.root / "nodes.json"
             file.unlink()

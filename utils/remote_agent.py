@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import hmac
 import ipaddress
+import os
 import platform
 import secrets
 import socket
@@ -152,6 +153,16 @@ class RemoteAgent:
             confirmation=confirmation,
         )
 
+    def _check_pairing(self, directory, expected):
+        # A descriptor still points at the old directory after an operator
+        # withdraws or replaces it. Resolve the configured path again.
+        with private_directory(self.root) as current:
+            require(
+                os.path.samestat(os.fstat(directory), os.fstat(current))
+                and peer(current) == expected,
+                "unauthorized",
+            )
+
     def _exchange(self, **request):
         request["version"] = 1
         sent = False
@@ -177,12 +188,12 @@ class RemoteAgent:
                 ) as raw:
                     with context.wrap_socket(raw, server_hostname=address) as channel:
                         authenticate(channel, record)
-                        require(peer(directory) == (record, identity), "unauthorized")
+                        self._check_pairing(directory, (record, identity))
                         sent = request["op"] == "apply"
                         send(channel, request)
                         response = receive(channel, 90 if sent else 15)
                         # Do not release a result from a peer revoked in flight.
-                        require(peer(directory) == (record, identity), "unauthorized")
+                        self._check_pairing(directory, (record, identity))
         except AgentError:
             if not sent:
                 raise
@@ -311,7 +322,15 @@ class _Dispatcher:
             key: item for key, item in self.pending.items() if now < item[0]
         }
         if request["op"] == "preview":
-            require(len(self.pending) < 64, "conflict")
+            # Reject only new previews. Keep accepted tickets intact, and
+            # reserve capacity for other operators and unrelated targets.
+            bindings = [item[1] for item in self.pending.values()]
+            require(
+                len(bindings) < 64
+                and sum(b[0] == request["actor"] for b in bindings) < 8
+                and sum(b[1] == request["target"] for b in bindings) < 16,
+                "conflict",
+            )
             ticket = secrets.token_hex(32)
             self.pending[ticket] = (now + 120, binding)
             return {
