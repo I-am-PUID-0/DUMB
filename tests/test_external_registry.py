@@ -100,7 +100,7 @@ class ExternalRegistryTests(unittest.TestCase):
 
     def test_unknown_fields_invalid_inputs_and_addresses_do_not_leak(self):
         for values in (
-            {"service_key": "plex"},
+            {"service_key": "unsupported"},
             {"allow_private": 1},
             {"verify_tls": None},
             {"label": "\n"},
@@ -347,3 +347,30 @@ class ExternalRegistryTests(unittest.TestCase):
         self.assertIs(caught.exception, failure)
         self.assertIsNone(caught.exception.__context__)
         self.assertEqual(ExternalRegistry(self.directory).list(), (first,))
+
+    def test_extended_families_are_not_written_to_legacy_registry(self):
+        legacy = self.add()
+        before = self.path.read_bytes()
+        extra = self.add(service_key="plex", url="https://stream.example.org")
+        self.assertEqual(self.path.read_bytes(), before)
+        extended = self.directory / "external-applications.json"
+        self.assertEqual(
+            [r["service_key"] for r in json.loads(extended.read_bytes())["services"]],
+            ["plex"],
+        )
+        with self.assertRaises(RegistryConflict):
+            self.add(url=extra.url + "/")
+        updated = self.registry.rename(extra.id, extra.revision, "Media")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.registry.remove(updated.id, updated.revision)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.registry.list(), (legacy,))
+
+    def test_both_groups_share_identity_validation_and_image_rollback_safety(self):
+        self.add(service_key="jellyfin")
+        self.assertFalse(self.path.exists())
+        extended = self.directory / "external-applications.json"
+        self.path.write_bytes(extended.read_bytes())
+        self.path.chmod(0o600)
+        with self.assertRaises(RegistryUnavailable):
+            self.registry.list()

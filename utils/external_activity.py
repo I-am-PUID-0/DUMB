@@ -8,6 +8,7 @@ from collections import Counter
 import re
 
 from utils.arrangement_http import ApiClient
+from utils.external_families import ARR_ACTIVITY
 from utils.external_credentials import CredentialError
 
 
@@ -99,7 +100,7 @@ def activity(access, registry, credentials, service_id, revision):
     if access.activity is not True:
         raise ViewUnavailable
     row = next((item for item in registry.list() if item.id == service_id), None)
-    if row is None or row.revision != revision:
+    if row is None or row.revision != revision or row.service_key not in ARR_ACTIVITY:
         raise StaleView
     result = None
 
