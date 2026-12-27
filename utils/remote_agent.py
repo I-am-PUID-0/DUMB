@@ -20,6 +20,7 @@ import ssl
 import sys
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
@@ -153,22 +154,30 @@ class RemoteAgent:
             confirmation=confirmation,
         )
 
-    def _check_pairing(self, directory, expected):
-        # A descriptor still points at the old directory after an operator
-        # withdraws or replaces it. Resolve the configured path again.
-        with private_directory(self.root) as current:
-            require(
-                os.path.samestat(os.fstat(directory), os.fstat(current))
-                and peer(current) == expected,
-                "unauthorized",
-            )
+    def _open_pairing(self, stack):
+        # Only local path and identity failures are denials. Never translate
+        # network errors from the subsequent exchange into a pairing failure.
+        try:
+            directory = stack.enter_context(private_directory(self.root))
+            info = os.fstat(directory)
+            return directory, (info.st_dev, info.st_ino, peer(directory))
+        except OSError:
+            raise AgentError("unauthorized") from None
+
+    def _check_pairing(self, expected):
+        # Keep the original descriptor open, but resolve the path again in
+        # case the operator has withdrawn or replaced the directory.
+        with ExitStack() as stack:
+            _, current = self._open_pairing(stack)
+            require(current == expected, "unauthorized")
 
     def _exchange(self, **request):
         request["version"] = 1
         sent = False
         try:
-            with private_directory(self.root) as directory:
-                record, identity = peer(directory)
+            with ExitStack() as stack:
+                directory, pairing = self._open_pairing(stack)
+                record, identity = pairing[2]
                 require(
                     self.expected_node is None or record["node"] == self.expected_node,
                     "unauthorized",
@@ -188,12 +197,12 @@ class RemoteAgent:
                 ) as raw:
                     with context.wrap_socket(raw, server_hostname=address) as channel:
                         authenticate(channel, record)
-                        self._check_pairing(directory, (record, identity))
+                        self._check_pairing(pairing)
                         sent = request["op"] == "apply"
                         send(channel, request)
                         response = receive(channel, 90 if sent else 15)
                         # Do not release a result from a peer revoked in flight.
-                        self._check_pairing(directory, (record, identity))
+                        self._check_pairing(pairing)
         except AgentError:
             if not sent:
                 raise

@@ -351,6 +351,87 @@ if __name__ == "__main__":
                 response = self.call("/test/apply", review, 503)
                 self.assertIn("uncertain", response["detail"])
 
+        def test_symlinked_peer_is_denied_but_sent_apply_is_uncertain(self):
+            from utils import remote_agent
+
+            old = self.peer.with_name("withdrawn")
+
+            def replace():
+                self.peer.rename(old)
+                self.peer.symlink_to(old, target_is_directory=True)
+
+            authenticate = remote_agent.authenticate
+
+            def withdraw_before_send(channel, record):
+                authenticate(channel, record)
+                if not channel.server_side:
+                    replace()
+
+            with patch.object(remote_agent, "authenticate", withdraw_before_send):
+                self.call("/test", status=403)
+            self.call("/test", status=403)
+            self.peer.unlink()
+            old.rename(self.peer)
+            with patch.object(
+                remote_agent.socket,
+                "create_connection",
+                side_effect=ConnectionRefusedError,
+            ):
+                self.call("/test", status=502)
+
+            review = self.review()
+            receive = remote_agent.receive
+
+            def withdraw_after_send(channel, timeout):
+                reply = receive(channel, timeout)
+                if "result" in reply:
+                    replace()
+                return reply
+
+            with patch.object(remote_agent, "receive", withdraw_after_send):
+                response = self.call("/test/apply", review, 503)
+                self.assertIn("uncertain", response["detail"])
+
+        def test_actor_capacity_spans_targets_and_recovers_on_failure_and_expiry(self):
+            from utils import remote_agent
+
+            targets = [dict(self.target, id=f"disk{i}") for i in range(9)]
+            self.node["targets"] = targets
+            self.save()
+            write(
+                self.host / "grants.json",
+                {
+                    "version": 1,
+                    "targets": [
+                        dict(target, source="source", destination="library")
+                        for target in targets
+                    ],
+                },
+            )
+            with (
+                patch.object(remote_agent, "time") as clock,
+                patch.object(
+                    remote_agent.StorageProbe, "snapshot", return_value={}
+                ) as snapshot,
+            ):
+                clock.monotonic.return_value = 10
+                reviews = []
+                for target in targets[:8]:
+                    self.probe["target"] = target["id"]
+                    reviews.append(self.review())
+                self.probe["target"] = targets[8]["id"]
+                self.call("/test/preview", self.probe, 409)
+
+                snapshot.side_effect = remote_agent.AgentError("conflict")
+                self.call("/test/apply", reviews[0], 409)
+                snapshot.side_effect = None
+                self.review()
+                self.call("/test/preview", self.probe, 409)
+                clock.monotonic.return_value += 120
+                for _ in range(8):
+                    self.review()
+                self.call("/test/preview", self.probe, 409)
+
         def test_preview_capacity_is_shared_fairly(self):
             actors = ["local:manager", "local:second", "local:third"]
             self.node["manage"] = actors
