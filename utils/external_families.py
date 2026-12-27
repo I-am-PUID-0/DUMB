@@ -11,7 +11,10 @@ import re
 from utils.arrangement_http import ApiClient, ApiError
 
 ARR_ACTIVITY = ("radarr", "sonarr")
-FAMILIES = ARR_ACTIVITY + (
+# Keep a literal ordered tuple for static documentation capability discovery.
+FAMILIES = (
+    "radarr",
+    "sonarr",
     "prowlarr",
     "lidarr",
     "whisparr",

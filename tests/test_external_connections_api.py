@@ -1,5 +1,6 @@
 """Real ASGI, JWT validation, private stores and synthetic Arr observations."""
 
+import ast
 import json
 import os
 from pathlib import Path
@@ -12,9 +13,67 @@ from unittest.mock import patch
 from tests.test_notice_preferences_api import AsgiClient
 
 BASE = "/process/external-connections"
+EXPECTED_FAMILIES = (
+    "radarr",
+    "sonarr",
+    "prowlarr",
+    "lidarr",
+    "whisparr",
+    "plex",
+    "jellyfin",
+    "emby",
+    "sabnzbd",
+    "qbittorrent",
+    "seerr",
+)
 
 
 class ExternalConnectionApiTests(unittest.TestCase):
+    def test_family_capability_is_statically_readable_for_docs(self):
+        # The media planner follows module imports and literal sequences, not
+        # function-local statements or runtime conversions of the family list.
+        root = Path(__file__).resolve().parents[1]
+        router = ast.parse((root / "api/routers/process.py").read_bytes())
+        (endpoint,) = (
+            node
+            for node in router.body
+            if isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "get_capabilities"
+        )
+        self.assertEqual(len(endpoint.body), 1)
+        self.assertIsInstance(endpoint.body[0], ast.Return)
+        result = endpoint.body[0].value
+        self.assertIsInstance(result, ast.Dict)
+        (expression,) = (
+            value
+            for key, value in zip(result.keys, result.values)
+            if isinstance(key, ast.Constant)
+            and key.value == "external_connection_families"
+        )
+        self.assertIsInstance(expression, ast.Name)
+        (binding,) = (
+            alias
+            for node in router.body
+            if isinstance(node, ast.ImportFrom)
+            and node.level == 0
+            and node.module == "utils.external_families"
+            for alias in node.names
+            if (alias.asname or alias.name) == expression.id
+        )
+        module = ast.parse((root / "utils/external_families.py").read_bytes())
+        (declaration,) = (
+            node
+            for node in module.body
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(t, ast.Name) and t.id == binding.name for t in node.targets
+            )
+        )
+        from utils.external_families import FAMILIES
+
+        self.assertEqual(ast.literal_eval(declaration.value), EXPECTED_FAMILIES)
+        self.assertEqual(FAMILIES, EXPECTED_FAMILIES)
+
     def test_isolated_api(self):
         # Other discovery modules install lightweight FastAPI doubles.
         result = subprocess.run(
@@ -37,6 +96,21 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_capabilities_serialize_the_ordered_family_list(self):
+            from api.routers.process import process_router
+            from utils.external_families import ARR_ACTIVITY, FAMILIES
+
+            self.app.include_router(process_router, prefix="/process")
+            self.assertEqual(self.client.get("/process/capabilities").status_code, 401)
+            response = self.client.get("/process/capabilities", headers=self.manager)
+            self.assertEqual(response.status_code, 200)
+            capabilities = response.json()
+            self.assertEqual(capabilities["external_connection_families_protocol"], 1)
+            families = capabilities["external_connection_families"]
+            self.assertEqual(families, list(FAMILIES))
+            self.assertEqual(families, list(EXPECTED_FAMILIES))
+            self.assertEqual(ARR_ACTIVITY, ("radarr", "sonarr"))
+
         def test_encoded_credential_limit_is_a_field_error(self):
             self.provision()
             login = json.dumps(

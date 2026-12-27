@@ -41,6 +41,7 @@ from utils.cleanuparr_native_signin_preferences import native_signin_notice_subj
 from utils.startup_readiness import startup_attempt_scope, valid_startup_id
 from utils.runtime_paths import pyproject_file
 from utils.arrangement_catalog import service_metadata
+from utils.external_families import FAMILIES as EXTERNAL_CONNECTION_FAMILIES
 from utils.dependency_map import (
     build_conditional_dependency_map,
     filter_conditional_deps_for_instance,
@@ -7303,13 +7304,11 @@ def create_kometa_instance(
 
 @process_router.get("/capabilities")
 async def get_capabilities(current_user: str = Depends(get_optional_current_user)):
-    from utils.external_families import FAMILIES
-
     return {
         **versioned_capabilities(get_project_version(pyproject_file())),
         "external_connections": True,
         "external_connections_protocol": 1,
-        "external_connection_families": list(FAMILIES),
+        "external_connection_families": EXTERNAL_CONNECTION_FAMILIES,
         "external_connection_families_protocol": 1,
         "external_connection_activity": True,
         "external_connection_activity_protocol": 1,
