@@ -216,21 +216,24 @@ def _publish(directory, rows, candidate=None, prepare=None):
             stream.flush()
             os.fsync(descriptor)
         rollback = prepare(candidate) if prepare is not None else None
+        failure = None
         try:
             os.replace(temporary, _FILENAME, src_dir_fd=directory, dst_dir_fd=directory)
         except OSError:
+            failure = RegistryUnavailable("External registry storage unavailable.")
             if rollback is not None:
                 try:
                     rollback()
                 except Exception:
-                    raise RegistryCommitUncertain(
-                        "Reconcile staged credentials."
-                    ) from None
-            raise
+                    failure = RegistryCommitUncertain("Reconcile staged credentials.")
+        if failure is not None:
+            # Do not chain private filesystem or credential callback exceptions.
+            raise failure
     except BaseException:
         try:
             os.unlink(temporary, dir_fd=directory)
-        except FileNotFoundError:
+        except OSError:
+            # An orphaned private staging file must not mask a custody failure.
             pass
         raise
     # The new revision is visible. Never discard its credentials on fsync failure.

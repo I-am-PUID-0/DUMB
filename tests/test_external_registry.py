@@ -300,3 +300,39 @@ class ExternalRegistryTests(unittest.TestCase):
         with patch("utils.external_registry.os.fstat", side_effect=foreign_owner):
             with self.assertRaises(RegistryUnavailable):
                 ExternalRegistry(child).list()
+
+    def test_cleanup_error_does_not_hide_failed_credential_rollback(self):
+        first = self.add()
+        original = self.path.read_bytes()
+        rollback = Mock(side_effect=RuntimeError("private callback details"))
+        with (
+            patch("utils.external_registry.os.replace", side_effect=OSError),
+            patch(
+                "utils.external_registry.os.unlink", side_effect=PermissionError
+            ) as unlink,
+            self.assertRaises(RegistryCommitUncertain) as caught,
+        ):
+            self.add(url=self.url + "/other", on_register=lambda row: rollback)
+        rollback.assert_called_once_with()
+        unlink.assert_called_once()
+        self.assertIsNone(caught.exception.__context__)
+        self.assertNotIn("private callback details", str(caught.exception))
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(ExternalRegistry(self.directory).list(), (first,))
+
+    def test_cleanup_error_preserves_uncertain_prepare_failure(self):
+        first = self.add()
+        failure = RegistryCommitUncertain("Reconcile staged credentials.")
+        with (
+            patch(
+                "utils.external_registry.os.unlink", side_effect=PermissionError
+            ) as unlink,
+            patch("utils.external_registry.os.replace") as publish,
+            self.assertRaises(RegistryCommitUncertain) as caught,
+        ):
+            self.add(url=self.url + "/other", on_register=Mock(side_effect=failure))
+        unlink.assert_called_once()
+        publish.assert_not_called()
+        self.assertIs(caught.exception, failure)
+        self.assertIsNone(caught.exception.__context__)
+        self.assertEqual(ExternalRegistry(self.directory).list(), (first,))
