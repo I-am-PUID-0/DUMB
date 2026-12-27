@@ -103,3 +103,28 @@ class ExternalActivityTests(unittest.TestCase):
                 self.assertRaises(ViewUnavailable),
             ):
                 self.load()
+
+    def test_credentials_use_only_registry_owned_identifiers(self):
+        class RequestValue(str):
+            pass
+
+        self.ref = replace(
+            self.ref,
+            id=RequestValue(self.ref.id),
+            revision=RequestValue(self.ref.revision),
+        )
+        store = self.fixture.credentials
+        with (
+            patch.object(store, "use", wraps=store.use) as use,
+            patch.object(store, "is_current", wraps=store.is_current) as check,
+        ):
+            self.load()
+        for method in (use, check):
+            _, identifier, revision, *_ = method.call_args.args
+            self.assertEqual((identifier, revision), (self.ref.id, self.ref.revision))
+            self.assertIsNot(identifier, self.ref.id)
+            self.assertIsNot(revision, self.ref.revision)
+        with patch.object(store, "use", side_effect=AssertionError):
+            self.ref = replace(self.ref, id="not-an-enrollment")
+            with self.assertRaises(StaleView):
+                self.load()

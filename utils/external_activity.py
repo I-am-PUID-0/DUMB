@@ -108,8 +108,9 @@ def activity(access, registry, credentials, service_id, revision):
         result = _snapshot(row, key)
 
     try:
-        credentials.use(access, service_id, revision, read)
-        if result is not None and credentials.is_current(access, service_id, revision):
+        # Request values select a record but are never filesystem keys.
+        credentials.use(access, row.id, row.revision, read)
+        if result is not None and credentials.is_current(access, row.id, row.revision):
             return result
     except CredentialError:
         pass
