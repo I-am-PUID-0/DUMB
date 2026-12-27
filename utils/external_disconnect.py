@@ -17,6 +17,7 @@ from utils.external_credentials import (
     ExternalAccess,
     RevisionConflict,
 )
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import ExternalRegistry, RegistryConflict
 
 
@@ -81,10 +82,20 @@ class Disconnect:
 
         retired = False
 
-        def retire(row):
+        def retire(row, remaining):
             nonlocal retired
+
+            def check_previous(key):
+                # Never discard the only evidence that another definition
+                # contains this credential. A tombstone retry has no key.
+                values = [text for item in remaining for text in (item.label, item.url)]
+                if values and credential_in_metadata(row.service_key, key, values):
+                    raise DisconnectConflict
+
             try:
-                self._credentials.ensure_revoked(access, row.id, row.revision)
+                self._credentials.ensure_revoked(
+                    access, row.id, row.revision, check_previous=check_previous
+                )
             except CredentialCommitUncertain:
                 retired = True
                 raise

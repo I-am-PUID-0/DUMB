@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.test_setup_transfer_guard import require_setup_witness
 from utils import external_transfer as transfer
 from utils.external_credentials import ExternalAccess, AccessDenied, CredentialStore
 from utils.external_registry import ExternalRegistry
@@ -185,6 +186,7 @@ class TransferTests(unittest.TestCase):
             store.close()
 
     def test_review_requires_the_selected_published_metadata(self):
+        require_setup_witness(self.base)
         from utils.arrangement_state import SetupCoordinator
         from tests.test_arrangement_extended_contract import DEFAULTS
 
@@ -237,6 +239,7 @@ class TransferTests(unittest.TestCase):
             )
 
     def test_setup_read_has_no_initialization_or_credential_transfer(self):
+        require_setup_witness(self.base)
         directory = self.base / ".dumb-setup"
         plan = "a" * 32
         with patch.object(transfer, "SETUP_DIRECTORY", directory):
@@ -292,6 +295,7 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o750)
 
     def test_mixed_setup_normalizes_labels_and_checks_every_secret(self):
+        require_setup_witness(self.base)
         folder = self.base / ".dumb-setup"
         folder.mkdir(mode=0o700)
         plan = "c" * 32
@@ -366,7 +370,42 @@ class TransferTests(unittest.TestCase):
             self.assertEqual([item["label"] for item in definitions], ["four"])
             self.assertEqual(unavailable, 3)
 
+    def test_omitted_rows_still_exclude_every_duplicate_destination(self):
+        require_setup_witness(self.base)
+        folder = self.base / ".dumb-setup"
+        plan = "d" * 32
+        movie = dict(
+            id="movies", service_key="radarr", url="https://movies.example.org/base"
+        )
+        other = dict(
+            id="other",
+            service_key="sonarr",
+            url="https://MOVIES.example.org:443/b%61se/",
+            allow_private=True,
+            verify_tls=False,
+        )
+        unique = dict(
+            id="unique", service_key="sonarr", url="https://unique.example.org"
+        )
+        for label in ("See https://other.example.org/?token=private", 42, "bad\nlabel"):
+            for reverse in (False, True):
+                with self.subTest(label=label, reverse=reverse):
+                    rows = [movie, dict(other, label=label), unique]
+                    if reverse:
+                        rows.reverse()
+                    payload = {
+                        "arrangement": {"values": {"setup::external_arrs": rows}}
+                    }
+                    self.publish(folder, plan, payload)
+                    with patch.object(transfer, "SETUP_DIRECTORY", folder):
+                        offered, unavailable = transfer.setup_definitions(
+                            self.manager, plan
+                        )
+                    self.assertEqual([item["url"] for item in offered], [unique["url"]])
+                    self.assertEqual(unavailable, 2)
+
     def test_redacted_entries_do_not_hide_other_connections(self):
+        require_setup_witness(self.base)
         directory = self.base / ".dumb-setup"
         plan = "d" * 32
         movie = dict(
@@ -396,6 +435,7 @@ class TransferTests(unittest.TestCase):
             self.assertEqual([item["label"] for item in offered], ["movies"])
 
     def test_redacted_row_must_still_match_its_unredacted_flags(self):
+        require_setup_witness(self.base)
         folder = self.base / ".dumb-setup"
         plan = "d" * 32
         rows = [
@@ -490,11 +530,14 @@ if __name__ == "__main__":
         payload = {"arrangement": {"values": {"setup::external_arrs": items}}}
         TransferTests.publish(transfer.SETUP_DIRECTORY, plan, payload)
         selected = post("/setup", json={"plan_id": plan})
-        assert selected.status_code == 200 and selected.json()["unavailable"] == 1
-        assert (
-            len(selected.json()["connections"]) == 1
-            and "sealed-key" not in selected.text
-        )
+        try:
+            require_setup_witness(transfer.SETUP_DIRECTORY)
+        except unittest.SkipTest:
+            assert selected.status_code == 422 and "connections" not in selected.json()
+        else:
+            assert selected.status_code == 200 and selected.json()["unavailable"] == 1
+            assert len(selected.json()["connections"]) == 1
+        assert "sealed-key" not in selected.text
         store = SetupStore(transfer.SETUP_DIRECTORY, existing_only=True)
         try:
             with store.state_lock():

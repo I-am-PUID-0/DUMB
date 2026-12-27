@@ -393,7 +393,11 @@ class ExternalRegistry:
             ):
                 raise RegistryConflict("Conflicting external registration.")
             rows[current.id] = updated
-            _publish(directory, rows, updated, prepare)
+            # Give custody the exact post-change inventory under the same
+            # write lock, never a snapshot from before the transaction.
+            _publish(
+                directory, rows, updated, lambda row: prepare(row, tuple(rows.values()))
+            )
             return updated
 
     def rename(
@@ -413,11 +417,17 @@ class ExternalRegistry:
     def remove(self, identifier, revision, *, before_remove=None) -> ExternalInstance:
         """Check the revision and retire local state under the same write lock.
 
-        The optional callback runs after staging, before publication. It must
-        not re-enter the registry. Irreversible retirement returns no rollback.
+        The optional callback receives the removed row and surviving rows
+        after staging, before publication. It must not re-enter the registry.
+        Irreversible retirement returns no rollback.
         """
         with self._locked(write=True) as (directory, rows):
             row = self._current(rows, identifier, revision)
             del rows[row.id]
-            _publish(directory, rows, row, before_remove)
+
+            def retire(candidate):
+                if before_remove is not None:
+                    return before_remove(candidate, tuple(rows.values()))
+
+            _publish(directory, rows, row, retire)
             return row

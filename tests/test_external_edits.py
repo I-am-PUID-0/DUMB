@@ -193,6 +193,60 @@ if __name__ == "__main__":
                 )
             )
 
+        def test_downloader_password_matching_only_url_syntax_allows_rotation(self):
+            from utils.external_families import form_secret
+            from utils.external_transfer import export_definitions
+            from utils.external_metadata import credential_in_metadata
+
+            old = form_secret(
+                "qbittorrent",
+                json.dumps({"username": "example-user", "password": "https"}),
+                "Queue",
+            )
+            self.row = self.registry.register(
+                "qbittorrent", "Queue", "https://client.example.org"
+            )
+            self.keys.create(self.manager, self.row.id, self.row.revision, old)
+            for value in (
+                "Name HTTPS",
+                "https://https.example.org",
+                "https://client.example.org/h%74tps",
+            ):
+                self.assertTrue(credential_in_metadata("qbittorrent", old, (value,)))
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            )
+            self.body.update(
+                api_key=json.dumps(
+                    {"username": "example-user", "password": "fresh-marker"}
+                )
+            )
+            updated = self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, updated["revision"])
+            )
+
+        def test_rotation_rechecks_the_retained_inventory_under_the_revision_lock(self):
+            review = self.preview()
+            revise = ExternalRegistry.revise
+
+            def insert_before_lock(registry, *args, **kwargs):
+                registry.register(
+                    "sonarr", "Shows", "https://tv.example.org/old%2Dmarker"
+                )
+                return revise(registry, *args, **kwargs)
+
+            with patch.object(ExternalRegistry, "revise", insert_before_lock):
+                self.call("/edit/confirm", review, 422)
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+
         def test_rotation_cannot_publish_old_or_new_credentials_as_metadata(self):
             old = self.row
             self.body.update(

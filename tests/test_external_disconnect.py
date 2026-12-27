@@ -120,6 +120,43 @@ class DisconnectTests(unittest.TestCase):
         self.assertEqual(self.registry.list(), (other, replacement))
         self.guard.assert_called_once()
 
+    def test_disconnect_cannot_make_another_rows_embedded_key_exportable(self):
+        from utils.external_transfer import (
+            TransferError,
+            export_definitions,
+            restore_definitions,
+        )
+
+        other = self.registry.register(
+            "sonarr",
+            "Series",
+            "https://tv.example.org/" + self.key.upper().replace("-", "%2D"),
+        )
+        self.credentials.create(self.access, other.id, other.revision, "unrelated-key")
+        phrase = "synthetic fixture phrase"
+
+        def export():
+            return export_definitions(
+                self.access, self.registry, phrase, credentials=self.credentials
+            )
+
+        with self.assertRaises(TransferError):
+            export()
+        with self.assertRaises(DisconnectConflict) as denied:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertNotIn(self.key, str(denied.exception))
+        self.assertTrue(self.credentials.is_current(*self.args))
+        with self.assertRaises(TransferError):
+            export()
+
+        # Remove the offending definition first, then retire the original
+        # credential. A clean third connection must still be exportable.
+        clean = self.enroll("clean")
+        self.restart().confirm(self.access, other.id, other.revision, confirmed=True)
+        self.restart().confirm(*self.args, confirmed=True)
+        restored = restore_definitions(self.access, export(), phrase)
+        self.assertEqual([item["url"] for item in restored], [clean.url])
+
     def test_dependency_fence_denies_uncertainty_and_sanitizes_failures(self):
         for value in (None, False, 1, "yes"):
             self.guard.side_effect = lambda *_, result=value: nullcontext(result)

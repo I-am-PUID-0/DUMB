@@ -337,7 +337,12 @@ class CredentialStore:
             _write(fd, service_id, revisions, None)
 
     def ensure_revoked(
-        self, access: ExternalAccess, service_id: str, expected_revision: str
+        self,
+        access: ExternalAccess,
+        service_id: str,
+        expected_revision: str,
+        *,
+        check_previous=None,
     ) -> None:
         """Complete a disconnect even after a crash following key retirement.
 
@@ -348,6 +353,8 @@ class CredentialStore:
         with _locked(self._directory, service_id, write=True) as fd:
             revisions, key = _latest(fd, service_id, expected_revision)
             if key is not None:
+                if check_previous is not None:
+                    check_previous(key)
                 _write(fd, service_id, revisions, None)
 
     def is_current(

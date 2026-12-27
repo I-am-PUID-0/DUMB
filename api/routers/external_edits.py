@@ -194,13 +194,8 @@ class Reviews:
         if _observe(access, row, fields, self.secret) != review[2]:
             raise RegistryConflict("The application changed.")
         label, url, private, tls, key, explicit_target = fields
-        retained = [label, url]
-        if key is not None:
-            for other in ExternalRegistry(policy.ROOT / "registry").list():
-                if other.id != row.id:
-                    retained.extend((other.label, other.url))
 
-        def check_previous(previous):
+        def check_previous(previous, retained):
             if previous is None:
                 if not explicit_target:
                     raise HTTPException(
@@ -214,7 +209,8 @@ class Reviews:
                     "Remove credentials from saved names and addresses before rotation.",
                 )
 
-        def stage(updated):
+        def stage(updated, inventory):
+            retained = [text for item in inventory for text in (item.label, item.url)]
             if time.monotonic() >= review[0]:
                 raise RegistryConflict("Review expired.")
             return CredentialStore(policy.ROOT / "credentials").stage_edit(
@@ -223,7 +219,7 @@ class Reviews:
                 row.revision,
                 updated.revision,
                 key,
-                check_previous=check_previous,
+                check_previous=lambda previous: check_previous(previous, retained),
             )
 
         record = ExternalRegistry(policy.ROOT / "registry").revise(

@@ -19,6 +19,21 @@ FLAG = "external_metadata_unsafe"
 OLD_KEY = "Original-Fixture-Token"
 
 
+def require_setup_witness(directory):
+    """Skip only tests needing a successful witness on this filesystem."""
+    name = "user.dumb.test-witness"
+    with tempfile.TemporaryFile(dir=directory) as probe:
+        try:
+            os.setxattr(probe.fileno(), name, b"probe")
+            observed = os.getxattr(probe.fileno(), name)
+        except OSError as error:
+            if error.errno in (errno.ENOTSUP, errno.EOPNOTSUPP):
+                raise unittest.SkipTest("Setup storage lacks user xattrs") from None
+            raise
+    if observed != b"probe":
+        raise AssertionError("Setup witness did not round-trip")
+
+
 class SetupTransferGuardTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -109,6 +124,7 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.assert_blocked("final-replacement")
 
     def test_unrelated_metadata_remains_adoptable_after_rotation(self):
+        require_setup_witness(self.store.path)
         self.start()
         self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)
         self.assertNotIn(FLAG, repr(self.setup.get_plan(self.plan)))
@@ -137,6 +153,7 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.assert_blocked("after-upgrade")
 
     def test_legacy_atomic_rotations_invalidate_even_identical_final_json(self):
+        require_setup_witness(self.store.path)
         self.entries[0]["url"] += "/intermediate-key"
         self.start()
         path = self.store.path / f"inputs-{self.plan}.json"
@@ -163,6 +180,7 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.assert_blocked("after-upgrade")
 
     def test_witness_is_private_and_bound_to_the_selected_plan(self):
+        require_setup_witness(self.store.path)
         self.start()
         name = "user.dumb.external-metadata-v1"
         path = self.store.path / f"inputs-{self.plan}.json"
@@ -175,6 +193,19 @@ class SetupTransferGuardTests(unittest.TestCase):
             os.setxattr(path, name, b"0" * 32)
         self.assert_blocked(OLD_KEY)
 
+    def test_witness_probe_skips_only_unsupported_filesystems(self):
+        for code in (errno.ENOTSUP, errno.EOPNOTSUPP):
+            with (
+                patch("os.setxattr", side_effect=OSError(code, "unsupported")),
+                self.assertRaises(unittest.SkipTest),
+            ):
+                require_setup_witness(self.store.path)
+        with (
+            patch("os.setxattr", side_effect=PermissionError(errno.EACCES, "denied")),
+            self.assertRaises(PermissionError),
+        ):
+            require_setup_witness(self.store.path)
+
     def test_unsupported_attributes_disable_only_adoption(self):
         with patch("os.setxattr", side_effect=OSError(errno.ENOTSUP, "unsupported")):
             self.start()
@@ -184,6 +215,7 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.assertEqual(self.setup.get_run(self.run)["revision"], 2)
 
     def test_unreadable_witness_does_not_mutate_private_inputs(self):
+        require_setup_witness(self.store.path)
         self.start()
         before = self.store.read("inputs", self.plan)
         with patch("os.getxattr", side_effect=PermissionError):
@@ -209,6 +241,7 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.assert_blocked("replacement")
 
     def test_redacted_entry_is_not_offered_and_its_key_still_guards_other_rows(self):
+        require_setup_witness(self.store.path)
         self.entries[1]["url"] += "/?token=" + OLD_KEY
         self.start()
         self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)

@@ -114,6 +114,7 @@ def setup_definitions(access, plan_id):
     """Read only an explicitly selected existing private input record."""
     from utils.arrangement_state import SetupStore
     from utils.arrangement_external import rows
+    from utils.external_registry import _destination
 
     access.require_manage()
     store = SetupStore(SETUP_DIRECTORY, existing_only=True)
@@ -146,6 +147,7 @@ def setup_definitions(access, plan_id):
         if not all(isinstance(key, str) for key in keys):
             raise ValueError
         candidates = []
+        counts = Counter()
         for row, approved in zip(sources, published, strict=True):
             if any(
                 row.get(name) != approved.get(name) for name in ("id", "service_key")
@@ -160,6 +162,13 @@ def setup_definitions(access, plan_id):
             }
             if any(row.get(name) != approved.get(name) for name in _FIELDS - hidden):
                 raise ValueError
+            # A comparable published URL still conflicts even if the row's
+            # label or family makes it ineligible. Never use a redacted URL.
+            if "url" not in hidden:
+                try:
+                    counts[_destination(approved.get("url"))] += 1
+                except ValueError:
+                    pass  # Missing or invalid URL: no destination to compare.
             if hidden:
                 continue
             url = row.get("url")
@@ -195,7 +204,6 @@ def setup_definitions(access, plan_id):
             candidates.append((destination, item))
         # Never select a winner for conflicting destinations. Keep unrelated
         # services available and count both sides of each conflict.
-        counts = Counter(destination for destination, _ in candidates)
         definitions = [
             item for destination, item in candidates if counts[destination] == 1
         ]
