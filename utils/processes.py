@@ -2282,8 +2282,9 @@ class ProcessHandler:
             if disable_restart:
                 self._set_restart_disabled(internal_name, True)
             if process:
-                intentional_pid = process.pid
-                self._intentional_stop_pids.add(intentional_pid)
+                if expected_process is None:
+                    intentional_pid = process.pid
+                    self._intentional_stop_pids.add(intentional_pid)
                 policy_name = process_name
                 if (
                     internal_name in self.process_names
@@ -2308,12 +2309,18 @@ class ProcessHandler:
                 wait_timeout = policy.get("wait_timeout", 10)
                 shutdown_signal = policy.get("signal", signal.SIGTERM)
                 self.logger.debug(f"Process {process_name} found: {process}")
-                if expected_process is not None and (
-                    self.process_names.get(internal_name) is not process
-                    or self._is_restart_disabled(internal_name)
-                    or self._blocked_in_io(process)
-                ):
-                    return _SUPERSEDED_STOP
+                if expected_process is not None:
+                    # Until the final guard admits an automatic signal, an exit
+                    # is spontaneous. The reaper must be free to queue it on
+                    # the pending worker even during shutdown policy lookup.
+                    if (
+                        self._is_restart_disabled(internal_name)
+                        or self._blocked_in_io(process)
+                        or self.process_names.get(internal_name) is not process
+                    ):
+                        return _SUPERSEDED_STOP
+                    intentional_pid = process.pid
+                    self._intentional_stop_pids.add(intentional_pid)
                 process_group = self._signal_process_group(process, shutdown_signal)
                 attempt = 0
                 terminated = False

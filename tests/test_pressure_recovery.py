@@ -229,6 +229,38 @@ class WatchdogTests(TestCase):
             "Example", self.child, self.policy, health or self.fail, **kwargs
         )
 
+    def test_exit_during_shutdown_policy_requeues_once_without_signal(self):
+        self.handler.stop_process = ProcessHandler.stop_process.__get__(self.handler)
+        self.handler._signal_process_group = Mock()
+
+        def retire(_):
+            self.assertNotIn(self.child.pid, self.handler._intentional_stop_pids)
+            self.child.returncode = 1
+            self.handler._retire_child(self.child.pid)
+            return {}
+
+        self.handler._get_shutdown_policy = Mock(side_effect=retire)
+        worker = self.schedule()
+        with (
+            patch("utils.processes.time.sleep"),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning", return_value=True
+            ),
+            patch("utils.processes.threading.Thread") as thread,
+        ):
+            worker()
+            self.assertEqual(self.state["restart_attempts"], 0)
+            self.assertTrue(self.state["pending"])
+            thread.assert_called_once()
+            thread.call_args.kwargs["target"]()
+            thread.assert_called_once()
+        self.handler._signal_process_group.assert_not_called()
+        self.handler.start_process.assert_called_once_with("Example")
+        self.assertFalse(self.state["pending"])
+        self.assertTrue(self.state["awaiting_recovery"])
+        self.assertEqual(self.state["restart_attempts"], 1)
+        self.assertEqual(self.state["restart_failures"], 0)
+
     def test_io_block_immediately_before_signal_never_charges_budget(self):
         self.handler._blocked_in_io.side_effect = [False, True]
         self.handler.stop_process = ProcessHandler.stop_process.__get__(self.handler)
