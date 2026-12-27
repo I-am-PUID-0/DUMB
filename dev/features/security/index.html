@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.32">
+    <meta name="dumb-docs-package-version" content="1.27.33">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="ab0cfb0218fd94fec5e07617f08e5e5d72452347">
-    <meta name="dumb-docs-release-tag" content="1.27.32">
+    <meta name="dumb-docs-build-commit" content="a0fe5c187987b9c3c738339c9c939420ea50f3ec">
+    <meta name="dumb-docs-release-tag" content="1.27.33">
   
 
     
@@ -6608,6 +6608,24 @@
 <p class="admonition-title">Who can see the data?</p>
 <p>All accepted DUMB users, including local and OpenID Connect (OIDC) users, have management access. They can inspect activity and change monitoring settings. Restrict who can sign in. Disabling DUMB authentication suspends monitoring and blocks access to the detailed views; it does not delete saved data.</p>
 </div>
+<section class="ui-example-panel" id="ui-security">
+  <div class="ui-example-heading">
+    <h3>Security monitoring</h3>
+    <a href="./">Read the guide <span aria-hidden="true">↗</span></a>
+  </div>
+  <p>Review open findings and check which processes and connections DUMB can see.</p>
+
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/a2fb3677187f-7045bf9b23d4-1637b6ba03ff/light/security.webp" aria-label="Open full-size image: Security monitoring">
+    <picture data-ui-picture>
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/a2fb3677187f-7045bf9b23d4-1637b6ba03ff/dark/security.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/a2fb3677187f-7045bf9b23d4-1637b6ba03ff/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+    </picture>
+    <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
+  </a>
+
+  <p class="ui-example-provenance">Frontend 1.94.0 · DUMB 2.27.0 · Example data.</p>
+</section>
+
 <h2 id="choose-a-profile">Choose a profile<a class="headerlink" href="#choose-a-profile" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -6742,7 +6760,13 @@
 <li>In <strong>Posture</strong>, review the configuration risk and suggested fix. If only local apps need the database, check whether its bind address can be restricted to loopback. Confirm remote clients do not depend on it first.</li>
 <li>After making an intentional change, wait for a new scan and verify the new listener. <strong>Resolve</strong> the finding when you're satisfied; resolving a record does not fix the service.</li>
 </ol>
-<p><strong>Acknowledge</strong> marks a finding as seen and quiets repeat alerts for that record. Higher severity can reopen it. Use <strong>Reopen</strong> if it needs further review. If the activity is expected, prefer a narrow, time-limited <strong>Add exception</strong> for that rule and instance over turning the whole collector off. An exception applies to the whole rule for that service, not just one address. Record why and how long it should apply without including secrets. Choose <strong>Overview → Review exceptions</strong>, expand the record and select <strong>Remove exception</strong> to end it early.</p>
+<p><strong>Acknowledge</strong> marks a finding as seen and quiets repeat alerts for that record. Higher severity can reopen it. Use <strong>Reopen</strong> if it needs further review.</p>
+<p>If the activity is expected, choose <strong>Add exception</strong> instead of turning off the whole collector. Check its scope:</p>
+<ul>
+<li><strong>Managed service:</strong> the exception applies to that service instance and rule, not just one address.</li>
+<li><strong>LXC guest:</strong> for activity not assigned to a managed service, the exception applies only to that process instance and rule. It does not cover every process labeled <strong>LXC guest</strong>. A restart creates a new process instance.</li>
+</ul>
+<p>Record why and how long the exception should apply without including secrets. Choose <strong>Overview → Review exceptions</strong>, expand the record and select <strong>Remove exception</strong> to end it early.</p>
 <h3 id="read-the-evidence">Read the evidence<a class="headerlink" href="#read-the-evidence" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -6945,11 +6969,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.32</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.32">Release notes</a>
+              <span>Documentation release 1.27.33</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.33">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;ab0cfb0218fd94fec5e07617f08e5e5d72452347" title="Documentation source commit ab0cfb0218fd94fec5e07617f08e5e5d72452347">Source ab0cfb02</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;a0fe5c187987b9c3c738339c9c939420ea50f3ec" title="Documentation source commit a0fe5c187987b9c3c738339c9c939420ea50f3ec">Source a0fe5c18</a>
             
             
           </div>
