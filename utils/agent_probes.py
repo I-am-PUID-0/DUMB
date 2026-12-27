@@ -1,7 +1,9 @@
 """Agent-local probe leases. Never infer ownership or delete uncertain remnants."""
 
 import fcntl
+import hashlib
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -12,8 +14,49 @@ from utils.agent_protocol import decode, encode, load, require, result
 from utils.shared_storage import StorageInventory
 from utils.storage_paths import CONTROLLER, root_for
 
+# A fresh process cannot establish that an earlier mount namespace survived.
+# Unreconciled receipts then fence all storage, not inventory or Docker work.
+_PROCESS = secrets.token_bytes(32)
+_MOUNT_LIMIT = 2 * 1024 * 1024
+
+
+def _mount_witness(roots):
+    """Only certify disjoint paths within one unchanged covering mount.
+
+    Two distinct mount IDs can be bind aliases of the very same directory.
+    Never stat a target from the supervising thread: it may already be stalled.
+    """
+    try:
+        with open("/proc/self/mountinfo", "rb") as handle:
+            raw = handle.read(_MOUNT_LIMIT + 1)
+        if len(raw) > _MOUNT_LIMIT:
+            return None
+        mounts = {}
+        for line in raw.splitlines():
+            fields = line.split()
+            if len(fields) < 10 or b"-" not in fields or not fields[0].isdigit():
+                return None
+            path = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), fields[4])
+            mounts.setdefault(PurePosixPath(os.fsdecode(path)), []).append(line)
+        covering = set()
+        for root in roots:
+            path = PurePosixPath(root)
+            match = next((mounts[p] for p in (path, *path.parents) if p in mounts), ())
+            if len(match) != 1:
+                return None
+            covering.add(match[0])
+        if len(covering) == 1:
+            return hashlib.sha256(_PROCESS + covering.pop()).hexdigest()
+    except (OSError, ValueError):
+        pass
+    return None
+
 
 def _overlap(a, b):
+    if not a.get("witness") or a["witness"] != b.get("witness"):
+        return True
+    if _mount_witness(a["roots"] + b["roots"]) != a["witness"]:
+        return True
     if set(a["locations"]) & set(b["locations"]):
         return True
     return any(
@@ -82,9 +125,10 @@ class StorageProbe:
             "locations": ids,
             "roots": [root_for(self.data, name, CONTROLLER) for name in ids],
         }
+        self.scope["witness"] = _mount_witness(self.scope["roots"])
 
     def snapshot(self, action):
-        return [self.record[1], self.data.dumps()]
+        return [self.record[1], self.data.dumps(), self.scope["witness"]]
 
     def _reserve(self, token):
         # A durable host-only handoff precedes any scratch writes. A crash,
@@ -120,12 +164,16 @@ class StorageProbe:
                 previous = decode(raw)
                 require(
                     isinstance(previous, dict)
-                    and set(previous) == {"locations", "roots", "scratch"}
+                    and set(previous) == {"locations", "roots", "scratch", "witness"}
                     and all(
                         isinstance(values, list)
                         and len(values) == 2
                         and all(isinstance(v, str) and v for v in values)
-                        for values in previous.values()
+                        for values in (
+                            previous["locations"],
+                            previous["roots"],
+                            previous["scratch"],
+                        )
                     ),
                     "conflict",
                 )
@@ -148,7 +196,8 @@ class StorageProbe:
             name, identity = self._reserve(token)
         try:
             require(
-                load(self.directory, "storage.json", 256 * 1024) == self.record,
+                load(self.directory, "storage.json", 256 * 1024) == self.record
+                and _mount_witness(self.scope["roots"]) == self.scope["witness"],
                 "conflict",
             )
         except Exception:

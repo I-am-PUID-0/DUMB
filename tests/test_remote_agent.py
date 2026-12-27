@@ -11,6 +11,7 @@ from unittest.mock import patch, Mock
 
 from tests.agent_fixture import pair, running, write
 from utils import agent_protocol as protocol
+from utils import agent_probes
 from utils.remote_agent import AgentError, RemoteAgent
 
 
@@ -305,6 +306,8 @@ class AgentTests(unittest.TestCase):
                 self.error("unavailable", self.client.read, "storage", "visibility")
             worker.kill.assert_called_once()
             self.error("conflict", self.client.read, "overlap", "visibility")
+            with patch("utils.agent_probes._mount_witness", return_value=None):
+                self.error("conflict", self.client.read, "second", "visibility")
             self.assertEqual(
                 self.client.read("second", "visibility")["source"]["directory"],
                 "verified",
@@ -349,3 +352,30 @@ class AgentTests(unittest.TestCase):
             reserved.listen()
             with running(other):
                 self.assertEqual(RemoteAgent(controller).inventory()["node"], "test")
+
+    def test_bind_mount_aliases_and_unknown_mounts_remain_fenced(self):
+        from io import BytesIO
+
+        ordinary = b"10 1 8:1 / / rw - ext4 /dev/test rw\n"
+        bind = b"11 10 8:1 /incoming /alias rw - ext4 /dev/test rw\n"
+        busy = {"locations": ["first", "second"], "roots": ["/incoming", "/library"]}
+        alias = {"locations": ["third", "fourth"], "roots": ["/alias", "/other"]}
+
+        def table(contents):
+            return patch("builtins.open", side_effect=lambda *args: BytesIO(contents))
+
+        with table(ordinary):
+            for scope in (busy, alias):
+                scope["witness"] = agent_probes._mount_witness(scope["roots"])
+            self.assertFalse(agent_probes._overlap(busy, alias))
+        for raw in (ordinary + bind, b"invalid", b""):
+            with table(raw):
+                # Detect newly mounted aliases as well as a competing scope
+                # observed after the bind was installed.
+                self.assertTrue(agent_probes._overlap(busy, alias))
+                current = dict(
+                    alias, witness=agent_probes._mount_witness(alias["roots"])
+                )
+                self.assertTrue(agent_probes._overlap(busy, current))
+        with patch("builtins.open", side_effect=OSError):
+            self.assertTrue(agent_probes._overlap(busy, alias))
