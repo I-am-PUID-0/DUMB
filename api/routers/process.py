@@ -7305,6 +7305,8 @@ def create_kometa_instance(
 async def get_capabilities(current_user: str = Depends(get_optional_current_user)):
     return {
         **versioned_capabilities(get_project_version(pyproject_file())),
+        "external_connections": True,
+        "external_connections_protocol": 1,
         "security_monitoring": True,
         "security_monitoring_protocol": 1,
         "notice_preferences": True,
