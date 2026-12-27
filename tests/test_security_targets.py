@@ -86,6 +86,101 @@ class AliasTests(unittest.TestCase):
             self.config["_integrity_expanded"] = False
             self.monitor._integrity(self.config, self.source, {})
 
+    def linked_scan(self, program, prior=None):
+        self.source.executables["Example"] = str(program)
+        # Include the translated settings binding even with Expanded disabled.
+        self.config["_integrity_expanded"] = False
+
+        def sensitive(config, expanded):
+            return (
+                {self.profile["config_file"]: ("Example", "application settings")}
+                if expanded
+                else {}
+            )
+
+        with patch.object(collectors, "_sensitive", side_effect=sensitive):
+            rows, _ = self.monitor._integrity(self.config, self.source, prior or {})
+        self.monitor.committed()
+        return next(r for r in rows if r["key"] == "Example:executable")
+
+    def test_modification_via_second_link_still_checks_saved_fingerprint(self):
+        program = self.root / "program"
+        program.write_text("original")
+        baseline = self.linked_scan(program)
+        other = self.root / "other"
+        os.link(program, other)
+        other.write_text("new release")
+        changed = self.linked_scan(program, {baseline["key"]: baseline})
+        self.assertEqual(changed["coverage"], "fingerprinted")
+        self.assertEqual(changed["rule"], "executable-integrity")
+        self.assertNotEqual(changed["fingerprint"], baseline["fingerprint"])
+        self.assertEqual(changed["baseline"], baseline["baseline"])
+
+    def test_protected_hardlink_is_never_read_or_restored_from_cache(self):
+        program = self.root / "program"
+        program.write_text("old")
+        original = self.linked_scan(program)
+        program.unlink()
+        os.link(self.settings, program)
+        with patch.object(collectors, "_digest", side_effect=AssertionError):
+            row = self.linked_scan(program, {original["key"]: original})
+            self.assertEqual(row["rule"], "executable-unverified")
+            self.assertEqual(row["coverage"], "metadata")
+            self.assertEqual(row["baseline"], original["baseline"])
+            self.assertNotIn("fingerprint", row)
+            # A prior cache entry for exactly this signature must not be used.
+            cached = {**original, "signature": row["signature"]}
+            self.monitor._verified[cached["key"]] = cached["fingerprint"]
+            self.assertNotIn(
+                "fingerprint", self.linked_scan(program, {cached["key"]: cached})
+            )
+            self.assertNotIn("rule", self.linked_scan(program))
+
+    def test_unresolved_protected_identity_blocks_read_and_unchanged_budget_is_not_a_finding(
+        self,
+    ):
+        program = self.root / "program"
+        program.write_text("original")
+        original = self.linked_scan(program)
+        os.link(program, self.root / "other")
+        program.write_text("changed")
+        self.alias.unlink()
+        self.alias.symlink_to(self.root / "foreign")
+        with patch.object(collectors, "_digest", side_effect=AssertionError):
+            failed = self.linked_scan(program, {original["key"]: original})
+            self.assertEqual(failed["rule"], "executable-unverified")
+            self.assertNotIn("fingerprint", failed)
+            self.assertNotIn("rule", self.linked_scan(program))
+        self.alias.unlink()
+        self.alias.symlink_to(self.destination)
+        current = self.linked_scan(program)
+        self.monitor.close()
+        with patch.object(collectors, "_HASH_BUDGET_BYTES", 0):
+            unchanged = self.linked_scan(program, {current["key"]: current})
+        self.assertEqual(unchanged["coverage"], "metadata")
+        self.assertNotIn("rule", unchanged)
+
+    def test_changed_settings_binding_after_open_is_rechecked_before_digest(self):
+        program = self.root / "program"
+        program.write_text("fixture")
+        os.link(program, self.root / "other")
+        read = collectors.binding
+
+        def swapped(*args):
+            target = read(*args)
+            if target.info and target.info.st_ino == self.settings.stat().st_ino:
+                self.alias.unlink()
+                self.alias.symlink_to(self.root / "foreign")
+            return target
+
+        with (
+            patch.object(collectors, "binding", side_effect=swapped),
+            patch.object(collectors.hashlib, "sha256", side_effect=AssertionError),
+        ):
+            row = self.linked_scan(program)
+        self.assertNotIn("fingerprint", row)
+        self.assertEqual(row["coverage"], "metadata")
+
     def test_absent_leaf_is_distinct_from_unavailable_parent(self):
         prior = self.inspect()
         old = {prior["key"]: prior}
@@ -246,6 +341,14 @@ class AliasTests(unittest.TestCase):
         self.assertEqual(observed["rule"], "cross-service-descriptor")
         self.assertEqual(observed["owner"], "Example")
         self.assertNotIn(str(self.root), json.dumps(observed))
+        self.settings.write_text("in place edit")
+        [written] = collectors._verified_files(inventory, sensitive, checks, issues)
+        self.assertEqual(written["rule"], "cross-service-descriptor")
+        new_file = self.settings.with_suffix(".new")
+        new_file.write_text("atomic replacement")
+        new_file.replace(self.settings)
+        [replaced] = collectors._verified_files(inventory, sensitive, checks, issues)
+        self.assertEqual(replaced["rule"], "cross-service-descriptor")
         inventory.rows[41]["service"] = "Example"
         (related,) = collectors._verified_files(inventory, sensitive, checks, issues)
         self.assertNotIn("rule", related)
@@ -255,6 +358,15 @@ class AliasTests(unittest.TestCase):
             collectors._verified_files(inventory, sensitive, checks, issues)
         )
         self.assertIn("protected target changed during inspection", issues)
+
+    def test_unknown_mounts_cannot_promote_an_alias_to_descriptor_evidence(self):
+        for kwargs in ({"return_value": {self.data_root}}, {"side_effect": OSError}):
+            issues = set()
+            with patch.object(collectors, "_excluded_mounts", **kwargs):
+                sensitive, _ = collectors._descriptor_targets(self.config, issues)
+            self.assertTrue(issues)
+            self.assertNotIn(str(self.settings), sensitive)
+            self.assertNotIn(str(self.alias / self.relative), sensitive)
 
     def test_listener_requires_real_alias_not_just_matching_physical_name(self):
         logical = self.alias / self.relative

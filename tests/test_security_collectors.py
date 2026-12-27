@@ -195,21 +195,21 @@ class Processes(unittest.TestCase):
             {"unexpected-listener", "unknown-public-peer"},
         )
         self.assertNotIn(str(script), json.dumps(source.rows))
-        (path / "fdinfo/4").write_text("flags: 02100002\n")
-        self.assertTrue(
-            all(
-                r.get("rule") == "cross-service-descriptor"
-                for r in source.files(sensitive)
+
+        def both_flagged():
+            self.assertEqual(
+                {r["path"]: r.get("rule") for r in source.files(sensitive)},
+                {
+                    "controller settings": "cross-service-descriptor",
+                    "authentication database": "cross-service-descriptor",
+                },
             )
-        )
+
+        (path / "fdinfo/4").write_text("flags: 02100002\n")
+        both_flagged()
         (path / "fdinfo/4").write_text("flags: 02100000\n")
         (path / "fd/3").unlink()
-        self.assertTrue(
-            all(
-                r.get("rule") == "cross-service-descriptor"
-                for r in source.files(sensitive)
-            )
-        )
+        both_flagged()
 
     def test_healthcheck_read_does_not_mask_a_second_writable_descriptor(self):
         path, _ = self.health_probe()
@@ -225,6 +225,24 @@ class Processes(unittest.TestCase):
             [row] = source.files(sensitive)
             self.assertEqual(row.get("rule"), "cross-service-descriptor")
             source.holders.reverse()
+
+    def test_literal_descriptor_evidence_survives_inaccessible_mounts(self):
+        path = self.process(3, 2, "Sonarr", service="TV")
+        config = {"_controller_config_path": "/config/dumb_config.json"}
+        (path / "fd/4").symlink_to(config["_controller_config_path"])
+        for mount_table in (
+            {"return_value": {Path("/config")}},
+            {"side_effect": PermissionError},
+        ):
+            source = self.inventory()
+            issues = set()
+            with patch.object(collectors, "_excluded_mounts", **mount_table):
+                sensitive, checks = collectors._descriptor_targets(config, issues)
+            self.assertTrue(issues)
+            source.scan(False, sensitive)
+            [observed] = collectors._verified_files(source, sensitive, checks, issues)
+            self.assertEqual(observed["rule"], "cross-service-descriptor")
+            self.assertEqual(observed["path"], "controller settings")
 
     def test_shared_service_config_does_not_make_a_co_owner_an_intruder(self):
         path = self.process(3, 2, "rclone", service="Second")

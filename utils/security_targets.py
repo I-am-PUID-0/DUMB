@@ -152,11 +152,17 @@ class Binding:
     info: os.stat_result | None
 
     @property
+    def holder_identity(self):
+        # An open descriptor can outlive an edit or replacement. The path
+        # mapping and parent must still be the same; the leaf need not be.
+        return self.physical, self.alias, self.parent
+
+    @property
     def identity(self):
         leaf = (
             None if self.info is None else (_identity(self.info), self.info.st_ctime_ns)
         )
-        return self.physical, self.alias, self.parent, leaf
+        return (*self.holder_identity, leaf)
 
 
 @contextmanager

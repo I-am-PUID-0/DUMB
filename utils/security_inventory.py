@@ -589,7 +589,7 @@ class Inventory:
                 self.partial.add("process changed during sample")
         return list(self.rows.values())
 
-    def files(self, sensitive):
+    def files(self, sensitive, *, literal_only=()):
         rows = {}
         for path, pid, item in self.holders:
             if pid not in self.rows or not self._current(pid):
@@ -627,6 +627,7 @@ class Inventory:
             if (
                 row.get("ownership") == "healthcheck"
                 and (owner, target) == ("DUMB", "controller settings")
+                and path not in literal_only
                 and security_healthcheck.expected_settings_handle(self, pid, item, path)
             ):
                 result["context"] = (
@@ -638,6 +639,10 @@ class Inventory:
                     "cross-service-descriptor",
                     "medium",
                     "Review the integration; shared configuration can be intentional.",
+                )
+            if path in literal_only:
+                result["context"] = (
+                    "Literal descriptor path only; target mount could not be verified."
                 )
             # Multiple descriptors can name the same target. A verified
             # read-only handle must never hide a concurrent writable one.

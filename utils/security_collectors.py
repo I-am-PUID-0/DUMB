@@ -247,13 +247,13 @@ def _mappings(config):
 
 
 def _descriptor_targets(config, problems):
-    # procfs exposes the physical location rather than the DUMB alias. Pass
-    # only verified targets, including to the unprivileged descriptor probe.
+    # A literal procfs path can provide evidence without reading the target.
+    # Translating a managed alias always requires positive local evidence.
     try:
         excluded = _excluded_mounts()
     except (OSError, IndexError):
         problems.add("local mount scope unknown")
-        return {}, {}
+        excluded = None
     mappings = _mappings(config)
     targets, checks = {}, {}
     conflicts = set()
@@ -267,32 +267,59 @@ def _descriptor_targets(config, problems):
         if any(mappings.get(name) != mapping for name in names):
             problems.add("ambiguous protected target")
             continue
-        try:
-            observed = binding(path, excluded, mapping)
-        except (OSError, ValueError):
-            problems.add("some protected targets unavailable")
-            continue
-        # An unlinked file may still have an open descriptor.
-        if observed.info is not None and not stat.S_ISREG(observed.info.st_mode):
-            problems.add("some protected targets unavailable")
-            continue
-        actual = str(observed.physical)
+        if (
+            excluded is None
+            or path in excluded
+            or any(parent in excluded for parent in path.parents)
+        ):
+            problems.add("local target verification unavailable")
+            if (
+                path.anchor != "/"
+                or ".." in path.parts
+                or len(location) > 4096
+                or mapping
+                and path.is_relative_to(mapping.logical)
+            ):
+                continue
+            observed = None
+            actual = location
+        else:
+            try:
+                observed = binding(path, excluded, mapping)
+            except (OSError, ValueError):
+                problems.add("some protected targets unavailable")
+                continue
+            # An unlinked file may still have an open descriptor.
+            if observed.info is not None and not stat.S_ISREG(observed.info.st_mode):
+                problems.add("some protected targets unavailable")
+                continue
+            actual = str(observed.physical)
         if actual in conflicts or (actual in targets and targets[actual] != owner):
             conflicts.add(actual)
             targets.pop(actual, None)
             problems.add("ambiguous protected target")
             continue
         targets[actual] = owner
-        checks[owner] = (path, excluded, mapping, observed.identity)
+        checks[owner] = (
+            path,
+            excluded,
+            mapping,
+            observed.holder_identity if observed else None,
+        )
     return targets, checks
 
 
 def _verified_files(inventory, sensitive, checks, problems):
-    rows = inventory.files(sensitive)
+    literal = {
+        str(path) for path, _, _, identity in checks.values() if identity is None
+    }
+    rows = inventory.files(sensitive, literal_only=literal)
     invalid = set()
     for owner, (path, excluded, mapping, identity) in checks.items():
+        if identity is None:
+            continue
         try:
-            if binding(path, excluded, mapping).identity == identity:
+            if binding(path, excluded, mapping).holder_identity == identity:
                 continue
         except (OSError, ValueError):
             pass
@@ -302,14 +329,55 @@ def _verified_files(inventory, sensitive, checks, problems):
     return [row for row in rows if (row["owner"], row["path"]) not in invalid]
 
 
-def _digest(directory, name, expected):
+class _UnverifiedLinks(Exception):
+    """A shared executable inode cannot safely be read as application code."""
+
+
+def _hardlink_guard(info, protected, excluded):
+    """Check every sensitive binding before reading, even on a digest cache hit."""
+    if info.st_nlink == 1:
+        return None
+
+    def snapshot():
+        if len(protected) > 256:
+            raise _UnverifiedLinks
+        identities = []
+        for path, mapping in protected:
+            try:
+                target = binding(path, excluded, mapping)
+            except (OSError, ValueError) as exc:
+                raise _UnverifiedLinks from exc
+            other = target.info
+            if other is not None and (
+                not stat.S_ISREG(other.st_mode) or os.path.samestat(info, other)
+            ):
+                raise _UnverifiedLinks
+            identities.append(target.identity)
+        return identities
+
+    initial = snapshot()
+
+    def recheck():
+        if initial != snapshot():
+            raise _UnverifiedLinks
+
+    return recheck
+
+
+def _digest(directory, name, expected, recheck=None):
     # Even an atomic swap to a FIFO cannot block the collector. Only regular
     # executables and trusted controller source paths are read and hashed.
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as source:
         before = os.fstat(fd)
-        if not stat.S_ISREG(before.st_mode) or before != expected:
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before != expected
+            or before.st_ctime_ns != expected.st_ctime_ns
+        ):
             raise OSError
+        if recheck:
+            recheck()
         digest = hashlib.sha256()
         remaining = expected.st_size
         while remaining:
@@ -338,7 +406,19 @@ def _signature(metadata):
     )
 
 
-def _file_row(directory, name, info, row, prior, executable, budget, digests, issues):
+def _file_row(
+    directory,
+    name,
+    info,
+    row,
+    prior,
+    executable,
+    budget,
+    digests,
+    issues,
+    protected,
+    excluded,
+):
     if info is None:
         row.update(
             state="absent",
@@ -373,21 +453,31 @@ def _file_row(directory, name, info, row, prior, executable, budget, digests, is
     )
     row["coverage"] = "metadata"
     if executable:
-        if info.st_nlink != 1:
-            row["reason"] = "Shared hard links are not hashed."
+        try:
+            recheck = _hardlink_guard(info, protected, excluded)
+            fingerprint = None
+            fresh = False
+            if signature in digests:
+                fingerprint = digests[signature]
+            elif prior.get("signature") == signature and prior.get("fingerprint"):
+                fingerprint = prior["fingerprint"]
+            elif info.st_size <= budget[0]:
+                budget[0] -= info.st_size
+                fingerprint = _digest(directory, name, info, recheck)
+                fresh = True
+            else:
+                issues.add("hash budget reached; metadata only for remaining files")
+                row["reason"] = "Hash budget reached."
+            if fingerprint:
+                if recheck:
+                    recheck()
+                row["fingerprint"] = fingerprint
+                if fresh:
+                    # Only new, verified hashes satisfy another target's refresh.
+                    digests[signature] = fingerprint
+        except _UnverifiedLinks:
+            row["reason"] = "Cannot exclude a hard link to protected contents."
             issues.add("some executable hashes unavailable")
-        elif signature in digests:
-            row["fingerprint"] = digests[signature]
-        elif prior.get("signature") == signature and prior.get("fingerprint"):
-            row["fingerprint"] = prior["fingerprint"]
-        elif info.st_size <= budget[0]:
-            budget[0] -= info.st_size
-            # Only newly computed hashes can satisfy another target's forced
-            # refresh. Its sibling's old fingerprint is not fresh evidence.
-            row["fingerprint"] = digests[signature] = _digest(directory, name, info)
-        else:
-            issues.add("hash budget reached; metadata only for remaining files")
-            row["reason"] = "Hash budget reached."
         if row.get("fingerprint"):
             row["coverage"] = "fingerprinted"
     else:
@@ -561,13 +651,19 @@ class Collector:
         # Never hash a protected file through its other, physical spelling,
         # even if expanded settings inspection is currently off.
         protected = set()
+        protected_bindings = []
         for location, (owner, _) in _sensitive(config, True).items():
             path = Path(location)
             protected.add(path)
             for name in owner if isinstance(owner, tuple) else (owner,):
                 mapping = mappings.get(name)
+                protected_bindings.append((path, mapping))
                 if mapping and path.is_relative_to(mapping.logical):
                     protected.add(mapping.translated(path))
+        for location, (_, _, executable) in targets.items():
+            if not executable and Path(location) not in protected:
+                protected_bindings.append((Path(location), None))
+                protected.add(Path(location))
         for filename in ("main.py", "utils/processes.py", "api/api_service.py"):
             targets.setdefault(str(project_path(filename)), ("DUMB", filename, True))
         # Shared runtimes (e.g. Node) still need independent service baselines,
@@ -640,6 +736,8 @@ class Collector:
                         budget,
                         digests,
                         issues,
+                        protected_bindings,
+                        excluded,
                     )
                 if not watched:
                     row["reason"] = (
@@ -663,6 +761,18 @@ class Collector:
                 self._inspected[key] = row["fingerprint"]
             if prior.get("baseline"):
                 row["baseline"] = prior["baseline"]
+            if (
+                executable
+                and prior.get("baseline")
+                and row.get("coverage") == "metadata"
+                and (row.get("change") or prior.get("rule") == "executable-unverified")
+                and row.get("rule") != "unsafe-mode"
+            ):
+                row.update(
+                    rule="executable-unverified",
+                    severity="high",
+                    remediation="The executable changed, but its saved hash could not be checked. Review its identity and links.",
+                )
             if executable and service in updating:
                 row["context"] = "service update; verify provenance separately"
             row["summary"] = f"{target}: {row.get('change', row['state'])}"
