@@ -369,6 +369,29 @@ if __name__ == "__main__":
             self.assertEqual(self.call()["access"], review["document"])
             self.assertEqual(previous.read_bytes(), old)
 
+        def test_only_the_two_fixed_document_pairs_can_be_published(self):
+            with (
+                patch.object(admin, "_replace") as replace,
+                patch.object(
+                    policy, "read_private", side_effect=FileNotFoundError
+                ) as read,
+            ):
+                for name in ("admin", "credentials", "access.previous", "storage.json"):
+                    with self.assertRaises(admin.InvalidEdit):
+                        admin._publish(0, name, b"previous", b"new")
+                replace.assert_not_called()
+                read.assert_not_called()
+                for name in ("access", "storage"):
+                    admin._publish(0, name, b"previous", b"new")
+                    self.assertEqual(
+                        [item.args[1:] for item in replace.call_args_list],
+                        [
+                            (name + ".previous.json", b"previous"),
+                            (name + ".json", b"new"),
+                        ],
+                    )
+                    replace.reset_mock()
+
         def test_invalid_or_aliased_state_is_not_clobbered(self):
             prior = self.root / "storage.previous.json"
             prior.symlink_to(self.root / "admin.json")

@@ -122,7 +122,12 @@ def _replace(directory, name, raw):
 
 def _publish(directory, kind, previous, proposed):
     # Never follow or clobber an unrelated object in the recovery slot.
-    backup = f"{kind}.previous.json"
+    if kind == "access":
+        active, backup = "access.json", "access.previous.json"
+    elif kind == "storage":
+        active, backup = "storage.json", "storage.previous.json"
+    else:
+        raise InvalidEdit
     try:
         raw, _ = policy.read_private(directory, backup, _LIMITS[kind])
     except FileNotFoundError:
@@ -133,7 +138,7 @@ def _publish(directory, kind, previous, proposed):
         else:
             _grants(raw)
     _replace(directory, backup, previous)
-    _replace(directory, f"{kind}.json", proposed)
+    _replace(directory, active, proposed)
 
 
 class Administration:
