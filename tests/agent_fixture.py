@@ -1,0 +1,122 @@
+"""Ephemeral test-only CA, pins and leaf identities. Never use a system trust store."""
+
+import hashlib
+import json
+import socket
+import ssl
+import subprocess
+import threading
+from contextlib import contextmanager
+
+from utils.remote_agent import AgentServer
+
+
+def write(path, content):
+    path.write_text(content if isinstance(content, str) else json.dumps(content))
+    path.chmod(0o600)
+
+
+def pair(path):
+    def openssl(*args):
+        subprocess.run(
+            ["openssl", *args], cwd=path, check=True, capture_output=True, timeout=10
+        )
+
+    openssl(
+        "req",
+        "-new",
+        "-x509",
+        "-newkey",
+        "ec",
+        "-pkeyopt",
+        "ec_paramgen_curve:P-256",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=Fixture authority",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "keyUsage=critical,keyCertSign,cRLSign",
+        "-keyout",
+        "issuer.key",
+        "-out",
+        "issuer.pem",
+    )
+    server, controller = path / "host", path / "controller"
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        address, port = probe.getsockname()
+    for side, role in ((server, "serverAuth"), (controller, "clientAuth")):
+        side.mkdir(mode=0o700)
+        write(side / "ca.pem", (path / "issuer.pem").read_text())
+        write(
+            path / "extensions",
+            f"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage={role}\nsubjectAltName=IP:127.0.0.1\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n",
+        )
+        openssl(
+            "req",
+            "-new",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-subj",
+            f"/CN={role}",
+            "-keyout",
+            side / "key.pem",
+            "-out",
+            "leaf.csr",
+        )
+        openssl(
+            "x509",
+            "-req",
+            "-in",
+            "leaf.csr",
+            "-CA",
+            "issuer.pem",
+            "-CAkey",
+            "issuer.key",
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            "extensions",
+            "-out",
+            side / "cert.pem",
+        )
+        for name in ("key.pem", "cert.pem"):
+            (side / name).chmod(0o600)
+    for side, other in ((controller, server), (server, controller)):
+        pin = hashlib.sha256(
+            ssl.PEM_cert_to_DER_cert((other / "cert.pem").read_text())
+        ).hexdigest()
+        write(
+            side / "peer.json",
+            {
+                "version": 1,
+                "node": "test",
+                "address": address,
+                "port": port,
+                "peer_sha256": pin,
+            },
+        )
+    return server, controller
+
+
+@contextmanager
+def running(root, *, docker=None):
+    with AgentServer(root, docker=docker) as server:
+        listener = threading.Thread(
+            target=server.serve_forever, args=(0.035,), daemon=True
+        )
+        listener.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            listener.join(timeout=4)
+            if listener.is_alive():
+                raise AssertionError("Agent listener did not terminate.")
