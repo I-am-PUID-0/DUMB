@@ -352,10 +352,14 @@ class ExternalRegistry:
             _publish(directory, rows, row, on_change)
             return row
 
-    def remove(self, identifier, revision) -> ExternalInstance:
-        """Remove local metadata only; callers own dependency and key handling."""
+    def remove(self, identifier, revision, *, before_remove=None) -> ExternalInstance:
+        """Check the revision and retire local state under the same write lock.
+
+        The optional callback runs after staging, before publication. It must
+        not re-enter the registry. Irreversible retirement returns no rollback.
+        """
         with self._locked(write=True) as (directory, rows):
             row = self._current(rows, identifier, revision)
             del rows[row.id]
-            _publish(directory, rows)
+            _publish(directory, rows, row, before_remove)
             return row

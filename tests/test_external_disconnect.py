@@ -1,0 +1,308 @@
+import os
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
+from pathlib import Path
+from threading import Event
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from utils.external_credentials import (
+    AccessDenied,
+    CredentialStore,
+    ExternalAccess,
+    RevisionConflict,
+)
+from utils.external_disconnect import (
+    Disconnect,
+    DisconnectConflict,
+    DisconnectNotFound,
+    DisconnectStale,
+    DisconnectUncertain,
+    DisconnectUnavailable,
+)
+from utils.external_registry import ExternalRegistry
+
+
+class DisconnectTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.metadata = base / "metadata"
+        self.keys = base / "keys"
+        self.metadata.mkdir(mode=0o700)
+        self.keys.mkdir(mode=0o700)
+        self.registry = ExternalRegistry(self.metadata)
+        self.credentials = CredentialStore(self.keys)
+        self.access = ExternalAccess(True, True, manage=True)
+        self.key = "synthetic-" + uuid4().hex
+        self.row = self.enroll("movies")
+        self.args = self.access, self.row.id, self.row.revision
+        self.record = self.keys / self.row.id / "credential.json"
+        self.guard = Mock(side_effect=lambda *_: nullcontext(True))
+        self.service = self.restart()
+
+    def enroll(self, path):
+        return self.registry.register(
+            "radarr",
+            "Library",
+            "https://media.example.org/" + path,
+            on_register=lambda row: self.credentials.create(
+                self.access, row.id, row.revision, self.key
+            ),
+        )
+
+    def restart(self):
+        return Disconnect(
+            ExternalRegistry(self.metadata),
+            CredentialStore(self.keys),
+            guard=self.guard,
+        )
+
+    def test_denials_and_missing_preconditions_precede_lookup(self):
+        with patch("utils.external_registry.os.open") as opened:
+            for access in (
+                ExternalAccess(),
+                ExternalAccess(False, True, manage=True),
+                ExternalAccess(True, False, manage=True),
+                ExternalAccess(True, True, inspect=True),
+            ):
+                with self.assertRaises(AccessDenied):
+                    self.service.confirm(access, *self.args[1:], confirmed=True)
+                with self.assertRaises(AccessDenied):
+                    self.credentials.ensure_revoked(access, *self.args[1:])
+            for confirm in (None, 1, "true", False):
+                with self.assertRaises(DisconnectConflict):
+                    self.service.confirm(*self.args, confirmed=confirm)
+            for field in (None, "", "../wrong"):
+                with self.assertRaises(DisconnectConflict):
+                    self.service.confirm(
+                        self.access, self.row.id, field, confirmed=True
+                    )
+                with self.assertRaises(DisconnectConflict):
+                    self.service.confirm(
+                        self.access, field, self.row.revision, confirmed=True
+                    )
+            opened.assert_not_called()
+        self.guard.assert_not_called()
+
+    def test_disconnect_only_forgets_selected_local_connection(self):
+        other = self.enroll("another")
+        original = (self.keys / other.id / "credential.json").read_bytes()
+        archive = self.metadata.parent / "archive"
+        archive.write_bytes(self.record.read_bytes())
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError),
+            patch("socket.create_connection", side_effect=AssertionError),
+        ):
+            self.assertIsNone(self.service.confirm(*self.args, confirmed=True))
+        self.guard.assert_called_once_with(*self.args[1:])
+        self.assertNotIn(self.key, self.record.read_text())
+        self.assertIn(self.key, archive.read_text())
+        self.assertEqual(ExternalRegistry(self.metadata).list(), (other,))
+        self.assertEqual(
+            (self.keys / other.id / "credential.json").read_bytes(), original
+        )
+        with self.assertRaises(RevisionConflict):
+            CredentialStore(self.keys).use(*self.args, self.fail)
+        with self.assertRaises(RevisionConflict):
+            self.credentials.create(*self.args, self.key)
+        replacement = self.enroll("movies")
+        with self.assertRaises(DisconnectNotFound):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertTrue(
+            self.credentials.is_current(
+                self.access, replacement.id, replacement.revision
+            )
+        )
+        self.assertEqual(self.registry.list(), (other, replacement))
+        self.guard.assert_called_once()
+
+    def test_dependency_fence_denies_uncertainty_and_sanitizes_failures(self):
+        for value in (None, False, 1, "yes"):
+            self.guard.side_effect = lambda *_, result=value: nullcontext(result)
+            with self.assertRaises(DisconnectConflict):
+                self.service.confirm(*self.args, confirmed=True)
+        self.guard.side_effect = RuntimeError(self.key)
+        with self.assertRaises(DisconnectUnavailable) as error:
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertIsNone(error.exception.__context__)
+        self.assertNotIn(self.key, repr(error.exception))
+        self.guard.side_effect = lambda *_: suppress(Exception)
+        with self.assertRaises(DisconnectUnavailable):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), (self.row,))
+        self.assertTrue(self.credentials.is_current(*self.args))
+
+    def test_revision_checked_before_and_after_entering_fence(self):
+        with self.assertRaises(DisconnectStale):
+            self.service.confirm(self.access, self.row.id, uuid4().hex, confirmed=True)
+        self.guard.assert_not_called()
+
+        @contextmanager
+        def rotate(service_id, revision):
+            def stage(row):
+                self.credentials.rotate(
+                    self.access, service_id, revision, row.revision, self.key
+                )
+
+            self.registry.rename(service_id, revision, "Changed", on_change=stage)
+            yield True
+
+        self.guard.side_effect = rotate
+        with self.assertRaises(DisconnectStale):
+            self.service.confirm(*self.args, confirmed=True)
+        (replacement,) = self.registry.list()
+        self.assertTrue(
+            self.credentials.is_current(
+                self.access, replacement.id, replacement.revision
+            )
+        )
+
+    def test_mismatched_tombstone_or_unreadable_custody_cannot_authorize_removal(self):
+        newer = uuid4().hex
+        self.credentials.rotate(*self.args, newer, self.key)
+        self.credentials.revoke(self.access, self.row.id, newer)
+        with self.assertRaises(DisconnectStale):
+            self.service.confirm(*self.args, confirmed=True)
+        self.record.write_bytes(b"{}")
+        with self.assertRaises(DisconnectUnavailable):
+            self.service.confirm(*self.args, confirmed=True)
+        self.record.unlink()
+        with self.assertRaises(DisconnectUnavailable):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), (self.row,))
+
+    def test_active_credential_lease_prevents_false_success(self):
+        entered = Event()
+        release = Event()
+
+        def use(_):
+            entered.set()
+            self.assertTrue(release.wait(5))
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            worker = pool.submit(self.credentials.use, *self.args, use)
+            try:
+                self.assertTrue(entered.wait(5))
+                with self.assertRaises(DisconnectUnavailable):
+                    self.service.confirm(*self.args, confirmed=True)
+                self.assertEqual(self.registry.list(), (self.row,))
+            finally:
+                release.set()
+            worker.result(timeout=5)
+        self.restart().confirm(*self.args, confirmed=True)
+        with self.assertRaises(RevisionConflict):
+            self.credentials.use(*self.args, self.fail)
+
+    def test_key_retired_before_publication_and_guard_held_through_commit(self):
+        actions = []
+        entered = Event()
+        release = Event()
+
+        @contextmanager
+        def guard(*_):
+            actions.append("pause")
+            yield True
+            actions.append("resume")
+
+        self.guard.side_effect = guard
+        replace = os.replace
+
+        def publish(source, target, **kwargs):
+            if target == "external-instances.json":
+                actions.append("publish")
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError
+            replace(source, target, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=publish),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            worker = pool.submit(self.service.confirm, *self.args, confirmed=True)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(actions, ["pause", "publish"])
+                with self.assertRaises(RevisionConflict):
+                    self.credentials.use(*self.args, self.fail)
+            finally:
+                release.set()
+            self.assertIsNone(worker.result(timeout=5))
+        self.assertEqual(actions, ["pause", "publish", "resume"])
+
+    def test_failure_before_credential_replace_preserves_both_records(self):
+        with (
+            patch("os.replace", side_effect=OSError(self.key)),
+            self.assertRaises(DisconnectUnavailable) as failure,
+        ):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertNotIsInstance(failure.exception, DisconnectUncertain)
+        self.assertIsNone(failure.exception.__context__)
+        self.assertTrue(CredentialStore(self.keys).is_current(*self.args))
+        self.assertEqual(ExternalRegistry(self.metadata).list(), (self.row,))
+
+    def test_crash_after_revocation_restarts_from_exact_tombstone(self):
+        replace = os.replace
+
+        def interrupt(source, target, **kwargs):
+            if target == "external-instances.json":
+                raise OSError(self.key)
+            replace(source, target, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=interrupt),
+            self.assertRaises(DisconnectUncertain) as failure,
+        ):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertIsNone(failure.exception.__context__)
+        self.assertEqual(ExternalRegistry(self.metadata).list(), (self.row,))
+        self.assertFalse(CredentialStore(self.keys).is_current(*self.args))
+        with patch("utils.external_credentials._write", side_effect=AssertionError):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), ())
+
+    def test_sync_failures_require_reconciliation_not_credential_rollback(self):
+        sync = os.fsync
+        replace = os.replace
+        renamed = None
+
+        def record(source, target, **kwargs):
+            nonlocal renamed
+            replace(source, target, **kwargs)
+            renamed = target
+
+        def fail_sync(descriptor):
+            if renamed:
+                raise OSError(self.key)
+            sync(descriptor)
+
+        for expected in ("credential.json", "external-instances.json"):
+            renamed = None
+            with (
+                patch("os.replace", side_effect=record),
+                patch("os.fsync", side_effect=fail_sync),
+                self.assertRaises(DisconnectUncertain),
+            ):
+                self.restart().confirm(*self.args, confirmed=True)
+            self.assertEqual(renamed, expected)
+            self.assertFalse(CredentialStore(self.keys).is_current(*self.args))
+        self.assertEqual(ExternalRegistry(self.metadata).list(), ())
+        with self.assertRaises(DisconnectNotFound):
+            self.restart().confirm(*self.args, confirmed=True)
+
+    def test_failed_guard_exit_cannot_report_clean_success(self):
+        @contextmanager
+        def guard(*_):
+            yield True
+            raise RuntimeError(self.key)
+
+        self.guard.side_effect = guard
+        with self.assertRaises(DisconnectUncertain) as error:
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertIsNone(error.exception.__context__)
+        self.assertFalse(self.credentials.is_current(*self.args))
+        self.assertEqual(self.registry.list(), ())
