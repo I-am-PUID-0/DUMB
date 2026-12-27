@@ -1,0 +1,361 @@
+"""Controller-private metadata for explicitly enrolled external Arr instances.
+
+This module does not discover services, read setup inputs, store keys, or authorize
+network access. Validate the service before enrollment and revalidate destinations
+at connection time with the pinned API transport. Records are not API responses.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import stat
+import uuid
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from utils.url_security import validate_url_scheme
+
+_FILENAME = "external-instances.json"
+_LIMIT = 32
+_MAX_BYTES = 256 * 1024
+_TOKEN = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+
+
+class RegistryError(Exception):
+    """Safe to report without the private input or underlying storage error."""
+
+
+class InvalidRegistration(RegistryError):
+    pass
+
+
+class RegistryConflict(RegistryError):
+    pass
+
+
+class RegistryUnavailable(RegistryError):
+    pass
+
+
+class RegistryCommitUncertain(RegistryError):
+    """Reconcile metadata and staged credentials before attempting another write."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalInstance:
+    id: str
+    revision: str
+    service_key: str
+    label: str = field(repr=False)
+    url: str = field(repr=False)
+    allow_private: bool
+    verify_tls: bool
+
+
+def _destination(url: str) -> str:
+    """Canonicalize syntax only. Do not resolve aliases or fold proxy path case."""
+    if (
+        not isinstance(url, str)
+        or len(url) > 2048
+        or not url.isascii()
+        or re.search(r"[\x00-\x20\x7f\\?#]", url)
+    ):
+        raise ValueError
+    parts = urlsplit(validate_url_scheme(url))
+    host = parts.hostname
+    if not host or parts.port == 0 or parts.netloc.endswith(":"):
+        raise ValueError
+    if ":" in host:
+        if "%" in host or not re.fullmatch(r"\[[^]]+\](?::[0-9]+)?", parts.netloc):
+            raise ValueError
+        host = f"[{ipaddress.IPv6Address(host).compressed}]"
+    else:
+        host = host.removesuffix(".")
+        if (
+            "[" in parts.netloc
+            or len(host) > 253
+            or not all(
+                re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", label)
+                for label in host.split(".")
+            )
+        ):
+            raise ValueError
+        if re.fullmatch(r"[0-9.]+", host):
+            host = str(ipaddress.IPv4Address(host))
+    default = 443 if parts.scheme == "https" else 80
+    port = f":{parts.port}" if parts.port not in (None, default) else ""
+    # Refuse ambiguous proxy routes rather than silently targeting another path.
+    if (
+        "//" in parts.path
+        or not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", parts.path)
+        or re.search(
+            r"%(?![a-fA-F0-9]{2})|%(?:[01][a-f0-9]|25|2f|5c|7f)", parts.path, re.I
+        )
+    ):
+        raise ValueError
+    path = parts.path.rstrip("/")
+
+    def unescape(match):
+        char = chr(int(match[1], 16))
+        return char if re.fullmatch(r"[A-Za-z0-9._~-]", char) else match[0].upper()
+
+    path = re.sub(r"%([a-fA-F0-9]{2})", unescape, path)
+    if any(segment in (".", "..") for segment in path.split("/")):
+        raise ValueError
+    return f"{parts.scheme}://{host}{port}{path}"
+
+
+def _registration_destination(
+    service_key, label, url, allow_private, verify_tls
+) -> str:
+    if (
+        service_key not in ("radarr", "sonarr")
+        or not isinstance(label, str)
+        or not 1 <= len(label) <= 120
+        or label.strip() != label
+        or not label.isprintable()
+        or type(allow_private) is not bool
+        or type(verify_tls) is not bool
+    ):
+        raise InvalidRegistration("Invalid external service metadata.")
+    try:
+        return _destination(url)
+    except (TypeError, ValueError):
+        # URL parsing errors may contain credentials. Do not chain the error.
+        pass
+    raise InvalidRegistration("Invalid external service destination.")
+
+
+def validate_registration(
+    service_key, label, url, allow_private=False, verify_tls=True
+) -> None:
+    """Validate syntax before discovery. Does not resolve, connect or access storage."""
+    _registration_destination(service_key, label, url, allow_private, verify_tls)
+
+
+def _identity(row: ExternalInstance) -> str:
+    if (
+        not isinstance(row.id, str)
+        or not isinstance(row.revision, str)
+        or not _TOKEN.fullmatch(row.id)
+        or not _TOKEN.fullmatch(row.revision)
+        or row.id == row.revision
+    ):
+        raise InvalidRegistration("Invalid external service identity.")
+    return _registration_destination(
+        row.service_key, row.label, row.url, row.allow_private, row.verify_tls
+    )
+
+
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
+def _read(directory):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        descriptor = os.open(_FILENAME, flags, dir_fd=directory)
+    except FileNotFoundError:
+        return {}
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or info.st_size > _MAX_BYTES
+        ):
+            raise ValueError
+        raw = stream.read(_MAX_BYTES + 1)
+        if len(raw) != info.st_size:
+            raise ValueError
+    state = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object)
+    if (
+        not isinstance(state, dict)
+        or set(state) != {"version", "services"}
+        or type(state["version"]) is not int
+        or state["version"] != 1
+        or not isinstance(state["services"], list)
+        or len(state["services"]) > _LIMIT
+    ):
+        raise ValueError
+    rows = {}
+    destinations = set()
+    for item in state["services"]:
+        row = ExternalInstance(**item)
+        destination = _identity(row)
+        if row.id in rows or destination in destinations:
+            raise ValueError
+        rows[row.id] = row
+        destinations.add(destination)
+    return rows
+
+
+def _publish(directory, rows, candidate=None, prepare=None):
+    data = {"version": 1, "services": [asdict(row) for row in rows.values()]}
+    encoded = json.dumps(data).encode("utf-8")
+    if len(encoded) > _MAX_BYTES:
+        raise RegistryConflict("External registry size limit exceeded.")
+    temporary = f".{_FILENAME}.{uuid.uuid4().hex}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    descriptor = os.open(temporary, flags, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            os.fchmod(descriptor, 0o600)
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(descriptor)
+        rollback = prepare(candidate) if prepare is not None else None
+        failure = None
+        try:
+            os.replace(temporary, _FILENAME, src_dir_fd=directory, dst_dir_fd=directory)
+        except OSError:
+            failure = RegistryUnavailable("External registry storage unavailable.")
+            if rollback is not None:
+                try:
+                    rollback()
+                except Exception:
+                    failure = RegistryCommitUncertain("Reconcile staged credentials.")
+        if failure is not None:
+            # Do not chain private filesystem or credential callback exceptions.
+            raise failure
+    except BaseException:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except OSError:
+            # An orphaned private staging file must not mask a custody failure.
+            pass
+        raise
+    # The new revision is visible. Never discard its credentials on fsync failure.
+    try:
+        os.fsync(directory)
+        return
+    except OSError:
+        pass
+    raise RegistryCommitUncertain("Check registry durability before retrying.")
+
+
+class ExternalRegistry:
+    """A dedicated, existing 0700 directory on a local, flock-capable filesystem."""
+
+    def __init__(self, directory: Path | str):
+        self.directory = Path(directory)
+
+    @contextmanager
+    def _locked(self, *, write=False):
+        path = self.directory
+        if not path.is_absolute() or ".." in path.parts:
+            raise RegistryUnavailable("Invalid registry directory.")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        descriptor = None
+        try:
+            descriptor = os.open(path.anchor, flags)
+            for part in path.parts[1:]:
+                info = os.fstat(descriptor)
+                if info.st_uid not in (0, os.geteuid()) or (
+                    info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+                ):
+                    raise PermissionError
+                parent = descriptor
+                descriptor = os.open(part, flags, dir_fd=parent)
+                os.close(parent)
+            info = os.fstat(descriptor)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise PermissionError
+            # Lock the directory, not the file that is replaced on every write.
+            fcntl.flock(descriptor, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+            try:
+                rows = _read(descriptor)
+            except (InvalidRegistration, TypeError, ValueError, RecursionError):
+                # JSON parsing errors may retain the original document.
+                rows = None
+            if rows is None:
+                raise RegistryUnavailable("Inconsistent external registry.")
+            yield descriptor, rows
+            return
+        except OSError:
+            pass
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+        raise RegistryUnavailable("External registry storage unavailable.")
+
+    def list(self) -> tuple[ExternalInstance, ...]:
+        with self._locked() as (_, rows):
+            return tuple(rows.values())
+
+    def register(
+        self,
+        service_key,
+        label,
+        url,
+        allow_private=False,
+        verify_tls=True,
+        *,
+        on_register=None,
+    ) -> ExternalInstance:
+        """Stage credentials under lock before publication.
+
+        The optional callback receives the new record. It must clean up on its
+        own failure or return an undo function for a failed metadata replace.
+        Callbacks must not re-enter the registry or perform remote work.
+        """
+        row = ExternalInstance(
+            uuid.uuid4().hex,
+            uuid.uuid4().hex,
+            service_key,
+            label,
+            url,
+            allow_private,
+            verify_tls,
+        )
+        destination = _identity(row)
+        with self._locked(write=True) as (directory, rows):
+            if (
+                len(rows) >= _LIMIT
+                or row.id in rows
+                or any(_destination(old.url) == destination for old in rows.values())
+            ):
+                raise RegistryConflict("Cannot add this external service.")
+            rows[row.id] = row
+            _publish(directory, rows, row, on_register)
+            return row
+
+    @staticmethod
+    def _current(rows, identifier, revision):
+        row = rows.get(identifier) if isinstance(identifier, str) else None
+        if row is None or row.revision != revision:
+            raise RegistryConflict("Missing or changed external service.")
+        return row
+
+    def rename(
+        self, identifier, revision, label, *, on_change=None
+    ) -> ExternalInstance:
+        """Compare and swap a label. Stage the new revision as in register()."""
+        with self._locked(write=True) as (directory, rows):
+            old = self._current(rows, identifier, revision)
+            row = replace(old, label=label, revision=uuid.uuid4().hex)
+            _identity(row)
+            if row.revision == old.revision:
+                raise RegistryConflict("Unable to issue a new revision.")
+            rows[row.id] = row
+            _publish(directory, rows, row, on_change)
+            return row
+
+    def remove(self, identifier, revision) -> ExternalInstance:
+        """Remove local metadata only; callers own dependency and key handling."""
+        with self._locked(write=True) as (directory, rows):
+            row = self._current(rows, identifier, revision)
+            del rows[row.id]
+            _publish(directory, rows)
+            return row
