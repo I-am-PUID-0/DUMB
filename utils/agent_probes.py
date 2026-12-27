@@ -5,19 +5,74 @@ import hashlib
 import os
 import re
 import secrets
+import stat
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager, ExitStack
 from pathlib import Path, PurePosixPath
 
 from utils.agent_protocol import decode, encode, load, require, result
 from utils.shared_storage import StorageInventory
 from utils.storage_paths import CONTROLLER, root_for
 
-# A fresh process cannot establish that an earlier mount namespace survived.
-# Unreconciled receipts then fence all storage, not inventory or Docker work.
-_PROCESS = secrets.token_bytes(32)
 _MOUNT_LIMIT = 2 * 1024 * 1024
+
+
+@contextmanager
+def _slot(directory, active):
+    """Inherited flocks bound survivors across listener restart.
+
+    An active operation requires all slots free. Only one is inherited, so a
+    stalled child cannot prevent independent reads using other slots.
+    """
+    with ExitStack() as stack:
+        held = []
+        for index in range(4):
+            fd = os.open(
+                f"worker-{index}.lock",
+                os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+                0o600,
+                dir_fd=directory,
+            )
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            require(
+                info.st_mode == stat.S_IFREG | 0o600
+                and info.st_uid == os.geteuid()
+                and info.st_nlink == 1,
+                "unauthorized",
+            )
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                require(not active, "conflict")
+                continue
+            held.append(fd)
+            if not active:
+                break
+        require(held, "conflict")
+        yield held[0]
+
+
+def _lineages(value):
+    require(
+        isinstance(value, list)
+        and len(value) == 2
+        and all(
+            isinstance(chain, list)
+            and 0 < len(chain) <= 128
+            and all(
+                isinstance(pair, list)
+                and len(pair) == 2
+                and all(type(number) is int and number >= 0 for number in pair)
+                for pair in chain
+            )
+            for chain in value
+        ),
+        "conflict",
+    )
+    return value
 
 
 def _mount_witness(roots):
@@ -46,7 +101,7 @@ def _mount_witness(roots):
                 return None
             covering.add(match[0])
         if len(covering) == 1:
-            return hashlib.sha256(_PROCESS + covering.pop()).hexdigest()
+            return hashlib.sha256(covering.pop()).hexdigest()
     except (OSError, ValueError):
         pass
     return None
@@ -94,11 +149,18 @@ class ProbeWorkers:
         with self.lock:
             del self.pending[worker]
 
-    def run(self, request, scope):
+    def run(self, request, scope, slot):
+        return self._spawn(request, scope, slot)
+
+    def identify(self, scope, slot):
+        return _lineages(self._spawn({"identify": scope["roots"]}, scope, slot))
+
+    def _spawn(self, request, scope, slot):
         worker = subprocess.Popen(
             [sys.executable, "-B", "-m", "utils.remote_agent", "--storage-worker"],
             cwd=Path(__file__).resolve().parents[1],
             stdin=subprocess.PIPE,
+            pass_fds=(slot,),
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
@@ -131,7 +193,16 @@ class StorageProbe:
         self.scope["witness"] = _mount_witness(self.scope["roots"])
 
     def snapshot(self, action):
-        return [self.record[1], self.data.dumps(), self.scope["witness"]]
+        # Establish directory identities in a supervised process, never by
+        # traversing a potentially offline mount in the listener.
+        self.workers.check(self.scope, active=True)
+        self._check_recovery(active=True)
+        require(
+            load(self.directory, "storage.json", 256 * 1024) == self.record, "conflict"
+        )
+        with _slot(self.directory, True) as slot:
+            self.scope["identities"] = self.workers.identify(self.scope, slot)
+        return [self.record[1], self.data.dumps(), self.scope]
 
     def _reserve(self, token):
         # A durable host-only handoff precedes any scratch writes. A crash,
@@ -170,7 +241,8 @@ class StorageProbe:
                 previous = decode(raw)
                 require(
                     isinstance(previous, dict)
-                    and set(previous) == {"locations", "roots", "scratch", "witness"}
+                    and set(previous)
+                    == {"locations", "roots", "scratch", "witness", "identities"}
                     and all(
                         isinstance(values, list)
                         and len(values) == 2
@@ -184,17 +256,40 @@ class StorageProbe:
                     "conflict",
                 )
                 require(not _overlap(self.scope, previous), "conflict")
+                retained = _lineages(previous["identities"])
+                if "identities" not in self.scope:
+                    with _slot(self.directory, False) as slot:
+                        self.scope["identities"] = self.workers.identify(
+                            self.scope, slot
+                        )
+                for current in self.scope["identities"]:
+                    for old in retained:
+                        require(
+                            current[-1] not in old and old[-1] not in current,
+                            "conflict",
+                        )
 
     def execute(self, action, snapshot):
         fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
         active = action == "probe"
+        if active:
+            require(
+                "identities" in self.scope
+                and snapshot == [self.record[1], self.data.dumps(), self.scope],
+                "conflict",
+            )
         self.workers.check(self.scope, active=active)
         self._check_recovery(active=active)
+        with _slot(self.directory, active) as slot:
+            return self._dispatch(action, active, slot)
+
+    def _dispatch(self, action, active, slot):
         token = secrets.token_hex(16) if active else None
         request = {
             "inventory": self.data.dumps(),
             "write": active,
             "token": token,
+            "identities": self.scope.get("identities"),
             "source": self.grant["source"],
             "destination": self.grant["destination"],
         }
@@ -210,7 +305,7 @@ class StorageProbe:
             if active:
                 self._finish(name, identity)
             raise
-        observation = result(action, self.workers.run(request, self.scope))
+        observation = result(action, self.workers.run(request, self.scope, slot))
         if active and observation["cleanup_complete"]:
             self._finish(name, identity)
         return observation

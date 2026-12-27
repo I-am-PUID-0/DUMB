@@ -262,3 +262,24 @@ class StorageDiagnosticsTests(unittest.TestCase):
             self.assertEqual(seen, parents)
             self.assertFalse(list(self.src.iterdir()))
             self.assertEqual(list(self.dst.iterdir()), [self.existing])
+
+    def test_both_directories_are_pinned_before_the_first_write(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        self.dst.rename(self.base / "previous")
+        self.dst.mkdir()
+        with (
+            patch("os.mkdir", side_effect=AssertionError),
+            self.assertRaises(ValueError),
+        ):
+            measure(
+                self.data,
+                CONTROLLER,
+                "client",
+                "media",
+                allow_write=True,
+                _approved_roots=approved,
+            )
+        self.assertFalse(list(self.src.iterdir()))
+        self.assertFalse(list(self.dst.iterdir()))

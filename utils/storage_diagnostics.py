@@ -56,7 +56,7 @@ def _failure(error):
     return "unknown"
 
 
-def _directory(path):
+def _directory(path, lineage=None):
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
     fd = os.open("/", flags)
     try:
@@ -64,10 +64,25 @@ def _directory(path):
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+            if lineage is not None:
+                if len(lineage) >= 128:
+                    raise ValueError("Storage root exceeds identity depth.")
+                lineage.append(list(_identity(os.fstat(fd))))
         return fd
     except BaseException:
         os.close(fd)
         raise
+
+
+def root_identities(paths):
+    """Bounded worker only: keep device and inode lineage private to the host."""
+    result = []
+    for path in paths:
+        lineage = []
+        fd = _directory(path, lineage)
+        os.close(fd)
+        result.append(lineage)
+    return result
 
 
 def _mount(fd):
@@ -236,6 +251,7 @@ def measure(
     *,
     allow_write: bool = False,
     _scratch_token: str | None = None,
+    _approved_roots: list | None = None,
 ) -> Compatibility:
     """Check explicitly selected roots in the caller's actual namespace only."""
     paths = [root_for(inventory, key, namespace) for key in (source, destination)]
@@ -252,16 +268,31 @@ def measure(
         hardlink = symlink = "unknown"
         device = mount = None
         try:
+            # When a host approval is supplied, pin and compare both roots
+            # before writing even the first marker. Never reopen a checked path.
+            if _approved_roots is not None:
+                observed = []
+                for path in paths:
+                    lineage = []
+                    fd = _directory(path, lineage)
+                    stack.callback(os.close, fd)
+                    fds.append(fd)
+                    observed.append(lineage)
+                if observed != _approved_roots:
+                    raise ValueError("Storage roots changed after review.")
             for index, path in enumerate(paths):
-                try:
-                    fd = _directory(path)
-                except OSError as error:
-                    fds.append(None)
-                    identities.append(None)
-                    results.append(Observation(_failure(error)))
-                    continue
-                stack.callback(os.close, fd)
-                fds.append(fd)
+                if _approved_roots is not None:
+                    fd = fds[index]
+                else:
+                    try:
+                        fd = _directory(path)
+                    except OSError as error:
+                        fds.append(None)
+                        identities.append(None)
+                        results.append(Observation(_failure(error)))
+                        continue
+                    stack.callback(os.close, fd)
+                    fds.append(fd)
                 if allow_write is True:
                     area = _Scratch(fd, prefix + str(index))
                     areas.append(area)

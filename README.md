@@ -204,9 +204,12 @@ Use the [agent guide](https://dumbarr.com/dev/features/remote-agents/) for stora
 grants and recovery. After an interrupted write, stop the agent, confirm that
 workers have exited, and reconcile the exact private scratch names recorded in
 `probe-*.json` on the original mounts. Never remove an unverified replacement.
-Clear the receipt only after checking both locations. Any pending worker or
-retained receipt blocks new write probes. Read-only checks require evidence
-that the selected paths are independent.
+Even if both locations look empty, confirm successful directory syncs on both
+original storage parents before manually clearing the receipt, then sync the
+agent directory. Never replace the private worker lock files. Four inherited
+worker slots bound outstanding probes across listener restarts. Unreconciled
+receipts and pending workers prevent new write probes; independent read-only
+checks remain available when their roots can be distinguished.
 
 ## 🏷️ Container images
 

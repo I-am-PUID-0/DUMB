@@ -46,7 +46,7 @@ from utils.agent_protocol import (
     tls,
 )
 from utils.shared_storage import StorageInventory
-from utils.storage_diagnostics import measure
+from utils.storage_diagnostics import measure, root_identities
 from utils.storage_paths import CONTROLLER
 from utils.agent_probes import ProbeWorkers, StorageProbe
 
@@ -198,6 +198,9 @@ def _storage_worker():
     # Run in a disposable process so a stalled filesystem cannot consume the
     # listener. Only the local agent sends this internal, declarative input.
     command = decode(sys.stdin.buffer.read(2 * 1024 * 1024))
+    if "identify" in command:
+        sys.stdout.buffer.write(encode(root_identities(command["identify"])))
+        return
     data = StorageInventory.loads(command["inventory"])
     observation = measure(
         data,
@@ -206,6 +209,7 @@ def _storage_worker():
         command["destination"],
         allow_write=command["write"],
         _scratch_token=command["token"],
+        _approved_roots=command.get("identities"),
     )
     sys.stdout.buffer.write(encode(asdict(observation)))
 
@@ -276,6 +280,15 @@ class _Dispatcher:
 
     def _change(self, directory, request, provider, identity, stamp):
         action = request["action"]
+        if request["op"] == "apply":
+            item = self.pending.pop(request["confirmation"], None)
+            require(
+                item
+                and time.monotonic() < item[0]
+                and item[1]
+                == (request["actor"], request["target"], action, request["revision"]),
+                "conflict",
+            )
         snapshot = provider.snapshot(action)
         revision = hashlib.sha256(encode([identity, stamp, snapshot])).hexdigest()
         binding = (request["actor"], request["target"], action, revision)
@@ -294,10 +307,7 @@ class _Dispatcher:
                 "revision": revision,
                 "expires_in": 120,
             }
-        item = self.pending.pop(request["confirmation"], None)
-        require(
-            item and item[1] == binding and request["revision"] == revision, "conflict"
-        )
+        require(item[1] == binding, "conflict")
         require(
             peer(directory)[1] == identity
             and load(directory, "grants.json", MAX_GRANTS)[1] == stamp

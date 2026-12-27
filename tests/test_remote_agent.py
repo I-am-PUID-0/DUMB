@@ -84,7 +84,11 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(result["cleanup_complete"])
         self.assertEqual(result["destination"]["readback"], "verified")
         self.assertEqual(result["hardlink"], "verified")
-        self.error("conflict", self.apply, review)
+        with patch(
+            "utils.agent_probes.subprocess.Popen", side_effect=AssertionError
+        ) as started:
+            self.error("conflict", self.apply, review)
+            started.assert_not_called()
         self.assertFalse(list(self.source.iterdir()))
         self.assertFalse(list(self.dest.iterdir()))
         self.assertNotIn(str(self.source), repr((review, state, result)))
@@ -297,6 +301,7 @@ class AgentTests(unittest.TestCase):
             {"version": 1, "targets": [self.grant, another, shared]},
         )
         write(self.host / "storage.json", self.storage)
+        approval = self.client.preview("second", "probe", "operator")
         worker = Mock()
         worker.communicate.side_effect = subprocess.TimeoutExpired("fixture", 7)
         finish = threading.Event()
@@ -306,7 +311,7 @@ class AgentTests(unittest.TestCase):
                 self.error("unavailable", self.client.read, "storage", "visibility")
             worker.kill.assert_called_once()
             self.error("conflict", self.client.read, "overlap", "visibility")
-            approval = self.client.preview("second", "probe", "operator")
+            self.error("conflict", self.client.preview, "second", "probe", "operator")
             with self.assertRaises(AgentError) as denied:
                 self.client.apply(
                     "second",
@@ -414,7 +419,81 @@ class AgentTests(unittest.TestCase):
         with patch(
             "utils.agent_probes.subprocess.Popen", side_effect=AssertionError
         ) as started:
-            self.error("conflict", self.apply, self.preview())
+            self.error("conflict", self.preview)
             started.assert_not_called()
         self.assertTrue(receipt.exists())
         self.assertEqual(self.client.inventory()["node"], "test")
+        self.error("conflict", self.client.read, "storage", "visibility")
+        for name in ("separate", "third"):
+            (self.path / name).mkdir()
+            self.storage["locations"].append(
+                {
+                    "id": name,
+                    "kind": "library",
+                    "label": name,
+                    "views": [],
+                    "controller_path": str(self.path / name),
+                }
+            )
+        independent = dict(
+            self.grant, id="other", source="separate", destination="third"
+        )
+        moved = dict(self.grant, source="renamed", destination="moved")
+        write(self.host / "storage.json", self.storage)
+        write(
+            self.host / "grants.json", {"version": 1, "targets": [moved, independent]}
+        )
+        self.server.shutdown()
+        self.server.server_close()
+        with running(self.host):
+            self.error("conflict", self.client.read, "storage", "visibility")
+            self.assertEqual(
+                self.client.read("other", "visibility")["source"]["directory"],
+                "verified",
+            )
+            self.error("conflict", self.client.preview, "other", "probe", "operator")
+        self.assertTrue(receipt.exists())
+
+    def test_replaced_roots_invalidate_approval_even_with_unchanged_declaration(self):
+        review = self.preview()
+        self.dest.rename(self.path / "old")
+        self.dest.mkdir()
+        self.error("conflict", self.apply, review)
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+        self.assertFalse(list(self.dest.iterdir()))
+
+    def test_slot_inheritance_survives_listener_loss_and_bounds_distinct_readers(self):
+        from contextlib import ExitStack
+
+        with protocol.private_directory(self.host) as directory:
+            with agent_probes._slot(directory, False) as slot:
+                child = subprocess.Popen(
+                    ["/bin/cat"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    pass_fds=(slot,),
+                )
+            try:
+                self.server.shutdown()
+                self.server.server_close()
+                with running(self.host):
+                    self.error("conflict", self.preview)
+                    self.assertEqual(
+                        self.client.read("storage", "visibility")["source"][
+                            "directory"
+                        ],
+                        "verified",
+                    )
+                    with ExitStack() as leases:
+                        for _ in range(3):
+                            leases.enter_context(agent_probes._slot(directory, False))
+                        self.error(
+                            "conflict", self.client.read, "storage", "visibility"
+                        )
+                        self.assertEqual(self.client.inventory()["node"], "test")
+                    child.communicate(timeout=3)
+                    self.assertTrue(self.apply(self.preview())["cleanup_complete"])
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.communicate(timeout=3)
