@@ -304,3 +304,19 @@ class StorageDiagnosticsTests(unittest.TestCase):
                 allow_write=True,
                 _approved_roots=approved,
             )
+
+    def test_read_only_identity_ignores_content_change_but_not_root_replacement(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        approved[0][-1][2] -= 1
+        self.assertEqual(
+            measure(
+                self.data, CONTROLLER, "client", "media", _approved_roots=approved
+            ).source.directory,
+            "verified",
+        )
+        self.dst.rename(self.base / "prior")
+        self.dst.mkdir()
+        with self.assertRaises(ValueError):
+            measure(self.data, CONTROLLER, "client", "media", _approved_roots=approved)

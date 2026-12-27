@@ -211,6 +211,7 @@ def _storage_worker():
             allow_write=command["write"],
             _scratch_token=command["token"],
             _approved_roots=command.get("identities"),
+            _excluded_roots=command.get("excluded"),
         )
     except ProbeRefused:
         # An explicit acknowledgement is different from worker loss, malformed

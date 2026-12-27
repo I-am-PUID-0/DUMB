@@ -260,6 +260,7 @@ def measure(
     allow_write: bool = False,
     _scratch_token: str | None = None,
     _approved_roots: list | None = None,
+    _excluded_roots: list | None = None,
 ) -> Compatibility:
     """Check explicitly selected roots in the caller's actual namespace only."""
     paths = [root_for(inventory, key, namespace) for key in (source, destination)]
@@ -291,14 +292,21 @@ def measure(
                     stack.callback(os.close, fd)
                     fds.append(fd)
                     observed.append(lineage)
+                if allow_write is not True:
+                    # Directory activity matters for write approval only.
+                    observed = [[node[:2] for node in path] for path in observed]
+                    _approved_roots = [
+                        [node[:2] for node in path] for path in _approved_roots
+                    ]
                 if observed != _approved_roots:
                     raise ProbeRefused("Storage roots changed after review.")
             for index, path in enumerate(paths):
                 if _approved_roots is not None:
                     fd = fds[index]
                 else:
+                    lineage = [] if _excluded_roots else None
                     try:
-                        fd = _directory(path)
+                        fd = _directory(path, lineage)
                     except OSError as error:
                         fds.append(None)
                         identities.append(None)
@@ -306,6 +314,14 @@ def measure(
                         continue
                     stack.callback(os.close, fd)
                     fds.append(fd)
+                    if lineage:
+                        # Compare only directory identity for visibility. A
+                        # download arriving in an unrelated root is harmless.
+                        current = [node[:2] for node in lineage]
+                        for chain in _excluded_roots:
+                            old = [node[:2] for node in chain]
+                            if current[-1] in old or old[-1] in current:
+                                raise ProbeRefused("Storage recovery pending.")
                 if allow_write is True:
                     area = _Scratch(fd, prefix + str(index))
                     areas.append(area)

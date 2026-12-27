@@ -12,7 +12,16 @@ import threading
 from contextlib import contextmanager, ExitStack
 from pathlib import Path, PurePosixPath
 
-from utils.agent_protocol import AgentError, decode, encode, load, require, result
+from utils.agent_protocol import (
+    DIGEST,
+    AgentError,
+    decode,
+    encode,
+    load,
+    matches,
+    require,
+    result,
+)
 from utils.shared_storage import StorageInventory
 from utils.storage_paths import CONTROLLER, root_for
 
@@ -115,6 +124,10 @@ def _overlap(a, b):
         return True
     if _mount_witness(a["roots"] + b["roots"]) != a["witness"]:
         return True
+    return _declared_overlap(a, b)
+
+
+def _declared_overlap(a, b):
     if set(a["locations"]) & set(b["locations"]):
         return True
     return any(
@@ -205,6 +218,17 @@ class StorageProbe:
         )
         with _slot(self.directory, True) as slot:
             self.scope["identities"] = self.workers.identify(self.scope, slot)
+        # Receipt and slot files are mutable agent state. Do not probe their
+        # directory or a descendant, including through a bind alias.
+        info = os.fstat(self.directory)
+        private = [info.st_dev, info.st_ino]
+        require(
+            all(
+                private not in [entry[:2] for entry in chain]
+                for chain in self.scope["identities"]
+            ),
+            "conflict",
+        )
         return [self.record[1], self.data.dumps(), self.scope]
 
     def _reserve(self, token):
@@ -242,6 +266,7 @@ class StorageProbe:
         return name, identity
 
     def _check_recovery(self, *, active):
+        excluded = []
         count = 0
         with os.scandir(self.directory) as entries:
             for entry in entries:
@@ -259,6 +284,10 @@ class StorageProbe:
                     previous = decode(raw)
                     require(
                         isinstance(previous, dict)
+                        and (
+                            previous.get("witness") is None
+                            or matches(DIGEST, previous.get("witness"))
+                        )
                         and set(previous)
                         == {"locations", "roots", "scratch", "witness", "identities"}
                         and all(
@@ -279,19 +308,12 @@ class StorageProbe:
                     # clear corrupt evidence or derive a path from it. Bounded
                     # visibility can still read the current operator declaration.
                     continue
-                require(not _overlap(self.scope, previous), "conflict")
-                if "identities" not in self.scope:
-                    with _slot(self.directory, False) as slot:
-                        self.scope["identities"] = self.workers.identify(
-                            self.scope, slot
-                        )
-                for current in self.scope["identities"]:
-                    for old in retained:
-                        require(
-                            current[-1][:2] not in [entry[:2] for entry in old]
-                            and old[-1][:2] not in [entry[:2] for entry in current],
-                            "conflict",
-                        )
+                # A retained probe has durable inode lineage. Its two roots
+                # need not share a mount. Check actual aliases in the bounded
+                # reader instead of requiring identical mount records here.
+                require(not _declared_overlap(self.scope, previous), "conflict")
+                excluded.extend(retained)
+        return excluded
 
     def execute(self, action, snapshot):
         fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -303,17 +325,18 @@ class StorageProbe:
                 "conflict",
             )
         self.workers.check(self.scope, active=active)
-        self._check_recovery(active=active)
+        excluded = self._check_recovery(active=active)
         with _slot(self.directory, active) as slot:
-            return self._dispatch(action, active, slot)
+            return self._dispatch(action, active, slot, excluded)
 
-    def _dispatch(self, action, active, slot):
+    def _dispatch(self, action, active, slot, excluded):
         token = secrets.token_hex(16) if active else None
         request = {
             "inventory": self.data.dumps(),
             "write": active,
             "token": token,
             "identities": self.scope.get("identities"),
+            "excluded": excluded,
             "source": self.grant["source"],
             "destination": self.grant["destination"],
         }
