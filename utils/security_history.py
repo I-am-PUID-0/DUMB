@@ -10,6 +10,7 @@ import stat
 import time
 from uuid import uuid4
 
+from utils import security_storage
 from utils.security_policy import Policy, RANK
 from utils.security_storage_marker import (
     SECURITY_MARKER,
@@ -251,6 +252,7 @@ class History:
 
     @staticmethod
     def save_policy(db, policy, revision):
+        security_storage.reset(db)
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
         # controller cannot silently re-enable guest scope on the next upgrade.
@@ -288,18 +290,21 @@ class History:
                 (section, now - days * DAY),
             )
         cutoff = now - policy.history_days * DAY if policy.history_days else 2**62
-        db.execute(
+        expired = db.execute(
             """DELETE FROM records WHERE section NOT IN ('audit','findings','exceptions')
                       AND last_seen<?""",
             (cutoff,),
-        )
+        ).rowcount
         # Anonymous clients must not be able to evict administrator evidence.
         # Store at most 256 time buckets across all unverified refusals.
         self.evicted += db.execute("""DELETE FROM records WHERE id IN (
             SELECT id FROM records WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
-        if self.size(db) > limit:
+        over_limit = self.size(db) > limit
+        if policy.enabled and policy.history_days and (expired or over_limit):
+            security_storage.note_limit(db, now)
+        if over_limit:
             # Evict old observations before findings/audit. Keep active operator
             # exceptions; their count and length are separately limited.
             for condition in (
@@ -501,6 +506,7 @@ class History:
 
     def act(self, db, action, record_id, now, reason, hours):
         if action == "purge":
+            security_storage.reset(db)
             db.execute("DELETE FROM records")
             db.execute("DELETE FROM metadata WHERE key IN ('integrity','accounts')")
             return

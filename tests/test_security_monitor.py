@@ -21,6 +21,7 @@ class SecurityIntegrationTests(unittest.TestCase):
                     "unittest",
                     "-v",
                     "tests.support.security_monitor_cases",
+                    "tests.support.security_storage_cases",
                 ],
                 cwd=Path(__file__).resolve().parents[1],
                 env={
