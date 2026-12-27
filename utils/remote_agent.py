@@ -124,8 +124,9 @@ def _response(request, response, node):
 class RemoteAgent:
     """Controller end. Use only a provisioned directory selected on the server."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, expected_node=None):
         self.root = Path(root)
+        self.expected_node = expected_node
 
     def inventory(self):
         return self._exchange(op="inventory")
@@ -157,6 +158,10 @@ class RemoteAgent:
         try:
             with private_directory(self.root) as directory:
                 record, identity = peer(directory)
+                require(
+                    self.expected_node is None or record["node"] == self.expected_node,
+                    "unauthorized",
+                )
                 request["node"] = record["node"]
                 _validate(request)
                 if "actor" in request:
