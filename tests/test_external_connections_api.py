@@ -13,6 +13,19 @@ from unittest.mock import patch
 from tests.test_notice_preferences_api import AsgiClient
 
 BASE = "/process/external-connections"
+EXPECTED_FAMILIES = (
+    "radarr",
+    "sonarr",
+    "prowlarr",
+    "lidarr",
+    "whisparr",
+    "plex",
+    "jellyfin",
+    "emby",
+    "sabnzbd",
+    "qbittorrent",
+    "seerr",
+)
 
 
 class ExternalConnectionApiTests(unittest.TestCase):
@@ -58,7 +71,8 @@ class ExternalConnectionApiTests(unittest.TestCase):
         )
         from utils.external_families import FAMILIES
 
-        self.assertEqual(ast.literal_eval(declaration.value), FAMILIES)
+        self.assertEqual(ast.literal_eval(declaration.value), EXPECTED_FAMILIES)
+        self.assertEqual(FAMILIES, EXPECTED_FAMILIES)
 
     def test_isolated_api(self):
         # Other discovery modules install lightweight FastAPI doubles.
@@ -94,7 +108,7 @@ if __name__ == "__main__":
             self.assertEqual(capabilities["external_connection_families_protocol"], 1)
             families = capabilities["external_connection_families"]
             self.assertEqual(families, list(FAMILIES))
-            self.assertEqual(families[:2], ["radarr", "sonarr"])
+            self.assertEqual(families, list(EXPECTED_FAMILIES))
             self.assertEqual(ARR_ACTIVITY, ("radarr", "sonarr"))
 
         def test_encoded_credential_limit_is_a_field_error(self):
