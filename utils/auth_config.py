@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+from threading import Lock
 from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
@@ -353,3 +354,17 @@ class AuthConfigManager:
             True if setup was skipped, False otherwise
         """
         return self.config.setup_skipped
+
+
+class RouterAuthConfig:
+    """Delay storage access until the API can report failures and retry safely."""
+
+    def __init__(self):
+        self._manager = None
+        self._lock = Lock()
+
+    def __getattr__(self, name):
+        with self._lock:
+            if self._manager is None:
+                self._manager = AuthConfigManager()
+            return getattr(self._manager, name)

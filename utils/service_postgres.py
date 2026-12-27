@@ -23,7 +23,7 @@ from utils.infinidysk_postgres_contracts import (
     INFINIDYSK_TRANSIENT_SCHEMA_OBJECTS,
 )
 from utils.private_files import atomic_write_private_text
-from utils.managed_config_files import read_config, write_config
+from utils.managed_config_files import read_config, restrict_config, write_config
 
 SERVICE_POSTGRES_KEYS = ("altmount", "bazarr", "infinidysk", "pulsarr", "seerr", "silo")
 _INFINIDYSK_MIGRATION_CONTEXT = threading.local()
@@ -1667,6 +1667,8 @@ def apply_service_postgres_config(
             write_config(
                 config_file, yaml.safe_dump(data, sort_keys=False), private=True
             )
+        elif enabled:
+            restrict_config(config_file, private=True)
         return changed
 
     env = service.setdefault("env", {})

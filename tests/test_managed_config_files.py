@@ -6,6 +6,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -42,6 +44,74 @@ class ManagedConfigurationTests(unittest.TestCase):
                 files.write_config(target, "settings", exclusive=True)
                 self.assertEqual(mode(target), 0o600)
         self.assertEqual(inspected, [0o600] * 4)
+
+    def test_first_publication_is_exclusive_with_no_two_link_window(self):
+        rendezvous = Barrier(2)
+        publish = files._publish_new
+
+        def finish(parent, temporary, name):
+            rendezvous.wait(timeout=5)
+            publish(parent, temporary, name)
+            self.assertEqual(os.stat(name, dir_fd=parent).st_nlink, 1)
+
+        def create(value):
+            try:
+                files.write_config(self.path, value, exclusive=True)
+                return value
+            except FileExistsError:
+                return None
+
+        with (
+            patch.object(files, "_publish_new", side_effect=finish),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            results = list(pool.map(create, ["one", "two"]))
+        self.assertEqual(results.count(None), 1)
+        self.assertIn(self.path.read_text(), results)
+        self.assertEqual(self.path.stat().st_nlink, 1)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_invalid_auth_does_not_prevent_public_health_or_expose_manage_routes(self):
+        auth = self.root / "malformed.json"
+        auth.write_text("{")
+        auth.chmod(0o600)
+        script = """
+from pathlib import Path
+from unittest.mock import patch,Mock
+import os
+import json
+from api.api_service import create_app
+from tests.test_notice_preferences_api import AsgiClient
+from utils import dependencies
+dependencies._shared_instances.update(logger=Mock())
+with patch("api.api_service.get_logger",return_value=Mock()):
+    client=AsgiClient(create_app())
+with patch("api.routers.health.subprocess.run",return_value=Mock(returncode=0)):
+    assert client.get("/health").status_code==200
+for path in ("/auth/status","/process/capabilities","/auth/users"):
+    response=client.get(path)
+    assert response.status_code==503, (path,response.status_code)
+    assert "Authentication storage unavailable" in response.text
+path=Path(os.environ["DUMB_AUTH_CONFIG_PATH"])
+assert path.read_text()=="{"
+path.write_text(json.dumps({"enabled":True,"users":[]}))
+assert client.get("/auth/status").json()["enabled"]
+assert client.get("/process/capabilities").status_code==401
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", script],
+            env={
+                **os.environ,
+                "DUMB_AUTH_CONFIG_PATH": str(auth),
+                "DUMB_LOG_DIR": str(self.root / "logs"),
+            },
+            cwd=Path(__file__).resolve().parents[1],
+            timeout=60,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_updates_retain_owner_and_never_broaden_access(self):
         self.path.write_text("old")
@@ -235,7 +305,11 @@ class ManagedConfigurationTests(unittest.TestCase):
                 "-v",
                 "tests.support.managed_config_cases",
             ],
-            env={**os.environ, "DUMB_AUTH_CONFIG_PATH": str(self.root / "users.json")},
+            env={
+                **os.environ,
+                "DUMB_AUTH_CONFIG_PATH": str(self.root / "users.json"),
+                "DUMB_LOG_DIR": str(self.root / "logs"),
+            },
             cwd=Path(__file__).resolve().parents[1],
             timeout=75,
             capture_output=True,

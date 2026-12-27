@@ -5,6 +5,7 @@ destination rather than resolving symlinks supplied by the application.
 """
 
 from contextlib import contextmanager
+import ctypes
 import io
 import os
 from pathlib import Path
@@ -304,6 +305,18 @@ def _write_mount(parent, name, info, data, owner, mode):
         os.close(fd)
 
 
+def _publish_new(parent, temporary, name):
+    """A single no-replace rename never leaves a second link to a live secret."""
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise OSError("Atomic first-use publication is unavailable.")
+    if rename(
+        parent, os.fsencode(temporary), parent, os.fsencode(name), 1
+    ):  # RENAME_NOREPLACE
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+
+
 def write_config(
     path,
     content,
@@ -355,16 +368,12 @@ def write_config(
             os.fsync(fd)
             _verify_parent(path, parent)
             _unchanged(parent, temporary, os.fstat(fd))
-            _unchanged(parent, path.name, info)
             if exclusive:
-                os.link(
-                    temporary,
-                    path.name,
-                    src_dir_fd=parent,
-                    dst_dir_fd=parent,
-                    follow_symlinks=False,
-                )
+                # The filesystem arbitrates concurrent first-use attempts.
+                # Losing initializers must see FileExistsError, not a stamp error.
+                _publish_new(parent, temporary, path.name)
             else:
+                _unchanged(parent, path.name, info)
                 os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
         finally:
             try:

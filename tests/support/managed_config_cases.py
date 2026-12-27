@@ -53,6 +53,70 @@ class ManagedWriters(unittest.TestCase):
             self.assertEqual(mode(live), 0o400)
             self.assertEqual(mode(template), 0o644)
 
+    def test_arr_backup_never_uses_defaults_for_rejected_native_evidence(self):
+        from utils.arr_postgres import (
+            ArrConfigurationUnavailable,
+            arr_postgres_database_names,
+        )
+        from utils.service_backup_postgres import (
+            service_databases,
+            _ServiceDatabaseInventory,
+        )
+        from tests.test_service_backup_postgres import configuration
+
+        cfg = configuration()
+        real = self.root / "actual.xml"
+        real.write_text(
+            "<Config><PostgresHost>127.0.0.1</PostgresHost><PostgresMainDb>custom-main</PostgresMainDb><PostgresLogDb>custom-log</PostgresLogDb></Config>"
+        )
+        selected = cfg["radarr"]["instances"]["Default"]
+        selected.update(config_file=str(real), postgres_enabled=False)
+        self.assertEqual(
+            arr_postgres_database_names("radarr", "Default", selected),
+            ("custom-main", "custom-log"),
+        )
+        alias = self.root / "alias.xml"
+        alias.symlink_to(real)
+        competing = {
+            "enabled": False,
+            "process_name": "Other",
+            "postgres_enabled": False,
+            "config_file": str(alias),
+        }
+        for explicit in (True, False):
+            selected.update(config_file=str(alias), postgres_enabled=explicit)
+            with self.assertRaises(ArrConfigurationUnavailable):
+                arr_postgres_database_names("radarr", "Default", selected)
+            with self.assertRaises(ArrConfigurationUnavailable):
+                service_databases(cfg, "radarr", "Default")
+        selected.update(config_file=str(real), postgres_enabled=True)
+        cfg["radarr"]["instances"]["Other"] = competing
+        with self.assertRaises(ArrConfigurationUnavailable):
+            service_databases(cfg, "radarr", "Default")
+        with self.assertRaises(ArrConfigurationUnavailable):
+            _ServiceDatabaseInventory(cfg).selected("radarr", "Default")
+
+    def test_unchanged_altmount_postgres_configuration_is_private(self):
+        from utils.service_postgres import apply_service_postgres_config
+
+        config = self.root / "config.yaml"
+        config.write_text("database: {}")
+        profile = {"config_dir": str(self.root), "config_file": str(config)}
+
+        def apply():
+            return apply_service_postgres_config(
+                "altmount", profile, {}, "example", enabled=True
+            )
+
+        self.assertTrue(apply())
+        before = config.stat()
+        for initial in (0o644, 0o660, 0o400):
+            config.chmod(initial)
+            self.assertFalse(apply())
+            self.assertEqual(mode(config), initial & 0o600)
+            self.assertTrue(os.path.samestat(config.stat(), before))
+            self.assertEqual(config.stat().st_mtime_ns, before.st_mtime_ns)
+
     def test_auth_first_use_restrictive_save_and_failed_replacement(self):
         path = self.root / "auth" / "users.json"
         manager = AuthConfigManager(str(path))
@@ -115,7 +179,17 @@ class ManagedWriters(unittest.TestCase):
         cfg = {"traefik": settings, "puid": self.owner[0], "pgid": self.owner[1]}
         manager = Mock(config=cfg)
         manager.get = cfg.get
+        # Hosted unprivileged jobs need not have a writable /log mount.
+        # Redirect only the unrelated log-directory prerequisite.
+        makedirs = os.makedirs
+
+        def isolated_makedirs(path, *args, **kwargs):
+            return makedirs(
+                self.root / "log" if path == "/log" else path, *args, **kwargs
+            )
+
         with (
+            patch.object(traefik_setup.os, "makedirs", side_effect=isolated_makedirs),
             patch.object(traefik_setup, "CONFIG_MANAGER", manager),
             patch.object(traefik_setup, "_traefik_version_matches", return_value=True),
             patch.object(traefik_setup, "ensure_traefik_binary"),

@@ -4016,9 +4016,10 @@ def ensure_arr_config(
         return
     try:
         root = ET.fromstring(raw)
-    except ET.ParseError as error:
-        logger.error(f"[{app_name}] Failed to parse existing config.xml: {error}")
-        return
+    except ET.ParseError:
+        raise ValueError(
+            "Invalid Arr configuration XML; the existing file was not changed."
+        ) from None
     changed = False
     for name, value in (
         ("Port", port),
