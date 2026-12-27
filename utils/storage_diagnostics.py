@@ -56,6 +56,10 @@ def _failure(error):
     return "unknown"
 
 
+class ProbeRefused(ValueError):
+    """The worker rejected the opened roots before creating any scratch."""
+
+
 def _directory(path, lineage=None):
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
     fd = os.open("/", flags)
@@ -68,6 +72,10 @@ def _directory(path, lineage=None):
                 if len(lineage) >= 128:
                     raise ValueError("Storage root exceeds identity depth.")
                 lineage.append(list(_identity(os.fstat(fd))))
+        if lineage is not None:
+            # An inode may be reused after deletion. Only the selected leaf
+            # needs a change-time fence; unrelated ancestor churn is common.
+            lineage[-1].append(os.fstat(fd).st_ctime_ns)
         return fd
     except BaseException:
         os.close(fd)
@@ -274,12 +282,17 @@ def measure(
                 observed = []
                 for path in paths:
                     lineage = []
-                    fd = _directory(path, lineage)
+                    try:
+                        fd = _directory(path, lineage)
+                    except (OSError, ValueError):
+                        raise ProbeRefused(
+                            "Storage root unavailable before write."
+                        ) from None
                     stack.callback(os.close, fd)
                     fds.append(fd)
                     observed.append(lineage)
                 if observed != _approved_roots:
-                    raise ValueError("Storage roots changed after review.")
+                    raise ProbeRefused("Storage roots changed after review.")
             for index, path in enumerate(paths):
                 if _approved_roots is not None:
                     fd = fds[index]

@@ -12,7 +12,7 @@ import threading
 from contextlib import contextmanager, ExitStack
 from pathlib import Path, PurePosixPath
 
-from utils.agent_protocol import decode, encode, load, require, result
+from utils.agent_protocol import AgentError, decode, encode, load, require, result
 from utils.shared_storage import StorageInventory
 from utils.storage_paths import CONTROLLER, root_for
 
@@ -55,7 +55,7 @@ def _slot(directory, active):
         yield held[0]
 
 
-def _lineages(value):
+def _lineages(value, *, legacy=False):
     require(
         isinstance(value, list)
         and len(value) == 2
@@ -64,9 +64,12 @@ def _lineages(value):
             and 0 < len(chain) <= 128
             and all(
                 isinstance(pair, list)
-                and len(pair) == 2
+                and (
+                    len(pair) == (3 if index == len(chain) - 1 else 2)
+                    or (legacy and len(pair) == 2)
+                )
                 and all(type(number) is int and number >= 0 for number in pair)
-                for pair in chain
+                for index, pair in enumerate(chain)
             )
             for chain in value
         ),
@@ -210,18 +213,32 @@ class StorageProbe:
         # for operator inspection. It is never a deletion authorization.
         name = f"probe-{token}.json"
         receipt = {**self.scope, "scratch": [f".dumb-check-{token}{i}" for i in (0, 1)]}
+        staged = ".stage-" + token
         fd = os.open(
-            name,
+            staged,
             os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
             0o600,
             dir_fd=self.directory,
         )
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(encode(receipt))
-            stream.flush()
-            os.fsync(fd)
-            identity = os.fstat(fd)
-        os.fsync(self.directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encode(receipt))
+                stream.flush()
+                os.fsync(fd)
+                # The exclusive directory lock and recovery check precede this
+                # publication. No worker starts until the final name is durable.
+                os.replace(
+                    staged, name, src_dir_fd=self.directory, dst_dir_fd=self.directory
+                )
+                identity = os.fstat(fd)
+            os.fsync(self.directory)
+        except BaseException:
+            # Never discard a final receipt on an ambiguous publication.
+            try:
+                os.unlink(staged, dir_fd=self.directory)
+            except OSError:
+                pass
+            raise
         return name, identity
 
     def _check_recovery(self, *, active):
@@ -237,26 +254,32 @@ class StorageProbe:
                 require(not active, "conflict")
                 count += 1
                 require(count <= 32, "conflict")
-                raw, _ = load(self.directory, entry.name)
-                previous = decode(raw)
-                require(
-                    isinstance(previous, dict)
-                    and set(previous)
-                    == {"locations", "roots", "scratch", "witness", "identities"}
-                    and all(
-                        isinstance(values, list)
-                        and len(values) == 2
-                        and all(isinstance(v, str) and v for v in values)
-                        for values in (
-                            previous["locations"],
-                            previous["roots"],
-                            previous["scratch"],
-                        )
-                    ),
-                    "conflict",
-                )
+                try:
+                    raw, _ = load(self.directory, entry.name)
+                    previous = decode(raw)
+                    require(
+                        isinstance(previous, dict)
+                        and set(previous)
+                        == {"locations", "roots", "scratch", "witness", "identities"}
+                        and all(
+                            isinstance(values, list)
+                            and len(values) == 2
+                            and all(isinstance(v, str) and v for v in values)
+                            for values in (
+                                previous["locations"],
+                                previous["roots"],
+                                previous["scratch"],
+                            )
+                        ),
+                        "conflict",
+                    )
+                    retained = _lineages(previous["identities"], legacy=True)
+                except (AgentError, OSError):
+                    # Presence alone already denied every active probe. Never
+                    # clear corrupt evidence or derive a path from it. Bounded
+                    # visibility can still read the current operator declaration.
+                    continue
                 require(not _overlap(self.scope, previous), "conflict")
-                retained = _lineages(previous["identities"])
                 if "identities" not in self.scope:
                     with _slot(self.directory, False) as slot:
                         self.scope["identities"] = self.workers.identify(
@@ -265,7 +288,8 @@ class StorageProbe:
                 for current in self.scope["identities"]:
                     for old in retained:
                         require(
-                            current[-1] not in old and old[-1] not in current,
+                            current[-1][:2] not in [entry[:2] for entry in old]
+                            and old[-1][:2] not in [entry[:2] for entry in current],
                             "conflict",
                         )
 
@@ -305,7 +329,16 @@ class StorageProbe:
             if active:
                 self._finish(name, identity)
             raise
-        observation = result(action, self.workers.run(request, self.scope, slot))
+        response = self.workers.run(request, self.scope, slot)
+        if (
+            isinstance(response, dict)
+            and set(response) == {"refused_before_write"}
+            and response["refused_before_write"] is True
+        ):
+            if active:
+                self._finish(name, identity)
+            raise AgentError("conflict")
+        observation = result(action, response)
         if active and observation["cleanup_complete"]:
             self._finish(name, identity)
         return observation
