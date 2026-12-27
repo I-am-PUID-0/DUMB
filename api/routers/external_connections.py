@@ -49,6 +49,8 @@ from utils.external_registry import (
 
 
 class PrivateRoute(APIRoute):
+    body_limit = 32768
+
     def get_route_handler(self):
         original = super().get_route_handler()
 
@@ -65,7 +67,7 @@ class PrivateRoute(APIRoute):
                         raise HTTPException(415, "Supply a JSON connection request.")
                     raw = bytearray()
                     async for chunk in request.stream():
-                        if len(raw) + len(chunk) > 32768:
+                        if len(raw) + len(chunk) > self.body_limit:
                             raise HTTPException(413, "Connection request too large.")
                         raw.extend(chunk)
                     request._body = bytes(raw)

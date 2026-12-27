@@ -8,8 +8,15 @@ from utils.shared_storage import StorageInventory, StorageError
 from utils.storage_paths import root_for, Namespace
 
 
-def declarations(directory):
-    """Missing optional configuration is distinct from invalid/private state."""
+def declarations(directory, *, read_only=False):
+    """Mutations must not invalidate an unresolved storage predecessor."""
+    if not read_only:
+        try:
+            os.stat("storage.pending.json", dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise StorageError("Reconcile the pending storage replacement first.")
     flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
     try:
         fd = os.open("storage.json", flags, dir_fd=directory)
