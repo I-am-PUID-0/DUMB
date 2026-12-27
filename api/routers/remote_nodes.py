@@ -6,10 +6,12 @@ cannot supply a destination, command, runtime identifier or filesystem path.
 
 from __future__ import annotations
 
+import hashlib
 from contextlib import contextmanager
 from threading import BoundedSemaphore
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.routers.external_connections import PrivateRoute, _authorized, _principal
@@ -29,6 +31,10 @@ _ERRORS = {
     "invalid": (422, "Check the selected node, target and action."),
     "uncertain": (503, "Outcome uncertain. Check the target before retrying."),
 }
+
+
+def _caller(credentials=Depends(HTTPBearer(auto_error=False))):
+    return _principal(credentials), credentials
 
 
 def _grants(entries):
@@ -102,12 +108,17 @@ def _binding(node, principal, target, action):
         _, allowed, stamp = nodes[selected]
         if action is not None and action not in allowed.get(target, ()):
             raise HTTPException(403, "Action is not granted for this target.")
-        actor = principal + ":" + str((generation[0], stamp))
+        # Bound the actor independently of account length. The transport
+        # authenticates this opaque binding with its process-local key.
+        actor = hashlib.sha256(
+            protocol.encode([principal, generation[0], stamp])
+        ).hexdigest()
         return selected, actor, allowed
 
 
 @contextmanager
-def _session(node, principal, *, target=None, action=None, applying=False):
+def _session(node, caller, *, target=None, action=None, applying=False):
+    principal, credentials = caller
     with _translate():
         # Release the configuration lease before a bounded remote wait. One
         # offline peer cannot hold up local management or other services.
@@ -121,7 +132,9 @@ def _session(node, principal, *, target=None, action=None, applying=False):
             # Withhold stale results if the operator changed access in flight.
             # An accepted mutation cannot safely be described as a denial.
             try:
-                if binding != _binding(node, principal, target, action):
+                if _principal(credentials) != principal or binding != _binding(
+                    node, principal, target, action
+                ):
                     raise AgentError("conflict")
             except (HTTPException, AgentError, OSError, ValueError, BackupStorageError):
                 if applying:
@@ -144,7 +157,8 @@ class ApplyInput(ActionInput):
 
 
 @node_router.get("")
-def list_nodes(principal=Depends(_principal)):
+def list_nodes(caller=Depends(_caller)):
+    principal, _ = caller
     with _translate(), _authorized(principal, write=False) as (access, _, directory):
         nodes = _nodes(directory, access, principal)
         return {
@@ -156,8 +170,8 @@ def list_nodes(principal=Depends(_principal)):
 
 
 @node_router.get("/{node}")
-def discover(node: str, principal=Depends(_principal)):
-    with _session(node, principal) as (agent, _, allowed):
+def discover(node: str, caller=Depends(_caller)):
+    with _session(node, caller) as (agent, _, allowed):
         data = agent.inventory()
         targets = []
         for target in data["targets"]:
@@ -172,10 +186,10 @@ def discover(node: str, principal=Depends(_principal)):
 
 
 @node_router.post("/{node}/read")
-def read(node: str, body: ActionInput, principal=Depends(_principal)):
+def read(node: str, body: ActionInput, caller=Depends(_caller)):
     if body.action not in protocol.READ:
         raise HTTPException(422, "Choose an observation.")
-    with _session(node, principal, target=body.target, action=body.action) as (
+    with _session(node, caller, target=body.target, action=body.action) as (
         agent,
         _,
         _,
@@ -183,28 +197,42 @@ def read(node: str, body: ActionInput, principal=Depends(_principal)):
         return agent.read(body.target, body.action)
 
 
+def _update_options(body, allowed):
+    # Host policy must independently grant rollback. Older clients never
+    # receive the optional keyword; the browser cannot supply it.
+    if (
+        body.action == "update"
+        and "rollback" in allowed.get(body.target, ())
+        and getattr(protocol, "SUPPORTS_CONDITIONAL_ROLLBACK", False) is True
+    ):
+        return {"allow_rollback": True}
+    return {}
+
+
 @node_router.post("/{node}/preview")
-def preview(node: str, body: ActionInput, principal=Depends(_principal)):
+def preview(node: str, body: ActionInput, caller=Depends(_caller)):
     if body.action not in protocol.CHANGE:
         raise HTTPException(422, "Choose a supported operation.")
-    with _session(node, principal, target=body.target, action=body.action) as (
+    with _session(node, caller, target=body.target, action=body.action) as (
         agent,
         actor,
-        _,
+        allowed,
     ):
-        return agent.preview(body.target, body.action, actor)
+        return agent.preview(
+            body.target, body.action, actor, **_update_options(body, allowed)
+        )
 
 
 @node_router.post("/{node}/apply")
-def apply(node: str, body: ApplyInput, principal=Depends(_principal)):
+def apply(node: str, body: ApplyInput, caller=Depends(_caller)):
     if body.action not in protocol.CHANGE or body.consent is not True:
         raise HTTPException(422, "Explicit confirmation is required.")
     with _session(
-        node, principal, target=body.target, action=body.action, applying=True
+        node, caller, target=body.target, action=body.action, applying=True
     ) as (
         agent,
         actor,
-        _,
+        allowed,
     ):
         return agent.apply(
             body.target,
@@ -213,4 +241,5 @@ def apply(node: str, body: ApplyInput, principal=Depends(_principal)):
             body.revision,
             body.confirmation,
             consent=True,
+            **_update_options(body, allowed),
         )

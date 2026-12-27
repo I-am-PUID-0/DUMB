@@ -94,7 +94,11 @@ if __name__ == "__main__":
             self.actor = "local:manager"
             self.app = FastAPI()
             self.app.include_router(nodes.node_router, prefix="/nodes")
-            self.app.dependency_overrides[nodes._principal] = lambda: self.actor
+            self.enterContext(
+                patch.object(
+                    nodes, "_principal", side_effect=lambda credentials: self.actor
+                )
+            )
             self.client = AsgiClient(self.app)
             self.probe = {"target": "shared", "action": "probe"}
 
@@ -214,7 +218,7 @@ if __name__ == "__main__":
             with patch("api.api_service.get_logger"):
                 app = create_app()
             app.user_middleware.clear()
-            app.dependency_overrides[nodes._principal] = lambda: self.actor
+
             client = AsgiClient(app)
             prefix = "/process/external-connections/nodes/"
             with patch.object(nodes, "RemoteAgent") as factory:
@@ -240,6 +244,70 @@ if __name__ == "__main__":
                     client.post(prefix + "mappings/apply", json=confirm).json(),
                     {"applied": True},
                 )
+
+        def test_session_revocation_during_a_remote_call(self):
+            for path, body, status in [
+                ("/test/read", {"target": "shared", "action": "visibility"}, 401),
+                ("/test/apply", self.review(), 503),
+            ]:
+                with patch.object(
+                    nodes,
+                    "_principal",
+                    side_effect=[
+                        self.actor,
+                        nodes.HTTPException(401, "Session expired."),
+                    ],
+                ):
+                    result = self.call(path, body, status)
+                    self.assertNotIn("source", result)
+                    if status == 503:
+                        self.assertIn("uncertain", result["detail"])
+
+        def test_update_rollback_consent_is_per_target_and_never_from_browser(self):
+            body = {"target": "media", "action": "update"}
+            confirm = dict(body, revision="a" * 64, confirmation="b" * 64, consent=True)
+            self.call("/test/preview", dict(body, allow_rollback=True), 422)
+            self.call("/test/apply", dict(confirm, allow_rollback=True), 422)
+            with patch.object(nodes, "RemoteAgent") as factory:
+                agent = factory.return_value
+                agent.preview.return_value = {"review": True}
+                agent.apply.return_value = {"applied": True}
+                for support, grant in ((False, True), (True, False), (True, True)):
+                    self.node["targets"] = [
+                        {
+                            "id": "media",
+                            "kind": "docker",
+                            "actions": ["update", "rollback"] if grant else ["update"],
+                        },
+                        {"id": "other", "kind": "docker", "actions": ["rollback"]},
+                    ]
+                    self.save()
+                    with patch.object(
+                        nodes.protocol,
+                        "SUPPORTS_CONDITIONAL_ROLLBACK",
+                        support,
+                        create=True,
+                    ):
+                        self.call("/test/preview", body)
+                        self.call("/test/apply", confirm)
+                    for operation in (agent.preview, agent.apply):
+                        self.assertIs(
+                            operation.call_args.kwargs.get("allow_rollback", False),
+                            support and grant,
+                        )
+
+        def test_long_authorized_names_keep_bounded_distinct_review_bindings(self):
+            actors = ["local:" + "a" * 510 + suffix for suffix in ("x", "y")]
+            write(
+                self.root / "access.json",
+                {"version": 1, "inspect": [], "manage": actors},
+            )
+            self.node["manage"] = actors
+            self.save()
+            self.actor = actors[0]
+            review = self.review()
+            self.actor = actors[1]
+            self.call("/test/apply", review, 409)
 
         def test_peer_withdrawn_before_reply(self):
             from utils import remote_agent
