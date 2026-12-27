@@ -274,6 +274,10 @@ class ExternalRegistry:
                 raise PermissionError
             # Lock the directory, not the file that is replaced on every write.
             fcntl.flock(descriptor, fcntl.LOCK_EX if write else fcntl.LOCK_SH)
+            # A previous replace may be visible despite an interrupted directory
+            # sync. Confirm that state under the same lock before trusting either
+            # a present revision or its absence, including after a restart.
+            os.fsync(descriptor)
             try:
                 rows = _read(descriptor)
             except (InvalidRegistration, TypeError, ValueError, RecursionError):

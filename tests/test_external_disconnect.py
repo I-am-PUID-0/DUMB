@@ -306,3 +306,36 @@ class DisconnectTests(unittest.TestCase):
         self.assertIsNone(error.exception.__context__)
         self.assertFalse(self.credentials.is_current(*self.args))
         self.assertEqual(self.registry.list(), ())
+
+    def test_retry_waits_for_durable_metadata_before_reporting_absence(self):
+        sync = os.fsync
+        replace = os.replace
+        published = False
+        directory = self.metadata.stat()
+        failures = []
+
+        def record(source, target, **kwargs):
+            nonlocal published
+            replace(source, target, **kwargs)
+            if target == "external-instances.json":
+                published = True
+
+        def fail_readback(fd):
+            if published and os.path.samestat(os.fstat(fd), directory):
+                failures.append(True)
+                raise OSError(self.key)
+            sync(fd)
+
+        with (
+            patch("os.replace", side_effect=record),
+            patch("os.fsync", side_effect=fail_readback),
+        ):
+            with self.assertRaises(DisconnectUncertain):
+                self.service.confirm(*self.args, confirmed=True)
+            with self.assertRaises(DisconnectUnavailable):
+                self.restart().confirm(*self.args, confirmed=True)
+            self.assertEqual(len(failures), 2)
+            self.assertFalse(self.credentials.is_current(*self.args))
+        with self.assertRaises(DisconnectNotFound):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.guard.assert_called_once()
