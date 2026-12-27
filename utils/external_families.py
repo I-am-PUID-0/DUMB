@@ -25,7 +25,7 @@ FAMILIES = ARR_ACTIVITY + (
 _LIMITS = {"response_limit": 512 * 1024, "json_node_limit": 16000}
 
 
-def _credentials(value):
+def _credentials(value, label):
     try:
         data = json.loads(value)
         if (
@@ -36,6 +36,8 @@ def _credentials(value):
                 for s in data.values()
             )
         ):
+            if data["password"] in label:
+                raise ValueError
             return data
     except (ValueError, TypeError, RecursionError):
         pass
@@ -50,9 +52,7 @@ def form_secret(family, value, label):
     """Use a printable representation for private custody, not encryption."""
     if family != "qbittorrent":
         return value
-    fields = _credentials(value)
-    if fields["password"] in label:
-        raise ValueError("Choose a label without credentials.")
+    fields = _credentials(value, label)
     raw = json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()
     encoded = base64.urlsafe_b64encode(raw).decode()
     if len(encoded) > 8192:
@@ -98,7 +98,8 @@ def _probe(candidate):
 
     if family == "qbittorrent":
         fields = _credentials(
-            base64.b64decode(key, altchars=b"-_", validate=True).decode()
+            base64.b64decode(key, altchars=b"-_", validate=True).decode(),
+            candidate.label,
         )
         login = client.post("/api/v2/auth/login", data=fields, **_LIMITS)
         if login.status_code not in (200, 204) or not any(client.cookies.values()):

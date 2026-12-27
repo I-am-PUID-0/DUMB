@@ -124,6 +124,23 @@ class ExternalIntegrationTests(unittest.TestCase):
     def writes(self):
         return [call for call in self.calls if call[0] != "GET"]
 
+    def test_extended_families_are_not_arr_integration_targets(self):
+        from utils.external_families import ARR_ACTIVITY, FAMILIES
+
+        with patch.object(self.credentials, "use", side_effect=AssertionError):
+            for family in set(FAMILIES) - set(ARR_ACTIVITY):
+                row = self.registry.register(
+                    family, "Private", f"https://{family}.example.org"
+                )
+                ref = EnrollmentReceipt(row.id, row.revision, family)
+                with self.assertRaises(MappingError):
+                    self.links.select(self.access, [ref])
+                with self.assertRaises(MappingError):
+                    self.links.select(self.access, [*self.both, ref])
+            self.assertEqual(
+                self.links.select(self.access, self.both), tuple(self.both)
+            )
+
     def test_selection_does_not_enroll_disconnect_or_infer_local_identity(self):
         saved = self.registry.list()
         self.assertEqual(self.selected, tuple(self.both))

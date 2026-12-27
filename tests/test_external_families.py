@@ -134,6 +134,19 @@ class FamilyTests(TestCase):
                         self.assertIn(b"mode=queue", body)
                         self.assertIn(b"apikey=fixture-key", body)
 
+    def test_saved_login_cannot_expose_password_on_a_label_only_edit(self):
+        key = form_secret(
+            "qbittorrent",
+            json.dumps({"username": "reader", "password": "saved secret"}),
+            "Movies",
+        )
+        candidate = Candidate(
+            "qbittorrent", "Movies saved secret", "http://media.example.org", key, True
+        )
+        with self.assertRaises(EnrollmentError):
+            _inspect(candidate, b"fixture")
+        self.assertEqual(self.calls, [])
+
     def test_qbittorrent_scoped_session_and_logout(self):
         def login():
             return Response(body=b"Ok.", headers=[("Set-Cookie", "SID=temporary")])
