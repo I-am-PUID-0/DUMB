@@ -17,6 +17,7 @@ import stat
 
 from jsonschema import ValidationError, validate
 
+from utils import external_connection_policy
 from utils.backup_storage import _filesystem_coordinate
 from utils.installation_backup_archive import InstallationArchiveError, identity
 from utils.installation_backup_inventory import (
@@ -306,6 +307,7 @@ def _controller_paths(config_path, state_root):
     return [
         config,
         config.with_name(config.name + ".bak"),
+        external_connection_policy.ROOT,
         _path(os.environ.get("DUMB_AUTH_CONFIG_PATH") or "/config/users.json"),
         _path(str(state_root)),
         *(

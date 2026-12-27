@@ -10,6 +10,7 @@ import stat
 import subprocess
 import hashlib
 
+from utils import external_connection_policy
 from utils.installation_backup_codec import compression_kind, estimated_stored_bytes
 
 from utils.backup_storage import mount_records, paths_overlap, require_local_path
@@ -435,6 +436,20 @@ def collect_roots(config, config_path, state_root, storage):
     ):
         raise InstallationArchiveError(
             "Managed persistence overlaps private security state."
+        )
+    # Never archive controller-private enrollment, even through a bind alias.
+    private = external_connection_policy.ROOT
+    if any(private == item or private in item.parents for item in declared_paths) or (
+        os.path.lexists(private)
+        and any(
+            paths_overlap(
+                path, private, first_leaf_object=row["kind"] in {"file", "symlink"}
+            )
+            for path, row in roots.items()
+        )
+    ):
+        raise InstallationArchiveError(
+            "Managed persistence overlaps private external connections."
         )
     for profile_path in profiles:
         for source in sorted(

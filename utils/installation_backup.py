@@ -14,6 +14,7 @@ import threading
 import tempfile
 import time
 
+from utils import external_connection_policy
 from utils.backup_storage import (
     BackupStorageError,
     _directory,
@@ -2556,6 +2557,14 @@ class InstallationBackupManager:
                     not path.is_absolute()
                     or str(path) != os.path.normpath(str(path))
                     or _forbidden(path)
+                    or (
+                        os.path.lexists(external_connection_policy.ROOT)
+                        and paths_overlap(
+                            path,
+                            external_connection_policy.ROOT,
+                            first_leaf_object=root["kind"] in {"file", "symlink"},
+                        )
+                    )
                     or any(
                         not (root["kind"] == "directory" and path == control.parent)
                         and paths_overlap(

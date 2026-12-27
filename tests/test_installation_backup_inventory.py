@@ -99,6 +99,31 @@ class InstallationPersistenceTests(unittest.TestCase):
             ):
                 self.collect()
 
+    def test_controller_only_connections_are_not_backup_sources_or_aliases(self):
+        private = self.root / "connections"
+        private.mkdir(mode=0o700)
+        with patch("utils.external_connection_policy.ROOT", private):
+            roots, _ = self.collect()
+            self.assertNotIn(str(private), {r["path"] for r in roots})
+            alias = self.data / "tautulli"
+            alias.mkdir()
+            mounts = [
+                {"path": "/", "device": "fixture", "root": "/"},
+                {
+                    "path": str(alias),
+                    "device": "fixture",
+                    "root": str(private / "credentials"),
+                },
+            ]
+            with (
+                patch("utils.backup_storage.mount_records", return_value=mounts),
+                self.assertRaisesRegex(InstallationArchiveError, "private external"),
+            ):
+                self.collect()
+            self.config["plex"]["config_dir"] = str(private)
+            with self.assertRaisesRegex(InstallationArchiveError, "private external"):
+                self.collect()
+
     def test_controller_logs_are_retained_outside_cold_archive(self):
         logs = self.config_root / "log"
         logs.mkdir()

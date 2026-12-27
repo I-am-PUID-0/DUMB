@@ -24,6 +24,7 @@ from utils.dependencies import (
 )
 from api.routers.process import process_router
 from api.routers.security import security_router, start_monitor
+from api.routers.external_connections import external_connections_router
 from utils.security_audit import audit_request
 from api.routers.cleanuparr import cleanuparr_router
 from api.routers.infinidysk_v2 import infinidysk_v2_router
@@ -281,6 +282,11 @@ def create_app() -> FastAPI:
 
         return await audit_request(request, admitted)
 
+    app.include_router(
+        external_connections_router,
+        prefix="/process/external-connections",
+        tags=["External connections"],
+    )
     app.include_router(security_router, prefix="/security", tags=["Security"])
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])

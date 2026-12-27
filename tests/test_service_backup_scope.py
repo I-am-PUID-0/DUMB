@@ -549,6 +549,32 @@ class ServiceBackupScopeTests(ServiceBackupFixture):
             with self.assertRaisesRegex(ServiceBackupScopeError, "nested mount"):
                 self.scope()
 
+    def test_external_connection_storage_is_protected_in_both_directions(self):
+        private = self.root / "controller-private"
+        credentials = private / "credentials"
+        credentials.mkdir(parents=True)
+        records = [
+            {"path": "/", "device": "0:1", "root": "/"},
+            {"path": str(private), "device": "0:42", "root": "/private"},
+            {"path": str(self.first), "device": "0:42", "root": "/private/credentials"},
+        ]
+        with patch("utils.external_connection_policy.ROOT", private):
+            # A disjoint service remains eligible.
+            self.assertIn(str(self.first), self.paths())
+            for target in (self.first, credentials):
+                self.first_config()["config_dir"] = str(target)
+                for hints in ([], [{"path": str(target), "kind": "directory"}]):
+                    with (
+                        self.subTest(alias=target == self.first, restore=bool(hints)),
+                        patch(
+                            "utils.backup_storage.mount_records", return_value=records
+                        ),
+                        self.assertRaisesRegex(
+                            ServiceBackupScopeError, "DUMB configuration"
+                        ),
+                    ):
+                        self.scope(restore_roots=hints)
+
     def test_bind_mount_alias_cannot_hide_an_unselected_owner(self):
         self.config["other"]["config_dir"] = str(self.second)
         records = [
