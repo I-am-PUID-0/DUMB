@@ -634,7 +634,11 @@ class Collector:
 
     def collect(self, sections, config, managed, previous):
         coverage = {}
-        result = {"coverage": coverage}
+        # Inherent limits (e.g. owned sockets only) differ from losing a
+        # sample to a read error or budget. Only the latter blocks comparison
+        # against earlier observations within the same scope.
+        complete = {}
+        result = {"coverage": coverage, "_complete": complete}
         inventory = Inventory(config, managed)
         guest = getattr(inventory, "lxc_guest", False)
         if guest:
@@ -672,15 +676,24 @@ class Collector:
                 ):
                     self._recheck = True
                 result["processes"] = processes
+                complete["processes"] = getattr(
+                    inventory, "complete", not inventory.partial
+                )
                 coverage["processes"] = _coverage(inventory.partial)
             if "files" in sections:
                 result["files"] = inventory.files(sensitive)
+                complete["files"] = getattr(
+                    inventory, "complete", not inventory.partial
+                )
                 coverage["files"] = _coverage(
                     inventory.partial | {"sampled descriptors, not reads"}
                 )
             if "network" in sections:
                 result["network"] = inventory.network(
                     config.get("_listeners_only", False)
+                )
+                complete["network"] = getattr(
+                    inventory, "complete", not inventory.partial
                 )
                 coverage["network"] = _coverage(
                     inventory.partial
@@ -699,6 +712,7 @@ class Collector:
             self._reject_guest_batch()
         for section in sections:
             if len(result[section]) > MAX_ROWS:
+                complete[section] = False
                 result[section] = result[section][:MAX_ROWS]
                 coverage[section] = (
                     f"Partial: truncated at {MAX_ROWS} rows; " + coverage[section]
