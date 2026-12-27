@@ -245,6 +245,45 @@ if __name__ == "__main__":
                     {"applied": True},
                 )
 
+        def test_a_stalled_node_cannot_consume_unrelated_exchange_capacity(self):
+            from contextlib import ExitStack
+
+            write(
+                self.root / "nodes.json",
+                {
+                    "version": 1,
+                    "nodes": [self.node]
+                    + [
+                        dict(self.node, id=name) for name in ("slow", "second", "third")
+                    ],
+                },
+            )
+            manager = self.actor
+            with ExitStack() as pending:
+                # Hold real, authorized exchanges open at the network boundary.
+                for _ in range(2):
+                    pending.enter_context(nodes._session("slow", (manager, None)))
+                self.call("/slow", status=429)
+                self.assertEqual(self.call("/test")["targets"], [self.target])
+                for _ in range(2):
+                    pending.enter_context(nodes._session("second", (manager, None)))
+                self.call("/test", status=429)
+                self.actor = "local:reader"
+                self.call("/slow", status=429)
+                self.call("/test")
+                with ExitStack() as other:
+                    for _ in range(2):
+                        other.enter_context(nodes._session("third", (self.actor, None)))
+                    self.call("/test", status=429)
+                    self.assertEqual(len(self.call()["nodes"]), 4)
+                self.call("/test")
+                self.actor = manager
+
+            # A failed exchange must also release its reservation.
+            for _ in range(3):
+                self.call("/slow", status=403)
+            self.call("/test")
+
         def test_session_revocation_during_a_remote_call(self):
             for path, body, status in [
                 ("/test/read", {"target": "shared", "action": "visibility"}, 401),

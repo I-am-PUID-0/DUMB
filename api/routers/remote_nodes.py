@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from contextlib import contextmanager
-from threading import BoundedSemaphore
+from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
@@ -21,7 +21,8 @@ from utils.backup_storage import BackupStorageError
 from utils.remote_agent import AgentError, RemoteAgent
 
 node_router = APIRouter(route_class=PrivateRoute)
-_slots = BoundedSemaphore(6)
+_admission = Lock()
+_exchanges: list[tuple[str, str]] = []
 _ACTIONS = protocol.READ | protocol.CHANGE
 _ERRORS = {
     "unauthorized": (403, "Check the paired identity and action grants."),
@@ -117,6 +118,26 @@ def _binding(node, principal, target, action):
 
 
 @contextmanager
+def _exchange_slot(node, principal):
+    # Keep the process-wide bound, but reserve room for other peers and
+    # operators. Never wait for network I/O while holding the admission lock.
+    slot = (node, principal)
+    with _admission:
+        if (
+            len(_exchanges) >= 6
+            or sum(peer == node for peer, _ in _exchanges) >= 2
+            or sum(actor == principal for _, actor in _exchanges) >= 4
+        ):
+            raise HTTPException(429, "Remote work is busy.")
+        _exchanges.append(slot)
+    try:
+        yield
+    finally:
+        with _admission:
+            _exchanges.remove(slot)
+
+
+@contextmanager
 def _session(node, caller, *, target=None, action=None, applying=False):
     principal, credentials = caller
     with _translate():
@@ -125,9 +146,7 @@ def _session(node, caller, *, target=None, action=None, applying=False):
         binding = _binding(node, principal, target, action)
         selected, actor, allowed = binding
         agent = RemoteAgent(policy.ROOT / "nodes" / selected, expected_node=selected)
-        if not _slots.acquire(blocking=False):
-            raise HTTPException(429, "Remote work is busy.")
-        try:
+        with _exchange_slot(selected, principal):
             yield agent, actor, allowed
             # Withhold stale results if the operator changed access in flight.
             # An accepted mutation cannot safely be described as a denial.
@@ -140,8 +159,6 @@ def _session(node, caller, *, target=None, action=None, applying=False):
                 if applying:
                     raise AgentError("uncertain") from None
                 raise
-        finally:
-            _slots.release()
 
 
 class ActionInput(BaseModel):
