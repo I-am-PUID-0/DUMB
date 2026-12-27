@@ -8,8 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from tests.support.managed_config_runtime import config_loader
 from api.routers import config as editor
-from utils import config_loader, setup, traefik_setup
+from utils import setup, traefik_setup
 from utils.auth_config import AuthConfigManager
 from utils.arr_postgres import apply_arr_postgres_config
 
@@ -75,6 +76,18 @@ class ManagedWriters(unittest.TestCase):
             arr_postgres_database_names("radarr", "Default", selected),
             ("custom-main", "custom-log"),
         )
+        original_open = os.open
+
+        def vanish(name, flags, *args, **kwargs):
+            if name == real.name:
+                raise FileNotFoundError
+            return original_open(name, flags, *args, **kwargs)
+
+        with (
+            patch.object(os, "open", side_effect=vanish),
+            self.assertRaises(ArrConfigurationUnavailable),
+        ):
+            service_databases(cfg, "radarr", "Default")
         alias = self.root / "alias.xml"
         alias.symlink_to(real)
         competing = {

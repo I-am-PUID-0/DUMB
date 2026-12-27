@@ -200,12 +200,17 @@ def read_config(path):
         info = _snapshot(parent, path.name)
         if info is None:
             raise FileNotFoundError(path)
-        with os.fdopen(_open(parent, path.name, info, os.O_RDONLY), "rb") as handle:
-            data = handle.read(_LIMIT + 1)
-            _unchanged(parent, path.name, info)
-            if len(data) != info.st_size:
-                raise OSError("Incomplete configuration read.")
-            return data
+        try:
+            with os.fdopen(_open(parent, path.name, info, os.O_RDONLY), "rb") as handle:
+                data = handle.read(_LIMIT + 1)
+                _unchanged(parent, path.name, info)
+                if len(data) != info.st_size:
+                    raise OSError("Incomplete configuration read.")
+                return data
+        except FileNotFoundError:
+            # Only initial absence is first use. A vanished inspected target
+            # must not silently select default databases or seed new settings.
+            raise PermissionError("Configuration disappeared while reading.") from None
 
 
 def _service_access(info, owner, mode):

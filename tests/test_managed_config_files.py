@@ -72,14 +72,12 @@ class ManagedConfigurationTests(unittest.TestCase):
         self.assertEqual(list(self.root.iterdir()), [self.path])
 
     def test_invalid_auth_does_not_prevent_public_health_or_expose_manage_routes(self):
-        auth = self.root / "malformed.json"
-        auth.write_text("{")
-        auth.chmod(0o600)
         script = """
-from pathlib import Path
 from unittest.mock import patch,Mock
-import os
 import json
+from tests.support.managed_config_runtime import auth as path
+path.write_text("{")
+path.chmod(0o600)
 from api.api_service import create_app
 from tests.test_notice_preferences_api import AsgiClient
 from utils import dependencies
@@ -88,11 +86,10 @@ with patch("api.api_service.get_logger",return_value=Mock()):
     client=AsgiClient(create_app())
 with patch("api.routers.health.subprocess.run",return_value=Mock(returncode=0)):
     assert client.get("/health").status_code==200
-for path in ("/auth/status","/process/capabilities","/auth/users"):
-    response=client.get(path)
-    assert response.status_code==503, (path,response.status_code)
+for route in ("/auth/status","/process/capabilities","/auth/users"):
+    response=client.get(route)
+    assert response.status_code==503, (route,response.status_code)
     assert "Authentication storage unavailable" in response.text
-path=Path(os.environ["DUMB_AUTH_CONFIG_PATH"])
 assert path.read_text()=="{"
 path.write_text(json.dumps({"enabled":True,"users":[]}))
 assert client.get("/auth/status").json()["enabled"]
@@ -100,11 +97,6 @@ assert client.get("/process/capabilities").status_code==401
 """
         result = subprocess.run(
             [sys.executable, "-B", "-c", script],
-            env={
-                **os.environ,
-                "DUMB_AUTH_CONFIG_PATH": str(auth),
-                "DUMB_LOG_DIR": str(self.root / "logs"),
-            },
             cwd=Path(__file__).resolve().parents[1],
             timeout=60,
             text=True,
@@ -305,11 +297,6 @@ assert client.get("/process/capabilities").status_code==401
                 "-v",
                 "tests.support.managed_config_cases",
             ],
-            env={
-                **os.environ,
-                "DUMB_AUTH_CONFIG_PATH": str(self.root / "users.json"),
-                "DUMB_LOG_DIR": str(self.root / "logs"),
-            },
             cwd=Path(__file__).resolve().parents[1],
             timeout=75,
             capture_output=True,
