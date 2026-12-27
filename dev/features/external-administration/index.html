@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.46">
+    <meta name="dumb-docs-package-version" content="1.27.47">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9f82054e248b6a4eff222c6fe33654b5cd809870">
-    <meta name="dumb-docs-release-tag" content="1.27.46">
+    <meta name="dumb-docs-build-commit" content="505c834ed32d4381fc6a9c92bbb227fad61619c3">
+    <meta name="dumb-docs-release-tag" content="1.27.47">
   
 
     
@@ -6680,6 +6680,7 @@
 </ol>
 <p><strong>Unknown</strong> does not mean success. The same device or mount does not prove hard links work. These checks use an isolated worker as the host-approved account in DUMB's mount namespace. They do not establish access by an external service, playback or successful import.</p>
 <p>If a write check times out or cleanup is incomplete, wait for the worker to exit. Inspect the two selected directories on the original mounts for matching <code>.dumb-check-&lt;32hex&gt;0</code> and <code>.dumb-check-&lt;32hex&gt;1</code> directories. Identify only the temporary <code>marker</code>, <code>probe-hard</code> and <code>probe-soft</code> entries that belong to that check. Never follow replacement links or delete recursively. If you cannot establish ownership, stop and investigate locally.</p>
+<p>For manual cleanup, confirm that all previous check workers have exited. Remove only identified test entries and their empty scratch directories. <strong>Sync both selected parent directories successfully</strong>, even if no remnants were visible. Use the <a href="../remote-agents/#recover-an-interrupted-storage-probe">two-directory sync example</a> with the controller's actual roots. On failure preserve the evidence, leave the warning in place and resolve the storage problem before another check. These controller diagnostics do not use an agent receipt.</p>
 <p>After verifying cleanup, select <strong>I verified cleanup on the controller</strong> and <strong>Acknowledge cleanup</strong> if prompted. This clears a warning in the current dashboard tab only. It does not remove files, stop workers or prove cleanup on another host.</p>
 <h2 id="recover-a-previous-document">Recover a previous document<a class="headerlink" href="#recover-a-previous-document" title="Permanent link">&para;</a></h2>
 <p>A save retains the prior document as <code>access.previous.json</code> or <code>storage.previous.json</code> in the private directory. The first storage save records an empty inventory if none existed. This is a single previous copy, not a history or a backup of credentials.</p>
@@ -6771,11 +6772,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.46</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.46">Release notes</a>
+              <span>Documentation release 1.27.47</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.47">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9f82054e248b6a4eff222c6fe33654b5cd809870" title="Documentation source commit 9f82054e248b6a4eff222c6fe33654b5cd809870">Source 9f82054e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;505c834ed32d4381fc6a9c92bbb227fad61619c3" title="Documentation source commit 505c834ed32d4381fc6a9c92bbb227fad61619c3">Source 505c834e</a>
             
             
           </div>

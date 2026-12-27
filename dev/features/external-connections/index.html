@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.46">
+    <meta name="dumb-docs-package-version" content="1.27.47">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9f82054e248b6a4eff222c6fe33654b5cd809870">
-    <meta name="dumb-docs-release-tag" content="1.27.46">
+    <meta name="dumb-docs-build-commit" content="505c834ed32d4381fc6a9c92bbb227fad61619c3">
+    <meta name="dumb-docs-release-tag" content="1.27.47">
   
 
     
@@ -6859,6 +6859,8 @@
 <li>Stop the controller before making a private-directory backup. Protect the complete copy as sensitive data. Never merge the two registry files or restore stale key files over current credentials.</li>
 <li>Check whether the older version supports the policy fields in use before starting it. Preserve your reviewed configuration separately. If you already downgraded and need to retire a connection, return to a compatible version first. Do not delete individual registry rows or keys by hand.</li>
 </ol>
+<h3 id="if-connections-are-unavailable-after-upgrading-again">If connections are unavailable after upgrading again<a class="headerlink" href="#if-connections-are-unavailable-after-upgrading-again" title="Permanent link">&para;</a></h3>
+<p>If you skipped the disconnect step, an older controller may have added a destination already recorded in the other registry or pushed the combined total above 32. The newer controller refuses to use an inconsistent inventory. Stop it and preserve a private backup of the entire connection directory. If you can identify the conflicting or excess entries, run the older controller alone and use <strong>Disconnect</strong> only on those entries it added. Stop it, return to the compatible version and verify <strong>Saved connections</strong>. If you cannot establish which entries were added, keep the evidence and investigate before proceeding. Never edit registry or credential files by hand.</p>
 <h2 id="view-queue-and-library-activity">View queue and library activity<a class="headerlink" href="#view-queue-and-library-activity" title="Permanent link">&para;</a></h2>
 <p>In <strong>Saved connections</strong>, choose <strong>View activity</strong> beside the intended server. DUMB checks that connection and shows a read-only summary. It does not open the remote web interface or start background monitoring.</p>
 <ul>
@@ -7042,11 +7044,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.46</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.46">Release notes</a>
+              <span>Documentation release 1.27.47</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.47">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9f82054e248b6a4eff222c6fe33654b5cd809870" title="Documentation source commit 9f82054e248b6a4eff222c6fe33654b5cd809870">Source 9f82054e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;505c834ed32d4381fc6a9c92bbb227fad61619c3" title="Documentation source commit 505c834ed32d4381fc6a9c92bbb227fad61619c3">Source 505c834e</a>
             
             
           </div>

@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.46">
+    <meta name="dumb-docs-package-version" content="1.27.47">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="9f82054e248b6a4eff222c6fe33654b5cd809870">
-    <meta name="dumb-docs-release-tag" content="1.27.46">
+    <meta name="dumb-docs-build-commit" content="505c834ed32d4381fc6a9c92bbb227fad61619c3">
+    <meta name="dumb-docs-release-tag" content="1.27.47">
   
 
     
@@ -6689,6 +6689,7 @@
 <p class="admonition-title">A lost response does not mean the operation failed</p>
 <p>Do not retry an interrupted change automatically. Check the host, actual container identity, service state and any pending recovery first. Select <strong>Reload agents</strong> and repeat the review only after deciding a new operation is appropriate.</p>
 </div>
+<p>If the dashboard reports an uncertain change or incomplete cleanup, inspect the affected host and <a href="#recover-an-interrupted-storage-probe">recover any interrupted probe</a> first. When prompted, select <strong>I checked the affected target and any temporary files</strong>, then <strong>Acknowledge inspection</strong>. This only clears the warning for the current tab. It does not stop workers, remove receipts or override the agent's checks.</p>
 <h2 id="pair-a-host">Pair a host<a class="headerlink" href="#pair-a-host" title="Permanent link">&para;</a></h2>
 <p>This is an opt-in operator task. Start with storage visibility or a single status-only Docker target. Use a trusted network and restrict the agent listener to the DUMB controller. Do not publish the listener through a public route.</p>
 <ol>
@@ -6754,11 +6755,23 @@
 </code></pre></div>
 <p>Use <strong>Read targets → Visibility</strong> to check the two directories. This tests the agent's account and mount namespace, not a container's access to the same paths. To allow a temporary write and link test, add <code>probe</code> to this target's actions on <strong>both</strong> sides. Choose <strong>Review probe</strong> and approve only when temporary files are acceptable. Check the cleanup result. If cleanup is uncertain, inspect the exact locations before another test. No probe proves an automatic import.</p>
 <h3 id="recover-an-interrupted-storage-probe">Recover an interrupted storage probe<a class="headerlink" href="#recover-an-interrupted-storage-probe" title="Permanent link">&para;</a></h3>
-<p>A write probe records its exact location IDs, roots and temporary directory names in a private <code>probe-&lt;32hex&gt;.json</code> receipt on the agent. A retained receipt blocks overlapping work. If the probe times out, the agent crashes or cleanup is incomplete:</p>
+<p>A write probe records its exact location IDs, roots and scratch names in a private <code>probe-&lt;32hex&gt;.json</code> receipt on the agent. A timeout, crash or incomplete cleanup can leave this receipt behind. <strong>A directory that looks empty is not proof that the removal will survive a power loss.</strong></p>
+<p>Any retained receipt or occupied probe slot blocks <strong>all new write probes</strong>, even for another location. There are four worker slots. Never delete or replace the private <code>worker-0.lock</code> through <code>worker-3.lock</code> files to bypass a busy slot. A read-only <strong>Visibility</strong> check can still run in an available slot if the agent can verify that the opened directories are independent of pending work, including after a restart. A different name or path alone is not enough.</p>
 <ol>
-<li>Stop the agent and confirm the probe worker has exited. Check the receipt on the agent host and verify the original mounts are still present. A familiar path on a different mount is not the same target.</li>
-<li>Identify the two exact <code>.dumb-check-&lt;32hex&gt;0</code> and <code>.dumb-check-&lt;32hex&gt;1</code> directories from the receipt. Inspect their ownership and contents, including any <code>marker</code>, <code>probe-hard</code> and <code>probe-soft</code> entries. Do not follow a replacement link, trust a name alone or recursively delete a directory. If identity is uncertain, preserve the receipt and investigate locally.</li>
-<li>Remove only confirmed test remnants, then the two empty test directories. Remove the matching receipt only after both directories are gone. Restart the agent and check <strong>Visibility</strong> before reviewing another write probe.</li>
+<li>Stop the agent and confirm <strong>all previous probe workers have exited</strong>. A timeout or kill request alone is not confirmation. Keep the agent stopped throughout recovery. Preserve a separate private copy of the receipt and the original mount information before making changes.</li>
+<li>Verify both original mounts and the identities of the source and destination directories. If either is uncertain, leave the receipt and all files intact and investigate locally. Identify the exact <code>.dumb-check-&lt;32hex&gt;0</code> and <code>.dumb-check-&lt;32hex&gt;1</code> directories from the receipt. Remove only confirmed test remnants (<code>marker</code>, <code>probe-hard</code> and <code>probe-soft</code>) and then the two empty scratch directories. Never follow a replacement link, rely on a name alone or delete recursively.</li>
+<li>
+<p>Confirm both scratch directories are absent. <strong>Sync both original parent directories, even if the scratch directories were already gone.</strong> On Linux with GNU Coreutils, substitute the two verified roots from the receipt in this example:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>sync<span class="w"> </span>--<span class="w"> </span>/srv/downloads/complete<span class="w"> </span>/srv/media/movies
+</code></pre></div>
+<p>If either sync fails or cannot be verified, <strong>leave the receipt in place</strong>. Do not restart the agent or clear the warning. Resolve the storage problem first.
+4. Only after both syncs succeed, remove the single matching receipt from the agent's private directory. <strong>Sync the agent directory after removing the receipt</strong>; substitute your actual private directory:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>sync<span class="w"> </span>--<span class="w"> </span>/var/lib/dumb-agent
+</code></pre></div>
+</li>
+<li>
+<p>If that final sync fails, the receipt removal is uncertain. Keep the private evidence and agent stopped until you have verified the receipt state and successfully synced the directory. If any identity is uncertain, stop and investigate locally. Otherwise restart the agent, check <strong>Visibility</strong> and review any new write separately.</p>
+</li>
 </ol>
 <h2 id="allow-a-docker-target">Allow a Docker target<a class="headerlink" href="#allow-a-docker-target" title="Permanent link">&para;</a></h2>
 <div class="admonition warning">
@@ -6766,36 +6779,36 @@
 <p>Only the agent performing Docker operations needs access to the local Docker daemon. Protect that account and its configuration as privileged. Never expose the socket to the dashboard or a network listener. If you only need storage checks, keep the storage-only listener and omit Docker targets.</p>
 </div>
 <p>Install Docker on the agent host. The agent uses <code>/usr/bin/docker</code> with the local Unix socket <code>/var/run/docker.sock</code>. Managed deployment also needs the Docker Compose v2 plugin. Add this target to the agent's <code>grants.json</code> and to the matching controller node's <code>targets</code> list, retaining any other targets:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"docker"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"status"</span><span class="p">,</span><span class="w"> </span><span class="s2">"adopt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"logs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"metrics"</span><span class="p">,</span><span class="w"> </span><span class="s2">"start"</span><span class="p">,</span><span class="w"> </span><span class="s2">"stop"</span><span class="p">,</span><span class="w"> </span><span class="s2">"restart"</span><span class="p">]}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span><span class="nt">"id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"docker"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"status"</span><span class="p">,</span><span class="w"> </span><span class="s2">"adopt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"logs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"metrics"</span><span class="p">,</span><span class="w"> </span><span class="s2">"start"</span><span class="p">,</span><span class="w"> </span><span class="s2">"stop"</span><span class="p">,</span><span class="w"> </span><span class="s2">"restart"</span><span class="p">]}</span>
 </code></pre></div>
 <p>For an existing standalone container, create <code>docker-movies.json</code> on the agent. Replace the example container name:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">}</span>
 </code></pre></div>
 <p>For an existing Compose service, specify its exact project and service as well:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">,</span><span class="w"> </span><span class="nt">"compose"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"project"</span><span class="p">:</span><span class="w"> </span><span class="s2">"media"</span><span class="p">,</span><span class="w"> </span><span class="nt">"service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"radarr"</span><span class="p">}}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"movies"</span><span class="p">,</span><span class="w"> </span><span class="nt">"compose"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"project"</span><span class="p">:</span><span class="w"> </span><span class="s2">"media"</span><span class="p">,</span><span class="w"> </span><span class="nt">"service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"radarr"</span><span class="p">}}</span>
 </code></pre></div>
 <p>Run the Docker-enabled listener <strong>instead of</strong> the storage-only listener:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>python3<span class="w"> </span>-m<span class="w"> </span>utils.remote_docker<span class="w"> </span>/var/lib/dumb-agent
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>python3<span class="w"> </span>-m<span class="w"> </span>utils.remote_docker<span class="w"> </span>/var/lib/dumb-agent
 </code></pre></div>
 <p>Check <strong>Status</strong>, confirm the container and Compose identity on the host, then choose <strong>Review adopt</strong>. Approval binds the target to that container's immutable ID in <code>adopted-movies.json</code>. Keep this state private. If another tool replaces the container, stop and reconcile the identity on the host. A reused name is not proof it is the same container.</p>
 <p>Adoption does not transfer deployment ownership. Continue to update an externally managed Compose project with its existing tools.</p>
 <h2 id="deploy-and-update-a-dedicated-compose-service">Deploy and update a dedicated Compose service<a class="headerlink" href="#deploy-and-update-a-dedicated-compose-service" title="Permanent link">&para;</a></h2>
 <p>For a <strong>new</strong>, agent-managed service, reserve an unused container name and a dedicated, empty, single-service Compose project. Use a separate target, for example <code>worker</code>. Grant <code>status</code>, <code>deploy</code> and only the lifecycle and recovery actions you need in both target lists. Do not use <code>adopt</code> for this path.</p>
 <p>Create <code>docker-worker.json</code> on the agent. Replace the placeholder below with a real, locally cached image digest and choose a non-root numeric UID and GID appropriate for that image. The agent never pulls or builds images.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="p">{</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">  </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">  </span><span class="nt">"compose"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">    </span><span class="nt">"project"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">    </span><span class="nt">"service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">    </span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="w">      </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="s2">"registry.example.org/media@sha256:&lt;64 lowercase hexadecimal digits&gt;"</span><span class="p">,</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="w">      </span><span class="nt">"user"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1000:1000"</span><span class="p">,</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="w">      </span><span class="nt">"network"</span><span class="p">:</span><span class="w"> </span><span class="s2">"none"</span><span class="p">,</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="w">      </span><span class="nt">"restart"</span><span class="p">:</span><span class="w"> </span><span class="s2">"no"</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="w">    </span><span class="p">}</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="w">  </span><span class="p">}</span>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span><span class="nt">"container"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span><span class="nt">"compose"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">    </span><span class="nt">"project"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">    </span><span class="nt">"service"</span><span class="p">:</span><span class="w"> </span><span class="s2">"worker"</span><span class="p">,</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="w">    </span><span class="nt">"current"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="w">      </span><span class="nt">"image"</span><span class="p">:</span><span class="w"> </span><span class="s2">"registry.example.org/media@sha256:&lt;64 lowercase hexadecimal digits&gt;"</span><span class="p">,</span>
+<a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="w">      </span><span class="nt">"user"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1000:1000"</span><span class="p">,</span>
+<a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="w">      </span><span class="nt">"network"</span><span class="p">:</span><span class="w"> </span><span class="s2">"none"</span><span class="p">,</span>
+<a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a><span class="w">      </span><span class="nt">"restart"</span><span class="p">:</span><span class="w"> </span><span class="s2">"no"</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="w">    </span><span class="p">}</span>
+<a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="w">  </span><span class="p">}</span>
+<a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a><span class="p">}</span>
 </code></pre></div>
 <p>The container has a read-only root, dropped capabilities, no new privileges, a 256-process limit and temporary <code>/tmp</code> and <code>/run</code> filesystems. Check that the image supports these restrictions. Optional fields inside <code>current</code>:</p>
 <table>
@@ -6923,11 +6936,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.46</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.46">Release notes</a>
+              <span>Documentation release 1.27.47</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.47">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9f82054e248b6a4eff222c6fe33654b5cd809870" title="Documentation source commit 9f82054e248b6a4eff222c6fe33654b5cd809870">Source 9f82054e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;505c834ed32d4381fc6a9c92bbb227fad61619c3" title="Documentation source commit 505c834ed32d4381fc6a9c92bbb227fad61619c3">Source 505c834e</a>
             
             
           </div>
