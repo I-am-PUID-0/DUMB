@@ -1,6 +1,8 @@
 """Watchdog decisions against a fake clock and controlled local probes."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -77,20 +79,69 @@ class PressureTests(TestCase):
         queue = RestartQueue()
         queue._waiting = {"client": ("client", {"db"}), "store": ("db", set())}
         self.assertEqual(queue._first(), "store")
-        queue._preparing["provider"] = "db"
-        self.assertEqual(queue._first(), "store")
+        queue._preparing.add("store")
+        self.assertIsNone(queue._first())
         queue._preparing.clear()
         queue._waiting["store"][1].add("client")
         self.assertEqual(queue._first(), "client")
-        queue._waiting.pop("store")
-        queue._preparing["store"] = "db"
-        self.assertIsNone(queue._first())
-        queue._preparing.clear()
         queue._waiting.clear()
         with patch("utils.restart_queue.time.monotonic", return_value=100):
             queue.run("store", "db", set(), lambda: True, lambda _: queue._busy)
             self.assertEqual(queue._next, 105)
             self.assertFalse(queue._busy)
+
+    def test_late_provider_wins_unless_it_creates_a_cycle(self):
+        for cycle in (False, True):
+            with (
+                self.subTest(cycle=cycle),
+                ThreadPoolExecutor(max_workers=2) as workers,
+            ):
+                queue = RestartQueue()
+                entered, release = Event(), Event()
+                order = []
+
+                def consumer_probe():
+                    entered.set()
+                    if not release.wait(3):
+                        raise AssertionError("consumer probe never released")
+                    return "client"
+
+                consumer = workers.submit(
+                    queue.run, "client", "client", {"db"}, consumer_probe, order.append
+                )
+                self.assertTrue(entered.wait(3))
+
+                def provider_probe():
+                    with queue._changed:
+                        self.assertTrue(
+                            queue._changed.wait_for(
+                                lambda: "client" not in queue._preparing, timeout=3
+                            )
+                        )
+                    return "store"
+
+                provider = workers.submit(
+                    queue.run,
+                    "store",
+                    "db",
+                    {"client"} if cycle else set(),
+                    provider_probe,
+                    order.append,
+                )
+                with queue._changed:
+                    self.assertTrue(
+                        queue._changed.wait_for(
+                            lambda: "store" in queue._waiting, timeout=3
+                        )
+                    )
+                release.set()
+                consumer.result(timeout=5)
+                provider.result(timeout=5)
+                self.assertEqual(
+                    order, ["client", "store"] if cycle else ["store", "client"]
+                )
+                self.assertFalse(queue._waiting)
+                self.assertFalse(queue._preparing)
 
     def test_crash_can_recover_during_probe_and_invalidate_its_failure(self):
         queue = RestartQueue()
@@ -251,6 +302,44 @@ class WatchdogTests(TestCase):
         self.handler.stop_process.assert_not_called()
         self.handler.start_process.assert_not_called()
 
+    def test_exhausted_budget_settles_failed_replacement_only_once(self):
+        self.policy.update(max_restarts=1)
+        self.state.update(
+            awaiting_recovery=True, restart_attempts=1, recent_attempts=[100]
+        )
+        with (
+            patch("utils.processes.time.time", return_value=120),
+            patch("utils.processes.threading.Thread") as thread,
+        ):
+            for _ in range(2):
+                self.assertFalse(self.observe())
+                self.assertTrue(self.observe())
+                self.handler._maybe_schedule_restart(
+                    "Example", "not ready", expected=self.child
+                )
+            thread.assert_not_called()
+        self.assertFalse(self.state["awaiting_recovery"])
+        self.assertEqual(self.state["restart_failures"], 1)
+        self.assertEqual(self.state["restart_attempts"], 1)
+        self.assertEqual(self.state["recent_attempts"], [100])
+        self.assertEqual(self.state["last_failure_reason"], "not ready")
+        self.observe(self.ok)
+        self.assertEqual(self.state["restart_successes"], 0)
+
+    def test_recovery_after_pressure_clears_with_intermediate_failure(self):
+        self.policy["unhealthy_threshold"] = 3
+        self.pressure.return_value["active"] = True
+        self.assertFalse(self.observe())
+        self.pressure.return_value["active"] = False
+        self.assertFalse(self.observe())
+        self.assertFalse(self.observe(self.ok))
+        self.assertFalse(self.observe(self.ok))
+        self.assertEqual(self.state["recovery"]["state"], "recovered")
+        self.assertEqual(
+            [call.args[0] for call in self.notify.call_args_list],
+            ["service.auto_restart.suppressed", "recovery"],
+        )
+
     def test_deferral_rechecks_and_notifies_once(self):
         self.pressure.return_value["active"] = True
         self.assertFalse(self.observe())
@@ -278,6 +367,13 @@ class WatchdogTests(TestCase):
             self.schedule()()
         self.handler.stop_process.assert_not_called()
         self.assertEqual(self.state["defer_until"], 160)
+        self.assertEqual(
+            sum(
+                call.args[0] == "service.auto_restart.suppressed"
+                for call in self.notify.call_args_list
+            ),
+            1,
+        )
         self.clock.return_value = 161
         self.assertFalse(self.observe())
         self.assertTrue(self.observe())

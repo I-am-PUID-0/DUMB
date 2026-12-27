@@ -8,63 +8,71 @@ class RestartQueue:
     def __init__(self):
         self._changed = Condition()
         self._waiting = {}
-        self._preparing = {}
+        self._preparing = set()
         self._busy = False
         self._next = 0.0
         self._revision = 0
 
-    def _first(self):
-        # Prefer providers over their waiting consumers. Fall back to FIFO for cycles.
+    def _eligible(self):
+        # Keep preparing providers visible to consumers. If every remaining
+        # item depends on another queued item, break the cycle in FIFO order.
         keys = {key for key, _ in self._waiting.values()}
-        fallback = None
-        for name, (_, deps) in self._waiting.items():
-            if deps.intersection(self._preparing.values()):
-                continue
-            fallback = fallback or name
-            if not keys.intersection(deps):
-                return name
-        return fallback
+        roots = [
+            name
+            for name, (_, deps) in self._waiting.items()
+            if not keys.intersection(deps)
+        ]
+        return roots or list(self._waiting)[:1]
+
+    def _first(self):
+        return next(
+            (name for name in self._eligible() if name not in self._preparing), None
+        )
 
     def run(self, name, key, dependencies, prepare, execute):
         """Serialize actual recovery, not probes. Discard superseded observations."""
-        while True:
-            with self._changed:
-                self._waiting[name] = (key, dependencies)
-                while (
-                    self._busy or self._first() != name or self._next > time.monotonic()
-                ):
-                    self._changed.wait(timeout=1)
-                revision = self._revision
-                del self._waiting[name]
-                self._preparing[name] = key
-                self._changed.notify_all()
-
-            # An independent crash can proceed even if this HTTP probe stalls.
-            try:
-                observation = prepare()
-            except BaseException:
-                with self._changed:
-                    del self._preparing[name]
-                    self._changed.notify_all()
-                raise
-            with self._changed:
-                del self._preparing[name]
-                self._changed.notify_all()
-                if observation is None:
-                    return
-                if self._busy or revision != self._revision:
-                    # Another restart can restore a dependency. Re-probe after
-                    # its cooldown instead of acting on pre-restart evidence.
-                    continue
-                self._busy = True
-                break
-
-        attempted = False
+        with self._changed:
+            self._waiting[name] = (key, dependencies)
+            self._changed.notify_all()
+        attempted = admitted = False
         try:
+            while True:
+                with self._changed:
+                    while (
+                        self._busy
+                        or self._first() != name
+                        or self._next > time.monotonic()
+                    ):
+                        self._changed.wait(timeout=1)
+                    revision = self._revision
+                    self._preparing.add(name)
+                    self._changed.notify_all()
+
+                # An independent crash can proceed even if this HTTP probe stalls.
+                observation = prepare()
+                with self._changed:
+                    self._preparing.remove(name)
+                    if observation is None:
+                        return
+                    if (
+                        self._busy
+                        or revision != self._revision
+                        or name not in self._eligible()
+                    ):
+                        # A provider may have arrived or restarted while we
+                        # probed. Keep our FIFO position but not stale evidence.
+                        self._changed.notify_all()
+                        continue
+                    admitted = self._busy = True
+                    break
+
             attempted = execute(observation)
         finally:
             with self._changed:
-                self._busy = False
+                self._preparing.discard(name)
+                del self._waiting[name]
+                if admitted:
+                    self._busy = False
                 if attempted:
                     self._revision += 1
                     self._next = time.monotonic() + 5

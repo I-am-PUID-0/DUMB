@@ -601,6 +601,20 @@ class ProbeDeadlineTests(unittest.TestCase):
                 )
                 ready.result(timeout=2)
 
+    def test_early_eof_cannot_confirm_health_and_fresh_retry_succeeds(self):
+        for length, expected in ((100, "unhealthy"), (7, "healthy")):
+            with self.subTest(length=length):
+                reply = self.executor.submit(
+                    self.respond,
+                    f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\nHealthy".encode(),
+                )
+                result = self.monitor.check(
+                    "audiobookshelf", "Example", {"port": self.port}, fresh=True
+                )
+                reply.result(timeout=2)
+                self.assertEqual(result["status"], expected)
+                self.assertFalse(self.monitor._running)
+
     def test_unexpected_encoding_is_not_a_plain_health_reply(self):
         reply = self.executor.submit(
             self.respond,

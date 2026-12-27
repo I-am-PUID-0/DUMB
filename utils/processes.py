@@ -2876,13 +2876,15 @@ class ProcessHandler:
         blocked = self._blocked_in_io(process)
         with self.auto_restart_lock:
             state = self._get_restart_state(name)
-            previous = (state.get("recovery") or {}).get("state")
+            incident = state.get("pressure_incident")
             decision = recovery_decision(
                 state, policy, health, blocked=blocked, in_grace=in_grace
             )
             state["recovery"] = decision
             if decision:
                 status = decision["state"]
+                if status in {"deferred", "blocked"} and incident != "blocked":
+                    state["pressure_incident"] = status
                 if not final and status in {"blocked", "deferred"}:
                     # Keep the configured failure threshold even if the
                     # pressure budget is shorter than a normal retry interval.
@@ -2895,7 +2897,9 @@ class ProcessHandler:
                 )
             else:
                 status = None
-        if status in {"blocked", "deferred"} and previous != status:
+        if (status == "blocked" and incident != "blocked") or (
+            status == "deferred" and not incident
+        ):
             notify_event(
                 "service.auto_restart.suppressed",
                 "warning" if status == "deferred" else "critical",
@@ -3109,7 +3113,12 @@ class ProcessHandler:
                 state["readiness_state"] = "ready"
                 state["ready_at"] = state.get("ready_at") or time.time()
                 previous = (state.get("recovery") or {}).get("state")
-                recovered = previous in {"deferred", "blocked", "escalated", "waiting"}
+                recovered = bool(state.pop("pressure_incident", None)) or previous in {
+                    "deferred",
+                    "blocked",
+                    "escalated",
+                    "waiting",
+                }
                 state.pop("defer_until", None)
                 state.pop("startup_extension", None)
                 if previous == "recovered" and time.monotonic() >= state.get(
@@ -3185,6 +3194,7 @@ class ProcessHandler:
             state.pop("startup_extension", None)
             state["generation"] = state.get("generation", 0) + 1
             state.pop("queued_exit", None)
+            state.pop("pressure_incident", None)
             state.pop("started_monotonic", None)
             state["readiness_state"] = "starting"
             state["ready_at"] = None
@@ -3196,6 +3206,7 @@ class ProcessHandler:
             if disabled:
                 state["generation"] = state.get("generation", 0) + 1
                 state["recovery"] = None
+                state.pop("pressure_incident", None)
                 state["awaiting_recovery"] = False
 
     def _is_restart_disabled(self, process_name):
@@ -3321,10 +3332,17 @@ class ProcessHandler:
         now = time.time()
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
+            if self.process_names.get(process_name) is not expected:
+                return
+            if state["pending"]:
+                if expected is None:
+                    state["queued_exit"] = reason
+                return
             window_seconds = policy.get("window_seconds", 300)
             recent = [t for t in state["recent_attempts"] if now - t < window_seconds]
             state["recent_attempts"] = recent
             if len(recent) >= policy.get("max_restarts", 3):
+                self._settle_failed_recovery(state)
                 state["last_failure_reason"] = reason
                 self.logger.warning(
                     f"Auto-restart suppressed for {process_name}: restart limit reached."
@@ -3338,13 +3356,6 @@ class ProcessHandler:
                     metadata={"reason": reason},
                 )
                 return
-            if state["pending"]:
-                if expected is None:
-                    state["queued_exit"] = reason
-                return
-            if self.process_names.get(process_name) is not expected:
-                return
-
             backoffs = policy.get("backoff_seconds", [5, 15, 45, 120])
             index = min(len(recent), max(len(backoffs) - 1, 0))
             delay = backoffs[index] if backoffs else 0
@@ -3469,6 +3480,13 @@ class ProcessHandler:
 
         self._restart_queue.run(process_name, key, deps, prepare, execute)
 
+    @staticmethod
+    def _settle_failed_recovery(state):
+        """Count an unverified launch once, not each subsequent rejection."""
+        if state.get("awaiting_recovery"):
+            state["restart_failures"] += 1
+            state["awaiting_recovery"] = False
+
     def _perform_auto_restart(self, process_name, generation, expected, reason):
         """Called under migration admission. Only charge a real lifecycle attempt."""
         error = None
@@ -3484,9 +3502,7 @@ class ProcessHandler:
                 error = "Service shutdown failed; inspect backend logs."
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
-            if state.get("awaiting_recovery"):
-                state["restart_failures"] += 1
-                state["awaiting_recovery"] = False
+            self._settle_failed_recovery(state)
             state["restart_attempts"] += 1
             state["recent_attempts"].append(time.time())
 
