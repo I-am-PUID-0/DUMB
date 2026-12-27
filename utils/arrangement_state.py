@@ -255,17 +255,18 @@ class SetupConflict(ValueError):
 class SetupStore:
     """Controller-owned, descriptor-relative state; reject links and foreign files."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, *, existing_only=False):
         self.path = Path(directory)
-        setup_directory(self.path, create=True)
+        setup_directory(self.path, create=not existing_only)
         self.fd = os.open(
             self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
         )
         info = os.fstat(self.fd)
-        if info.st_uid != os.geteuid():
+        if info.st_uid != os.geteuid() or (existing_only and info.st_mode & 0o077):
             os.close(self.fd)
             raise PermissionError("Setup state must be owned by the controller.")
-        os.fchmod(self.fd, 0o700)
+        if not existing_only:
+            os.fchmod(self.fd, 0o700)
         self.closed = False
 
     def _name(self, kind, identifier):
@@ -279,7 +280,9 @@ class SetupStore:
         name = self._name(kind, identifier)
         try:
             descriptor = os.open(
-                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.fd
+                name,
+                os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=self.fd,
             )
         except FileNotFoundError:
             raise FileNotFoundError(

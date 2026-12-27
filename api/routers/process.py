@@ -7317,6 +7317,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "notice_preferences_protocol": 1,
         "setup_arrangements": True,
         "setup_library_path_browser": True,
+        "external_connection_transfer": True,
+        "external_connection_transfer_protocol": 1,
         "setup_infinidysk_runtime_choices": True,
         "setup_infinidysk_runtime_protocol": 1,
         "optional_only_onboarding": True,
