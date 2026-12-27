@@ -208,6 +208,59 @@ if __name__ == "__main__":
             )
             self.call("/test/preview", self.probe, 403)
 
+        def test_real_router_prioritizes_static_nodes_over_dynamic_service_ids(self):
+            from api.api_service import create_app
+
+            with patch("api.api_service.get_logger"):
+                app = create_app()
+            app.user_middleware.clear()
+            app.dependency_overrides[nodes._principal] = lambda: self.actor
+            client = AsgiClient(app)
+            prefix = "/process/external-connections/nodes/"
+            with patch.object(nodes, "RemoteAgent") as factory:
+                agent = factory.return_value
+                for name in ("activity", "mappings"):
+                    self.node["id"] = name
+                    self.save()
+                    agent.inventory.return_value = {
+                        "node": name,
+                        "targets": [self.target],
+                    }
+                    self.assertEqual(client.get(prefix + name).json()["node"], name)
+                agent.preview.return_value = {"review": True}
+                self.assertEqual(
+                    client.post(prefix + "mappings/preview", json=self.probe).json(),
+                    {"review": True},
+                )
+                agent.apply.return_value = {"applied": True}
+                confirm = dict(
+                    self.probe, consent=True, confirmation="a" * 64, revision="b" * 64
+                )
+                self.assertEqual(
+                    client.post(prefix + "mappings/apply", json=confirm).json(),
+                    {"applied": True},
+                )
+
+        def test_peer_withdrawn_before_reply(self):
+            from utils import remote_agent
+
+            receive = remote_agent.receive
+
+            def withdraw(channel, timeout):
+                result = receive(channel, timeout)
+                if "result" in result:
+                    (self.peer / "peer.json").unlink()
+                return result
+
+            raw = (self.peer / "peer.json").read_text()
+            with patch.object(remote_agent, "receive", side_effect=withdraw):
+                self.call("/test", status=403)
+            write(self.peer / "peer.json", raw)
+            review = self.review()
+            with patch.object(remote_agent, "receive", side_effect=withdraw):
+                response = self.call("/test/apply", review, 503)
+                self.assertIn("uncertain", response["detail"])
+
         def test_unpaired_and_corrupt_config_do_not_connect(self):
             file = self.root / "nodes.json"
             file.unlink()

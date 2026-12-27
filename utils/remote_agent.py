@@ -181,6 +181,8 @@ class RemoteAgent:
                         sent = request["op"] == "apply"
                         send(channel, request)
                         response = receive(channel, 90 if sent else 15)
+                        # Do not release a result from a peer revoked in flight.
+                        require(peer(directory) == (record, identity), "unauthorized")
         except AgentError:
             if not sent:
                 raise

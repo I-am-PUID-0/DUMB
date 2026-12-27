@@ -284,6 +284,13 @@ def create_app() -> FastAPI:
 
         return await audit_request(request, admitted)
 
+    # Node names may themselves be "activity" or "mappings". Match the
+    # literal namespace before the /{service_id}/... application routes.
+    app.include_router(
+        node_router,
+        prefix="/process/external-connections/nodes",
+        tags=["Remote agents"],
+    )
     app.include_router(
         external_connections_router,
         prefix="/process/external-connections",
@@ -326,11 +333,6 @@ def create_app() -> FastAPI:
     )
     app.include_router(preferences_router, prefix="/preferences", tags=["Preferences"])
     app.include_router(health_router, prefix="/health", tags=["Health"])
-    app.include_router(
-        node_router,
-        prefix="/process/external-connections/nodes",
-        tags=["Remote agents"],
-    )
     app.include_router(logs_router, prefix="/logs", tags=["Logs"])
     app.include_router(metrics_router, prefix="/metrics", tags=["Metrics"])
     app.include_router(seerr_sync_router, prefix="/seerr-sync", tags=["Seerr Sync"])
