@@ -54,6 +54,7 @@ class ExternalAccess:
     session_valid: bool = False
     inspect: bool = False
     manage: bool = False
+    activity: bool = False
 
     def _require(self, granted: bool) -> None:
         if self.auth_enabled is not True or self.session_valid is not True:
