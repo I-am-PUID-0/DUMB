@@ -414,6 +414,17 @@ class Processes(unittest.TestCase):
         (self.proc / "3/fd/100").unlink()
         unexpected()
 
+    def test_probe_does_not_hide_a_listener_after_losing_socket_evidence(self):
+        self.mount_probe()
+        other = self.launch(5, "/usr/bin/ffprobe", parent=1)
+        self.endpoint(5, 102, local="0100007F:C002", peer="0100007F:A028")
+        source = self.native()
+        (other / "fd/102").unlink()
+        [listener] = source.network(listeners_only=True)
+        self.assertFalse(source.complete)
+        self.assertEqual(listener["rule"], "unexpected-listener")
+        self.assertNotIn("context", listener)
+
     def test_probe_needs_established_loopback_child_connection(self):
         self.mount_probe()
         (self.proc / "4/fd/101").unlink()
@@ -541,6 +552,23 @@ class Processes(unittest.TestCase):
         self.assertIn("not evidence", row["summary"])
         self.assertNotIn("ignored", json.dumps(row))
         self.assertEqual(row["owner"], "TV")
+
+    def test_descriptor_closure_and_denied_recheck_are_distinct(self):
+        path = self.process(3, 2, "Plex", service="Plex")
+        fd = path / "fd/60"
+        fd.symlink_to("/example/ignored/private/settings.ini")
+        sensitive = collectors._sensitive(PROFILE, True)
+        source = self.inventory()
+        source.scan(False, sensitive)
+        self.assertTrue(source.files(sensitive))
+        with patch("utils.security_inventory.os.readlink", side_effect=PermissionError):
+            self.assertEqual(source.files(sensitive), [])
+        self.assertFalse(source.complete)
+        source = self.inventory()
+        source.scan(False, sensitive)
+        fd.unlink()
+        self.assertFalse(source.files(sensitive))
+        self.assertTrue(source.complete)
 
     def test_restricted_visibility_and_limits_are_explicit(self):
         path = self.process(3, 2, "work")

@@ -573,6 +573,7 @@ class Inventory:
         rows = {}
         for path, pid, item in self.holders:
             if pid not in self.rows or not self._current(pid):
+                self.partial.add("descriptor owner unavailable")
                 continue
             try:
                 if (
@@ -580,7 +581,11 @@ class Inventory:
                     and os.readlink(item).removesuffix(" (deleted)") != path
                 ):
                     continue
+            except FileNotFoundError:
+                # The descriptor closed between enumeration and recheck.
+                continue
             except OSError:
+                self.partial.add("descriptor recheck unavailable")
                 continue
             row = self.rows[pid]
             owner, target = sensitive[path]
@@ -751,7 +756,13 @@ class Inventory:
             if len(sockets) != before:
                 self.partial.add("socket ownership changed during sample")
         owners, children = self._listener_owners(sockets, verified)
-        probes = probe_listeners(sockets, children)
+        # A competing client or listener may be among the lost sockets.
+        # Preserve the finding if attribution cannot exclude that ambiguity.
+        probes = (
+            probe_listeners(sockets, children)
+            if self.complete and len(sockets) <= MAX_ROWS
+            else {}
+        )
         listeners = {
             (pid, proto, local)
             for pid, _, proto, state, local, _ in sockets

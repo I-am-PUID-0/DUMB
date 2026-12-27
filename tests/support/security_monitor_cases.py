@@ -513,6 +513,40 @@ class MonitoringTests(unittest.TestCase):
                 m.overview()["findings"][0]["observation_state"], "unknown"
             )
 
+    def test_recovery_from_partial_network_is_not_a_burst_from_zero(self):
+        self.configure(notify="medium")
+        m = self.monitor
+        listener = self.data["network"][0]
+        full = [listener] + [
+            sample(
+                str(i),
+                scope="public",
+                direction="outbound",
+                endpoint="192.0.2.1",
+                port=443,
+            )
+            for i in range(50)
+        ]
+
+        def poll(rows, complete=True):
+            self.collector.collect.side_effect = None
+            self.collector.collect.return_value = {
+                "network": rows,
+                "coverage": {"network": "Partial: sampled owned sockets only"},
+                "_complete": {"network": complete},
+            }
+            self.scan()
+
+        poll(full)
+        poll([listener], False)
+        poll(full)
+        self.assertEqual(m.history(rule="connection-burst")["total"], 0)
+        self.notify.assert_not_called()
+        poll([listener])
+        poll(full)
+        self.assertEqual(m.history(rule="connection-burst")["total"], 1)
+        self.notify.assert_called_once_with("medium")
+
     def test_burst_activity_and_finding_review_follow_provider_evidence(self):
         from tests.test_security_providers import CONFIG, sample as sockets
 

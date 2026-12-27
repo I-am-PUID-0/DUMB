@@ -472,6 +472,7 @@ class Monitor:
             }
             # Only complete, committed account polls and successfully inspected
             # targets can serve as evidence of change, including at cold start.
+            network_sample = self.samples.get("network")
             previous = {
                 **self.inventory,
                 "accounts": [],
@@ -502,7 +503,15 @@ class Monitor:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
                 config["_lxc_guest"] = guest
                 result = self.collector.collect(due, config, managed, previous)
-                if "network" in due and policy.network_sec and result.get("network"):
+                # A missing socket in a partial baseline is not evidence of
+                # an idle service. Re-establish coverage before measuring growth.
+                if (
+                    "network" in due
+                    and policy.network_sec
+                    and result.get("network")
+                    and network_sample
+                    and network_sample[2]
+                ):
                     bursts = burst_events(
                         config,
                         previous.get("network", []),
