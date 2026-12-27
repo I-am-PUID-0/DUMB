@@ -14,7 +14,9 @@ import re
 import secrets
 import selectors
 import signal
+import stat
 import subprocess
+import threading
 import time
 
 from utils.agent_protocol import (
@@ -45,52 +47,105 @@ _FORMAT = """{
 }"""
 
 
-def _run(*args, manifest=None, logs=False, timeout=4):
+def _lease(directory):
+    # A timed-out CLI may still own an operation. A separate inherited
+    # lock fences Docker work without blocking host or storage requests.
+    fd = os.open(
+        "docker-worker.lock",
+        os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
+        0o600,
+        dir_fd=directory,
+    )
+    try:
+        info = os.fstat(fd)
+        require(
+            info.st_mode == stat.S_IFREG | 0o600
+            and info.st_uid == os.geteuid()
+            and info.st_nlink == 1,
+            "unauthorized",
+        )
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _reap(process, lease):
+    process.wait()
+    if lease is not None:
+        # Compose can have descendants even after the process leader exits.
+        # This wait is off the request path, with one retained lease per host.
+        while True:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.25)
+        os.close(lease)
+
+
+def _run(*args, directory=None, manifest=None, logs=False, timeout=4):
     """Bound stdout and wall time, never expose Docker errors or inherit contexts."""
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(
-        [*_DOCKER, *args],
-        stdin=subprocess.PIPE if manifest else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT if logs else subprocess.DEVNULL,
-        cwd="/",
-        env={
-            "HOME": "/nonexistent",
-            "PATH": "/usr/bin:/bin",
-            "LC_ALL": "C",
-            "COMPOSE_DISABLE_ENV_FILE": "1",
-        },
-        start_new_session=True,
-    ) as process:
+    lease = _lease(directory) if directory is not None else None
+    process = None
+    try:
+        process = subprocess.Popen(
+            [*_DOCKER, *args],
+            stdin=subprocess.PIPE if manifest else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if logs else subprocess.DEVNULL,
+            cwd="/",
+            env={
+                "HOME": "/nonexistent",
+                "PATH": "/usr/bin:/bin",
+                "LC_ALL": "C",
+                "COMPOSE_DISABLE_ENV_FILE": "1",
+            },
+            start_new_session=True,
+            pass_fds=(lease,) if lease is not None else (),
+        )
         data = bytearray()
-        try:
-            if manifest:
-                # Only the bounded, internally generated single-service document.
-                require(len(manifest) <= 4096)
-                process.stdin.write(manifest)
+        if manifest:
+            require(len(manifest) <= 4096)
+            os.set_blocking(process.stdin.fileno(), False)
+            require(
+                os.write(process.stdin.fileno(), manifest) == len(manifest),
+                "unavailable",
+            )
+            process.stdin.close()
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise TimeoutError
+                chunk = os.read(process.stdout.fileno(), 16384)
+                if not chunk:
+                    break
+                data.extend(chunk)
+                require(len(data) <= 65536, "unavailable")
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        require(code == 0, "unavailable")
+        return bytes(data)
+    finally:
+        if process is not None:
+            if process.stdin is not None:
                 process.stdin.close()
-            with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
-                while True:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0 or not selector.select(remaining):
-                        raise TimeoutError
-                    chunk = os.read(process.stdout.fileno(), 16384)
-                    if not chunk:
-                        break
-                    data.extend(chunk)
-                    require(len(data) <= 65536, "unavailable")
-            code = process.wait(timeout=max(0, deadline - time.monotonic()))
-            require(code == 0, "unavailable")
-            return bytes(data)
-        except BaseException:
-            if process.poll() is None:
+            process.stdout.close()
+            if process.returncode is None:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                process.wait()
-            raise
+                finally:
+                    threading.Thread(
+                        target=_reap, args=(process, lease), daemon=True
+                    ).start()
+                    lease = None
+        if lease is not None:
+            os.close(lease)
 
 
 def _digest(value):
@@ -165,9 +220,11 @@ def _status(actual, adopted, compose):
     }
 
 
-def _logs(container):
+def _logs(container, directory):
     # Do not forward log messages, paths or arbitrary container output.
-    lines = _run("logs", "--tail", "101", container, logs=True).splitlines()
+    lines = _run(
+        "logs", "--tail", "101", container, logs=True, directory=directory
+    ).splitlines()
     sample = lines[-100:]
     return {
         "lines": len(sample),
@@ -182,8 +239,16 @@ def _logs(container):
     }
 
 
-def _metrics(container):
-    raw = _run("stats", "--no-stream", "--format", "{{json .}}", container, timeout=7)
+def _metrics(container, directory):
+    raw = _run(
+        "stats",
+        "--no-stream",
+        "--format",
+        "{{json .}}",
+        container,
+        timeout=7,
+        directory=directory,
+    )
     row = decode(raw)
     match = re.fullmatch(
         r"([0-9.]+)([KMGT]?i?B)", row["MemUsage"].partition("/")[0].strip()
@@ -235,9 +300,12 @@ class DockerProvider:
             )
         ]
 
+    def _command(self, *args, **kwargs):
+        return _run(*args, directory=self.directory, **kwargs)
+
     def _current(self):
         ids = (
-            _run(
+            self._command(
                 "container",
                 "ls",
                 "--all",
@@ -252,7 +320,9 @@ class DockerProvider:
         if not ids:
             return None
         require(len(ids) == 1 and matches(DIGEST, ids[0]), "conflict")
-        item = decode(_run("container", "inspect", "--format", _FORMAT, ids[0]))
+        item = decode(
+            self._command("container", "inspect", "--format", _FORMAT, ids[0])
+        )
         require(item["id"] == ids[0] and item["name"] == "/" + self.name, "conflict")
         require(
             (item["project"] or "") == self.compose.get("project", "")
@@ -310,7 +380,7 @@ class DockerProvider:
 
     def _project(self, actual):
         ids = (
-            _run(
+            self._command(
                 "container",
                 "ls",
                 "--all",
@@ -416,7 +486,7 @@ class DockerProvider:
                         "volume": {"nocopy": True},
                     }
                 )
-        _run(
+        self._command(
             "compose",
             "--project-name",
             self.compose["project"],
@@ -458,18 +528,26 @@ class DockerProvider:
         outcome = "applied"
         try:
             self._up(desired, operation)
-            actual = self._observe_release(desired, operation)
         except AgentError:
             # Only restore over a positively identified replacement from this
             # exact operation. A timeout or competing owner requires inspection.
-            if action != "update" or "rollback" not in self.grant["actions"]:
+            if (
+                action != "update"
+                or self.grant.get("allow_rollback") is not True
+                or "rollback" not in self.grant["actions"]
+            ):
                 raise AgentError("uncertain") from None
             replacement = self._current()
             require(
                 replacement
                 and replacement["operation"] == operation
                 and replacement["id"] != old["id"]
-                and replacement["release"] == _digest(desired),
+                and replacement["release"] == _digest(desired)
+                and replacement["image"] == desired["image"]
+                and (
+                    replacement["state"] in ("exited", "dead")
+                    or replacement["health"] == "unhealthy"
+                ),
                 "uncertain",
             )
             self._project(replacement)
@@ -477,8 +555,9 @@ class DockerProvider:
             desired = self.compose["previous"]
             operation = secrets.token_hex(16)
             self._up(desired, operation)
-            actual = self._observe_release(desired, operation)
             outcome = "rolled_back"
+        # An inconclusive read after a successful up is never rollback authority.
+        actual = self._observe_release(desired, operation)
         self._save(actual, _digest(desired))
         return {**_status(actual, True, self.compose), "outcome": outcome}
 
@@ -488,10 +567,11 @@ class DockerProvider:
         _, actual, adoption = current
         if action == "status":
             return _status(actual, adoption is not None, self.compose)
-        if action == "metrics":
-            return _metrics(actual["id"])
-        if action == "logs":
-            return _logs(actual["id"])
+        if action in ("metrics", "logs"):
+            observe = _metrics if action == "metrics" else _logs
+            evidence = observe(actual["id"], self.directory)
+            require(self.snapshot(action) == current, "conflict")
+            return evidence
         require(snapshot == current, "conflict")
         require(self._authority() == current[0], "conflict")
         try:
@@ -506,7 +586,7 @@ class DockerProvider:
         if action == "adopt":
             self._save(actual, None)
         elif action in ("start", "stop", "restart"):
-            _run("container", action, actual["id"], timeout=25)
+            self._command("container", action, actual["id"], timeout=25)
             actual = self._current()
             expected = "exited" if action == "stop" else "running"
             require(
