@@ -170,12 +170,19 @@ def _publish(directory, kind, previous, proposed):
         except OSError:
             raise UncertainEdit from None
         raise
-    # An uncertain active rename deliberately leaves the pending file in place.
+    # Do not consume the durable fence to promote the predecessor. A failed
+    # backup directory barrier must still block further replacements.
     try:
-        os.replace(pending, backup, src_dir_fd=directory, dst_dir_fd=directory)
-        os.fsync(directory)
+        _replace(directory, backup, previous)
+        os.unlink(pending, dir_fd=directory)
     except OSError:
         raise UncertainEdit from None
+    try:
+        os.fsync(directory)
+    except OSError:
+        # Active and previous are already durable. Only the retirement of
+        # the fence can be lost; a resurrected pending file fails closed.
+        pass
     return generation
 
 

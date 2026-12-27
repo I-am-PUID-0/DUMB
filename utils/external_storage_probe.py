@@ -11,12 +11,12 @@ import subprocess
 import sys
 import threading
 
+from utils import infinidysk_migration_admission as admission
 from utils.external_admin import InvalidEdit
 from utils.external_credentials import AccessDenied
 from utils.storage_paths import CONTROLLER, root_for
 
 _BUSY = threading.Lock()
-_CHILD = None
 _TIMEOUT = 6
 
 
@@ -45,34 +45,61 @@ def _start(uid, gid):
     )
 
 
+def _release(token, child=None):
+    if child is not None:
+        child.wait()
+    admission.release_infinidysk_external_mutation(token)
+    _BUSY.release()
+
+
 def _run(uid, gid, request):
-    global _CHILD
     if not _BUSY.acquire(blocking=False):
         raise ProbeUnavailable
+    token = child = None
     try:
-        if _CHILD is not None and _CHILD.poll() is None:
-            raise ProbeUnavailable
-        _CHILD = child = _start(uid, gid)
+        # The middleware's reservation ends with the request. This one belongs
+        # to the worker, which may outlive a timeout on a stalled filesystem.
+        token = admission.reserve_infinidysk_external_mutation("API storage diagnostic")
+        child = _start(uid, gid)
         try:
             output, _ = child.communicate(request, timeout=_TIMEOUT)
             if child.returncode != 0 or len(output) > 4096:
                 raise ProbeUnavailable
             return json.loads(output)
         finally:
-            if child.poll() is None:
-                child.kill()
-                # A wedged network filesystem can defer even SIGKILL. Keep
-                # the slot reserved until poll() observes the actual exit.
-                try:
-                    child.wait(timeout=0.25)
-                except subprocess.TimeoutExpired:
-                    pass
-            for stream in (child.stdin, child.stdout):
-                stream.close()
-    except (OSError, ValueError, subprocess.SubprocessError):
+            try:
+                if child.poll() is None:
+                    child.kill()
+                    try:
+                        child.wait(timeout=0.25)
+                    except subprocess.TimeoutExpired:
+                        pass
+            finally:
+                for stream in (child.stdin, child.stdout):
+                    stream.close()
+    except (
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+        admission.InfiniDyskMigrationAdmissionError,
+    ):
         pass
     finally:
-        _BUSY.release()
+        if child is not None and child.poll() is None:
+            # One reaper at most. Neither admission nor the probe slot is
+            # released until wait() confirms that the worker exited.
+            try:
+                threading.Thread(
+                    target=_release,
+                    args=(token, child),
+                    daemon=True,
+                    name="storage-probe-reaper",
+                ).start()
+            except RuntimeError:
+                # No reaper: fail closed rather than declare a live worker gone.
+                raise ProbeUnavailable from None
+        else:
+            _release(token)
     raise ProbeUnavailable
 
 

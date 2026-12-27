@@ -69,7 +69,14 @@ def diagnostics(request: Request, principal=Depends(_principal), body=Depends(_b
                 access.require_manage()
                 _check(request, Administration(directory, principal))
                 return result
-        except (HTTPException, OSError, ValueError, RegistryError, BackupStorageError):
+        except (
+            HTTPException,
+            OSError,
+            ValueError,
+            RecursionError,
+            RegistryError,
+            BackupStorageError,
+        ):
             # A 403/409/412 normally means no write took place. If cleanup
             # failed, withhold stale details but preserve the operator warning.
             if body["allow_write"] and not result["cleanup_complete"]:

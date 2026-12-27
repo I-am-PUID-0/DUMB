@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -39,6 +40,7 @@ if __name__ == "__main__":
     from utils import external_connection_policy as policy
     from utils import external_admin as admin
     from utils import external_storage_probe as probe
+    from utils import infinidysk_migration_admission as admission
     from utils.auth import create_access_token
     from utils.auth_config import AuthConfigManager, User
     from utils.external_registry import ExternalRegistry
@@ -59,6 +61,12 @@ if __name__ == "__main__":
             )
             self.enterContext(patch.object(policy, "ROOT", self.root))
             self.enterContext(patch.object(policy, "check_storage"))
+            for blocker in (
+                "_installation_blocked",
+                "infinidysk_namespace_migration_active",
+                "infinidysk_v2_jobs_active",
+            ):
+                self.enterContext(patch.object(admission, blocker, return_value=False))
             self.enterContext(patch.dict(admin._REVIEWS, {}, clear=True))
             self.auth = AuthConfigManager()
             self.auth.config.enabled = True
@@ -409,6 +417,70 @@ if __name__ == "__main__":
             )
             self.assertEqual(pending.read_bytes(), second_bytes)
 
+        def test_backup_sync_failure_fences_later_publication(self):
+            active = self.root / "access.json"
+            backup = self.root / "access.previous.json"
+            pending = self.root / "access.pending.json"
+            predecessor = active.read_bytes()
+            proposal = {**self.grants, "activity": ["local:manager"]}
+            tag = self.call()["revision"]
+            review = self.preview("access", proposal, tag)
+            sync = os.fsync
+
+            def fail_after_backup(fd):
+                if backup.exists() and os.path.samestat(os.fstat(fd), self.root.stat()):
+                    raise OSError("private-marker")
+                sync(fd)
+
+            with patch("os.fsync", side_effect=fail_after_backup):
+                result = self.call(
+                    "/access", tag=tag, body={**review, "consent": True}, expected=503
+                )
+                self.assertIn("uncertain", result["detail"])
+            self.assertEqual(backup.read_bytes(), predecessor)
+            revision = self.call()["revision"]
+            retry = self.preview("access", self.grants, revision)
+            self.call(
+                "/access",
+                tag=revision,
+                body={**retry, "consent": True},
+                expected=503,
+            )
+            self.assertEqual(pending.read_bytes(), predecessor)
+            self.assertEqual(backup.read_bytes(), predecessor)
+            self.assertEqual(json.loads(active.read_bytes()), review["document"])
+
+        def test_lost_fence_retirement_cannot_undo_a_committed_pair(self):
+            pending = self.root / "access.pending.json"
+            backup = self.root / "access.previous.json"
+            original = (self.root / "access.json").read_bytes()
+            sync = os.fsync
+            barriers = []
+
+            def fail_retirement(fd):
+                if backup.exists() and os.path.samestat(os.fstat(fd), self.root.stat()):
+                    barriers.append(pending.exists())
+                    if not pending.exists():
+                        raise OSError("private-marker")
+                sync(fd)
+
+            with patch("os.fsync", side_effect=fail_retirement):
+                saved = self.save(
+                    "access", {**self.grants, "activity": ["local:manager"]}
+                )
+            self.assertEqual(barriers, [True, False])
+            self.assertEqual(self.call(), saved)
+            self.assertEqual(backup.read_bytes(), original)
+            # Simulate a restart where only the pending unlink was lost.
+            self.write("access.pending", self.grants)
+            tag = saved["revision"]
+            review = self.preview("access", self.grants, tag)
+            self.call(
+                "/access", tag=tag, body={**review, "consent": True}, expected=503
+            )
+            self.assertEqual(self.call(), saved)
+            self.assertEqual(backup.read_bytes(), original)
+
         def test_success_uses_reviewed_response_without_another_inventory_read(self):
             tag = self.call()["revision"]
             preview = self.preview("storage", self.inventory, tag)
@@ -538,7 +610,7 @@ if __name__ == "__main__":
                 consent=True,
                 allow_write=True,
             )
-            for document in ("storage", "registry", "access"):
+            for document in ("storage", "registry", "access", "nested-access"):
                 for complete in (True, False):
                     with self.subTest(document=document, complete=complete):
                         self.write("storage", self.inventory)
@@ -555,7 +627,12 @@ if __name__ == "__main__":
                                 if document == "registry"
                                 else document
                             )
-                            self.write(path, {"bad": "private-marker"})
+                            if document == "nested-access":
+                                (self.root / "access.json").write_text(
+                                    "[" * 2000 + "]" * 2000
+                                )
+                            else:
+                                self.write(path, {"bad": "private-marker"})
                             return {
                                 "cleanup_complete": complete,
                                 "result": "private-marker",
@@ -565,15 +642,18 @@ if __name__ == "__main__":
                             "api.routers.external_admin.diagnose",
                             side_effect=invalidate,
                         ):
+                            status = (
+                                422 if complete and document == "nested-access" else 503
+                            )
                             result = self.call(
-                                "/diagnostics", tag=tag, body=body, expected=503
+                                "/diagnostics", tag=tag, body=body, expected=status
                             )
                         self.assertEqual("cleanup" in result["detail"], not complete)
 
         def test_only_the_two_fixed_document_pairs_can_be_published(self):
             with (
                 patch.object(admin, "_replace") as replace,
-                patch.object(admin.os, "replace") as promote,
+                patch.object(admin.os, "unlink") as retire,
                 patch.object(admin.os, "fsync"),
                 patch.object(admin.os, "stat", side_effect=FileNotFoundError),
                 patch.object(
@@ -592,16 +672,12 @@ if __name__ == "__main__":
                         [
                             (name + ".pending.json", b"previous"),
                             (name + ".json", b"new"),
+                            (name + ".previous.json", b"previous"),
                         ],
                     )
-                    promote.assert_called_once_with(
-                        name + ".pending.json",
-                        name + ".previous.json",
-                        src_dir_fd=0,
-                        dst_dir_fd=0,
-                    )
+                    retire.assert_called_once_with(name + ".pending.json", dir_fd=0)
                     replace.reset_mock()
-                    promote.reset_mock()
+                    retire.reset_mock()
 
         def test_invalid_or_aliased_state_is_not_clobbered(self):
             prior = self.root / "storage.previous.json"
@@ -716,20 +792,50 @@ if __name__ == "__main__":
         def test_probe_timeout_does_not_start_another_until_reaped(self):
             child = Mock()
             child.communicate.side_effect = subprocess.TimeoutExpired("worker", 6)
-            child.wait.side_effect = subprocess.TimeoutExpired("worker", 0.25)
             child.poll.return_value = None
-            with (
-                patch.object(probe, "_CHILD", None),
-                patch.object(probe, "_start", return_value=child) as launch,
-            ):
-                for _ in range(2):
+            reaping, exited = Event(), Event()
+
+            def wait(timeout=None):
+                if timeout is not None:
+                    self.assertEqual(timeout, 0.25)
+                    raise subprocess.TimeoutExpired("worker", timeout)
+                reaping.set()
+                if not exited.wait(5):
+                    raise AssertionError("Child exit was never signaled")
+
+            child.wait.side_effect = wait
+            with patch.object(probe, "_start", return_value=child) as launch:
+                try:
                     with self.assertRaises(probe.ProbeUnavailable):
                         probe._run(1001, 1001, b"[]")
-                child.kill.assert_called_once()
-                child.wait.assert_called_once_with(timeout=0.25)
-                launch.assert_called_once()
-                child.stdout.close.assert_called_once()
+                    self.assertTrue(reaping.wait(2))
+                    self.assertTrue(admission.infinidysk_external_mutation_active())
+                    with self.assertRaises(probe.ProbeUnavailable):
+                        probe._run(1001, 1001, b"[]")
+                    child.kill.assert_called_once()
+                    launch.assert_called_once()
+                    child.stdout.close.assert_called_once()
+                finally:
+                    exited.set()
+                self.assertTrue(probe._BUSY.acquire(timeout=2))
+                probe._BUSY.release()
+            self.assertFalse(admission.infinidysk_external_mutation_active())
             with self.assertRaises(probe.ProbeUnavailable):
                 probe._checked({"unexpected": "private-marker"})
+
+        def test_probe_admission_denial_and_launch_failure_leave_no_reservation(self):
+            with patch.object(probe, "_start", side_effect=OSError) as launch:
+                with patch.object(
+                    admission,
+                    "infinidysk_namespace_migration_active",
+                    return_value=True,
+                ):
+                    with self.assertRaises(probe.ProbeUnavailable):
+                        probe._run(1001, 1001, b"[]")
+                    launch.assert_not_called()
+                with self.assertRaises(probe.ProbeUnavailable):
+                    probe._run(1001, 1001, b"[]")
+                launch.assert_called_once()
+            self.assertFalse(admission.infinidysk_external_mutation_active())
 
     unittest.main(defaultTest="Cases")
