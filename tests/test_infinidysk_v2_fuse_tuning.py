@@ -667,14 +667,14 @@ time.sleep(60)
         proc = Path("/proc") / (root / "reader.pid").read_text().strip() / "stat"
         try:
             state = proc.read_text().rsplit(") ", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             pass  # The terminated reader may already have been reaped.
         else:
             self.assertEqual(state, "Z")
 
     def test_cancel_reader_inspection_handles_reaping_but_rejects_live_state(self):
         exists, read_text = Path.exists, Path.read_text
-        for state in (None, "R"):
+        for state in (FileNotFoundError, ProcessLookupError, PermissionError, "Z", "R"):
             with self.subTest(state=state):
                 inspected = []
 
@@ -691,8 +691,8 @@ time.sleep(60)
                 def inspect(path, *args, **kwargs):
                     if reader_stat(path):
                         inspected.append(path)
-                        if state is None:
-                            raise FileNotFoundError(path)
+                        if not isinstance(state, str):
+                            raise state(path)
                         return f"1 (reader) {state}"
                     return read_text(path, *args, **kwargs)
 
@@ -700,7 +700,10 @@ time.sleep(60)
                     patch.object(Path, "exists", present),
                     patch.object(Path, "read_text", inspect),
                 ):
-                    if state is None:
+                    if state is PermissionError:
+                        with self.assertRaises(PermissionError):
+                            self.test_cancel_kills_only_helper_group_and_terminates_reader()
+                    elif state in (FileNotFoundError, ProcessLookupError, "Z"):
                         self.test_cancel_kills_only_helper_group_and_terminates_reader()
                     else:
                         with self.assertRaisesRegex(AssertionError, "'R' != 'Z'"):
