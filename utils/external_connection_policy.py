@@ -37,7 +37,7 @@ def read_private(directory, name, limit):
             or os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
         ):
             raise ValueError
-    return raw, (info.st_dev, info.st_ino, info.st_ctime_ns)
+    return raw, info
 
 
 def validate_grants(data):
@@ -64,7 +64,7 @@ def validate_grants(data):
 def _policy(directory, principal):
     # Do not trust a visible grant after an interrupted policy replacement.
     os.fsync(directory)
-    raw, identity = read_private(directory, "access.json", 16384)
+    raw, info = read_private(directory, "access.json", 16384)
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     validate_grants(data)
     manage = principal in data["manage"]
@@ -77,7 +77,7 @@ def _policy(directory, principal):
             activity=manage and principal in data.get("activity", []),
             mappings=manage and principal in data.get("mappings", []),
         ),
-        identity,
+        (info.st_dev, info.st_ino, info.st_ctime_ns),
     )
 
 

@@ -332,7 +332,11 @@ if __name__ == "__main__":
 
         def test_failed_publication_preserves_previous_and_reports_uncertainty(self):
             current = self.root / "access.json"
-            previous = self.root / "access.previous.json"
+            previous = self.write(
+                "access.previous", {**self.grants, "mappings": ["local:manager"]}
+            )
+            predecessor = previous.read_bytes()
+            pending = self.root / "access.pending.json"
             old = current.read_bytes()
             replace = os.replace
 
@@ -349,7 +353,8 @@ if __name__ == "__main__":
                     "/access", tag=tag, body={**review, "consent": True}, expected=503
                 )
             self.assertEqual(current.read_bytes(), old)
-            self.assertEqual(previous.read_bytes(), old)
+            self.assertEqual(previous.read_bytes(), predecessor)
+            self.assertFalse(pending.exists())
             self.assertFalse(list(self.root.glob(".admin-*")))
             tag = self.call()["revision"]
             review = self.preview("access", proposal, tag)
@@ -367,11 +372,131 @@ if __name__ == "__main__":
                 self.assertIn("uncertain", result["detail"])
                 self.call(expected=503)
             self.assertEqual(self.call()["access"], review["document"])
-            self.assertEqual(previous.read_bytes(), old)
+            self.assertEqual(previous.read_bytes(), predecessor)
+            self.assertEqual(pending.read_bytes(), old)
+
+        def test_promotion_failure_preserves_both_recovery_generations(self):
+            initial = (self.root / "access.json").read_bytes()
+            second = self.save("access", {**self.grants, "activity": ["local:manager"]})
+            second_bytes = (self.root / "access.json").read_bytes()
+            preview = self.preview("access", self.grants, second["revision"])
+            replace = os.replace
+
+            def fail_promotion(src, dst, **options):
+                if dst == "access.previous.json":
+                    raise OSError("private-marker")
+                replace(src, dst, **options)
+
+            with patch("os.replace", side_effect=fail_promotion):
+                result = self.call(
+                    "/access",
+                    body={**preview, "consent": True},
+                    tag=second["revision"],
+                    expected=503,
+                )
+                self.assertIn("uncertain", result["detail"])
+            active = self.call()
+            self.assertEqual(active["access"], preview["document"])
+            self.assertEqual((self.root / "access.previous.json").read_bytes(), initial)
+            pending = self.root / "access.pending.json"
+            self.assertEqual(pending.read_bytes(), second_bytes)
+            next_review = self.preview("access", self.grants, active["revision"])
+            self.call(
+                "/access",
+                body={**next_review, "consent": True},
+                tag=active["revision"],
+                expected=503,
+            )
+            self.assertEqual(pending.read_bytes(), second_bytes)
+
+        def test_success_uses_reviewed_response_without_another_inventory_read(self):
+            tag = self.call()["revision"]
+            preview = self.preview("storage", self.inventory, tag)
+            with patch.object(
+                ExternalRegistry,
+                "list",
+                side_effect=[(), AssertionError("second lookup")],
+            ) as read:
+                saved = self.call(
+                    "/storage", body={**preview, "consent": True}, tag=tag
+                )
+                read.assert_called_once()
+            self.assertEqual(saved, self.call())
+
+        def test_near_limit_storage_document_fits_confirmation_envelope(self):
+            path = "/" + "/".join(["x" * 248] * 16)
+            self.write(
+                "admin", {**self.rules, "roots": [str(self.src), str(self.dst), path]}
+            )
+            data = self.inventory
+            location = data["locations"][0]
+            location["views"] = [
+                {
+                    "provider": "local",
+                    "service_key": "sabnzbd",
+                    "key": str(i),
+                    "path": path,
+                }
+                for i in range(64)
+            ]
+            padding = 262100 - len(admin._encode(data))
+            self.assertGreater(padding, 0)
+            for view in location["views"]:
+                n = min(110, padding)
+                view["key"] += "x" * n
+                padding -= n
+            self.assertEqual(len(admin._encode(data)), 262100)
+            tag = self.call()["revision"]
+            preview = self.call(
+                "/storage/preview", raw=admin._encode({"document": data}), tag=tag
+            )
+            payload = admin._encode({**preview, "consent": True})
+            self.assertGreater(len(payload), 262144)
+            saved = self.call("/storage", raw=payload, tag=tag)
+            self.assertEqual(saved, self.call())
+            location["label"] = "X" * 120
+            self.call(
+                "/storage/preview",
+                raw=admin._encode({"document": data}),
+                tag=saved["revision"],
+                expected=422,
+            )
+
+        def test_probe_wait_does_not_hold_policy_lock_or_publish_stale_results(self):
+            self.write(
+                "admin",
+                {
+                    **self.rules,
+                    "allow_probes": True,
+                    "probe_uid": 1001,
+                    "probe_gid": 1001,
+                },
+            )
+            tag = self.save("storage", self.inventory)["revision"]
+            body = {
+                "source": "downloads",
+                "destination": "library",
+                "consent": True,
+                "allow_write": False,
+            }
+
+            def concurrent_change(*args, **kwargs):
+                with policy.policy_directory() as directory:
+                    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.write("admin", self.rules)
+                return {"old": "private-marker"}
+
+            with patch(
+                "api.routers.external_admin.diagnose", side_effect=concurrent_change
+            ):
+                self.call("/diagnostics", tag=tag, body=body, expected=412)
 
         def test_only_the_two_fixed_document_pairs_can_be_published(self):
             with (
                 patch.object(admin, "_replace") as replace,
+                patch.object(admin.os, "replace") as promote,
+                patch.object(admin.os, "fsync"),
+                patch.object(admin.os, "stat", side_effect=FileNotFoundError),
                 patch.object(
                     policy, "read_private", side_effect=FileNotFoundError
                 ) as read,
@@ -386,11 +511,18 @@ if __name__ == "__main__":
                     self.assertEqual(
                         [item.args[1:] for item in replace.call_args_list],
                         [
-                            (name + ".previous.json", b"previous"),
+                            (name + ".pending.json", b"previous"),
                             (name + ".json", b"new"),
                         ],
                     )
+                    promote.assert_called_once_with(
+                        name + ".pending.json",
+                        name + ".previous.json",
+                        src_dir_fd=0,
+                        dst_dir_fd=0,
+                    )
                     replace.reset_mock()
+                    promote.reset_mock()
 
         def test_invalid_or_aliased_state_is_not_clobbered(self):
             prior = self.root / "storage.previous.json"
@@ -415,7 +547,7 @@ if __name__ == "__main__":
             large = " " * 40000 + json.dumps({"document": self.inventory})
             self.call("/storage/preview", raw=large, tag=tag)
             self.call(
-                "/storage/preview", raw=" " * (256 * 1024 + 1), tag=tag, expected=413
+                "/storage/preview", raw=" " * (256 * 1024 + 513), tag=tag, expected=413
             )
             reply = self.client.request(
                 "POST",

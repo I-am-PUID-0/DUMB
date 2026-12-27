@@ -16,7 +16,8 @@ from utils.external_storage_probe import ProbeUnavailable, diagnose
 
 
 class AdminRoute(PrivateRoute):
-    body_limit = 256 * 1024
+    # The document cap is separate from the apply envelope and confirmation.
+    body_limit = 256 * 1024 + 512
 
 
 external_admin_router = APIRouter(route_class=AdminRoute)
@@ -51,19 +52,26 @@ def settings(principal=Depends(_principal)):
 
 @external_admin_router.post("/diagnostics")
 def diagnostics(request: Request, principal=Depends(_principal), body=Depends(_body)):
-    with _authorized(principal) as (_, _, directory):
+    with _authorized(principal, write=False) as (access, _, directory):
+        access.require_manage()
         snapshot = Administration(directory, principal)
         _check(request, snapshot)
-        try:
-            if set(body) != {"source", "destination", "allow_write", "consent"}:
-                raise InvalidEdit
-            return diagnose(snapshot, **body)
-        except InvalidEdit:
-            raise HTTPException(422, "Review the selected storage checks.") from None
-        except ProbeUnavailable:
-            raise HTTPException(
-                503, "Storage check incomplete. Verify temporary marker cleanup."
-            ) from None
+    # Hold no policy lease across a filesystem wait. The worker only sees
+    # the admitted paths and identity. Recheck authority before publishing.
+    try:
+        if set(body) != {"source", "destination", "allow_write", "consent"}:
+            raise InvalidEdit
+        result = diagnose(snapshot, **body)
+    except InvalidEdit:
+        raise HTTPException(422, "Review the selected storage checks.") from None
+    except ProbeUnavailable:
+        raise HTTPException(
+            503, "Storage check incomplete. Verify temporary marker cleanup."
+        ) from None
+    with _authorized(principal, write=False) as (access, _, directory):
+        access.require_manage()
+        _check(request, Administration(directory, principal))
+        return result
 
 
 @external_admin_router.post("/{kind}/preview")
@@ -93,7 +101,7 @@ def apply(
         try:
             if set(body) != {"document", "confirmation", "consent"}:
                 raise InvalidEdit
-            snapshot.apply(kind, **body)
+            return snapshot.apply(kind, **body)
         except InvalidEdit:
             raise HTTPException(
                 422, "Review the proposed document and consent."
@@ -104,4 +112,3 @@ def apply(
             raise HTTPException(
                 503, "Outcome uncertain. Check the current and previous documents."
             ) from None
-        return Administration(directory, principal).view()

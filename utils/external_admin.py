@@ -86,13 +86,19 @@ def _authority(directory, principal):
             value = rules.get(key)
             if type(value) is not int or not 0 < value <= 2147483647:
                 raise ValueError
-    return rules, identity
+    return rules, (identity.st_dev, identity.st_ino, identity.st_ctime_ns)
 
 
 def _grants(raw):
     data = _decode(raw)
     policy.validate_grants(data)
     return {"version": 1, **{key: data.get(key, []) for key in _GRANTS}}
+
+
+def _generation(info):
+    # The staging inode and mtime survive rename. Do not depend on a second
+    # read of any private document after a successful publication.
+    return (info.st_dev, info.st_ino, info.st_mtime_ns) if info else None
 
 
 def _replace(directory, name, raw):
@@ -105,6 +111,7 @@ def _replace(directory, name, raw):
             stream.write(raw)
             stream.flush()
             os.fsync(fd)
+            generation = _generation(os.fstat(fd))
         os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
     except BaseException:
         try:
@@ -114,7 +121,7 @@ def _replace(directory, name, raw):
         raise
     try:
         os.fsync(directory)
-        return
+        return generation
     except OSError:
         pass
     raise UncertainEdit
@@ -123,9 +130,17 @@ def _replace(directory, name, raw):
 def _publish(directory, kind, previous, proposed):
     # Never follow or clobber an unrelated object in the recovery slot.
     if kind == "access":
-        active, backup = "access.json", "access.previous.json"
+        active, backup, pending = (
+            "access.json",
+            "access.previous.json",
+            "access.pending.json",
+        )
     elif kind == "storage":
-        active, backup = "storage.json", "storage.previous.json"
+        active, backup, pending = (
+            "storage.json",
+            "storage.previous.json",
+            "storage.pending.json",
+        )
     else:
         raise InvalidEdit
     try:
@@ -137,8 +152,31 @@ def _publish(directory, kind, previous, proposed):
             StorageInventory.loads(raw)
         else:
             _grants(raw)
-    _replace(directory, backup, previous)
-    _replace(directory, active, proposed)
+    # Do not overwrite a predecessor left by a previous interrupted transaction.
+    try:
+        os.stat(pending, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        pass
+    else:
+        raise UncertainEdit
+    _replace(directory, pending, previous)
+    try:
+        generation = _replace(directory, active, proposed)
+    except OSError:
+        # No replacement was published. Keep the existing recovery slot.
+        try:
+            os.unlink(pending, dir_fd=directory)
+            os.fsync(directory)
+        except OSError:
+            raise UncertainEdit from None
+        raise
+    # An uncertain active rename deliberately leaves the pending file in place.
+    try:
+        os.replace(pending, backup, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    except OSError:
+        raise UncertainEdit from None
+    return generation
 
 
 class Administration:
@@ -166,23 +204,28 @@ class Administration:
             row.id: (row.service_key, row.revision)
             for row in ExternalRegistry(policy.ROOT / "registry").list()
         }
-        info = os.fstat(directory)
+        self._storage = json.loads(self.inventory.dumps())
+        self._generations = {
+            "admin": identity,
+            "access": _generation(grant_id),
+            "storage": _generation(storage_id),
+        }
+
+    @property
+    def revision(self):
         stamp = [
-            (info.st_dev, info.st_ino, info.st_ctime_ns),
-            identity,
-            grant_id,
-            storage_id,
+            self._generations,
             self._enrolled,
             self.rules,
             self.access,
-            self.inventory.dumps(),
+            self._storage,
         ]
-        self.revision = hashlib.sha256(_encode(stamp)).hexdigest()
+        return hashlib.sha256(_encode(stamp)).hexdigest()
 
     def view(self):
         return {
             "revision": self.revision,
-            "storage": json.loads(self.inventory.dumps()),
+            "storage": self._storage,
             "access": self.access,
             "protected_principals": self.rules["admins"],
             "roots": self.rules["roots"],
@@ -265,4 +308,11 @@ class Administration:
             ):
                 raise ReviewConflict
             del _REVIEWS[confirmation]
-        _publish(self.directory, kind, self._previous[kind], _encode(normalized))
+        self._generations[kind] = _publish(
+            self.directory, kind, self._previous[kind], _encode(normalized)
+        )
+        if kind == "access":
+            self.access = normalized
+        else:
+            self._storage = normalized
+        return self.view()
