@@ -212,9 +212,20 @@ class ExternalRegistryTests(unittest.TestCase):
 
     def test_after_replace_sync_failure_does_not_undo_published_credentials(self):
         rollback = Mock()
-        with patch("utils.external_registry.os.fsync", side_effect=[None, OSError]):
+        sync = os.fsync
+
+        def fail_after_replace(fd):
+            if self.path.exists() and os.path.samestat(
+                os.fstat(fd), self.directory.stat()
+            ):
+                raise OSError
+            sync(fd)
+
+        with patch("utils.external_registry.os.fsync", side_effect=fail_after_replace):
             with self.assertRaises(RegistryCommitUncertain):
                 self.add(on_register=lambda row: rollback)
+            with self.assertRaises(RegistryUnavailable):
+                ExternalRegistry(self.directory).list()
         rollback.assert_not_called()
         self.assertEqual(len(self.registry.list()), 1)
 

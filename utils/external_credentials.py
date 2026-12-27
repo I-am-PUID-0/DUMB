@@ -202,21 +202,30 @@ def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> N
             target.flush()
             os.fsync(descriptor)
         os.replace(temporary, _RECORD, src_dir_fd=fd, dst_dir_fd=fd)
-        _barrier(fd)
-    finally:
+    except BaseException:
         try:
             os.unlink(temporary, dir_fd=fd)
-        except FileNotFoundError:
+        except OSError:
             pass
+        raise
+    # No pending file remains after replacement. Preserve any uncertain outcome.
+    _barrier(fd)
 
 
-def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
+def _latest(fd: int, service_id: str, revision: str) -> tuple[list[str], str | None]:
     _identifier(revision)
     # A previous rename may still be visible despite a failed directory sync.
     # Confirm durability under the same lock before trusting any revision.
     _barrier(fd)
     revisions, key = _read(fd, service_id)
-    if key is None or revisions[-1] != revision:
+    if revisions[-1] != revision:
+        raise RevisionConflict("External credential revision is inactive.")
+    return revisions, key
+
+
+def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
+    revisions, key = _latest(fd, service_id, revision)
+    if key is None:
         raise RevisionConflict("External credential revision is inactive.")
     return revisions, key
 
@@ -261,6 +270,20 @@ class CredentialStore:
         with _locked(self._directory, service_id, write=True) as fd:
             revisions, _ = _active(fd, service_id, expected_revision)
             _write(fd, service_id, revisions, None)
+
+    def ensure_revoked(
+        self, access: ExternalAccess, service_id: str, expected_revision: str
+    ) -> None:
+        """Complete a disconnect even after a crash following key retirement.
+
+        Only a durable tombstone for this exact revision counts as retired.
+        Missing, unreadable and mismatched records remain errors.
+        """
+        access.require_manage()
+        with _locked(self._directory, service_id, write=True) as fd:
+            revisions, key = _latest(fd, service_id, expected_revision)
+            if key is not None:
+                _write(fd, service_id, revisions, None)
 
     def is_current(
         self, access: ExternalAccess, service_id: str, revision: str

@@ -329,7 +329,9 @@ class EnrollmentTests(unittest.TestCase):
         original = os.fsync
 
         def fail_metadata_directory(fd):
-            if Path(os.readlink(f"/proc/self/fd/{fd}")) == self.metadata:
+            if (self.metadata / "external-instances.json").exists() and Path(
+                os.readlink(f"/proc/self/fd/{fd}")
+            ) == self.metadata:
                 raise OSError()
             return original(fd)
 
