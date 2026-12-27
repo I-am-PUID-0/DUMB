@@ -73,8 +73,11 @@ class ProbeWorkers:
         self.pending = {}
         self.lock = threading.Lock()
 
-    def check(self, scope):
+    def check(self, scope, *, active):
         with self.lock:
+            # A same-mount rename can move a directory behind a different
+            # declaration. Without trusted inode evidence, fence all writes.
+            require(not active or not self.pending, "conflict")
             require(
                 len(self.pending) < 4
                 and not any(_overlap(scope, held) for held in self.pending.values()),
@@ -150,7 +153,7 @@ class StorageProbe:
         os.fsync(self.directory)
         return name, identity
 
-    def _check_recovery(self):
+    def _check_recovery(self, *, active):
         count = 0
         with os.scandir(self.directory) as entries:
             for entry in entries:
@@ -158,6 +161,9 @@ class StorageProbe:
                     ".json"
                 ):
                     continue
+                # A retained receipt outlives the worker and its open handles.
+                # Names and mount IDs alone cannot prove a new write is safe.
+                require(not active, "conflict")
                 count += 1
                 require(count <= 32, "conflict")
                 raw, _ = load(self.directory, entry.name)
@@ -181,9 +187,9 @@ class StorageProbe:
 
     def execute(self, action, snapshot):
         fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.workers.check(self.scope)
-        self._check_recovery()
         active = action == "probe"
+        self.workers.check(self.scope, active=active)
+        self._check_recovery(active=active)
         token = secrets.token_hex(16) if active else None
         request = {
             "inventory": self.data.dumps(),

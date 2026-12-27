@@ -185,6 +185,9 @@ class _Scratch:
             # A create followed by failed identification leaves an entry
             # we cannot safely remove. ENOTEMPTY must be visible to the caller.
             os.rmdir(self.name, dir_fd=self.root)
+            # A clean result permits the agent to remove its durable recovery
+            # receipt on a separate filesystem. Commit this removal first.
+            os.fsync(self.root)
         except OSError:
             return False
         return clean

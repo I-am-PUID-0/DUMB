@@ -241,3 +241,24 @@ class StorageDiagnosticsTests(unittest.TestCase):
         self.assertTrue(result.cleanup_complete)
         self.assertEqual(result.source.readback, "verified")
         self.assertEqual(list(self.src.iterdir()), [])
+
+    def test_cleanup_is_incomplete_if_either_storage_parent_cannot_sync(self):
+        sync = os.fsync
+        for failed in (self.src, self.dst):
+            parents = {self.src.stat().st_ino, self.dst.stat().st_ino}
+            seen = set()
+
+            def fail_sync(fd):
+                info = os.fstat(fd)
+                if info.st_ino in parents:
+                    seen.add(info.st_ino)
+                    if info.st_ino == failed.stat().st_ino:
+                        raise OSError(errno.EIO, "fixture")
+                return sync(fd)
+
+            with patch("os.fsync", side_effect=fail_sync):
+                result = self.probe(active=True)
+            self.assertFalse(result.cleanup_complete)
+            self.assertEqual(seen, parents)
+            self.assertFalse(list(self.src.iterdir()))
+            self.assertEqual(list(self.dst.iterdir()), [self.existing])

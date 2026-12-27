@@ -306,6 +306,17 @@ class AgentTests(unittest.TestCase):
                 self.error("unavailable", self.client.read, "storage", "visibility")
             worker.kill.assert_called_once()
             self.error("conflict", self.client.read, "overlap", "visibility")
+            approval = self.client.preview("second", "probe", "operator")
+            with self.assertRaises(AgentError) as denied:
+                self.client.apply(
+                    "second",
+                    "probe",
+                    "operator",
+                    approval["revision"],
+                    approval["confirmation"],
+                    consent=True,
+                )
+            self.assertEqual(denied.exception.code, "conflict")
             with patch("utils.agent_probes._mount_witness", return_value=None):
                 self.error("conflict", self.client.read, "second", "visibility")
             self.assertEqual(
@@ -379,3 +390,31 @@ class AgentTests(unittest.TestCase):
                 self.assertTrue(agent_probes._overlap(busy, current))
         with patch("builtins.open", side_effect=OSError):
             self.assertTrue(agent_probes._overlap(busy, alias))
+
+    def test_incomplete_cleanup_blocks_new_writes_after_same_mount_rename(self):
+        observation = self.client.read("storage", "visibility")
+        observation["cleanup_complete"] = False
+        with patch("utils.agent_probes.ProbeWorkers.run", return_value=observation):
+            self.assertFalse(self.apply(self.preview())["cleanup_complete"])
+        (receipt,) = self.host.glob("probe-*.json")
+        old = self.source.stat()
+        self.source.rename(self.path / "renamed")
+        self.dest.rename(self.path / "moved")
+        self.assertEqual(old.st_ino, (self.path / "renamed").stat().st_ino)
+        for row, name in zip(self.storage["locations"], ("renamed", "moved")):
+            row.update(id=name, controller_path=str(self.path / name))
+        write(self.host / "storage.json", self.storage)
+        write(
+            self.host / "grants.json",
+            {
+                "version": 1,
+                "targets": [dict(self.grant, source="renamed", destination="moved")],
+            },
+        )
+        with patch(
+            "utils.agent_probes.subprocess.Popen", side_effect=AssertionError
+        ) as started:
+            self.error("conflict", self.apply, self.preview())
+            started.assert_not_called()
+        self.assertTrue(receipt.exists())
+        self.assertEqual(self.client.inventory()["node"], "test")
