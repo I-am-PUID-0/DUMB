@@ -209,7 +209,10 @@ original storage parents before manually clearing the receipt, then sync the
 agent directory. Never replace the private worker lock files. Four inherited
 worker slots bound outstanding probes across listener restarts. Unreconciled
 receipts and pending workers prevent new write probes; independent read-only
-checks remain available when their roots can be distinguished.
+checks remain available. An unreadable receipt still blocks all write probes:
+preserve it for manual reconciliation. A busy or replaced directory can
+invalidate its review, including when its contents change. Verify the original
+locations and review again rather than retrying a stale approval.
 
 ## 🏷️ Container images
 

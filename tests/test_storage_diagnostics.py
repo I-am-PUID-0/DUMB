@@ -283,3 +283,40 @@ class StorageDiagnosticsTests(unittest.TestCase):
             )
         self.assertFalse(list(self.src.iterdir()))
         self.assertFalse(list(self.dst.iterdir()))
+
+    def test_reused_root_inode_with_changed_ctime_cannot_authorize_marker(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        self.dst.rename(self.base / "old")
+        self.dst.mkdir()
+        # Simulate inode reuse in an otherwise unchanged lineage.
+        replacement = self.dst.stat()
+        approved[1][-1][:2] = [replacement.st_dev, replacement.st_ino]
+        self.assertEqual(len(approved[1][-1]), 3)
+        approved[1][-1][2] = replacement.st_ctime_ns - 1
+        with self.assertRaises(ValueError):
+            measure(
+                self.data,
+                CONTROLLER,
+                "client",
+                "media",
+                allow_write=True,
+                _approved_roots=approved,
+            )
+
+    def test_read_only_identity_ignores_content_change_but_not_root_replacement(self):
+        from utils.storage_diagnostics import root_identities
+
+        approved = root_identities([str(self.src), str(self.dst)])
+        approved[0][-1][2] -= 1
+        self.assertEqual(
+            measure(
+                self.data, CONTROLLER, "client", "media", _approved_roots=approved
+            ).source.directory,
+            "verified",
+        )
+        self.dst.rename(self.base / "prior")
+        self.dst.mkdir()
+        with self.assertRaises(ValueError):
+            measure(self.data, CONTROLLER, "client", "media", _approved_roots=approved)

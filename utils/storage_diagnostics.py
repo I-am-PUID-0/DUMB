@@ -56,6 +56,10 @@ def _failure(error):
     return "unknown"
 
 
+class ProbeRefused(ValueError):
+    """The worker rejected the opened roots before creating any scratch."""
+
+
 def _directory(path, lineage=None):
     flags = os.O_DIRECTORY | os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW
     fd = os.open("/", flags)
@@ -68,6 +72,10 @@ def _directory(path, lineage=None):
                 if len(lineage) >= 128:
                     raise ValueError("Storage root exceeds identity depth.")
                 lineage.append(list(_identity(os.fstat(fd))))
+        if lineage is not None:
+            # An inode may be reused after deletion. Only the selected leaf
+            # needs a change-time fence; unrelated ancestor churn is common.
+            lineage[-1].append(os.fstat(fd).st_ctime_ns)
         return fd
     except BaseException:
         os.close(fd)
@@ -252,6 +260,7 @@ def measure(
     allow_write: bool = False,
     _scratch_token: str | None = None,
     _approved_roots: list | None = None,
+    _excluded_roots: list | None = None,
 ) -> Compatibility:
     """Check explicitly selected roots in the caller's actual namespace only."""
     paths = [root_for(inventory, key, namespace) for key in (source, destination)]
@@ -274,18 +283,30 @@ def measure(
                 observed = []
                 for path in paths:
                     lineage = []
-                    fd = _directory(path, lineage)
+                    try:
+                        fd = _directory(path, lineage)
+                    except (OSError, ValueError):
+                        raise ProbeRefused(
+                            "Storage root unavailable before write."
+                        ) from None
                     stack.callback(os.close, fd)
                     fds.append(fd)
                     observed.append(lineage)
+                if allow_write is not True:
+                    # Directory activity matters for write approval only.
+                    observed = [[node[:2] for node in path] for path in observed]
+                    _approved_roots = [
+                        [node[:2] for node in path] for path in _approved_roots
+                    ]
                 if observed != _approved_roots:
-                    raise ValueError("Storage roots changed after review.")
+                    raise ProbeRefused("Storage roots changed after review.")
             for index, path in enumerate(paths):
                 if _approved_roots is not None:
                     fd = fds[index]
                 else:
+                    lineage = [] if _excluded_roots else None
                     try:
-                        fd = _directory(path)
+                        fd = _directory(path, lineage)
                     except OSError as error:
                         fds.append(None)
                         identities.append(None)
@@ -293,6 +314,14 @@ def measure(
                         continue
                     stack.callback(os.close, fd)
                     fds.append(fd)
+                    if lineage:
+                        # Compare only directory identity for visibility. A
+                        # download arriving in an unrelated root is harmless.
+                        current = [node[:2] for node in lineage]
+                        for chain in _excluded_roots:
+                            old = [node[:2] for node in chain]
+                            if current[-1] in old or old[-1] in current:
+                                raise ProbeRefused("Storage recovery pending.")
                 if allow_write is True:
                     area = _Scratch(fd, prefix + str(index))
                     areas.append(area)

@@ -12,7 +12,16 @@ import threading
 from contextlib import contextmanager, ExitStack
 from pathlib import Path, PurePosixPath
 
-from utils.agent_protocol import decode, encode, load, require, result
+from utils.agent_protocol import (
+    DIGEST,
+    AgentError,
+    decode,
+    encode,
+    load,
+    matches,
+    require,
+    result,
+)
 from utils.shared_storage import StorageInventory
 from utils.storage_paths import CONTROLLER, root_for
 
@@ -55,7 +64,7 @@ def _slot(directory, active):
         yield held[0]
 
 
-def _lineages(value):
+def _lineages(value, *, legacy=False):
     require(
         isinstance(value, list)
         and len(value) == 2
@@ -64,9 +73,12 @@ def _lineages(value):
             and 0 < len(chain) <= 128
             and all(
                 isinstance(pair, list)
-                and len(pair) == 2
+                and (
+                    len(pair) == (3 if index == len(chain) - 1 else 2)
+                    or (legacy and len(pair) == 2)
+                )
                 and all(type(number) is int and number >= 0 for number in pair)
-                for pair in chain
+                for index, pair in enumerate(chain)
             )
             for chain in value
         ),
@@ -112,6 +124,10 @@ def _overlap(a, b):
         return True
     if _mount_witness(a["roots"] + b["roots"]) != a["witness"]:
         return True
+    return _declared_overlap(a, b)
+
+
+def _declared_overlap(a, b):
     if set(a["locations"]) & set(b["locations"]):
         return True
     return any(
@@ -202,6 +218,17 @@ class StorageProbe:
         )
         with _slot(self.directory, True) as slot:
             self.scope["identities"] = self.workers.identify(self.scope, slot)
+        # Receipt and slot files are mutable agent state. Do not probe their
+        # directory or a descendant, including through a bind alias.
+        info = os.fstat(self.directory)
+        private = [info.st_dev, info.st_ino]
+        require(
+            all(
+                private not in [entry[:2] for entry in chain]
+                for chain in self.scope["identities"]
+            ),
+            "conflict",
+        )
         return [self.record[1], self.data.dumps(), self.scope]
 
     def _reserve(self, token):
@@ -210,21 +237,36 @@ class StorageProbe:
         # for operator inspection. It is never a deletion authorization.
         name = f"probe-{token}.json"
         receipt = {**self.scope, "scratch": [f".dumb-check-{token}{i}" for i in (0, 1)]}
+        staged = ".stage-" + token
         fd = os.open(
-            name,
+            staged,
             os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
             0o600,
             dir_fd=self.directory,
         )
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(encode(receipt))
-            stream.flush()
-            os.fsync(fd)
-            identity = os.fstat(fd)
-        os.fsync(self.directory)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(encode(receipt))
+                stream.flush()
+                os.fsync(fd)
+                # The exclusive directory lock and recovery check precede this
+                # publication. No worker starts until the final name is durable.
+                os.replace(
+                    staged, name, src_dir_fd=self.directory, dst_dir_fd=self.directory
+                )
+                identity = os.fstat(fd)
+            os.fsync(self.directory)
+        except BaseException:
+            # Never discard a final receipt on an ambiguous publication.
+            try:
+                os.unlink(staged, dir_fd=self.directory)
+            except OSError:
+                pass
+            raise
         return name, identity
 
     def _check_recovery(self, *, active):
+        excluded = []
         count = 0
         with os.scandir(self.directory) as entries:
             for entry in entries:
@@ -237,37 +279,41 @@ class StorageProbe:
                 require(not active, "conflict")
                 count += 1
                 require(count <= 32, "conflict")
-                raw, _ = load(self.directory, entry.name)
-                previous = decode(raw)
-                require(
-                    isinstance(previous, dict)
-                    and set(previous)
-                    == {"locations", "roots", "scratch", "witness", "identities"}
-                    and all(
-                        isinstance(values, list)
-                        and len(values) == 2
-                        and all(isinstance(v, str) and v for v in values)
-                        for values in (
-                            previous["locations"],
-                            previous["roots"],
-                            previous["scratch"],
+                try:
+                    raw, _ = load(self.directory, entry.name)
+                    previous = decode(raw)
+                    require(
+                        isinstance(previous, dict)
+                        and (
+                            previous.get("witness") is None
+                            or matches(DIGEST, previous.get("witness"))
                         )
-                    ),
-                    "conflict",
-                )
-                require(not _overlap(self.scope, previous), "conflict")
-                retained = _lineages(previous["identities"])
-                if "identities" not in self.scope:
-                    with _slot(self.directory, False) as slot:
-                        self.scope["identities"] = self.workers.identify(
-                            self.scope, slot
-                        )
-                for current in self.scope["identities"]:
-                    for old in retained:
-                        require(
-                            current[-1] not in old and old[-1] not in current,
-                            "conflict",
-                        )
+                        and set(previous)
+                        == {"locations", "roots", "scratch", "witness", "identities"}
+                        and all(
+                            isinstance(values, list)
+                            and len(values) == 2
+                            and all(isinstance(v, str) and v for v in values)
+                            for values in (
+                                previous["locations"],
+                                previous["roots"],
+                                previous["scratch"],
+                            )
+                        ),
+                        "conflict",
+                    )
+                    retained = _lineages(previous["identities"], legacy=True)
+                except (AgentError, OSError):
+                    # Presence alone already denied every active probe. Never
+                    # clear corrupt evidence or derive a path from it. Bounded
+                    # visibility can still read the current operator declaration.
+                    continue
+                # A retained probe has durable inode lineage. Its two roots
+                # need not share a mount. Check actual aliases in the bounded
+                # reader instead of requiring identical mount records here.
+                require(not _declared_overlap(self.scope, previous), "conflict")
+                excluded.extend(retained)
+        return excluded
 
     def execute(self, action, snapshot):
         fcntl.flock(self.directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -279,17 +325,18 @@ class StorageProbe:
                 "conflict",
             )
         self.workers.check(self.scope, active=active)
-        self._check_recovery(active=active)
+        excluded = self._check_recovery(active=active)
         with _slot(self.directory, active) as slot:
-            return self._dispatch(action, active, slot)
+            return self._dispatch(action, active, slot, excluded)
 
-    def _dispatch(self, action, active, slot):
+    def _dispatch(self, action, active, slot, excluded):
         token = secrets.token_hex(16) if active else None
         request = {
             "inventory": self.data.dumps(),
             "write": active,
             "token": token,
             "identities": self.scope.get("identities"),
+            "excluded": excluded,
             "source": self.grant["source"],
             "destination": self.grant["destination"],
         }
@@ -305,7 +352,16 @@ class StorageProbe:
             if active:
                 self._finish(name, identity)
             raise
-        observation = result(action, self.workers.run(request, self.scope, slot))
+        response = self.workers.run(request, self.scope, slot)
+        if (
+            isinstance(response, dict)
+            and set(response) == {"refused_before_write"}
+            and response["refused_before_write"] is True
+        ):
+            if active:
+                self._finish(name, identity)
+            raise AgentError("conflict")
+        observation = result(action, response)
         if active and observation["cleanup_complete"]:
             self._finish(name, identity)
         return observation

@@ -46,7 +46,7 @@ from utils.agent_protocol import (
     tls,
 )
 from utils.shared_storage import StorageInventory
-from utils.storage_diagnostics import measure, root_identities
+from utils.storage_diagnostics import ProbeRefused, measure, root_identities
 from utils.storage_paths import CONTROLLER
 from utils.agent_probes import ProbeWorkers, StorageProbe
 
@@ -209,15 +209,22 @@ def _storage_worker():
         sys.stdout.buffer.write(encode(root_identities(command["identify"])))
         return
     data = StorageInventory.loads(command["inventory"])
-    observation = measure(
-        data,
-        CONTROLLER,
-        command["source"],
-        command["destination"],
-        allow_write=command["write"],
-        _scratch_token=command["token"],
-        _approved_roots=command.get("identities"),
-    )
+    try:
+        observation = measure(
+            data,
+            CONTROLLER,
+            command["source"],
+            command["destination"],
+            allow_write=command["write"],
+            _scratch_token=command["token"],
+            _approved_roots=command.get("identities"),
+            _excluded_roots=command.get("excluded"),
+        )
+    except ProbeRefused:
+        # An explicit acknowledgement is different from worker loss, malformed
+        # data or an ambiguous failure after creating scratch.
+        sys.stdout.buffer.write(encode({"refused_before_write": True}))
+        return
     sys.stdout.buffer.write(encode(asdict(observation)))
 
 

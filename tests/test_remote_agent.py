@@ -497,3 +497,157 @@ class AgentTests(unittest.TestCase):
                 if child.poll() is None:
                     child.kill()
                     child.communicate(timeout=3)
+
+    def test_unreadable_receipt_blocks_all_writes_but_not_read_only_checks(self):
+        receipt = self.host / ("probe-" + "1" * 32 + ".json")
+        for raw in ("", '{"locations":', "{}"):
+            write(receipt, raw)
+            self.assertEqual(
+                self.client.read("storage", "visibility")["source"]["directory"],
+                "verified",
+            )
+            self.error("conflict", self.preview)
+            self.assertEqual(receipt.read_text(), raw)
+            self.assertFalse(list(self.source.iterdir()))
+
+    def test_receipt_is_not_visible_until_staged_and_synced(self):
+        review = self.preview()
+        with (
+            patch("utils.agent_probes.os.replace", side_effect=OSError("fixture")),
+            patch(
+                "utils.agent_probes.ProbeWorkers.run", side_effect=AssertionError
+            ) as worker,
+        ):
+            self.error("uncertain", self.apply, review)
+            worker.assert_not_called()
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+        self.assertFalse(list(self.host.glob(".stage-*")))
+        self.assertFalse(list(self.source.iterdir()))
+
+    def test_known_prewrite_refusal_retires_only_unused_receipt(self):
+        review = self.preview()
+        original = agent_probes.ProbeWorkers.run
+
+        def replace_root(workers, *args):
+            self.dest.rename(self.path / "old")
+            self.dest.mkdir()
+            return original(workers, *args)
+
+        with patch.object(agent_probes.ProbeWorkers, "run", replace_root):
+            self.error("conflict", self.apply, review)
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+        self.assertFalse(list(self.source.iterdir()))
+        self.assertFalse(list(self.dest.iterdir()))
+        self.assertTrue(self.apply(self.preview())["cleanup_complete"])
+
+    def test_invalid_worker_result_preserves_fence(self):
+        review = self.preview()
+        with patch(
+            "utils.agent_probes.ProbeWorkers.run",
+            return_value={"refused_before_write": 1},
+        ):
+            self.error("uncertain", self.apply, review)
+        self.assertEqual(len(list(self.host.glob("probe-*.json"))), 1)
+        self.error("conflict", self.preview)
+
+    def test_uncertain_publication_retains_complete_receipt_without_dispatch(self):
+        import os
+
+        review = self.preview()
+        sync = os.fsync
+
+        def fail(fd):
+            if os.path.samestat(os.fstat(fd), self.host.stat()):
+                raise OSError("fixture")
+            return sync(fd)
+
+        with (
+            patch("utils.agent_probes.os.fsync", side_effect=fail),
+            patch(
+                "utils.agent_probes.ProbeWorkers.run", side_effect=AssertionError
+            ) as run,
+        ):
+            self.error("uncertain", self.apply, review)
+            run.assert_not_called()
+        (receipt,) = self.host.glob("probe-*.json")
+        self.assertEqual(
+            json.loads(receipt.read_text())["locations"], ["incoming", "library"]
+        )
+        self.assertFalse(list(self.host.glob(".stage-*")))
+        self.error("conflict", self.preview)
+        self.assertTrue(receipt.exists())
+
+    def test_busy_root_requires_another_review_without_losing_content(self):
+        review = self.preview()
+        incoming = self.source / "new-file"
+        incoming.write_bytes(b"unrelated")
+        self.error("conflict", self.apply, review)
+        self.assertEqual(incoming.read_bytes(), b"unrelated")
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+        self.assertTrue(self.apply(self.preview())["cleanup_complete"])
+        self.assertEqual(incoming.read_bytes(), b"unrelated")
+
+    def test_agent_directory_cannot_be_an_approved_storage_root(self):
+        for index in (0, 1):
+            row = self.storage["locations"][index]
+            original = row["controller_path"]
+            row["controller_path"] = str(self.host)
+            write(self.host / "storage.json", self.storage)
+            self.error("conflict", self.preview)
+            row["controller_path"] = original
+        self.assertFalse(list(self.host.glob("probe-*.json")))
+
+    def test_independent_visibility_survives_missing_or_invalid_witness_and_churn(self):
+        stale = self.client.read("storage", "visibility")
+        stale["cleanup_complete"] = False
+        with patch("utils.agent_probes.ProbeWorkers.run", return_value=stale):
+            self.apply(self.preview())
+        (receipt,) = self.host.glob("probe-*.json")
+        pending = json.loads(receipt.read_text())
+        for index, row in enumerate(self.storage["locations"]):
+            fresh = self.path / f"unrelated{index}"
+            fresh.mkdir()
+            row.update(id=f"other{index}", controller_path=str(fresh))
+        write(self.host / "storage.json", self.storage)
+        write(
+            self.host / "grants.json",
+            {
+                "version": 1,
+                "targets": [dict(self.grant, source="other0", destination="other1")],
+            },
+        )
+        run = agent_probes.ProbeWorkers.run
+
+        def incoming(workers, *args):
+            (self.path / "unrelated0" / "arrival").touch()
+            return run(workers, *args)
+
+        with patch.object(agent_probes.ProbeWorkers, "run", incoming):
+            for witness in (pending["witness"], None, [], 1, "", "bad"):
+                with self.subTest(witness=witness):
+                    write(receipt, dict(pending, witness=witness))
+                    before = receipt.read_bytes()
+                    observed = self.client.read("storage", "visibility")
+                    self.assertEqual(observed["source"]["directory"], "verified")
+                    self.error("conflict", self.preview)
+                    self.assertEqual(receipt.read_bytes(), before)
+                    (self.path / "unrelated0" / "arrival").unlink()
+
+    def test_missing_and_malformed_mount_witness_have_distinct_read_semantics(self):
+        observation = self.client.read("storage", "visibility")
+        observation["cleanup_complete"] = False
+        with patch("utils.agent_probes.ProbeWorkers.run", return_value=observation):
+            self.apply(self.preview())
+        (receipt,) = self.host.glob("probe-*.json")
+        pending = json.loads(receipt.read_text())
+        # A valid multi-mount receipt retains both per-root identities.
+        write(receipt, dict(pending, witness=None))
+        self.error("conflict", self.client.read, "storage", "visibility")
+        for malformed in ([], True, "x"):
+            write(receipt, dict(pending, witness=malformed))
+            self.assertEqual(
+                self.client.read("storage", "visibility")["source"]["directory"],
+                "verified",
+            )
+            self.error("conflict", self.preview)
+        self.assertTrue(receipt.exists())
