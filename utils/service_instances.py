@@ -30,9 +30,14 @@ class ServiceInstance:
     key: str
 
     def __post_init__(self):
-        if not isinstance(self.provider, Provider) or not all(
-            isinstance(value, str) and value.strip()
-            for value in (self.service_key, self.key)
+        # Preserve native map keys verbatim, including blank legacy names.
+        # Only enrolled services require a nonblank opaque registry key.
+        if (
+            not isinstance(self.provider, Provider)
+            or not isinstance(self.service_key, str)
+            or not self.service_key.strip()
+            or not isinstance(self.key, str)
+            or (self.provider is Provider.EXTERNAL_API and not self.key.strip())
         ):
             raise ValueError("Invalid service identity.")
 

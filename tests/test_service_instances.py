@@ -126,3 +126,28 @@ class ServiceInstancesTests(unittest.TestCase):
                 )
         self.assertEqual((self.config, payload), before)
         self.assertEqual(len(inventory(self.config, self.families)), 3)
+
+    def test_legacy_blank_instance_keys_do_not_block_other_targets(self):
+        config = {
+            "radarr": {
+                "instances": {key: {"enabled": True} for key in ("", "  ", "Movies")}
+            }
+        }
+        for adapter, source in (
+            (arrangement_connections, "seerr"),
+            (arrangement_helpers, "prowlarr"),
+        ):
+            with self.subTest(source=source):
+                fields = adapter.schema_fields({"id": source}, config, {})
+                options = next(
+                    field["options"]
+                    for field in fields
+                    if field["key"] == source + "::arr_instances"
+                )
+                self.assertEqual(
+                    options,
+                    [
+                        {"value": f"radarr.{key}", "label": f"Radarr — {key}"}
+                        for key in ("", "  ", "Movies")
+                    ],
+                )
