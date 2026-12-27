@@ -754,25 +754,15 @@ class ChaptarrServiceTests(unittest.TestCase):
         self.assertEqual(version, "v0.9.1000")
 
     def test_native_healthcheck_uses_selected_service_port(self):
-        class Raw:
-            def read(self, amount, decode_content=True):
-                return b"OK"
-
-        response = Mock(
-            status_code=200, raw=Raw(), headers={"content-type": "text/plain"}
-        )
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
+        response = (200, "text/plain", b"OK")
         with patch(
-            "utils.service_health.requests.request", return_value=response
+            "utils.service_health._read_health", return_value=response
         ) as request:
             result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                 "chaptarr", "Chaptarr", {"port": 8790}
             )
         self.assertEqual(result["status"], "healthy")
-        self.assertEqual(
-            request.call_args.args[:2], ("GET", "http://127.0.0.1:8790/chaptarr/ping")
-        )
+        self.assertEqual(request.call_args.args, ("GET", 8790, "/chaptarr/ping"))
 
 
 if __name__ == "__main__":

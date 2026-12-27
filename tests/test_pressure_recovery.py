@@ -77,19 +77,44 @@ class PressureTests(TestCase):
         queue = RestartQueue()
         queue._waiting = {"client": ("client", {"db"}), "store": ("db", set())}
         self.assertEqual(queue._first(), "store")
+        queue._preparing["provider"] = "db"
+        self.assertEqual(queue._first(), "store")
+        queue._preparing.clear()
         queue._waiting["store"][1].add("client")
         self.assertEqual(queue._first(), "client")
+        queue._waiting.pop("store")
+        queue._preparing["store"] = "db"
+        self.assertIsNone(queue._first())
+        queue._preparing.clear()
         queue._waiting.clear()
         with patch("utils.restart_queue.time.monotonic", return_value=100):
-            with queue.turn("store", "db", set()):
-                self.assertTrue(queue._busy)
+            queue.run("store", "db", set(), lambda: True, lambda _: queue._busy)
             self.assertEqual(queue._next, 105)
             self.assertFalse(queue._busy)
+
+    def test_crash_can_recover_during_probe_and_invalidate_its_failure(self):
+        queue = RestartQueue()
+        observed = []
+        with patch("utils.restart_queue.time.monotonic", return_value=100) as clock:
+
+            def prepare():
+                self.assertFalse(queue._busy)
+                if not observed:
+                    queue.run("exited", "db", set(), lambda: True, lambda _: True)
+                    observed.append("crash recovered")
+                    clock.return_value = 106
+                    return "failed"
+                return "ready"
+
+            queue.run("live", "consumer", {"db"}, prepare, observed.append)
+            self.assertEqual(observed, ["crash recovered", "ready"])
+            self.assertEqual(queue._next, 105)
 
 
 class WatchdogTests(TestCase):
     def setUp(self):
         self.handler = object.__new__(ProcessHandler)
+        self.enterContext(patch.object(self.handler, "_write_startup_state"))
         self.handler.init_attributes(Mock())
         self.handler.startup_complete_event.set()
         self.child = Mock(pid=42, returncode=None)
@@ -152,6 +177,29 @@ class WatchdogTests(TestCase):
         return self.handler._evaluate_observation(
             "Example", self.child, self.policy, health or self.fail, **kwargs
         )
+
+    def test_io_block_immediately_before_signal_never_charges_budget(self):
+        self.handler._blocked_in_io.side_effect = [False, True]
+        self.handler.stop_process = ProcessHandler.stop_process.__get__(self.handler)
+        self.handler._signal_process_group = Mock()
+        self.state["awaiting_recovery"] = True
+        with (
+            patch("utils.processes.time.sleep"),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning", return_value=True
+            ),
+        ):
+            self.schedule()()
+        self.assertEqual(self.handler._blocked_in_io.call_count, 2)
+        self.handler._signal_process_group.assert_not_called()
+        self.handler.start_process.assert_not_called()
+        self.assertTrue(self.state["awaiting_recovery"])
+        self.assertFalse(self.state["pending"])
+        self.assertEqual(self.state["recent_attempts"], [])
+        self.assertEqual(self.state["restart_attempts"], 0)
+        self.assertEqual(self.state["restart_failures"], 0)
+        self.assertIsNone(self.state["last_failure_reason"])
+        self.notify.assert_not_called()
 
     def test_recovered_same_child_skips_stop_and_budget(self):
         self.state.update(unhealthy_count=1, awaiting_recovery=True)

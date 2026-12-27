@@ -47,6 +47,8 @@ import shlex, os, time, signal, threading, subprocess, sys, uvicorn, socket, psu
 import pwd
 from json import dump
 
+_SUPERSEDED_STOP = (False, "Automatic stop was superseded.")
+
 STARTUP_TERMINAL_PHASES = {"ready", "degraded", "recovery_required", "shutting_down"}
 
 
@@ -2254,7 +2256,7 @@ class ProcessHandler:
             expected_process is not None
             and self.process_names.get(process_name) is not expected_process
         ):
-            return False, "Service instance changed before automatic stop."
+            return _SUPERSEDED_STOP
         if not cancel_fuse_tuning(self, process_name):
             self.logger.error(
                 "Native stop refused because its FUSE tuning helper could not be reaped."
@@ -2276,7 +2278,7 @@ class ProcessHandler:
             )
             process = self.process_names.get(internal_name)
             if expected_process is not None and process is not expected_process:
-                return False, "Service instance changed during automatic stop."
+                return _SUPERSEDED_STOP
             if disable_restart:
                 self._set_restart_disabled(internal_name, True)
             if process:
@@ -2311,7 +2313,7 @@ class ProcessHandler:
                     or self._is_restart_disabled(internal_name)
                     or self._blocked_in_io(process)
                 ):
-                    return False, "Automatic stop was superseded."
+                    return _SUPERSEDED_STOP
                 process_group = self._signal_process_group(process, shutdown_signal)
                 attempt = 0
                 terminated = False
@@ -3372,8 +3374,9 @@ class ProcessHandler:
                     if key
                     else set()
                 )
-                with self._restart_queue.turn(process_name, key, deps):
-                    self._restart_if_needed(process_name, generation, expected, reason)
+                self._restart_if_needed(
+                    process_name, generation, expected, reason, key, deps
+                )
             except Exception as error:
                 self.logger.error(
                     "Automatic recovery for %s failed (%s)",
@@ -3401,7 +3404,7 @@ class ProcessHandler:
             self._clear_pending_restart(process_name)
             raise
 
-    def _restart_if_needed(self, process_name, generation, expected, reason):
+    def _restart_if_needed(self, process_name, generation, expected, reason, key, deps):
         from utils.infinidysk_migration_admission import (
             INFINIDYSK_MIGRATION_ADMISSION_LOCK,
         )
@@ -3434,78 +3437,90 @@ class ProcessHandler:
                     return None
             return current
 
-        policy = eligible()
-        if not policy:
-            return
-        if expected is not None:
-            # No lifecycle lock across HTTP, database or port probes.
-            health = self.get_process_health(process_name, expected.pid, fresh=True)
-        # Retain migration admission across the stop/start transaction.
-        # A busy admission lock can make a live observation stale. Never
-        # queue that decision behind a long operation; probe again next tick.
-        if not INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(blocking=expected is None):
-            return
-        try:
-            current = eligible()
-            if not current or current != policy:
-                return
-            if expected is not None and not self._evaluate_observation(
-                process_name, expected, current, health, final=True
-            ):
-                return
-            with self.auto_restart_lock:
-                state = self._get_restart_state(process_name)
-                if state.get("awaiting_recovery"):
-                    state["restart_failures"] += 1
-                    state["awaiting_recovery"] = False
-                state["restart_attempts"] += 1
-                state["recent_attempts"].append(time.time())
-
-            error = None
+        def prepare():
+            policy = eligible()
+            if not policy:
+                return None
+            # No queue turn or lifecycle lock across HTTP, database or port probes.
+            health = None
             if expected is not None:
-                try:
-                    error = _process_stop_error(
-                        self.stop_process(
-                            process_name,
-                            disable_restart=False,
-                            expected_process=expected,
-                        )
-                    )
-                except Exception:
-                    error = "Service shutdown failed; inspect backend logs."
-            success = False
-            if not error:
-                if (
-                    self.shutting_down
-                    or self._is_restart_disabled(process_name)
-                    or process_name in self.process_names
-                    or state.get("generation", 0) != generation
+                health = self.get_process_health(process_name, expected.pid, fresh=True)
+            return policy, health
+
+        def execute(observation):
+            policy, health = observation
+            # Don't queue live evidence behind a long lifecycle operation.
+            if not INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(
+                blocking=expected is None
+            ):
+                return False
+            try:
+                if eligible() != policy:
+                    return False
+                if expected is not None and not self._evaluate_observation(
+                    process_name, expected, policy, health, final=True
                 ):
-                    return
-                notify_event(
-                    "service.auto_restart.attempt",
-                    "warning",
-                    f"Auto-restarting {process_name}",
-                    f"DUMB is attempting to restart the service after: {reason}",
-                    service_name=process_name,
+                    return False
+                return self._perform_auto_restart(
+                    process_name, generation, expected, reason
                 )
-                try:
-                    success, error = self.start_process(process_name)
-                except Exception:
-                    error = "Service start failed; inspect backend logs."
-            with self.auto_restart_lock:
-                state = self._get_restart_state(process_name)
-                if success:
-                    state["awaiting_recovery"] = True
-                    state["readiness_state"] = "starting"
-                    state["ready_at"] = None
-                else:
-                    state["restart_failures"] += 1
-                    state["last_failure_reason"] = redact_sensitive_log_data(
-                        str(error or "Unknown restart failure")
-                    )
-        finally:
-            INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
+            finally:
+                INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
+
+        self._restart_queue.run(process_name, key, deps, prepare, execute)
+
+    def _perform_auto_restart(self, process_name, generation, expected, reason):
+        """Called under migration admission. Only charge a real lifecycle attempt."""
+        error = None
+        if expected is not None:
+            try:
+                result = self.stop_process(
+                    process_name, disable_restart=False, expected_process=expected
+                )
+                if result is _SUPERSEDED_STOP:
+                    return False
+                error = _process_stop_error(result)
+            except Exception:
+                error = "Service shutdown failed; inspect backend logs."
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            if state.get("awaiting_recovery"):
+                state["restart_failures"] += 1
+                state["awaiting_recovery"] = False
+            state["restart_attempts"] += 1
+            state["recent_attempts"].append(time.time())
+
+        success = False
+        if not error:
+            if (
+                self.shutting_down
+                or self._is_restart_disabled(process_name)
+                or process_name in self.process_names
+                or state.get("generation", 0) != generation
+            ):
+                return True
+            notify_event(
+                "service.auto_restart.attempt",
+                "warning",
+                f"Auto-restarting {process_name}",
+                f"DUMB is attempting to restart the service after: {reason}",
+                service_name=process_name,
+            )
+            try:
+                success, error = self.start_process(process_name)
+            except Exception:
+                error = "Service start failed; inspect backend logs."
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            if success:
+                state["awaiting_recovery"] = True
+                state["readiness_state"] = "starting"
+                state["ready_at"] = None
+            else:
+                state["restart_failures"] += 1
+                state["last_failure_reason"] = redact_sensitive_log_data(
+                    str(error or "Unknown restart failure")
+                )
         if success:
             self.logger.warning(
                 "Auto-restart launched %s after failure; waiting for health verification.",
@@ -3524,6 +3539,8 @@ class ProcessHandler:
                 state["last_failure_reason"],
                 service_name=process_name,
             )
+
+        return True
 
     def _collect_config_ports(self, config):
         ports = set()

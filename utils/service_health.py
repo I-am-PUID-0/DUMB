@@ -7,7 +7,11 @@ signals should not cause DUMB to restart an otherwise operational service.
 
 from __future__ import annotations
 
+from base64 import b64encode
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException
 import json
+import socket
 import os
 import shutil
 import subprocess
@@ -15,8 +19,6 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any
-
-import requests
 
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_COMPONENTS = 12
@@ -245,6 +247,65 @@ def _result(
         "reason": reason,
         "details": details,
     }
+
+
+class _UnsupportedEncoding(HTTPException):
+    """A proxy or service ignored our explicit identity encoding request."""
+
+
+class _DeadlineSocket(socket.socket):
+    """Apply a single budget to every underlying HTTP read and write.
+
+    HTTPResponse uses socket.makefile(), whose raw reader calls recv_into()
+    even for header lines, chunk framing and buffered reads. An idle timeout
+    alone restarts for every byte supplied by a trickling peer.
+    """
+
+    def __init__(self, deadline):
+        super().__init__()
+        self.deadline = deadline
+
+    def arm(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self.settimeout(remaining)
+
+    def sendall(self, data, flags=0):
+        self.arm()
+        return super().sendall(data, flags)
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        self.arm()
+        return super().recv_into(buffer, nbytes, flags)
+
+
+def _read_health(method, port, path, *, auth, deadline):
+    """Only direct loopback, no proxies, redirects or background probe threads."""
+    headers = {"Accept-Encoding": "identity", "Connection": "close"}
+    if auth:
+        credentials = b64encode(":".join(auth).encode("latin-1")).decode("ascii")
+        headers["Authorization"] = "Basic " + credentials
+    with (
+        _DeadlineSocket(deadline) as sock,
+        closing(HTTPConnection("127.0.0.1", port)) as conn,
+    ):
+        sock.arm()
+        sock.connect(("127.0.0.1", port))
+        conn.sock = sock
+        conn.request(method, path, headers=headers)
+        with conn.getresponse() as response:
+            if (
+                response.getheader("Content-Encoding", "identity").strip().lower()
+                != "identity"
+            ):
+                raise _UnsupportedEncoding
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if response.length and len(body) <= MAX_RESPONSE_BYTES:
+                raise HTTPException("Incomplete health response")
+            return response.status, response.getheader("Content-Type", ""), body
 
 
 @dataclass
@@ -501,28 +562,31 @@ class ServiceHealthMonitor:
             "endpoint": probe["path"],
             "supported": True,
         }
-        url = f"http://127.0.0.1:{probe['port']}{probe['path']}"
         try:
-            with requests.request(
+            status_code, content_type, body = _read_health(
                 probe["method"],
-                url,
+                probe["port"],
+                probe["path"],
                 auth=probe.get("auth"),
-                allow_redirects=False,
-                stream=True,
-                timeout=self.timeout_seconds,
-            ) as response:
-                body = response.raw.read(MAX_RESPONSE_BYTES + 1, decode_content=True)
-                details["http_status"] = response.status_code
-                details["latency_ms"] = round((time.monotonic() - started) * 1000)
-                if len(body) > MAX_RESPONSE_BYTES:
-                    details["response_truncated"] = True
-                    return _result(
-                        "degraded",
-                        f"{process_name} health response exceeded the safe size limit",
-                        details,
-                    )
-                content_type = response.headers.get("content-type", "")
-        except requests.RequestException as error:
+                deadline=started + self.timeout_seconds,
+            )
+            details["http_status"] = status_code
+            details["latency_ms"] = round((time.monotonic() - started) * 1000)
+            if len(body) > MAX_RESPONSE_BYTES:
+                details["response_truncated"] = True
+                return _result(
+                    "degraded",
+                    f"{process_name} health response exceeded the safe size limit",
+                    details,
+                )
+        except _UnsupportedEncoding:
+            details["supported"] = False
+            return _result(
+                "unhealthy" if probe["name"] == "Silo native readiness" else "degraded",
+                "Health response used an unsupported encoding",
+                details,
+            )
+        except (OSError, HTTPException, UnicodeError) as error:
             details["latency_ms"] = round((time.monotonic() - started) * 1000)
             details["error_type"] = type(error).__name__
             return _result(

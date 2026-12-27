@@ -19,6 +19,9 @@ from utils.processes import (
 
 
 class ProcessNotificationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(ProcessHandler, "_write_startup_state"))
+
     def test_running_process_status_file_is_atomically_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "running_processes.json")
