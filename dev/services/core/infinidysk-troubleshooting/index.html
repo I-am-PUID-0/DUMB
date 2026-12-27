@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1398,6 +1398,8 @@
       
         
       
+        
+      
     
     
     
@@ -1702,6 +1704,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../features/external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -2797,6 +2828,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         InfiniDysk starts but its port is already open
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#github-rate-limit-blocks-infinidysk-2-startup-or-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GitHub rate limit blocks InfiniDysk 2 startup or updates
       </span>
     </span>
   </a>
@@ -6361,6 +6403,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#github-rate-limit-blocks-infinidysk-2-startup-or-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        GitHub rate limit blocks InfiniDysk 2 startup or updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#native-infinidysk-2-reports-a-dead-mount" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6648,6 +6701,23 @@ stack readiness open until InfiniDysk's real backend returns <code>Healthy</code
 legitimate migration. Open InfiniDysk's embedded UI to view its migration progress.
 If the state never advances, inspect InfiniDysk logs and available storage before
 deciding whether recovery is required.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="github-rate-limit-blocks-infinidysk-2-startup-or-updates">GitHub rate limit blocks InfiniDysk 2 startup or updates<a class="headerlink" href="#github-rate-limit-blocks-infinidysk-2-startup-or-updates" title="Permanent link">&para;</a></h2>
+<p>After a container rebuild, DUMB may need to download the exact InfiniDysk 2
+release you had installed. If GitHub limits release checks, InfiniDysk and apps
+waiting for its mount can stay stopped. Keep the installed-release record and
+database. Do not downgrade or repeat the migration.</p>
+<ol>
+<li>If the error reports a <strong>GitHub API rate limit</strong>, wait before retrying.
+   Follow the reset time (UTC) or retry interval if GitHub supplies one.</li>
+<li>For a higher limit, you can <a href="../../../features/configuration/#add-an-integration-token">add a GitHub token</a>
+   in <strong>Settings → Tokens</strong>. Select <strong>Save</strong> and wait for <strong>Saved</strong>.
+   DUMB uses this token for native release checks at <code>api.github.com</code>, not for
+   archive downloads. Older builds may check anonymously even with a saved token.</li>
+<li>Retry the update or start InfiniDysk again. Check that its mount is available
+   before starting any apps that depend on it.</li>
+</ol>
 <h2 id="native-infinidysk-2-reports-a-dead-mount">Native InfiniDysk 2 reports a dead mount<a class="headerlink" href="#native-infinidysk-2-reports-a-dead-mount" title="Permanent link">&para;</a></h2>
 <p>A crashed native process can leave a FUSE mount reporting <code>Transport endpoint
 is not connected</code>. During the next native 2.x start, DUMB can recover that
@@ -6679,6 +6749,7 @@ profile or unavailable kernel interface prevents tuning, DUMB reports an
 explanatory warning and leaves the service running. Follow that warning and check
 the existing FUSE permissions; do not force changes to unrelated mounts or global
 kernel settings. Mount readiness and actual playback still need their own checks.</p>
+</div>
 <h2 id="compare-infinidysk-performance">Compare InfiniDysk performance<a class="headerlink" href="#compare-infinidysk-performance" title="Permanent link">&para;</a></h2>
 <p>Open the InfiniDysk service page's <strong>AI Assist</strong> tab and choose <strong>Performance</strong> to compare a selected window with the previous matching period or with the period before the latest DUMB-saved setting change.</p>
 <p>In addition to generic logs and process metrics, DUMB can read the maintained fork's <code>metrics.sqlite</code> and <code>db.sqlite</code> in read-only mode. The evidence includes queue worker settings, segment success/missing/error/retry rates, provider latency, read-session activity, queue completion/failure timing, long-running queue processors, and busy-period throughput.</p>
@@ -6814,11 +6885,11 @@ If you manage permissions manually, review these settings after integration.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

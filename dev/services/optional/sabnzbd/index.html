@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1390,6 +1390,8 @@
       
         
       
+        
+      
     
     
     
@@ -1694,6 +1696,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../features/external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -3800,6 +3831,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Connect an Arr manually
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#temporary-download-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Temporary download limit
       </span>
     </span>
   </a>
@@ -6395,6 +6437,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#temporary-download-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Temporary download limit
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#updates-and-troubleshooting" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6696,6 +6749,27 @@ incompatible cache can require rebuilding the same accepted source. See
 </table>
 <p>Test and save the connection. Keep the key private; do not reuse an InfiniDysk, AltMount, or Decypharr key. Configure completed-download handling and a normal local library root in that Arr, then verify a deliberately small, authorized download completes, imports, and plays from local storage.</p>
 <p>Do not add SABnzbd indiscriminately to your streaming Arr instances. If you want separate local and streaming libraries, use separate Arr instances or an explicitly reviewed client/tag policy, independent local roots, and distinct media-server libraries. A second downloader alone does not create selective retention or guarantee which client an Arr chooses.</p>
+<h2 id="temporary-download-limit">Temporary download limit<a class="headerlink" href="#temporary-download-limit" title="Permanent link">&para;</a></h2>
+<p>DUMB leaves download speeds alone by default. If downloads compete with
+other services for storage, you can opt into a temporary cap during
+<a href="../../../features/auto-restart/#when-a-restart-is-deferred">sustained resource pressure</a>.
+This does not identify the cause of a slowdown or limit repair and extraction.</p>
+<p>With auto-restart and pressure monitoring enabled, set
+<code>dumb.auto_restart.pressure.sabnzbd_limit_kib</code> in
+<a href="../../../features/configuration/">DUMB configuration</a> to a positive number
+of KiB/s. For example, <code>10240</code> caps downloads at 10 MiB/s. Check the actual
+limit in SABnzbd. A different positive setting takes effect on the next
+incident. Set it to <code>0</code> to disable the cap.</p>
+<p>DUMB uses the managed local SABnzbd API. It does not raise a lower limit,
+pause or resume the queue, or manage remote downloaders. When pressure
+clears or the cap is disabled, DUMB restores the previous rate only if the
+same process still has the limit DUMB applied. A different limit set in
+SABnzbd takes precedence. Avoid changing the limit at the same instant as
+DUMB: the native API cannot make that check and write one atomic operation.</p>
+<p>DUMB keeps a private record of the original limit to check after a controller
+restart. If the limit looks wrong, check that the local API is reachable and
+that DUMB can read the managed API key. DUMB retries when the API is available.
+Never share the key in logs or support requests.</p>
 <h2 id="updates-and-troubleshooting">Updates and troubleshooting<a class="headerlink" href="#updates-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <p>DUMB controls application installation and updates; keep your selected version and auto-update policy deliberate. Native configuration and operator-selected download files must survive an application update. Stop active downloads before an intentional service interruption, and verify queue/history and folder settings after the update.</p>
 <p>A runtime rollback does not undo changes a newer SABnzbd may have made to native configuration, queue, or history formats. Retain a matching pre-update native-data backup before upgrading if you need a complete rollback path.</p>
@@ -6795,11 +6869,11 @@ incompatible cache can require rebuilding the same accepted source. See
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

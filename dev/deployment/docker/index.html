@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -932,6 +932,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#optional-external-connections" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional external connections
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#optional-sabnzbd-storage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1568,6 +1579,8 @@
       
         
       
+        
+      
     
     
     
@@ -1872,6 +1885,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -6439,6 +6481,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#optional-external-connections" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Optional external connections
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#optional-sabnzbd-storage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6766,6 +6819,15 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
 </div>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="optional-external-connections">Optional external connections<a class="headerlink" href="#optional-external-connections" title="Permanent link">&para;</a></h2>
+<p>To save <a href="../../features/external-connections/">external Radarr or Sonarr connections</a>, first <a href="../../features/external-connections/#prepare-private-storage">prepare private storage and access</a> on the host. The controller needs read/write access. Add this <strong>one entry</strong> to the existing <code>DUMB</code> service's <code>volumes</code> list in <code>docker-compose.yml</code>; keep its other mounts:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bind</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/var/lib/dumb-external-connections</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="nt">target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/var/lib/dumb-external-connections</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="nt">bind</span><span class="p">:</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span><span class="nt">create_host_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">false</span>
+</code></pre></div>
+<p>Run <code>sudo docker compose config --quiet</code>, then <code>sudo docker compose up -d</code> to apply the mount. Recreating the container interrupts its services. Verify the saved list through <strong>Settings → Onboarding → Connect an existing service</strong>. Do not save keys in the container's writable layer or expose a Docker socket.</p>
 <h2 id="optional-sabnzbd-storage">Optional SABnzbd storage<a class="headerlink" href="#optional-sabnzbd-storage" title="Permanent link">&para;</a></h2>
 <p>The normal <code>/data</code> mount preserves SABnzbd's configuration in <code>/data/sabnzbd</code>, exposed inside DUMB as <code>/sabnzbd</code>. Add explicit persistent download storage, then configure incomplete/completed folders and categories in SABnzbd itself. Keep local library roots separate from streaming mounts. DUMB does not configure Usenet credentials or Arr clients for this optional service. See <a href="../../services/optional/sabnzbd/">SABnzbd</a>.</p>
 <h2 id="optional-audiobookshelf-storage">Optional Audiobookshelf storage<a class="headerlink" href="#optional-audiobookshelf-storage" title="Permanent link">&para;</a></h2>
@@ -6780,13 +6842,13 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
 <p><strong>Before switching to an image that predates Security</strong>, stop DUMB and <a href="../../features/security/#before-downgrading-dumb">move its private monitoring directory out of the configuration tree</a>. Disabling monitoring does not prevent older images from changing ownership at startup.</p>
 </div>
 <p>To adopt a new DUMB image while preserving bind-mounted data:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>pull
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>pull
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </code></pre></div>
 <p>DUMB's application auto-updates are separate from replacing the container image. Review <a href="../../features/auto-update/">Auto-update</a>.</p>
 <p>To stop without removing the container, use <code>sudo docker compose stop</code>. <code>sudo docker compose down</code> removes the container and Compose network while leaving the bind-mounted directories in place. Keep a backup before upgrades or storage changes.</p>
 <p>For a shell when diagnosing a problem:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>DUMB<span class="w"> </span>bash
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>sudo<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>DUMB<span class="w"> </span>bash
 </code></pre></div>
 <p>Use <code>exit</code> to leave the shell. If you attach to the container's main process instead, Docker's default detach sequence is <code>Ctrl+P</code>, then <code>Ctrl+Q</code>.</p>
 
@@ -6870,11 +6932,11 @@ the image with <code>sudo docker compose pull</code>, then recreate the containe
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

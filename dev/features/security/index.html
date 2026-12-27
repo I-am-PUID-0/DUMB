@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1568,6 +1568,8 @@
       
         
       
+        
+      
     
     
     
@@ -1875,6 +1877,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -6615,10 +6646,10 @@
   </div>
   <p>Review open findings and check which processes and connections DUMB can see.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/light/security.webp" aria-label="Open full-size image: Security monitoring">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/light/security.webp" aria-label="Open full-size image: Security monitoring">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/dark/security.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/dark/security.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6742,6 +6773,16 @@
 <li>Expand a matching record and compare the local address, peer, direction and process ID. Use <strong>Related activity</strong> to look at the same service around that observation. Choose <strong>Return to previous filters</strong> to go back.</li>
 </ol>
 <p><strong>Refresh snapshot</strong> refreshes current data, not a saved history search. Run <strong>Search history</strong> again for newer observations. Check <strong>Last scan</strong>, not just the time your browser retrieved the snapshot.</p>
+<h3 id="check-why-a-connection-is-expected">Check why a connection is expected<a class="headerlink" href="#check-why-a-connection-is-expected" title="Permanent link">&para;</a></h3>
+<p>Expand a row in <strong>Network</strong>. Compare <strong>Context</strong> (when shown), the owning process, bind address and port. Expected sockets stay visible. A familiar port alone never identifies a service.</p>
+<ul>
+<li><strong>InfiniDysk 2:</strong> a temporary loopback listener can serve a local FFprobe media check. DUMB must match the managed listener to a connection from its FFprobe child. An unrelated listener on the same machine or a wildcard bind such as <code>0.0.0.0</code> does not qualify.</li>
+<li><strong>Silo:</strong> compare the listener with that instance's <a href="../../services/core/silo/#browser-and-client-access">native and compatibility ports</a>. A client using the configured Jellyfin interface need not use Silo's main port.</li>
+<li><strong>Traefik:</strong> the <a href="../../reference/ports/#dumb-listeners">dashboard/API port</a> is one above the managed web port (for example, 18081 for 18080). Even when the port matches, an administrative listener bound beyond loopback still needs review.</li>
+</ul>
+<h3 id="investigate-an-infinidysk-connection-burst">Investigate an InfiniDysk connection burst<a class="headerlink" href="#investigate-an-infinidysk-connection-burst" title="Permanent link">&para;</a></h3>
+<p>A burst means the number of observed connections grew quickly. Compare the peers with your provider settings and connection limits in <a href="../../services/core/infinidysk/#generation-2-configuration">InfiniDysk 2</a>. Security checks local provider settings and connection pool data only for a possible burst. It does not look up hostnames or contact providers.</p>
+<p>If every destination matches a configured numeric IP address and port and the connections fit the configured capacity, look for an explanation in <strong>Activity</strong> instead of a generic burst finding. If a provider uses a hostname, a matching port and connection count cannot confirm its address. The finding remains; use the capacity information, when available, to investigate. Mixed destinations, excess connections or missing evidence also keep the finding eligible for alerts.</p>
 <h2 id="investigate-a-dumb-sign-in">Investigate a DUMB sign-in<a class="headerlink" href="#investigate-a-dumb-sign-in" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Security → Audit</strong>. Select the local <strong>Period</strong> to check and leave <strong>Service instance</strong> blank.</li>
@@ -6753,6 +6794,34 @@
 <p>DUMB groups rejected requests from unverified actors by operation and hour. Check the record's <strong>Count</strong>, <strong>First seen</strong> and <strong>Last seen</strong> rather than counting rows or assuming all attempts came from one person.</p>
 <p>Audit history requires <strong>Administrative audit</strong> to have been enabled at the time. It cannot reconstruct sign-ins to embedded apps, or attempts rejected by an upstream proxy before reaching DUMB. <strong>Accounts</strong> lists operating system identities instead.</p>
 <h2 id="investigate-a-finding">Investigate a finding<a class="headerlink" href="#investigate-a-finding" title="Permanent link">&para;</a></h2>
+<p><strong>Review</strong> records whether a finding is <strong>Open</strong>, <strong>Acknowledged</strong> or <strong>Resolved</strong>. <strong>Evidence</strong> answers a different question: does the latest relevant scan still show the condition? An open finding can be historical. Acknowledging or resolving it does not change what DUMB observes.</p>
+<table>
+<thead>
+<tr>
+<th>Evidence</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Current</strong></td>
+<td>The latest fresh scheduled scan still matches the same rule and identity.</td>
+</tr>
+<tr>
+<td><strong>Historical</strong></td>
+<td>A later complete scan no longer showed the condition. This does not prove it cannot recur.</td>
+</tr>
+<tr>
+<td><strong>Unknown</strong></td>
+<td>Evidence is missing, stale, incomplete, out of scope or unsupported by the controller. Check <strong>Overview → Monitoring coverage</strong> and <strong>Last scan</strong>.</td>
+</tr>
+<tr>
+<td><strong>Event</strong></td>
+<td>A one-time observation, such as a connection burst or a newly seen destination. Review what happened around that time.</td>
+</tr>
+</tbody>
+</table>
+<p>A new scan does not automatically resolve a finding. <strong>Findings</strong> and <strong>Activity</strong> show evidence as of the search. Run <strong>Search history</strong> again after the next scheduled scan; a manual network snapshot does not update the finding.</p>
 <p>For example, suppose a database starts listening on all interfaces after a restart.</p>
 <ol>
 <li>In <strong>Findings</strong>, open the finding and check the service instance, rule, severity and evidence. A <strong>listener</strong> is a socket waiting for connections; it does not mean anyone successfully connected.</li>
@@ -6969,11 +7038,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

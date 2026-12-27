@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1390,6 +1390,8 @@
       
         
       
+        
+      
     
     
     
@@ -1694,6 +1696,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -5169,6 +5200,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#external-connections" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        External connections
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#service-endpoints" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6315,6 +6357,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#external-connections" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        External connections
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#service-endpoints" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6581,6 +6634,59 @@
 </tr>
 </tbody>
 </table>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="external-connections">External connections<a class="headerlink" href="#external-connections" title="Permanent link">&para;</a></h2>
+<p>These endpoints manage saved connections, <strong>not</strong> local processes. Check <code>external_connections: true</code> and <code>external_connections_protocol: 1</code> in <a href="#capabilities">backend capabilities</a>. Support does not imply permission or a configured store. Enable <a href="../../features/authentication/">authentication</a> and <a href="../../features/external-connections/#prepare-private-storage">provision the access policy</a>. Supply the DUMB bearer access token on every request.</p>
+<p>Use <code>/process/external-connections</code> as the base path:</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code> on the base path</td>
+<td><code>200</code> with <code>can_manage</code> and a <code>services</code> list. Each row has <code>id</code>, <code>revision</code>, <code>service_key</code> and <code>label</code>. Requires inspection or management access.</td>
+</tr>
+<tr>
+<td><code>POST /preview</code></td>
+<td>Read-only application check. Returns <code>service_key</code>, <code>version</code>, <code>root_count</code> and a single-use <code>confirmation</code>.</td>
+</tr>
+<tr>
+<td><code>POST /confirm</code></td>
+<td>Rechecks the reviewed connection. Returns <code>201</code> with <code>id</code>, <code>revision</code> and <code>service_key</code> after registration.</td>
+</tr>
+<tr>
+<td><code>DELETE /{id}</code></td>
+<td>Retires the active key and removes local metadata only. Returns <code>204</code> with <strong>no body</strong>.</td>
+</tr>
+</tbody>
+</table>
+<p>Both POSTs and DELETE require management access. For preview, send JSON containing <code>service_key</code> (<code>radarr</code> or <code>sonarr</code>), <code>label</code>, <code>url</code>, <code>api_key</code>, and optionally <code>allow_private</code> (default <code>false</code>) and <code>verify_tls</code> (default <code>true</code>). To confirm, send the same inputs plus <code>confirmation</code> as the same principal within five minutes. Test again after changes, expiration or a controller restart. Keep request bodies and confirmation values out of logs.</p>
+<p>For DELETE send <code>If-Match: "revision"</code> with the current revision <strong>inside quotes</strong>, and <code>X-DUMB-Confirm: disconnect</code>. A missing <code>If-Match</code> returns <code>428</code>; a malformed or stale revision returns <code>412</code>. A missing connection returns <code>404</code>. Refresh and review the exact ID before confirming again.</p>
+<p>A missing or invalid session returns <code>401</code>; disabled authentication or insufficient permission returns <code>403</code>. On <code>422</code> correct invalid fields. On <code>409</code> check the current connections and any conflicting operation. On <code>502</code> test the connection again. On <code>503</code> check local storage and <a href="../../features/external-connections/#if-a-connection-fails">reconcile the result</a> before another write. Treat responses as private and do not cache them.</p>
+<h3 id="external-connection-activity">External connection activity<a class="headerlink" href="#external-connection-activity" title="Permanent link">&para;</a></h3>
+<p>Check <code>external_connection_activity: true</code> and <code>external_connection_activity_protocol: 1</code> in <a href="#capabilities">backend capabilities</a>. The connection list reports <code>can_view_activity</code>. Treat a missing flag as unavailable. The caller needs <a href="../../features/external-connections/#allow-activity-views">both management and activity permission</a>.</p>
+<p>For a user-requested snapshot, send <code>GET /process/external-connections/{id}/activity</code> with the current quoted <code>If-Match: "revision"</code> from the list and the DUMB bearer token. Refresh the list if the reference is stale. The response contains only:</p>
+<ul>
+<li><code>service_key</code>: <code>radarr</code> or <code>sonarr</code>.</li>
+<li><code>queue</code>: <code>total</code>, <code>sampled</code>, and counts for <code>downloading</code>, <code>paused</code>, <code>queued</code> and <code>other</code> within the first page of up to 50 records.</li>
+<li><code>library</code>: <code>roots</code> and <code>accessible</code>. The latter is a count, or <code>null</code> if the app does not report accessibility for every root.</li>
+</ul>
+<p>The backend selects fixed read-only API calls for the saved destination. It does not forward browser credentials or cookies to the app, send its API key to the browser, proxy arbitrary paths or publish remote HTML. The view is not a status feed.</p>
+<h3 id="external-download-mappings">External download mappings<a class="headerlink" href="#external-download-mappings" title="Permanent link">&para;</a></h3>
+<p>Check <code>external_connection_mappings: true</code> and <code>external_connection_mappings_protocol: 1</code> in <a href="#capabilities">backend capabilities</a> and <code>can_map: true</code> on the connection list. Use the DUMB bearer token and a quoted <code>If-Match: "revision"</code> header from that list on <strong>every</strong> mapping request. The caller needs <a href="../../features/external-connections/#declare-a-download-location-for-mappings">management and mapping permission plus a declared downloads location</a>.</p>
+<p>Use <code>/process/external-connections/{id}/mappings</code> as the base. Replace <code>{id}</code> with the full saved connection ID. Do not send paths, a service address or a remote API key.</p>
+<ol>
+<li><code>GET</code> on the base returns <code>options</code>. Each entry has <code>storage_id</code>, <code>label</code>, <code>producer_family</code> and <code>producer_key</code>. An empty list means no eligible declaration for this connection.</li>
+<li><code>POST /preview</code> with JSON containing <code>storage_id</code>, <code>producer_family</code>, <code>producer_key</code> and <code>client_id</code> (the positive integer ID of the native download client). This reads the current configuration and returns <code>remote_path</code>, <code>local_path</code>, <code>action</code> (<code>create</code> or <code>already_present</code>) and a single-use <code>confirmation</code>.</li>
+<li>After reviewing the client and paths, <code>POST /apply</code> as the same account within five minutes. Repeat the selection exactly and add <code>confirmation</code> and <code>consent: true</code>. The result includes <code>outcome</code> (<code>created</code> or <code>already_present</code>), the numeric <code>mapping_id</code>, <code>storage_verified: false</code> and <code>import_verified: false</code>.</li>
+</ol>
+<p>Missing or stale revisions require a fresh selection. For a conflict, check declarations and native settings before previewing again. If apply times out or returns an uncertain result, inspect the remote app first. <strong>Never automatically retry a write.</strong> Keep paths and confirmation values out of logs.</p>
+</div>
 <h2 id="service-endpoints">Service endpoints<a class="headerlink" href="#service-endpoints" title="Permanent link">&para;</a></h2>
 <h3 id="get-processprocesses"><code>GET /process/processes</code><a class="headerlink" href="#get-processprocesses" title="Permanent link">&para;</a></h3>
 <p>Returns all configured processes, including enabled status, version, repo URL,
@@ -6705,6 +6811,17 @@ The <code>health_status</code> value is <code>healthy</code>, <code>degraded</co
 <code>healthy</code> remains for backward compatibility; use <code>health_status</code> when the
 difference between an application starting, degraded, and restart-worthy
 unhealthy state matters.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>On supporting controllers, read these optional fields separately from
+<code>health_status</code>:</p>
+<ul>
+<li><code>restart.pressure</code>: <code>source</code> (<code>cgroup</code>, <code>host</code> or <code>unavailable</code>), <code>active</code>, sample age in <code>age_seconds</code>, and <code>io</code>, <code>memory</code> and <code>cpu</code> stall percentages. Do not display missing values as zero.</li>
+<li><code>restart.recovery</code>: the decision for this service, or <code>null</code>. The <code>state</code> can be <code>starting</code>, <code>deferred</code>, <code>waiting</code>, <code>blocked</code>, <code>escalated</code> or <code>recovered</code>. Use <code>reason</code> for context. Where present, <code>next_check_at</code> and <code>deadline_at</code> are Unix timestamps in seconds.</li>
+</ul>
+<p>See <a href="../../features/auto-restart/#when-a-restart-is-deferred">Auto-restart</a>
+for the difference between waiting and a restart attempt.</p>
+</div>
 <h4 id="example-response_3">Example Response:<a class="headerlink" href="#example-response_3" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="p">{</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"InfiniDysk"</span><span class="p">,</span>
@@ -7188,11 +7305,11 @@ configured persistent cache directory. Clients should gate this endpoint on the
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

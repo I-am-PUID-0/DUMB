@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: 6f879cf2a1d7f31e749203673554da0fda4b1585.
+Guide snapshot: DUMB 2.27.0. Application source: 919ee0510f153bacda73bbc2b20d7a585f4aefde.
 
-Documentation artifact: release 1.27.40. Source commit: 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.40.
+Documentation artifact: release 1.27.41. Source commit: 2a548574001bb048d177962de9c1c44f44c839ca. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.41.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -74,6 +74,7 @@ DUMB coordinates media services. Match instructions to the installed backend ver
 - [Backup Storage](https://dumbarr.com/dev/features/backup-storage/)
 - [Configuration](https://dumbarr.com/dev/features/configuration/)
 - [Embedded Service UIs](https://dumbarr.com/dev/features/embedded-ui/)
+- [External Radarr and Sonarr connections](https://dumbarr.com/dev/features/external-connections/)
 - [FFprobe Monitor](https://dumbarr.com/dev/features/ffprobe-monitor/)
 - [Features Overview](https://dumbarr.com/dev/features/)
 - [InfiniDysk 2 Installation and Upgrade](https://dumbarr.com/dev/features/infinidysk-v2-migration/)

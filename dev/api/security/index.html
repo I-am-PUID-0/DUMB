@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1390,6 +1390,8 @@
       
         
       
+        
+      
     
     
     
@@ -1694,6 +1696,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -6610,6 +6641,42 @@
 <li>Set <code>since</code> and <code>until</code> to Unix timestamps in seconds. Rows whose observation period overlaps the requested interval can match.</li>
 <li>For <code>section</code> use <code>processes</code>, <code>network</code>, <code>accounts</code>, <code>integrity</code>, <code>files</code>, <code>posture</code>, <code>audit</code>, <code>findings</code>, <code>exceptions</code>, <code>baseline</code>, <code>sensor</code> or <code>intelligence</code>.</li>
 </ul>
+<h3 id="interpret-a-finding">Interpret a finding<a class="headerlink" href="#interpret-a-finding" title="Permanent link">&para;</a></h3>
+<p>Findings in <code>GET /security/overview</code> and <code>POST /security/history</code> can include <code>observation_state</code> alongside the review <code>status</code>. For example, <code>{"status":"open","observation_state":"historical"}</code> means the finding still needs review even though a later complete sample no longer matched it.</p>
+<table>
+<thead>
+<tr>
+<th><code>observation_state</code></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>current</code></td>
+<td>The latest fresh, applicable scheduled sample still matches the same rule and identity.</td>
+</tr>
+<tr>
+<td><code>historical</code></td>
+<td>A later complete, applicable sample no longer matches.</td>
+</tr>
+<tr>
+<td><code>unknown</code></td>
+<td>Missing, stale, incomplete, out-of-scope or unsupported evidence prevents a determination.</td>
+</tr>
+<tr>
+<td><code>event</code></td>
+<td>A one-time event, such as a burst, first observation, change, audit event or sensor report.</td>
+</tr>
+</tbody>
+</table>
+<p>For <code>current</code> or <code>historical</code> findings, optional <code>observation_at</code> is the Unix timestamp in seconds of the sample used for that assessment. It is not the review time. It can be later than <code>last_seen</code> when the condition is no longer observed.</p>
+<p>Older protocol 1 controllers can omit these fields. Treat missing or unrecognized values as unknown, not as historical or resolved. Keep <code>status</code> for the existing review filter and actions. Read the finding again for a fresh assessment; do not infer current activity from <code>last_seen</code> alone.</p>
+<h3 id="interpret-network-context">Interpret network context<a class="headerlink" href="#interpret-network-context" title="Permanent link">&para;</a></h3>
+<p>An observation can include a <code>context</code> string explaining the classification. A network row with <code>infinidysk_native: true</code> identifies the verified InfiniDysk 2 owner; it does <strong>not</strong> establish that every peer or listener is expected.</p>
+<ul>
+<li>A local FFprobe listener requires matching child connection evidence. Silo compatibility ports and Traefik's separate API port are evaluated against the owning service's configuration. An expected port does not remove an administrative exposure warning.</li>
+<li>Only a fully matched set of numeric provider endpoints within configured capacity can explain a candidate <a href="../../features/security/#investigate-an-infinidysk-connection-burst">connection burst</a> instead of a generic finding. Hostnames can provide capacity context, not proof of a matching peer. Missing or incomplete evidence is not an exemption.</li>
+</ul>
 <h2 id="read-and-change-settings">Read and change settings<a class="headerlink" href="#read-and-change-settings" title="Permanent link">&para;</a></h2>
 <p>Read <code>GET /security/overview</code> before editing. Keep <code>installation_id</code> and <code>revision</code> from the same response as <code>settings</code> and <code>presets</code>. The installation ID and revision are strings. Treat the revision as an opaque value, not a sequence number.</p>
 <p>Send three fields to <code>PUT /security/settings</code>: copy <code>installation_id</code> into <code>expected_installation_id</code>, copy <code>revision</code> into <code>expected_revision</code>, and put the policy in <code>settings</code>. For example, to enable Standard <strong>for the first time</strong>, when the overview reports an empty installation ID and revision <code>initial</code>, send:</p>
@@ -6891,11 +6958,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

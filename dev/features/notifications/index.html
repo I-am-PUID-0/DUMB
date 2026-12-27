@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.40">
+    <meta name="dumb-docs-package-version" content="1.27.41">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">
-    <meta name="dumb-docs-release-tag" content="1.27.40">
+    <meta name="dumb-docs-build-commit" content="2a548574001bb048d177962de9c1c44f44c839ca">
+    <meta name="dumb-docs-release-tag" content="1.27.41">
   
 
     
@@ -1397,6 +1397,8 @@
       
         
       
+        
+      
     
     
     
@@ -1704,6 +1706,35 @@
     
   
   Setup Checklist & Automation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../external-connections/" class="md-nav__link">
+        
+  
+  
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-unplug" viewBox="0 0 24 24"><path d="m19 5 3-3M2 22l3-3M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4ZM7.5 13.5 10 11M10.5 16.5 13 14M12 6l6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/></svg>
+  
+  <span class="md-ellipsis">
+    
+  
+  External Connections
 
     
   </span>
@@ -6609,6 +6640,8 @@
       
         
       
+        
+      
     
     
     
@@ -6689,10 +6722,10 @@
   </div>
   <p>Manage the notices and alerts you receive from DUMB.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/light/settings-notifications.webp" aria-label="Open full-size image: Notifications">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/light/settings-notifications.webp" aria-label="Open full-size image: Notifications">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/dark/settings-notifications.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/6f879cf2a1d7-7045bf9b23d4-28e33add7b22/light/settings-notifications.webp" alt="Notifications in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/dark/settings-notifications.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/919ee0510f15-501f88e25bcd-f5ce94318588/light/settings-notifications.webp" alt="Notifications in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6840,6 +6873,15 @@
 </tr>
 </tbody>
 </table>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>On supporting builds, <a href="../auto-restart/#when-a-restart-is-deferred">a deferred restart</a>
+also uses <strong>Automatic restart suppressed</strong>: a warning when DUMB waits and a
+critical event if a process remains blocked in I/O past its deadline. A service
+that recovers while waiting can send a <strong>Recovery</strong> message without an
+<strong>Automatic restart succeeded</strong> event. Check the reason before treating a
+suppressed restart as a retry-limit failure.</p>
+</div>
 <div class="admonition note">
 <p class="admonition-title">What counts as down</p>
 <p>Notifications do not poll the dashboard's displayed <code>Stopped</code> state as a generic down alarm. A deliberately disabled service or a service intentionally stopped by an operator is not a generic service-down event. During container startup, transient lifecycle events are suppressed and represented by the final ready/degraded result. After startup, unexpected process exits notify immediately. Health-based unhealthy and restart events require Auto-restart to be enabled globally and for the exact service.</p>
@@ -6909,7 +6951,7 @@ that was never alerted.</p>
 <li>Exact service-name filter</li>
 <li>Recovery preference and cooldown</li>
 </ol>
-<p><code>Automatic restart succeeded</code>, <code>Update succeeded</code>, <code>Symlink job succeeded</code>, and <code>Rclone optimization completed</code> are normal <code>Success</code> events and are filtered by a <code>Warning</code> minimum. A <code>recovery</code> event is different: it represents a resource or Database Health threshold returning to normal, bypasses the minimum-severity check, and requires <strong>Recovery messages</strong> to be enabled.</p>
+<p><code>Automatic restart succeeded</code>, <code>Update succeeded</code>, <code>Symlink job succeeded</code>, and <code>Rclone optimization completed</code> are normal <code>Success</code> events and are filtered by a <code>Warning</code> minimum. A <code>recovery</code> event, such as a resource or Database Health reading returning to normal, bypasses the minimum-severity check and requires <strong>Recovery messages</strong> to be enabled.</p>
 <p>Manual destination tests bypass normal routing plus the global and destination enable switches. This allows configuration testing before outbound notifications are enabled. A normal manual message bypasses the global switch and routing filters but still skips disabled destinations. If a destination is disabled after an automatic event has already been queued, DUMB keeps that record queued without consuming a retry attempt and resumes delivery only after the destination is enabled again.</p>
 <h2 id="cooldowns-retries-and-history">Cooldowns, retries, and history<a class="headerlink" href="#cooldowns-retries-and-history" title="Permanent link">&para;</a></h2>
 <p>Cooldowns are evaluated independently for each destination, event type, and service. Repeated matching events during the cooldown are recorded as <code>suppressed</code> but are not delivered.</p>
@@ -7090,11 +7132,11 @@ database files and logs when requesting support.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.40</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.40">Release notes</a>
+              <span>Documentation release 1.27.41</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.41">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3" title="Documentation source commit 7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3">Source 7aa10c3b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a548574001bb048d177962de9c1c44f44c839ca" title="Documentation source commit 2a548574001bb048d177962de9c1c44f44c839ca">Source 2a548574</a>
             
             
           </div>

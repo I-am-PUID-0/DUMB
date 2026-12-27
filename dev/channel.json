@@ -1,21 +1,21 @@
 {
   "channel": "dev",
   "version": "2.27.0",
-  "source": "6f879cf2a1d7f31e749203673554da0fda4b1585",
-  "frontend_source": "7045bf9b23d46c0eb6663a9466547bb008fec5f5",
+  "source": "919ee0510f153bacda73bbc2b20d7a585f4aefde",
+  "frontend_source": "501f88e25bcde1dfceefedb538190f8c05d961f0",
   "prose": {
     "version": "2.27.0",
-    "source": "6f879cf2a1d7f31e749203673554da0fda4b1585",
-    "frontend_source": "7045bf9b23d46c0eb6663a9466547bb008fec5f5",
-    "docs_ref": "a0fe5c187987b9c3c738339c9c939420ea50f3ec"
+    "source": "919ee0510f153bacda73bbc2b20d7a585f4aefde",
+    "frontend_source": "501f88e25bcde1dfceefedb538190f8c05d961f0",
+    "docs_ref": "7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3"
   },
   "documentation": {
-    "version": "1.27.40",
+    "version": "1.27.41",
     "kind": "release",
-    "commit": "7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3",
-    "tag": "1.27.40",
-    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.40",
-    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/7aa10c3b3b53fe50aa3e0e1119eb0aa57eaeb7b3",
+    "commit": "2a548574001bb048d177962de9c1c44f44c839ca",
+    "tag": "1.27.41",
+    "release_url": "https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.41",
+    "source_url": "https://github.com/I-am-PUID-0/DUMB_docs/commit/2a548574001bb048d177962de9c1c44f44c839ca",
     "dirty": false
   },
   "pages": [
@@ -83,6 +83,7 @@
     "features/backup-storage/",
     "features/configuration/",
     "features/embedded-ui/",
+    "features/external-connections/",
     "features/ffprobe-monitor/",
     "features/",
     "features/infinidysk-v2-migration/",
@@ -235,6 +236,7 @@
     "features/backup-storage/",
     "features/configuration/",
     "features/embedded-ui/",
+    "features/external-connections/",
     "features/ffprobe-monitor/",
     "features/",
     "features/infinidysk-v2-migration/",
