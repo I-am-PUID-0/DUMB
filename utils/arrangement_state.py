@@ -42,6 +42,7 @@ MAX_RECORD_SIZE = 8 * 1024 * 1024
 MAX_TREE_DEPTH = 32
 MAX_TREE_NODES = 100000
 MAX_PENDING_RECORDS = 500
+_EXTERNAL_HISTORY = "user.dumb.external-metadata-v1"
 SECRET_INPUT = re.compile(r"password|token|secret|api.?key|username|credential", re.I)
 
 
@@ -345,8 +346,17 @@ class SetupStore:
                         "The setup record could not be decoded safely."
                     ) from None
                 _bounded_tree(result)
-            if not isinstance(result, dict):
-                raise ValueError("Invalid setup record.")
+                if not isinstance(result, dict):
+                    raise ValueError("Invalid setup record.")
+                if kind == "inputs" and result.get("external_metadata_unsafe") is False:
+                    # Older editors preserve unknown JSON fields but replace
+                    # the file. Require proof from this exact opened revision.
+                    try:
+                        witness = os.getxattr(handle.fileno(), _EXTERNAL_HISTORY)
+                    except (AttributeError, NotImplementedError, OSError):
+                        witness = None
+                    if witness != str(identifier).encode("ascii"):
+                        result["external_metadata_unsafe"] = True
             return result
         finally:
             if descriptor >= 0:
@@ -381,6 +391,22 @@ class SetupStore:
                 descriptor = -1
                 handle.write(raw)
                 handle.flush()
+                if (
+                    kind == "inputs"
+                    and isinstance(value, dict)
+                    and value.get("external_metadata_unsafe") is False
+                ):
+                    # Publish the non-secret plan ID with the new inode, not
+                    # in a separate transaction or in the application payload.
+                    try:
+                        os.setxattr(
+                            handle.fileno(),
+                            _EXTERNAL_HISTORY,
+                            str(identifier).encode("ascii"),
+                        )
+                    except (AttributeError, NotImplementedError, OSError):
+                        # Setup still works; a missing witness disables adoption.
+                        pass
                 os.fsync(handle.fileno())
             os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
             os.fsync(self.fd)

@@ -288,7 +288,7 @@ class CredentialStore:
                     raise RevisionConflict("Inactive external revision.")
             if new_revision in revisions:
                 raise RevisionConflict("Duplicate credential revision.")
-            if fresh and previous is not None and check_previous is not None:
+            if fresh and check_previous is not None:
                 # Only a trusted local validator may inspect the key. Refuse
                 # before dropping the only record of the previous credential.
                 check_previous(previous)

@@ -1,6 +1,9 @@
 """Setup may rotate external keys without making unsafe definitions portable."""
 
 from copy import deepcopy
+import errno
+import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -132,6 +135,61 @@ class SetupTransferGuardTests(unittest.TestCase):
             transfer.setup_definitions(self.manager, self.plan)
         self.edit("after-upgrade")
         self.assert_blocked("after-upgrade")
+
+    def test_legacy_atomic_rotations_invalidate_even_identical_final_json(self):
+        self.entries[0]["url"] += "/intermediate-key"
+        self.start()
+        path = self.store.path / f"inputs-{self.plan}.json"
+        original = path.read_bytes()
+        self.assertEqual(len(transfer.setup_definitions(self.manager, self.plan)[0]), 2)
+        # The previous writer retained unknown JSON fields, but published each
+        # revision through a fresh, private file. The final JSON can be identical.
+        for key in ("intermediate-key", OLD_KEY):
+            with self.store.state_lock():
+                data = json.loads(path.read_bytes())
+                self.assertIs(data[FLAG], False)
+                data["payload"]["arrangement"]["values"][EXTERNAL][1]["api_key"] = key
+                with tempfile.NamedTemporaryFile(
+                    mode="w", dir=self.store.path, delete=False
+                ) as replacement:
+                    json.dump(data, replacement, sort_keys=True, ensure_ascii=False)
+                    replacement.flush()
+                    os.fsync(replacement.fileno())
+                os.replace(replacement.name, path)
+                os.fsync(self.store.fd)
+        self.assertEqual(path.read_bytes(), original)
+        self.assert_blocked(OLD_KEY)
+        self.edit("after-upgrade")
+        self.assert_blocked("after-upgrade")
+
+    def test_witness_is_private_and_bound_to_the_selected_plan(self):
+        self.start()
+        name = "user.dumb.external-metadata-v1"
+        path = self.store.path / f"inputs-{self.plan}.json"
+        self.assertEqual(os.getxattr(path, name), self.plan.encode("ascii"))
+        for kind, identifier in (("plan", self.plan), ("run", self.run)):
+            self.assertNotIn(
+                name, os.listxattr(self.store.path / f"{kind}-{identifier}.json")
+            )
+        with self.store.state_lock():
+            os.setxattr(path, name, b"0" * 32)
+        self.assert_blocked(OLD_KEY)
+
+    def test_unsupported_attributes_disable_only_adoption(self):
+        with patch("os.setxattr", side_effect=OSError(errno.ENOTSUP, "unsupported")):
+            self.start()
+            self.assert_blocked(OLD_KEY)
+            self.edit("replacement")
+            self.assert_blocked("replacement")
+        self.assertEqual(self.setup.get_run(self.run)["revision"], 2)
+
+    def test_unreadable_witness_does_not_mutate_private_inputs(self):
+        self.start()
+        before = self.store.read("inputs", self.plan)
+        with patch("os.getxattr", side_effect=PermissionError):
+            self.assert_blocked(OLD_KEY)
+        self.assertEqual(self.store.read("inputs", self.plan), before)
+        self.assertEqual(len(transfer.setup_definitions(self.manager, self.plan)[0]), 2)
 
     def test_empty_inventory_needs_no_history_marker(self):
         self.entries.clear()

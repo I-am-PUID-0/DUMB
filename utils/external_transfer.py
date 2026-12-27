@@ -153,10 +153,15 @@ def setup_definitions(access, plan_id):
                 raise ValueError
             # Setup intentionally redacts URL-like private content in public
             # fields. Do not substitute the private value for that placeholder.
-            if "[configured URL]" in (approved.get("url"), approved.get("label")):
-                continue
-            if any(row.get(name) != approved.get(name) for name in _FIELDS):
+            hidden = {
+                name
+                for name in ("url", "label")
+                if approved.get(name) == "[configured URL]"
+            }
+            if any(row.get(name) != approved.get(name) for name in _FIELDS - hidden):
                 raise ValueError
+            if hidden:
+                continue
             url = row.get("url")
             original = row.get("label") or ""
             if not isinstance(url, str) or not isinstance(original, str):

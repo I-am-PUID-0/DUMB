@@ -131,6 +131,23 @@ class TransferTests(unittest.TestCase):
             fixed.label,
         )
 
+    def test_one_character_login_is_not_an_incidental_url_or_word_match(self):
+        from utils.external_families import form_secret
+        from utils.external_metadata import credential_in_metadata
+
+        key = form_secret(
+            "qbittorrent",
+            json.dumps({"username": "h", "password": "fixture-password"}),
+            "Films",
+        )
+        self.assertFalse(
+            credential_in_metadata(
+                "qbittorrent", key, ("Archive", "https://host.example.org/path")
+            )
+        )
+        for text in ("h", "Client H", "https://host.example.org/%68"):
+            self.assertTrue(credential_in_metadata("qbittorrent", key, (text,)))
+
     def test_denial_before_store_and_passphrase_processing(self):
         user = ExternalAccess(True, True, inspect=True)
         with (
@@ -377,6 +394,36 @@ class TransferTests(unittest.TestCase):
                 offered, unavailable = transfer.setup_definitions(self.manager, plan)
             self.assertEqual(unavailable, 1)
             self.assertEqual([item["label"] for item in offered], ["movies"])
+
+    def test_redacted_row_must_still_match_its_unredacted_flags(self):
+        folder = self.base / ".dumb-setup"
+        plan = "d" * 32
+        rows = [
+            dict(id="movies", url="https://movies.example.org", service_key="radarr"),
+            dict(
+                id="other",
+                url="https://series.example.org/#/list",
+                service_key="sonarr",
+                allow_private=False,
+            ),
+        ]
+        payload = {"arrangement": {"values": {"setup::external_arrs": rows}}}
+        self.publish(folder, plan, payload)
+        from utils.arrangement_state import SetupStore
+
+        store = SetupStore(folder)
+        self.addCleanup(store.close)
+        with store.state_lock():
+            record = store.read("inputs", plan)
+            record["payload"]["arrangement"]["values"]["setup::external_arrs"][1][
+                "allow_private"
+            ] = True
+            store.write("inputs", plan, record)
+        with (
+            patch.object(transfer, "SETUP_DIRECTORY", folder),
+            self.assertRaises(transfer.TransferError),
+        ):
+            transfer.setup_definitions(self.manager, plan)
 
     def test_asgi_contract(self):
         run = subprocess.run(

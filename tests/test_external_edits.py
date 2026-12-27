@@ -148,6 +148,8 @@ if __name__ == "__main__":
         def test_missing_key_can_be_replaced_but_tombstone_cannot(self):
             next(self.root.rglob("credential.json")).unlink()
             self.call("/test", {}, 502)
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
             result = self.call("/edit/confirm", self.preview())
             self.row = self.registry.list()[0]
             self.assertTrue(
@@ -157,6 +159,38 @@ if __name__ == "__main__":
             self.call("/edit/confirm", self.preview(), 503)
             self.assertFalse(
                 self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+
+        def test_repair_cannot_silently_reuse_an_unverified_address(self):
+            from utils.external_transfer import export_definitions, TransferError
+
+            self.row = self.registry.register(
+                "radarr", "Legacy", "https://library.example.org/retired-key"
+            )
+            self.keys.create(
+                self.manager, self.row.id, self.row.revision, "retired-key"
+            )
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            token = self.preview()
+            self.call("/edit/confirm", token, 422)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            self.body.update(
+                url="https://library.example.org", allow_private=False, verify_tls=True
+            )
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
             )
 
         def test_rotation_cannot_publish_old_or_new_credentials_as_metadata(self):

@@ -72,7 +72,7 @@ def _row(request, identifier):
 
 def _fields(row, edit):
     if edit is None:
-        return row.label, row.url, row.allow_private, row.verify_tls, None
+        return row.label, row.url, row.allow_private, row.verify_tls, None, False
     changing = bool(edit.model_fields_set & {"url", "allow_private", "verify_tls"})
     if changing and (
         edit.url is None
@@ -117,11 +117,12 @@ def _fields(row, edit):
         edit.allow_private if changing else row.allow_private,
         edit.verify_tls if changing else row.verify_tls,
         key,
+        changing,
     )
 
 
 def _observe(access, row, fields, secret):
-    label, url, private, tls, key = fields
+    label, url, private, tls, key, _ = fields
     observation = None
 
     def check(credential):
@@ -192,7 +193,7 @@ class Reviews:
         del self.pending[token]
         if _observe(access, row, fields, self.secret) != review[2]:
             raise RegistryConflict("The application changed.")
-        label, url, private, tls, key = fields
+        label, url, private, tls, key, explicit_target = fields
         retained = [label, url]
         if key is not None:
             for other in ExternalRegistry(policy.ROOT / "registry").list():
@@ -200,6 +201,13 @@ class Reviews:
                     retained.extend((other.label, other.url))
 
         def check_previous(previous):
+            if previous is None:
+                if not explicit_target:
+                    raise HTTPException(
+                        422,
+                        "Re-enter the full address, trust settings and credentials to recover this connection.",
+                    )
+                return
             if credential_in_metadata(row.service_key, previous, retained):
                 raise HTTPException(
                     422,
