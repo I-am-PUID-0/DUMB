@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from utils.arrangement_http import ApiClient, ApiError
+from utils.service_instances import local_arr_options
 from utils.arrangement_external import target_options
 from utils.arrangement_connections import (
     _native,
@@ -33,12 +34,7 @@ def schema_fields(resource, config, payload):
     )
     if family == "prowlarr":
         allowed += ("sportarr",)
-    options = [
-        {"value": f"{key}.{name}", "label": f"{key.capitalize()} — {name}"}
-        for key in allowed
-        for name, entry in ((config.get(key) or {}).get("instances") or {}).items()
-        if isinstance(entry, dict) and entry.get("enabled")
-    ]
+    options = local_arr_options(config, allowed)
     options.extend(target_options(payload, allowed))
     if family == "cleanuparr" and (config.get("chaptarr") or {}).get("enabled"):
         options.append({"value": "chaptarr", "label": "Chaptarr"})
