@@ -1,0 +1,267 @@
+"""Internal custody for explicitly enrolled external connections; no setup import.
+
+The caller provisions a dedicated, controller-owned 0700 directory on a local
+filesystem outside setup, application, media and automatic backup roots. Records
+are private plaintext, not encrypted archives. Do not register this directory
+with backup selectors. Recover missing credentials by explicit re-enrollment
+with fresh IDs, never by replaying setup history or restoring old key files.
+
+The registry supplies independent random UUID hex IDs and revisions. Publish
+metadata only after a successful mutation. A crash between stores, a missing
+record or a revision mismatch must disable use; never fall back to an older
+key. Observations are valid only for their exact, still-current revision.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import stat
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class AccessDenied(PermissionError):
+    """The caller lacks an authenticated session or an explicit grant."""
+
+
+class CredentialError(RuntimeError):
+    """Unsafe, incomplete, busy or unavailable custody state."""
+
+
+class RevisionConflict(CredentialError):
+    """The supplied identity or revision is no longer eligible."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExternalAccess:
+    """Trusted server-side policy result, never constructed from a request body."""
+
+    auth_enabled: bool = False
+    session_valid: bool = False
+    inspect: bool = False
+    manage: bool = False
+
+    def _require(self, granted: bool) -> None:
+        if self.auth_enabled is not True or self.session_valid is not True:
+            raise AccessDenied("An authenticated DUMB session is required.")
+        if granted is not True:
+            raise AccessDenied("External service permission required.")
+
+    def require_inspect(self) -> None:
+        self._require(self.inspect)
+
+    def require_manage(self) -> None:
+        self._require(self.manage)
+
+
+_ID = re.compile(r"[0-9a-f]{32}")
+_KEY = re.compile(r"[!-~]{1,8192}")
+_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+_RECORD = "credential.json"
+_MAX_BYTES = 256 * 1024
+
+
+def _identifier(value: str) -> None:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise CredentialError("Invalid external identity or revision.")
+
+
+def _validate_key(key: str) -> None:
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise CredentialError("Invalid external credential.")
+
+
+def _private(fd: int, mode: int) -> None:
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or info.st_mode != mode:
+        raise CredentialError("Unsafe credential storage.")
+
+
+@contextmanager
+def _locked(
+    directory: Path, service_id: str, *, create=False, write=False
+) -> Iterator[int]:
+    """Pin a private directory per instance; do not lock replaceable key files."""
+    _identifier(service_id)
+    if not directory.is_absolute() or not directory.name or ".." in directory.parts:
+        raise CredentialError("Invalid credential storage path.")
+    try:
+        fd = os.open("/", _DIRECTORY)
+        try:
+            for part in directory.parts[1:]:
+                child = os.open(part, _DIRECTORY, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            _private(fd, stat.S_IFDIR | 0o700)
+            if create:
+                try:
+                    os.mkdir(service_id, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    raise RevisionConflict(
+                        "External identity already reserved."
+                    ) from None
+                os.fsync(fd)
+            child = os.open(service_id, _DIRECTORY, dir_fd=fd)
+        finally:
+            os.close(fd)
+        try:
+            _private(child, stat.S_IFDIR | 0o700)
+            mode = fcntl.LOCK_EX if write else fcntl.LOCK_SH
+            fcntl.flock(child, mode | fcntl.LOCK_NB)
+            yield child
+        finally:
+            os.close(child)
+    except OSError:
+        raise CredentialError("External credential storage unavailable.") from None
+
+
+def _encode(service_id: str, revisions: list[str], key: str | None) -> bytes:
+    return json.dumps([1, service_id, revisions, key], separators=(",", ":")).encode()
+
+
+def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    with os.fdopen(os.open(_RECORD, flags, dir_fd=fd), "rb") as handle:
+        _private(handle.fileno(), stat.S_IFREG | 0o600)
+        info = os.fstat(handle.fileno())
+        if info.st_nlink != 1 or info.st_size > _MAX_BYTES:
+            raise CredentialError("Unsafe credential record.")
+        raw = handle.read(_MAX_BYTES + 1)
+    try:
+        version, owner, revisions, key = json.loads(raw)
+        if (
+            version != 1
+            or owner != service_id
+            or not isinstance(revisions, list)
+            or not revisions
+            or len(raw) != info.st_size
+            or _encode(service_id, revisions, key) != raw
+        ):
+            raise ValueError
+        for revision in revisions:
+            _identifier(revision)
+        if len(set(revisions)) != len(revisions):
+            raise ValueError
+        if key is not None:
+            _validate_key(key)
+        return revisions, key
+    except (ValueError, TypeError, RecursionError):
+        raise CredentialError("Invalid credential record.") from None
+
+
+def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> None:
+    raw = _encode(service_id, revisions, key)
+    if len(raw) > _MAX_BYTES:
+        raise CredentialError("Credential revision capacity reached. Re-enroll.")
+    # One writer per instance. A crash may leave an uncommitted temporary file;
+    # never read it as an active key, and retire it before the next mutation.
+    temporary = ".pending"
+    try:
+        os.unlink(temporary, dir_fd=fd)
+    except FileNotFoundError:
+        pass
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+    descriptor = os.open(temporary, flags, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(descriptor, "wb") as target:
+            _private(descriptor, stat.S_IFREG | 0o600)
+            target.write(raw)
+            target.flush()
+            os.fsync(descriptor)
+        os.replace(temporary, _RECORD, src_dir_fd=fd, dst_dir_fd=fd)
+        os.fsync(fd)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=fd)
+        except FileNotFoundError:
+            pass
+
+
+def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
+    _identifier(revision)
+    revisions, key = _read(fd, service_id)
+    if key is None or revisions[-1] != revision:
+        raise RevisionConflict("External credential revision is inactive.")
+    return revisions, key
+
+
+class CredentialStore:
+    """A management-only store, not a public status or configuration source."""
+
+    def __init__(self, directory: Path):
+        self._directory = directory
+
+    def create(
+        self, access: ExternalAccess, service_id: str, revision: str, key: str
+    ) -> None:
+        access.require_manage()
+        _identifier(revision)
+        _validate_key(key)
+        with _locked(self._directory, service_id, create=True, write=True) as fd:
+            _write(fd, service_id, [revision], key)
+
+    def rotate(
+        self,
+        access: ExternalAccess,
+        service_id: str,
+        expected_revision: str,
+        new_revision: str,
+        key: str,
+    ) -> None:
+        access.require_manage()
+        _identifier(new_revision)
+        _validate_key(key)
+        with _locked(self._directory, service_id, write=True) as fd:
+            revisions, _ = _active(fd, service_id, expected_revision)
+            if new_revision in revisions:
+                raise RevisionConflict("External revision already used.")
+            _write(fd, service_id, [*revisions, new_revision], key)
+
+    def revoke(
+        self, access: ExternalAccess, service_id: str, expected_revision: str
+    ) -> None:
+        """Forget the key, retaining a tombstone to prevent ID reuse."""
+        access.require_manage()
+        with _locked(self._directory, service_id, write=True) as fd:
+            revisions, _ = _active(fd, service_id, expected_revision)
+            _write(fd, service_id, revisions, None)
+
+    def is_current(
+        self, access: ExternalAccess, service_id: str, revision: str
+    ) -> bool:
+        """Check before publishing a result; never give inspectors key access."""
+        access.require_manage()
+        try:
+            with _locked(self._directory, service_id) as fd:
+                _active(fd, service_id, revision)
+                return True
+        except RevisionConflict:
+            return False
+
+    def use(
+        self,
+        access: ExternalAccess,
+        service_id: str,
+        revision: str,
+        consumer: Callable[[str], None],
+    ) -> None:
+        """Run a trusted, bounded synchronous operation under a shared lock.
+
+        The consumer must not retain or log its argument. Neither its result nor
+        its exception is returned. Concurrent rotations/revocations fail busy
+        rather than reporting success while the old key is still in use.
+        """
+        access.require_manage()
+        with _locked(self._directory, service_id) as fd:
+            _, key = _active(fd, service_id, revision)
+            try:
+                consumer(key)
+                return
+            except Exception:
+                pass
+            raise CredentialError("External credential operation failed.")
