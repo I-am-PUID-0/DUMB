@@ -623,6 +623,37 @@ if __name__ == "__main__":
                 )
             self.inspect.assert_not_called()
 
+        def test_reject_secrets_in_login_labels_and_proxy_paths_before_network(self):
+            self.provision()
+            self.call(
+                "POST",
+                "/preview",
+                json={
+                    **self.payload,
+                    "url": "https://arr.example.org/Private%2Dmarker",
+                },
+                status=422,
+            )
+            login = json.dumps(
+                {"username": "test-downloader", "password": "example-passphrase"}
+            )
+            for field, value in (
+                ("label", "Test-Downloader"),
+                ("url", "https://download.example.org/test%2Ddownloader"),
+            ):
+                self.call(
+                    "POST",
+                    "/preview",
+                    json={
+                        **self.payload,
+                        "service_key": "qbittorrent",
+                        "api_key": login,
+                        field: value,
+                    },
+                    status=422,
+                )
+            self.inspect.assert_not_called()
+
         def test_request_and_storage_errors_are_bounded(self):
             self.provision()
             self.call(

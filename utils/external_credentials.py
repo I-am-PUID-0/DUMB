@@ -248,7 +248,16 @@ class CredentialStore:
         with _locked(self._directory, service_id, create=True, write=True) as fd:
             _write(fd, service_id, [revision], key)
 
-    def stage_edit(self, access, service_id, revision, new_revision, replacement=None):
+    def stage_edit(
+        self,
+        access,
+        service_id,
+        revision,
+        new_revision,
+        replacement=None,
+        *,
+        check_previous=None,
+    ):
         """Called only under the registry's exact revision lock.
 
         Keep a private undo closure until metadata publication. Interrupted
@@ -279,6 +288,10 @@ class CredentialStore:
                     raise RevisionConflict("Inactive external revision.")
             if new_revision in revisions:
                 raise RevisionConflict("Duplicate credential revision.")
+            if fresh and previous is not None and check_previous is not None:
+                # Only a trusted local validator may inspect the key. Refuse
+                # before dropping the only record of the previous credential.
+                check_previous(previous)
             _write(
                 fd,
                 service_id,

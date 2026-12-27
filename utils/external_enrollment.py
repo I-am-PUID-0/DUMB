@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from utils.arrangement_http import ApiClient, ApiError
 from utils.external_families import ARR_ACTIVITY, inspect_family
+from utils.external_metadata import credential_in_metadata
 from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
@@ -61,6 +62,14 @@ class Candidate:
             r"[!-~]{1,8192}", self.api_key
         ):
             raise EnrollmentError("Provide a valid Arr API key.")
+        try:
+            if not credential_in_metadata(
+                self.service_key, self.api_key, (self.label, self.url)
+            ):
+                return
+        except ValueError:
+            pass
+        raise EnrollmentError("Check the credential and connection metadata.")
 
 
 @dataclass(frozen=True, slots=True)

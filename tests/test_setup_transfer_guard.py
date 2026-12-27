@@ -86,6 +86,7 @@ class SetupTransferGuardTests(unittest.TestCase):
     def test_prior_key_keeps_an_encoded_cross_entry_url_ineligible(self):
         self.entries[0]["url"] += "/%4FrIgInAl-FiXtUrE-token"
         self.start()
+        self.assertIs(self.store.read("inputs", self.plan)[FLAG], True)
         with self.assertRaises(transfer.TransferError):
             transfer.setup_definitions(self.manager, self.plan)
         self.edit("first-replacement")
@@ -106,13 +107,62 @@ class SetupTransferGuardTests(unittest.TestCase):
 
     def test_unrelated_metadata_remains_adoptable_after_rotation(self):
         self.start()
+        self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)
+        self.assertNotIn(FLAG, repr(self.setup.get_plan(self.plan)))
+        self.assertNotIn(FLAG, repr(self.setup.get_run(self.run)))
         original = transfer.setup_definitions(self.manager, self.plan)
         self.assertEqual(len(original[0]), 2)
         self.edit("first-replacement")
         private = self.store.read("inputs", self.plan)
         self.assertNotIn(OLD_KEY, repr(private))
-        self.assertFalse(private.get(FLAG))
+        self.assertIs(private[FLAG], False)
         self.assertEqual(transfer.setup_definitions(self.manager, self.plan), original)
+
+    def test_pre_upgrade_key_loss_cannot_be_certified_by_a_later_edit(self):
+        self.entries[0]["url"] += "/%4FrIgInAl-FiXtUrE-token"
+        self.start()
+        # A previous controller discarded the old key without recording that
+        # the matching published URL contained it. Neither file proves safety.
+        self.entries[1]["api_key"] = "before-upgrade"
+        with self.store.state_lock():
+            payload = self.store.read("inputs", self.plan)["payload"]
+            payload["arrangement"]["values"][EXTERNAL] = deepcopy(self.entries)
+            self.store.write("inputs", self.plan, {"payload": payload})
+        with self.assertRaises(transfer.TransferError):
+            transfer.setup_definitions(self.manager, self.plan)
+        self.edit("after-upgrade")
+        self.assert_blocked("after-upgrade")
+
+    def test_empty_inventory_needs_no_history_marker(self):
+        self.entries.clear()
+        self.start()
+        self.assertNotIn(FLAG, self.store.read("inputs", self.plan))
+        self.assertEqual(transfer.setup_definitions(self.manager, self.plan), ([], 0))
+
+    def test_falsy_non_boolean_is_not_a_clean_history(self):
+        self.start()
+        with self.store.state_lock():
+            private = self.store.read("inputs", self.plan)
+            private[FLAG] = 0
+            self.store.write("inputs", self.plan, private)
+        with self.assertRaises(transfer.TransferError):
+            transfer.setup_definitions(self.manager, self.plan)
+        self.edit("replacement")
+        self.assert_blocked("replacement")
+
+    def test_redacted_entry_is_not_offered_and_its_key_still_guards_other_rows(self):
+        self.entries[1]["url"] += "/?token=" + OLD_KEY
+        self.start()
+        self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)
+        offered, unavailable = transfer.setup_definitions(self.manager, self.plan)
+        self.assertEqual([item["url"] for item in offered], [self.entries[0]["url"]])
+        self.assertEqual(unavailable, 1)
+        self.edit("replacement")
+        self.assertEqual(
+            transfer.setup_definitions(self.manager, self.plan), (offered, 1)
+        )
+        self.edit("movies.example.org")
+        self.assert_blocked("movies.example.org")
 
     def test_legacy_inputs_and_interrupted_publication_keep_the_guard(self):
         self.entries[0]["label"] = "Movies " + OLD_KEY.upper()

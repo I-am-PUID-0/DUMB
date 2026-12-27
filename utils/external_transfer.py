@@ -6,6 +6,7 @@ service, imports setup credentials, creates files or modifies the registry.
 """
 
 import base64
+from collections import Counter
 import json
 import secrets
 from pathlib import Path
@@ -17,8 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from utils.external_credentials import CredentialError
-from utils.external_families import _credentials
-from utils.external_metadata import contains_secret
+from utils.external_metadata import contains_secret, credential_in_metadata
 from utils.external_registry import InvalidRegistration, validate_registration
 
 SETUP_DIRECTORY = Path("/config/.dumb-setup")
@@ -56,11 +56,7 @@ def _check_retained(access, credentials, row, values):
     # Existing records predate exports. Do not assume their proxy paths or
     # labels are safe just because the credential field itself is excluded.
     def validate(key):
-        secrets_to_check = [key]
-        if row.service_key == "qbittorrent":
-            raw = base64.b64decode(key, altchars=b"-_", validate=True).decode()
-            secrets_to_check.append(_credentials(raw, row.label)["password"])
-        if contains_secret(values, secrets_to_check):
+        if credential_in_metadata(row.service_key, key, values):
             raise ValueError
 
     try:
@@ -133,9 +129,11 @@ def setup_definitions(access, plan_id):
     finally:
         store.close()
     try:
-        if record.get("external_metadata_unsafe", False) is not False:
-            raise ValueError
         sources = rows(record["payload"])
+        # A legacy record cannot prove whether a key was replaced before
+        # metadata checks existed. Never infer safety from a missing flag.
+        if sources and record.get("external_metadata_unsafe") is not False:
+            raise ValueError
         # A run may update private inputs under an existing plan ID. Only
         # offer metadata from the immutable plan the operator selected.
         # A lock excludes live writers but not an interrupted input update.
@@ -147,7 +145,7 @@ def setup_definitions(access, plan_id):
         keys = [row["api_key"] for row in sources if row.get("api_key")]
         if not all(isinstance(key, str) for key in keys):
             raise ValueError
-        definitions = []
+        candidates = []
         for row, approved in zip(sources, published, strict=True):
             if any(
                 row.get(name) != approved.get(name) for name in ("id", "service_key")
@@ -174,7 +172,7 @@ def setup_definitions(access, plan_id):
                 verify_tls=row.get("verify_tls", True),
             )
             try:
-                validate_registration(**item)
+                destination = validate_registration(**item)
             except InvalidRegistration:
                 # Setup has its own family and syntax rules. Never offer an
                 # incompatible record or discard unrelated eligible entries.
@@ -189,7 +187,13 @@ def setup_definitions(access, plan_id):
                 if contains_secret((row["id"],), keys):
                     raise ValueError
                 item["label"] = row["id"]
-            definitions.append(item)
+            candidates.append((destination, item))
+        # Never select a winner for conflicting destinations. Keep unrelated
+        # services available and count both sides of each conflict.
+        counts = Counter(destination for destination, _ in candidates)
+        definitions = [
+            item for destination, item in candidates if counts[destination] == 1
+        ]
         return _validated(definitions), len(sources) - len(definitions)
     except (KeyError, ValueError, InvalidRegistration, TypeError, AttributeError):
         pass

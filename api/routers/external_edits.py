@@ -29,6 +29,7 @@ from utils.external_enrollment import (
     _inspect,
 )
 from utils.external_mapping_policy import declarations, references
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import ExternalRegistry, RegistryConflict
 
 edit_router = APIRouter(route_class=PrivateRoute)
@@ -192,12 +193,29 @@ class Reviews:
         if _observe(access, row, fields, self.secret) != review[2]:
             raise RegistryConflict("The application changed.")
         label, url, private, tls, key = fields
+        retained = [label, url]
+        if key is not None:
+            for other in ExternalRegistry(policy.ROOT / "registry").list():
+                if other.id != row.id:
+                    retained.extend((other.label, other.url))
+
+        def check_previous(previous):
+            if credential_in_metadata(row.service_key, previous, retained):
+                raise HTTPException(
+                    422,
+                    "Remove credentials from saved names and addresses before rotation.",
+                )
 
         def stage(updated):
             if time.monotonic() >= review[0]:
                 raise RegistryConflict("Review expired.")
             return CredentialStore(policy.ROOT / "credentials").stage_edit(
-                access, row.id, row.revision, updated.revision, key
+                access,
+                row.id,
+                row.revision,
+                updated.revision,
+                key,
+                check_previous=check_previous,
             )
 
         record = ExternalRegistry(policy.ROOT / "registry").revise(

@@ -159,6 +159,21 @@ if __name__ == "__main__":
                 self.keys.is_current(self.manager, self.row.id, self.row.revision)
             )
 
+        def test_rotation_cannot_publish_old_or_new_credentials_as_metadata(self):
+            old = self.row
+            self.body.update(
+                url="https://other.example.org/OLD%2Dmarker",
+                allow_private=False,
+                verify_tls=True,
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            self.assertEqual(self.registry.list(), (old,))
+            self.assertTrue(self.keys.is_current(self.manager, old.id, old.revision))
+            self.body.update(url="https://other.example.org/fresh%2Dmarker")
+            self.probe.reset_mock()
+            self.call("/edit/preview", self.body, 422)
+            self.probe.assert_not_called()
+
         def test_failed_publication_restores_previous_key_and_record(self):
             review = self.preview()
             original = os.replace

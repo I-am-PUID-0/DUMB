@@ -39,6 +39,7 @@ from utils.external_disconnect import (
     DisconnectUncertain,
 )
 from utils.external_enrollment import Candidate, Enrollment, EnrollmentError
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import (
     ExternalRegistry,
     InvalidRegistration,
@@ -190,11 +191,12 @@ class ConnectionInput(BaseModel):
         if (
             not host
             or "://" in label
-            or self.api_key.get_secret_value() in self.label
+            or credential_in_metadata(self.service_key, key, (self.label, self.url))
             or (("." in host or ":" in host) and host.casefold().rstrip(".") in label)
         ):
             raise HTTPException(
-                422, "Use a display name without addresses or credentials."
+                422,
+                "Keep credentials out of names and addresses, and addresses out of display names.",
             )
         return Candidate(
             self.service_key,

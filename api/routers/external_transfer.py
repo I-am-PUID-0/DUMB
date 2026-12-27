@@ -109,6 +109,10 @@ def setup(body: SetupInput, credentials: Bearer):
         try:
             definitions, unavailable = setup_definitions(access, body.plan_id)
             return {"connections": definitions, "unavailable": unavailable}
+        except BlockingIOError:
+            raise HTTPException(
+                409, "Setup is busy. Retry after the current save."
+            ) from None
         except FileNotFoundError:
             raise HTTPException(404, "Setup plan unavailable.") from None
         except TransferError:

@@ -240,12 +240,13 @@ def _merge_inputs(saved, edits, fields):
     return merged
 
 
-def _unsafe_external_metadata(store, plan_id, previous, current):
-    """Check the selected plan and both sides of an edit before losing a key."""
+def _unsafe_external_metadata(store, plan_id, previous, current, *, plan=None):
+    """Check transferable plan metadata against all keys on both sides of an edit."""
     from utils.external_metadata import contains_secret
 
     try:
-        plan = store.read("plan", plan_id)
+        if plan is None:
+            plan = store.read("plan", plan_id)
         published = plan["values"].get("setup::external_arrs", [])
         if plan["plan_id"] != plan_id or any(
             not isinstance(rows, list) or len(rows) > 32
@@ -253,9 +254,12 @@ def _unsafe_external_metadata(store, plan_id, previous, current):
         ):
             return True
         keys = [row["api_key"] for row in (*previous, *current) if row.get("api_key")]
+        # Only the immutable projection can ever be offered. Redacted rows
+        # stay unavailable, but their keys still protect every other entry.
         metadata = (
             row.get(name)
-            for row in (*previous, *current, *published)
+            for row in published
+            if "[configured URL]" not in (row.get("url"), row.get("label"))
             for name in ("id", "label", "url", "service_key")
         )
         return any(not isinstance(key, str) for key in keys) or contains_secret(
@@ -653,7 +657,14 @@ class SetupCoordinator:
                 raise SetupConflict(
                     "Finish or explicitly abandon older setup runs before creating another plan."
                 )
-            self.store.write("inputs", identifier, {"payload": copy.deepcopy(payload)})
+            private = {"payload": copy.deepcopy(payload)}
+            values = (payload.get("arrangement") or {}).get("values") or {}
+            external = values.get("setup::external_arrs")
+            if external:
+                private["external_metadata_unsafe"] = _unsafe_external_metadata(
+                    self.store, identifier, [], external, plan=record
+                )
+            self.store.write("inputs", identifier, private)
             self.store.write("plan", identifier, record)
         return copy.deepcopy(record)
 
@@ -841,10 +852,11 @@ class SetupCoordinator:
         current = private["payload"]["arrangement"]["values"].get(
             "setup::external_arrs", []
         )
-        if (
-            previous_external != current
-            and private.get("external_metadata_unsafe") is not True
-            and _unsafe_external_metadata(
+        # Only creation can attest a clean history. An older input may
+        # already have lost a key that survives in the published metadata.
+        if previous_external != current and (
+            private.get("external_metadata_unsafe") is not False
+            or _unsafe_external_metadata(
                 self.store, plan_id, previous_external, current
             )
         ):

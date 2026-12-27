@@ -97,6 +97,40 @@ class TransferTests(unittest.TestCase):
             self.assertNotIn("exposed-key", str(refused.exception))
             self.assertIsNone(refused.exception.__context__)
 
+    def test_qbittorrent_never_exports_a_username_in_metadata(self):
+        from utils.external_families import form_secret
+
+        key = form_secret(
+            "qbittorrent",
+            json.dumps({"username": "sample-user", "password": "unrelated-password"}),
+            "Downloads",
+        )
+        row = self.store.register(
+            "qbittorrent", "Client SAMPLE-user", "https://client.example.org"
+        )
+        self.credentials.create(self.manager, row.id, row.revision, key)
+        with self.assertRaises(transfer.TransferError):
+            transfer.export_definitions(
+                self.manager, self.store, self.password, credentials=self.credentials
+            )
+        fixed = self.store.rename(
+            row.id,
+            row.revision,
+            "Downloads",
+            on_change=lambda updated: self.credentials.stage_edit(
+                self.manager, row.id, row.revision, updated.revision
+            ),
+        )
+        archived = transfer.export_definitions(
+            self.manager, self.store, self.password, credentials=self.credentials
+        )
+        self.assertEqual(
+            transfer.restore_definitions(self.manager, archived, self.password)[0][
+                "label"
+            ],
+            fixed.label,
+        )
+
     def test_denial_before_store_and_passphrase_processing(self):
         user = ExternalAccess(True, True, inspect=True)
         with (
@@ -124,7 +158,11 @@ class TransferTests(unittest.TestCase):
                 values = public_values(
                     payload["arrangement"]["values"], global_fields({}, payload)
                 )
-                store.write("inputs", plan, {"payload": payload})
+                store.write(
+                    "inputs",
+                    plan,
+                    {"payload": payload, "external_metadata_unsafe": False},
+                )
                 store.write("plan", plan, {"plan_id": plan, "values": values})
         finally:
             store.close()
@@ -302,8 +340,14 @@ class TransferTests(unittest.TestCase):
             third["label"] = 42
             self.assertEqual(review()[1], 1)
             second["url"] = first["url"] + "/"
-            with self.assertRaises(transfer.TransferError):
-                review()
+            payload["arrangement"]["values"]["setup::external_arrs"].append(
+                dict(
+                    id="four", service_key="sonarr", url="https://unrelated.example.org"
+                )
+            )
+            definitions, unavailable = review()
+            self.assertEqual([item["label"] for item in definitions], ["four"])
+            self.assertEqual(unavailable, 3)
 
     def test_redacted_entries_do_not_hide_other_connections(self):
         directory = self.base / ".dumb-setup"
@@ -407,7 +451,9 @@ if __name__ == "__main__":
         store = SetupStore(transfer.SETUP_DIRECTORY, existing_only=True)
         try:
             with store.state_lock():
-                assert post("/setup", json={"plan_id": plan}).status_code == 409
+                busy = post("/setup", json={"plan_id": plan})
+                assert busy.status_code == 409 and "busy" in busy.json()["detail"]
+                assert "no-store" in busy.headers["cache-control"]
         finally:
             store.close()
         source["url"] += "/%73ealed-key"
