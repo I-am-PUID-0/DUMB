@@ -6,6 +6,12 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from utils.auth import get_password_hash, verify_password
+from utils.managed_config_files import (
+    AuthenticationStorageError,
+    read_config,
+    restrict_config,
+    write_config,
+)
 
 
 class User(BaseModel):
@@ -52,8 +58,14 @@ class AuthConfigManager:
             or DEFAULT_AUTH_CONFIG_PATH
         )
         self.config_path = os.path.abspath(resolved_path)
-        self._ensure_config_exists()
-        self.config = self._load_config()
+        try:
+            self._ensure_config_exists()
+            self.config = self._load_config()
+        except (OSError, ValueError, TypeError):
+            # An unreadable, unsafe or malformed document is not a fresh,
+            # authentication-disabled installation.
+            raise AuthenticationStorageError() from None
+        self._saved_config = self.config.model_copy(deep=True)
 
     def _ensure_config_exists(self):
         """Create default config file if it doesn't exist"""
@@ -64,9 +76,18 @@ class AuthConfigManager:
                 "users": [],
                 "jwt_secret": self._generate_jwt_secret(),
             }
-            os.makedirs(os.path.dirname(self.config_path), exist_ok=True)
-            with open(self.config_path, "w") as f:
-                json.dump(default_config, f, indent=2)
+            try:
+                write_config(
+                    self.config_path,
+                    json.dumps(default_config, indent=2),
+                    private=True,
+                    exclusive=True,
+                    create_parent=True,
+                )
+            except FileExistsError:
+                # A parallel first request has already initialized the key.
+                pass
+        restrict_config(self.config_path, private=True)
 
     def _generate_jwt_secret(self) -> str:
         """
@@ -84,23 +105,12 @@ class AuthConfigManager:
         Returns:
             UserConfig object
         """
-        try:
-            with open(self.config_path, "r") as f:
-                data = json.load(f)
-                config = UserConfig(**data)
-
-                # Auto-generate JWT secret if missing (for existing configs)
-                if not config.jwt_secret:
-                    config.jwt_secret = self._generate_jwt_secret()
-                    self.config = config
-                    self.save_config()
-
-                return config
-        except (json.JSONDecodeError, FileNotFoundError) as e:
-            # Return default config if file is invalid
-            return UserConfig(
-                enabled=False, users=[], jwt_secret=self._generate_jwt_secret()
-            )
+        config = UserConfig(**json.loads(read_config(self.config_path)))
+        if not config.jwt_secret:
+            config.jwt_secret = self._generate_jwt_secret()
+            self.config = config
+            self.save_config()
+        return config
 
     def save_config(self):
         """Save current configuration to file"""
@@ -120,25 +130,20 @@ class AuthConfigManager:
             "oidc": dict(self.config.oidc or {}),
         }
 
-        directory = os.path.dirname(self.config_path)
-        os.makedirs(directory, exist_ok=True)
-        temp_path = os.path.join(
-            directory,
-            f".{os.path.basename(self.config_path)}.{secrets.token_hex(8)}.tmp",
-        )
         try:
-            with open(temp_path, "w") as f:
-                json.dump(config_dict, f, indent=2)
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(temp_path, 0o600)
-            os.replace(temp_path, self.config_path)
-        finally:
-            try:
-                if os.path.exists(temp_path):
-                    os.unlink(temp_path)
-            except OSError:
-                pass
+            write_config(
+                self.config_path,
+                json.dumps(config_dict, indent=2),
+                private=True,
+                atomic_only=True,
+            )
+        except (OSError, TypeError, ValueError):
+            # Callers update the in-memory model first. Never leave a failed
+            # disable or password/provider change effective in this process.
+            if hasattr(self, "_saved_config"):
+                self.config = self._saved_config.model_copy(deep=True)
+            raise AuthenticationStorageError() from None
+        self._saved_config = self.config.model_copy(deep=True)
 
     def is_auth_enabled(self) -> bool:
         """

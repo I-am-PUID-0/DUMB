@@ -5,6 +5,7 @@ import xml.etree.ElementTree as StdET
 import defusedxml.ElementTree as ET
 
 from utils.global_logger import logger
+from utils.managed_config_files import read_config, write_config
 
 ARR_POSTGRES_KEYS = ("sonarr", "radarr", "lidarr", "prowlarr", "whisparr")
 ARR_POSTGRES_XML_TAGS = (
@@ -29,7 +30,7 @@ def read_arr_postgres_xml_values(instance: dict) -> dict[str, str]:
     if not config_file or not os.path.exists(config_file):
         return {}
     try:
-        root = ET.parse(config_file).getroot()
+        root = ET.fromstring(read_config(config_file))
     except Exception as exc:
         logger.debug(
             "Unable to inspect Arr PostgreSQL XML config %s: %s", config_file, exc
@@ -196,14 +197,15 @@ def apply_arr_postgres_config(
         "PostgresLogDb": log_db,
     }
 
-    tree = ET.parse(config_file)
-    root = tree.getroot()
+    root = ET.fromstring(read_config(config_file))
     changed = False
     for tag, value in values.items():
         changed = _set_xml_text(root, tag, value) or changed
 
     if changed:
-        tree.write(config_file, encoding="utf-8", xml_declaration=True)
+        write_config(
+            config_file, StdET.tostring(root, encoding="utf-8", xml_declaration=True)
+        )
         logger.info(
             "[%s] Updated config.xml for PostgreSQL databases %s and %s.",
             instance.get("process_name") or key.capitalize(),

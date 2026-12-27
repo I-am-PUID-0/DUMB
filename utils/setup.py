@@ -46,6 +46,7 @@ from utils.artifact_verification import (
 from utils.apt_lock import run_locked
 from utils.port_probe import is_port_available as _is_port_available
 from utils.private_files import atomic_write_private_text
+from utils.managed_config_files import read_config, write_config, restrict_config
 from utils.logger import redact_sensitive_log_data
 from utils.install_cache import INSTALL_CACHE, shared_cache_path
 from utils.transactional_install import DeferredClearTransaction
@@ -3990,66 +3991,48 @@ def _setup_project_inner(
 def ensure_arr_config(
     app_name: str, config_file: str, port: int, loglevel: str
 ) -> None:
-    import defusedxml.ElementTree as ET
+    import xml.etree.ElementTree as XML
 
-    if not os.path.exists(config_file):
-        os.makedirs(os.path.dirname(config_file), exist_ok=True)
-
-        config_content = f"""<?xml version="1.0" encoding="utf-8"?>
-<Config>
-  <Port>{port}</Port>
-  <LogLevel>{loglevel}</LogLevel>
-  <InstanceName>{app_name}</InstanceName>
-</Config>
-"""
-        with open(config_file, "w") as f:
-            f.write(config_content)
-        chown_single(config_file, user_id, group_id)
-        _chown_recursive_if_needed(os.path.dirname(config_file), user_id, group_id)
+    owner = (user_id, group_id)
+    try:
+        raw = read_config(config_file)
+    except FileNotFoundError:
+        root = XML.Element("Config")
+        for name, value in (
+            ("Port", port),
+            ("LogLevel", loglevel),
+            ("InstanceName", app_name),
+        ):
+            XML.SubElement(root, name).text = str(value)
+        XML.indent(root)
+        write_config(
+            config_file,
+            XML.tostring(root, encoding="utf-8", xml_declaration=True),
+            owner=owner,
+            create_parent=True,
+            exclusive=True,
+        )
         logger.info(f"[{app_name}] Created new config.xml at {config_file}")
         return
-
     try:
-        tree = ET.parse(config_file)
-        root = tree.getroot()
-        port_elem = root.find("Port")
-        loglevel_elem = root.find("LogLevel")
-        Instance_elem = root.find("InstanceName")
-
-        if port_elem is not None and int(port_elem.text) != port:
-            logger.info(
-                f"[{app_name}] Updating port in config.xml from {port_elem.text} to {port}"
-            )
-            port_elem.text = str(port)
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        else:
-            logger.debug(f"[{app_name}] Port already set to {port} in config.xml")
-        if loglevel_elem is not None and loglevel_elem.text != loglevel:
-            logger.info(
-                f"[{app_name}] Updating log level in config.xml from {loglevel_elem.text} to {loglevel}"
-            )
-            loglevel_elem.text = loglevel
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        else:
-            logger.debug(
-                f"[{app_name}] Log level already set to {loglevel} in config.xml"
-            )
-        if Instance_elem is not None and Instance_elem.text != app_name:
-            logger.info(
-                f"[{app_name}] Updating InstanceName in config.xml from {Instance_elem.text} to {app_name}"
-            )
-            Instance_elem.text = app_name
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        chown_single(config_file, user_id, group_id)
-    except RuntimeError:
-        # Ownership failures are safety failures, not malformed optional XML.
-        # Let the caller fail setup instead of starting with inaccessible state.
-        raise
-    except Exception as e:
-        logger.error(f"[{app_name}] Failed to update existing config.xml: {e}")
+        root = ET.fromstring(raw)
+    except ET.ParseError as error:
+        logger.error(f"[{app_name}] Failed to parse existing config.xml: {error}")
+        return
+    changed = False
+    for name, value in (
+        ("Port", port),
+        ("LogLevel", loglevel),
+        ("InstanceName", app_name),
+    ):
+        element = root.find(name)
+        if element is not None and element.text != str(value):
+            element.text = str(value)
+            changed = True
+    if changed:
+        write_config(config_file, XML.tostring(root), owner=owner)
+    else:
+        restrict_config(config_file, owner=owner, managed_owner=True)
 
 
 def _build_arr_from_source(process_handler, key, source_dir, binary_path):
@@ -4550,8 +4533,7 @@ def setup_arr_instance(
         prepare_config(config_file)
     if key in {"whisparr", "whisparr-v3"}:
         try:
-            tree = ET.parse(config_file)
-            root = tree.getroot()
+            root = ET.fromstring(read_config(config_file))
             owner, repo = whisparr_repository(instance)
             for name, value in (
                 ("Branch", whisparr_branch(instance)),
@@ -4562,8 +4544,7 @@ def setup_arr_instance(
                     element = root.makeelement(name, {})
                     root.append(element)
                 element.text = value
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
+            write_config(config_file, ET.tostring(root), owner=(user_id, group_id))
         except (WhisparrConfigurationError, OSError, ET.ParseError) as error:
             return False, f"Failed configuring Whisparr update identity: {error}"
     try:
@@ -4574,7 +4555,7 @@ def setup_arr_instance(
             config_file,
             CONFIG_MANAGER.get("postgres", {}) or {},
         )
-        chown_single(config_file, user_id, group_id)
+        restrict_config(config_file, owner=(user_id, group_id), managed_owner=True)
     except Exception as exc:
         return False, f"Failed configuring {process_name} PostgreSQL settings: {exc}"
     instance["command"] = [
@@ -4763,8 +4744,7 @@ def _sync_bazarr_port(config_file: str, port: int) -> tuple[bool, str | None]:
         return False, f"Invalid Bazarr port: {desired_port}."
 
     try:
-        with open(config_file, "r", encoding="utf-8") as handle:
-            config_data = yaml.safe_load(handle)
+        config_data = yaml.safe_load(read_config(config_file))
     except Exception as exc:
         return False, f"Failed to read Bazarr configuration at {config_file}: {exc}"
 
@@ -4779,31 +4759,20 @@ def _sync_bazarr_port(config_file: str, port: int) -> tuple[bool, str | None]:
     previous_port = general.get("port")
     try:
         if int(previous_port) == desired_port:
+            restrict_config(config_file)
             return False, None
     except (TypeError, ValueError):
         pass
 
     general["port"] = desired_port
-    temporary = f"{config_file}.tmp"
     try:
-        with open(temporary, "w", encoding="utf-8") as handle:
+        write_config(
+            config_file,
             yaml.safe_dump(
-                config_data,
-                handle,
-                allow_unicode=True,
-                explicit_start=True,
-                sort_keys=False,
-            )
-        stat = os.stat(config_file)
-        os.chmod(temporary, stat.st_mode & 0o777)
-        os.chown(temporary, stat.st_uid, stat.st_gid)
-        os.replace(temporary, config_file)
+                config_data, allow_unicode=True, explicit_start=True, sort_keys=False
+            ),
+        )
     except Exception as exc:
-        try:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-        except OSError:
-            pass
         return False, f"Failed to update Bazarr port in {config_file}: {exc}"
 
     logger.info(
@@ -7119,8 +7088,7 @@ def _configure_tautulli_plex(config_file):
         "pms_identifier": plex_identifier,
     }
 
-    with open(config_file, "r") as f:
-        lines = f.readlines()
+    lines = read_config(config_file).decode("utf-8").splitlines(keepends=True)
 
     pms_start = None
     pms_end = None
@@ -7180,13 +7148,7 @@ def _configure_tautulli_plex(config_file):
         logger.info("Tautulli Plex settings are already up to date.")
         return False, None
 
-    with open(config_file, "w") as f:
-        f.writelines(lines)
-    _chown_recursive_if_needed(
-        os.path.dirname(config_file),
-        CONFIG_MANAGER.get("puid"),
-        CONFIG_MANAGER.get("pgid"),
-    )
+    write_config(config_file, "".join(lines))
     logger.info("Tautulli Plex settings updated.")
     return True, None
 
@@ -7501,6 +7463,13 @@ def setup_seerr(
 
         if install_only:
             continue
+        # Seerr creates its own document. Never seed one or change unrelated
+        # custom paths. Reconcile only the configured, managed instance file.
+        settings = Path(instance_config_dir) / "config" / "settings.json"
+        if new_config_file and settings == Path(new_config_file):
+            restrict_config(
+                settings, owner=(CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
+            )
 
     logger.info("Seerr setup complete.")
     return True, None
