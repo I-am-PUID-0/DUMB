@@ -37,6 +37,159 @@ if __name__ == "__main__":
     from utils.external_connection_policy import policy_directory
 
     class Cases(unittest.TestCase):
+        def test_declared_mapping_reviews_and_dependency_fence(self):
+            self.provision()
+            row = self.call(
+                "POST",
+                "/confirm",
+                json={**self.payload, "confirmation": self.preview()},
+                status=201,
+            ).json()
+            target = "/" + row["id"] + "/mappings"
+            headers = {**self.manager, "If-Match": '"' + row["revision"] + '"'}
+            self.call(path=target, headers=headers, status=403)
+            self.policy.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "manage": ["local:manager"],
+                        "inspect": ["local:reader"],
+                        "mappings": ["local:manager", "local:reader"],
+                    }
+                )
+            )
+            self.assertFalse(self.call(headers=self.reader).json()["can_map"])
+            self.assertTrue(self.call().json()["can_map"])
+            self.call(path=target, status=428)
+            self.call(
+                path=target, headers={**headers, "If-Match": '"wrong"'}, status=412
+            )
+            self.assertEqual(
+                self.call(path=target, headers=headers).json(), {"options": []}
+            )
+            source = {
+                "provider": "local",
+                "service_key": "sabnzbd",
+                "key": "Primary",
+                "path": "/completed",
+            }
+            dest = {
+                "provider": "external_api",
+                "service_key": row["service_key"],
+                "key": row["id"],
+                "revision": row["revision"],
+                "path": "/container/arrival",
+            }
+            document = {
+                "version": 1,
+                "locations": [
+                    {
+                        "id": "incoming",
+                        "label": "Incoming",
+                        "kind": "downloads",
+                        "controller_path": "/data/incoming",
+                        "views": [source, dest],
+                    }
+                ],
+            }
+            file = self.root / "storage.json"
+            file.write_text(json.dumps(document))
+            file.chmod(0o644)
+            self.call(path=target, headers=headers, status=503)
+            file.chmod(0o600)
+            query = dict(
+                storage_id="incoming",
+                producer_key="Primary",
+                producer_family="sabnzbd",
+                client_id=3,
+            )
+            self.assertEqual(
+                self.call(path=target, headers=headers).json()["options"][0][
+                    "producer_key"
+                ],
+                "Primary",
+            )
+            self.call(
+                "POST",
+                target + "/preview",
+                headers=headers,
+                json={**query, "url": "https://arr.example.org"},
+                status=422,
+            )
+            self.call(
+                "DELETE",
+                "/" + row["id"],
+                headers={**headers, "X-DUMB-Confirm": "disconnect"},
+                status=409,
+            )
+            with patch(
+                "utils.external_integrations._observe",
+                return_value=(
+                    {"remotePath": source["path"], "localPath": dest["path"]},
+                    9,
+                    b"observed",
+                ),
+            ):
+                preview = self.call(
+                    "POST", target + "/preview", headers=headers, json=query
+                ).json()
+                self.assertEqual(preview["action"], "already_present")
+                self.assertEqual(preview["remote_path"], "/completed")
+                self.assertEqual(preview["local_path"], "/container/arrival")
+                body = {
+                    **query,
+                    "confirmation": preview["confirmation"],
+                    "consent": False,
+                }
+                self.call(
+                    "POST", target + "/apply", headers=headers, json=body, status=409
+                )
+                body["consent"] = True
+                result = self.call(
+                    "POST", target + "/apply", headers=headers, json=body
+                ).json()
+                self.assertEqual(result["mapping_id"], 9)
+                self.assertFalse(result["storage_verified"])
+                self.call(
+                    "POST", target + "/apply", headers=headers, json=body, status=409
+                )
+                body["confirmation"] = self.call(
+                    "POST", target + "/preview", headers=headers, json=query
+                ).json()["confirmation"]
+                file.unlink()
+                self.call(
+                    "POST", target + "/apply", headers=headers, json=body, status=409
+                )
+                dest["path"] = "/other"
+                file.write_text(json.dumps(document))
+                file.chmod(0o600)
+                self.call(
+                    "POST", target + "/apply", headers=headers, json=body, status=409
+                )
+            dest["revision"] = "c" * 32
+            file.write_text(json.dumps(document))
+            self.call(
+                "DELETE",
+                "/" + row["id"],
+                headers={**headers, "X-DUMB-Confirm": "disconnect"},
+                status=409,
+            )
+            file.write_text("not-json")
+            self.call(
+                "DELETE",
+                "/" + row["id"],
+                headers={**headers, "X-DUMB-Confirm": "disconnect"},
+                status=503,
+            )
+            file.unlink()
+            self.call(
+                "DELETE",
+                "/" + row["id"],
+                headers={**headers, "X-DUMB-Confirm": "disconnect"},
+                status=204,
+            )
+            self.call(path=target, headers=headers, status=412)
+
         def test_activity_requires_separate_access_exact_revision_and_no_remote_headers(
             self,
         ):
@@ -122,6 +275,9 @@ if __name__ == "__main__":
             self.reader = self.headers("reader")
             self.app = FastAPI()
             self.app.include_router(routes.external_connections_router, prefix=BASE)
+            from api.routers.external_mappings import external_mappings_router
+
+            self.app.include_router(external_mappings_router, prefix=BASE)
             self.client = AsgiClient(self.app)
             self.payload = dict(
                 service_key="radarr",
@@ -218,7 +374,12 @@ if __name__ == "__main__":
             self.provision()
             self.assertEqual(
                 self.call().json(),
-                {"services": [], "can_manage": True, "can_view_activity": False},
+                {
+                    "services": [],
+                    "can_manage": True,
+                    "can_view_activity": False,
+                    "can_map": False,
+                },
             )
             ticket = self.preview()
             pending = self.preview()

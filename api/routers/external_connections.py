@@ -4,7 +4,7 @@ import fcntl
 import os
 import re
 from contextlib import contextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from utils import external_connection_policy as policy
 from utils.external_activity import activity, ViewUnavailable, StaleView
+from utils.external_mapping_policy import declarations, references
 from utils.backup_storage import BackupStorageError
 from utils.external_credentials import (
     AccessDenied,
@@ -203,23 +204,24 @@ def _window(root, generation):
 @contextmanager
 def _authorized(principal, *, write=True):
     with policy.policy_directory() as directory:
-        access, identity = policy.authorize(directory, principal, write=write)
         # Serialize mutations across workers, including confirmations and
         # disconnects. Do not queue network work behind a slow operator request.
         lock = fcntl.LOCK_EX if write else fcntl.LOCK_SH
         fcntl.flock(directory, lock | fcntl.LOCK_NB)
+        access, identity = policy.authorize(directory, principal, write=write)
         generation = os.stat(
             "registry", dir_fd=directory, follow_symlinks=False
         ).st_ctime_ns
-        yield access, (identity, generation)
+        yield access, (identity, generation), directory
 
 
 @external_connections_router.get("")
 def inventory(principal=Depends(_principal)):
-    with _authorized(principal, write=False) as (access, _):
+    with _authorized(principal, write=False) as (access, _, _):
         return {
             "can_manage": access.manage,
             "can_view_activity": access.activity,
+            "can_map": access.mappings,
             "services": [
                 {
                     "id": row.id,
@@ -234,7 +236,7 @@ def inventory(principal=Depends(_principal)):
 
 @external_connections_router.post("/preview")
 def preview(body: ConnectionInput, principal=Depends(_principal)):
-    with _authorized(principal) as (access, generation):
+    with _authorized(principal) as (access, generation, _):
         return _window(policy.ROOT, generation).preview(
             access, principal, body.candidate()
         )
@@ -242,25 +244,26 @@ def preview(body: ConnectionInput, principal=Depends(_principal)):
 
 @external_connections_router.post("/confirm", status_code=201)
 def confirm(body: Confirmation, principal=Depends(_principal)):
-    with _authorized(principal) as (access, generation):
+    with _authorized(principal) as (access, generation, _):
         return _window(policy.ROOT, generation).confirm(
             access, principal, body.candidate(), body.confirmation
         )
 
 
 @contextmanager
-def _enrollment_only(service_id, revision):
-    # Only connections enrolled here can use this operation. There is no
-    # persistent consumer or background cache yet. This fence is held inside
-    # the exclusive management lease; active credential leases also veto
-    # retirement. Extend the fence before enabling any retained dependency.
+def _retirement_guard(directory, service_id, revision):
+    # The exclusive policy lease covers both declarations and retirement.
+    # Active credential leases also veto removal. Future monitoring or other
+    # persistent consumers must extend this fence before activation.
+    if references(declarations(directory), service_id):
+        raise DisconnectConflict("Remove storage references before disconnecting.")
     _window.cache_clear()
     yield True
 
 
 @external_connections_router.delete("/{service_id}", status_code=204)
 def disconnect(service_id: str, request: Request, principal=Depends(_principal)):
-    with _authorized(principal) as (access, _):
+    with _authorized(principal) as (access, _, directory):
         values = request.headers.getlist("if-match")
         if not values:
             raise HTTPException(428, "A current registration revision is required.")
@@ -269,7 +272,7 @@ def disconnect(service_id: str, request: Request, principal=Depends(_principal))
         operation = Disconnect(
             ExternalRegistry(policy.ROOT / "registry"),
             CredentialStore(policy.ROOT / "credentials"),
-            guard=_enrollment_only,
+            guard=partial(_retirement_guard, directory),
         )
         operation.confirm(
             access,
@@ -282,7 +285,7 @@ def disconnect(service_id: str, request: Request, principal=Depends(_principal))
 
 @external_connections_router.get("/{service_id}/activity")
 def embedded_activity(service_id: str, request: Request, principal=Depends(_principal)):
-    with _authorized(principal, write=False) as (access, _):
+    with _authorized(principal, write=False) as (access, _, _):
         access.require_manage()
         if not access.activity:
             raise HTTPException(403, "External activity access is disabled.")
