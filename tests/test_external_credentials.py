@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from utils.external_credentials import (
     AccessDenied,
+    CredentialCommitUncertain,
     CredentialError,
     CredentialStore,
     ExternalAccess,
@@ -214,7 +215,9 @@ class ExternalCredentialsTests(unittest.TestCase):
     def test_failed_rotation_preserves_previous_valid_record(self):
         self.enroll()
         original = self.record.read_bytes()
-        with patch("utils.external_credentials.os.fsync", side_effect=OSError()):
+        with patch(
+            "utils.external_credentials.os.fsync", side_effect=[None, OSError()]
+        ):
             with self.assertRaises(CredentialError):
                 self.store.rotate(
                     self.manage, self.sid, self.rev, self.next_rev, self.key
@@ -236,3 +239,76 @@ class ExternalCredentialsTests(unittest.TestCase):
         self.assertNotIn(self.key, repr(error.exception))
         self.assertIsNone(error.exception.__context__)
         self.assertNotIn(self.key, repr(self.store))
+
+    def test_no_credential_in_corrupt_json_error_context(self):
+        self.enroll()
+        self.record.write_bytes(self.record.read_bytes()[:-1])
+        with self.assertRaises(CredentialError) as error:
+            self.store.use(self.manage, self.sid, self.rev, self.fail)
+        self.assertNotIn(self.key, str(error.exception))
+        self.assertIsNone(error.exception.__context__)
+
+    def test_unsafe_ancestors_deny_access_before_creation(self):
+        self.root.chmod(0o770)
+        with self.assertRaises(CredentialError):
+            self.enroll()
+        self.root.chmod(0o700)
+        parent = self.root.stat()
+        real_stat = os.fstat
+
+        def foreign_parent(descriptor):
+            info = real_stat(descriptor)
+            if os.path.samestat(info, parent):
+                fields = list(info)
+                fields[stat.ST_UID] = os.geteuid() + 1
+                return os.stat_result(fields)
+            return info
+
+        with patch("utils.external_credentials.os.fstat", side_effect=foreign_parent):
+            with self.assertRaises(CredentialError):
+                self.enroll()
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.root.chmod(0o1777)
+        self.enroll()
+
+    def test_post_rename_sync_failure_requires_durable_reconciliation(self):
+        original = self.manage, self.sid, self.rev
+        updated = self.manage, self.sid, self.next_rev
+        next_key = "rotated-" + uuid4().hex
+        sync = os.fsync
+        replace = os.replace
+        observed = []
+
+        def fail_after_rename(operation, active):
+            with patch(
+                "utils.external_credentials.os.replace", wraps=replace
+            ) as renamed:
+
+                def fail_commit(descriptor):
+                    if renamed.called:
+                        raise OSError("Directory sync failed")
+                    sync(descriptor)
+
+                with patch(
+                    "utils.external_credentials.os.fsync", side_effect=fail_commit
+                ):
+                    with self.assertRaises(CredentialCommitUncertain):
+                        operation()
+                    reopened = CredentialStore(self.directory)
+                    with self.assertRaises(CredentialCommitUncertain):
+                        reopened.use(*active, observed.append)
+                    with self.assertRaises(CredentialCommitUncertain):
+                        reopened.is_current(*active)
+
+        fail_after_rename(self.enroll, original)
+        reopened = CredentialStore(self.directory)
+        self.assertTrue(reopened.is_current(*original))
+        fail_after_rename(
+            lambda: self.store.rotate(*original, self.next_rev, next_key), updated
+        )
+        self.assertFalse(reopened.is_current(*original))
+        self.assertTrue(reopened.is_current(*updated))
+        reopened.use(*updated, observed.append)
+        fail_after_rename(lambda: self.store.revoke(*updated), updated)
+        self.assertFalse(reopened.is_current(*updated))
+        self.assertEqual(observed, [next_key])

@@ -10,6 +10,11 @@ The registry supplies independent random UUID hex IDs and revisions. Publish
 metadata only after a successful mutation. A crash between stores, a missing
 record or a revision mismatch must disable use; never fall back to an older
 key. Observations are valid only for their exact, still-current revision.
+
+CredentialCommitUncertain means the rename may already be visible. Do not
+assume success or rollback. Reopen and check the expected and proposed revisions
+with is_current before reconciling registry metadata. If durability cannot be
+confirmed or neither matches, suspend access pending explicit recovery.
 """
 
 from __future__ import annotations
@@ -31,6 +36,10 @@ class AccessDenied(PermissionError):
 
 class CredentialError(RuntimeError):
     """Unsafe, incomplete, busy or unavailable custody state."""
+
+
+class CredentialCommitUncertain(CredentialError):
+    """Reopen and reconcile the active revision before any metadata update."""
 
 
 class RevisionConflict(CredentialError):
@@ -82,6 +91,23 @@ def _private(fd: int, mode: int) -> None:
         raise CredentialError("Unsafe credential storage.")
 
 
+def _check_parent(fd: int) -> None:
+    info = os.fstat(fd)
+    if info.st_uid not in (0, os.geteuid()) or (
+        info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+    ):
+        raise CredentialError("Unsafe credential storage parent.")
+
+
+def _barrier(fd: int) -> None:
+    try:
+        os.fsync(fd)
+        return
+    except OSError:
+        pass
+    raise CredentialCommitUncertain("Cannot confirm durable credential state.")
+
+
 @contextmanager
 def _locked(
     directory: Path, service_id: str, *, create=False, write=False
@@ -94,6 +120,7 @@ def _locked(
         fd = os.open("/", _DIRECTORY)
         try:
             for part in directory.parts[1:]:
+                _check_parent(fd)
                 child = os.open(part, _DIRECTORY, dir_fd=fd)
                 os.close(fd)
                 fd = child
@@ -151,7 +178,8 @@ def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
             _validate_key(key)
         return revisions, key
     except (ValueError, TypeError, RecursionError):
-        raise CredentialError("Invalid credential record.") from None
+        pass
+    raise CredentialError("Invalid credential record.")
 
 
 def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> None:
@@ -174,7 +202,7 @@ def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> N
             target.flush()
             os.fsync(descriptor)
         os.replace(temporary, _RECORD, src_dir_fd=fd, dst_dir_fd=fd)
-        os.fsync(fd)
+        _barrier(fd)
     finally:
         try:
             os.unlink(temporary, dir_fd=fd)
@@ -184,6 +212,9 @@ def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> N
 
 def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
     _identifier(revision)
+    # A previous rename may still be visible despite a failed directory sync.
+    # Confirm durability under the same lock before trusting any revision.
+    _barrier(fd)
     revisions, key = _read(fd, service_id)
     if key is None or revisions[-1] != revision:
         raise RevisionConflict("External credential revision is inactive.")
