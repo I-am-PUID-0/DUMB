@@ -95,7 +95,12 @@ def setup_definitions(access, plan_id):
     access.require_manage()
     store = SetupStore(SETUP_DIRECTORY, existing_only=True)
     try:
-        record = store.read("inputs", UUID(hex=plan_id).hex)
+        identifier = UUID(hex=plan_id).hex
+        # Setup writes inputs first, and prunes them before the plan. Require
+        # the published plan as well; never adopt a stranded private input.
+        record = store.read("inputs", identifier)
+        if store.read("plan", identifier).get("plan_id") != identifier:
+            raise TransferError("Check the selected setup plan.")
     finally:
         store.close()
     try:

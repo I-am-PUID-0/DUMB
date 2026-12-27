@@ -85,6 +85,16 @@ class TransferTests(unittest.TestCase):
             path.write_text(json.dumps({"payload": payload}))
             path.chmod(0o600)
             before = path.read_bytes()
+            # Setup publishes private inputs before its public plan. A crash
+            # between the two writes must not make orphan inputs adoptable.
+            with self.assertRaises(FileNotFoundError):
+                transfer.setup_definitions(self.manager, plan)
+            manifest = directory / f"plan-{plan}.json"
+            manifest.write_text(json.dumps({"plan_id": "b" * 32}))
+            manifest.chmod(0o600)
+            with self.assertRaises(transfer.TransferError):
+                transfer.setup_definitions(self.manager, plan)
+            manifest.write_text(json.dumps({"plan_id": plan}))
             rows, unavailable = transfer.setup_definitions(self.manager, plan)
             self.assertEqual(unavailable, 0)
             self.assertEqual(
@@ -114,6 +124,9 @@ class TransferTests(unittest.TestCase):
         folder.mkdir(mode=0o700)
         plan = "c" * 32
         path = folder / f"inputs-{plan}.json"
+        manifest = folder / f"plan-{plan}.json"
+        manifest.write_text(json.dumps({"plan_id": plan}))
+        manifest.chmod(0o600)
         first = dict(
             id="one",
             label="   ",
