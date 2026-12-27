@@ -90,9 +90,16 @@ def _destination(url: str) -> str:
             host = str(ipaddress.IPv4Address(host))
     default = 443 if parts.scheme == "https" else 80
     port = f":{parts.port}" if parts.port not in (None, default) else ""
-    path = parts.path.rstrip("/")
-    if re.search(r"%(?![a-fA-F0-9]{2})|%(?:2f|5c|00)", path, re.I):
+    # Refuse ambiguous proxy routes rather than silently targeting another path.
+    if (
+        "//" in parts.path
+        or not re.fullmatch(r"[A-Za-z0-9._~!$&'()*+,;=:@%/-]*", parts.path)
+        or re.search(
+            r"%(?![a-fA-F0-9]{2})|%(?:[01][a-f0-9]|25|2f|5c|7f)", parts.path, re.I
+        )
+    ):
         raise ValueError
+    path = parts.path.rstrip("/")
 
     def unescape(match):
         char = chr(int(match[1], 16))
@@ -104,24 +111,46 @@ def _destination(url: str) -> str:
     return f"{parts.scheme}://{host}{port}{path}"
 
 
-def _identity(row: ExternalInstance) -> str:
+def _registration_destination(
+    service_key, label, url, allow_private, verify_tls
+) -> str:
+    if (
+        service_key not in ("radarr", "sonarr")
+        or not isinstance(label, str)
+        or not 1 <= len(label) <= 120
+        or label.strip() != label
+        or not label.isprintable()
+        or type(allow_private) is not bool
+        or type(verify_tls) is not bool
+    ):
+        raise InvalidRegistration("Invalid external service metadata.")
     try:
-        if (
-            row.service_key not in ("radarr", "sonarr")
-            or not isinstance(row.label, str)
-            or not 1 <= len(row.label) <= 120
-            or row.label.strip() != row.label
-            or not row.label.isprintable()
-            or type(row.allow_private) is not bool
-            or type(row.verify_tls) is not bool
-            or not _TOKEN.fullmatch(row.id)
-            or not _TOKEN.fullmatch(row.revision)
-            or row.id == row.revision
-        ):
-            raise ValueError
-        return _destination(row.url)
+        return _destination(url)
     except (TypeError, ValueError):
-        raise InvalidRegistration("Invalid external service metadata.") from None
+        # URL parsing errors may contain credentials. Do not chain the error.
+        pass
+    raise InvalidRegistration("Invalid external service destination.")
+
+
+def validate_registration(
+    service_key, label, url, allow_private=False, verify_tls=True
+) -> None:
+    """Validate syntax before discovery. Does not resolve, connect or access storage."""
+    _registration_destination(service_key, label, url, allow_private, verify_tls)
+
+
+def _identity(row: ExternalInstance) -> str:
+    if (
+        not isinstance(row.id, str)
+        or not isinstance(row.revision, str)
+        or not _TOKEN.fullmatch(row.id)
+        or not _TOKEN.fullmatch(row.revision)
+        or row.id == row.revision
+    ):
+        raise InvalidRegistration("Invalid external service identity.")
+    return _registration_destination(
+        row.service_key, row.label, row.url, row.allow_private, row.verify_tls
+    )
 
 
 def _unique_object(pairs):
@@ -174,13 +203,16 @@ def _read(directory):
 
 def _publish(directory, rows, candidate=None, prepare=None):
     data = {"version": 1, "services": [asdict(row) for row in rows.values()]}
+    encoded = json.dumps(data).encode("utf-8")
+    if len(encoded) > _MAX_BYTES:
+        raise RegistryConflict("External registry size limit exceeded.")
     temporary = f".{_FILENAME}.{uuid.uuid4().hex}"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
     descriptor = os.open(temporary, flags, 0o600, dir_fd=directory)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        with os.fdopen(descriptor, "wb") as stream:
             os.fchmod(descriptor, 0o600)
-            json.dump(data, stream)
+            stream.write(encoded)
             stream.flush()
             os.fsync(descriptor)
         rollback = prepare(candidate) if prepare is not None else None
@@ -204,10 +236,10 @@ def _publish(directory, rows, candidate=None, prepare=None):
     # The new revision is visible. Never discard its credentials on fsync failure.
     try:
         os.fsync(directory)
+        return
     except OSError:
-        raise RegistryCommitUncertain(
-            "Check registry durability before retrying."
-        ) from None
+        pass
+    raise RegistryCommitUncertain("Check registry durability before retrying.")
 
 
 class ExternalRegistry:
@@ -226,6 +258,11 @@ class ExternalRegistry:
         try:
             descriptor = os.open(path.anchor, flags)
             for part in path.parts[1:]:
+                info = os.fstat(descriptor)
+                if info.st_uid not in (0, os.geteuid()) or (
+                    info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+                ):
+                    raise PermissionError
                 parent = descriptor
                 descriptor = os.open(part, flags, dir_fd=parent)
                 os.close(parent)
@@ -237,15 +274,18 @@ class ExternalRegistry:
             try:
                 rows = _read(descriptor)
             except (InvalidRegistration, TypeError, ValueError, RecursionError):
-                raise RegistryUnavailable("Inconsistent external registry.") from None
+                # JSON parsing errors may retain the original document.
+                rows = None
+            if rows is None:
+                raise RegistryUnavailable("Inconsistent external registry.")
             yield descriptor, rows
+            return
         except OSError:
-            raise RegistryUnavailable(
-                "External registry storage unavailable."
-            ) from None
+            pass
         finally:
             if descriptor is not None:
                 os.close(descriptor)
+        raise RegistryUnavailable("External registry storage unavailable.")
 
     def list(self) -> tuple[ExternalInstance, ...]:
         with self._locked() as (_, rows):

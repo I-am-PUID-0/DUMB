@@ -15,6 +15,7 @@ from utils.external_registry import (
     RegistryCommitUncertain,
     RegistryConflict,
     RegistryUnavailable,
+    validate_registration,
 )
 
 
@@ -83,7 +84,7 @@ class ExternalRegistryTests(unittest.TestCase):
         self.assertNotEqual(self.add().id, first.id)
 
     def test_duplicate_destinations_across_registrations_not_paths(self):
-        original = "HTTPS://MEDIA.EXAMPLE.ORG.:443/%4dovies///"
+        original = "HTTPS://MEDIA.EXAMPLE.ORG.:443/%4dovies/"
         self.assertEqual(self.add(url=original).url, original)
         restart = ExternalRegistry(self.directory)
         prepare = Mock()
@@ -233,3 +234,69 @@ class ExternalRegistryTests(unittest.TestCase):
         with self.assertRaises(RegistryConflict):
             self.add(url=self.url + "/overflow")
         self.assertEqual(len(self.registry.list()), 32)
+
+    def test_pure_preflight_and_rejection_do_not_chain_private_values(self):
+        with (
+            patch("socket.getaddrinfo", side_effect=AssertionError),
+            patch("utils.external_registry.uuid.uuid4", side_effect=AssertionError),
+            patch("utils.external_registry.os.open", side_effect=AssertionError),
+        ):
+            validate_registration("radarr", "Library", self.url)
+            for url in (
+                "https://user@media.example.org",
+                self.url + "/%0D%0A",
+                self.url + "/%7f",
+                self.url + "/%2500",
+                self.url + "//other",
+                "https://media.example.org//other",
+            ):
+                with self.assertRaises(InvalidRegistration) as caught:
+                    validate_registration("radarr", "Library", url)
+                self.assertIsNone(caught.exception.__context__)
+        self.path.write_bytes(b'{"private":')
+        self.path.chmod(0o600)
+        with self.assertRaises(RegistryUnavailable) as caught:
+            self.registry.list()
+        self.assertIsNone(caught.exception.__context__)
+
+    def test_writable_ancestor_requires_sticky_protection(self):
+        parent = self.directory / "parent"
+        child = parent / "child"
+        parent.mkdir()
+        child.mkdir(mode=0o700)
+        registry = ExternalRegistry(child)
+        parent.chmod(0o777)
+        with self.assertRaises(RegistryUnavailable):
+            registry.list()
+        parent.chmod(0o1777)
+        self.assertEqual(registry.list(), ())
+
+    def test_serialization_limit_checked_before_staging(self):
+        first = self.add()
+        stage = Mock()
+        with patch("utils.external_registry._MAX_BYTES", self.path.stat().st_size):
+            with self.assertRaises(RegistryConflict):
+                self.add(
+                    url=self.url + "/other", label="\U0001f4fa" * 120, on_register=stage
+                )
+        stage.assert_not_called()
+        self.assertEqual(self.registry.list(), (first,))
+
+    def test_foreign_owned_ancestor_rejected_even_when_sticky(self):
+        child = self.directory / "child"
+        child.mkdir(mode=0o700)
+        self.directory.chmod(0o1777)
+        inode = self.directory.stat().st_ino
+        actual = os.fstat
+
+        def foreign_owner(descriptor):
+            info = actual(descriptor)
+            if info.st_ino == inode:
+                values = list(info)
+                values[stat.ST_UID] = os.geteuid() + 1
+                return os.stat_result(values)
+            return info
+
+        with patch("utils.external_registry.os.fstat", side_effect=foreign_owner):
+            with self.assertRaises(RegistryUnavailable):
+                ExternalRegistry(child).list()
