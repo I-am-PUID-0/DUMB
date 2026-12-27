@@ -37,6 +37,7 @@ class MappingRequest:
     client_id: int
     remote_path: str = field(repr=False)
     local_path: str = field(repr=False)
+    expected_implementation: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +152,10 @@ def _observe(client, change, secret):
         not target
         or target.get("enable") is not True
         or target.get("implementation") not in ("Sabnzbd", "QBittorrent")
+        or (
+            change.expected_implementation is not None
+            and target.get("implementation") != change.expected_implementation
+        )
     ):
         raise MappingError("Select an enabled and supported native client.")
     host = _client_host(target)
