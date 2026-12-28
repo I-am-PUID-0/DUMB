@@ -7330,6 +7330,8 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "optional_service_options": True,
         "kometa_instances": True,
         "kometa_onboarding_instances": True,
+        "remote_agents": True,
+        "remote_agents_protocol": 1,
         "manual_update_check": True,
         "dashboard_bulk_updates": True,
         "update_timing_metrics": True,

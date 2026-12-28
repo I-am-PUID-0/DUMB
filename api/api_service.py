@@ -44,6 +44,7 @@ from api.routers.websocket_status import websocket_status_router
 from api.routers.auth import auth_router
 from api.routers.seerr_sync import seerr_sync_router
 from api.routers.ai import ai_router
+from api.routers.remote_nodes import node_router
 from api.routers.notifications import notifications_router
 from api.routers.authelia import authelia_router
 from api.routers.rclone_optimizer import rclone_optimizer_router
@@ -294,6 +295,13 @@ def create_app() -> FastAPI:
 
         return await audit_request(request, admitted)
 
+    # Node names may themselves be "activity" or "mappings". Match the
+    # literal namespace before the /{service_id}/... application routes.
+    app.include_router(
+        node_router,
+        prefix="/process/external-connections/nodes",
+        tags=["Remote agents"],
+    )
     app.include_router(
         external_connections_router,
         prefix="/process/external-connections",

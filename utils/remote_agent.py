@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import hmac
 import ipaddress
+import os
 import platform
 import secrets
 import socket
@@ -19,6 +20,7 @@ import ssl
 import sys
 import threading
 import time
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -136,8 +138,10 @@ def _rollback_option(action, enabled):
 class RemoteAgent:
     """Controller end. Use only a provisioned directory selected on the server."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, expected_node=None, before_send=None):
         self.root = Path(root)
+        self.expected_node = expected_node
+        self._before_send = nullcontext if before_send is None else before_send
 
     def inventory(self):
         return self._exchange(op="inventory")
@@ -176,12 +180,34 @@ class RemoteAgent:
             **_rollback_option(action, allow_rollback),
         )
 
+    def _open_pairing(self, stack):
+        # Only local path and identity failures are denials. Never translate
+        # network errors from the subsequent exchange into a pairing failure.
+        try:
+            directory = stack.enter_context(private_directory(self.root))
+            info = os.fstat(directory)
+            return directory, (info.st_dev, info.st_ino, peer(directory))
+        except OSError:
+            raise AgentError("unauthorized") from None
+
+    def _check_pairing(self, expected):
+        # Keep the original descriptor open, but resolve the path again in
+        # case the operator has withdrawn or replaced the directory.
+        with ExitStack() as stack:
+            _, current = self._open_pairing(stack)
+            require(current == expected, "unauthorized")
+
     def _exchange(self, **request):
         request["version"] = 1
         sent = False
         try:
-            with private_directory(self.root) as directory:
-                record, identity = peer(directory)
+            with ExitStack() as stack:
+                directory, pairing = self._open_pairing(stack)
+                record, identity = pairing[2]
+                require(
+                    self.expected_node is None or record["node"] == self.expected_node,
+                    "unauthorized",
+                )
                 request["node"] = record["node"]
                 _validate(request)
                 if "actor" in request:
@@ -197,10 +223,13 @@ class RemoteAgent:
                 ) as raw:
                     with context.wrap_socket(raw, server_hostname=address) as channel:
                         authenticate(channel, record)
-                        require(peer(directory) == (record, identity), "unauthorized")
-                        sent = request["op"] == "apply"
-                        send(channel, request)
+                        with self._before_send():
+                            self._check_pairing(pairing)
+                            sent = request["op"] == "apply"
+                            send(channel, request)
                         response = receive(channel, 90 if sent else 15)
+                        # Do not release a result from a peer revoked in flight.
+                        self._check_pairing(pairing)
         except AgentError:
             if not sent:
                 raise
@@ -344,7 +373,15 @@ class _Dispatcher:
             key: item for key, item in self.pending.items() if now < item[0]
         }
         if request["op"] == "preview":
-            require(len(self.pending) < 64, "conflict")
+            # Reject only new previews. Keep accepted tickets intact, and
+            # reserve capacity for other operators and unrelated targets.
+            bindings = [item[1] for item in self.pending.values()]
+            require(
+                len(bindings) < 64
+                and sum(b[0] == request["actor"] for b in bindings) < 8
+                and sum(b[1] == request["target"] for b in bindings) < 16,
+                "conflict",
+            )
             ticket = secrets.token_hex(32)
             self.pending[ticket] = (now + 120, binding)
             return {
