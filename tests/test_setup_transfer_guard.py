@@ -101,6 +101,15 @@ class SetupTransferGuardTests(unittest.TestCase):
         with self.assertRaises(transfer.TransferError):
             transfer.setup_definitions(self.manager, self.plan)
 
+    def test_padded_key_is_preserved_for_setup_but_blocks_adoption_after_rotation(self):
+        require_setup_witness(self.store.path)
+        self.entries[0]["label"] = "Movies KEY123"
+        self.entries[1]["api_key"] = " KEY123 "
+        self.start()
+        self.assert_blocked(" KEY123 ")
+        self.edit("replacement")
+        self.assert_blocked("replacement")
+
     def test_prior_key_keeps_an_encoded_cross_entry_url_ineligible(self):
         self.entries[0]["url"] += "/%4FrIgInAl-FiXtUrE-token"
         self.start()

@@ -19,7 +19,11 @@ from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from utils.external_credentials import CredentialError
 from utils.external_metadata import credential_in_metadata
-from utils.external_registry import InvalidRegistration, validate_registration
+from utils.external_registry import (
+    InvalidRegistration,
+    RegistryConflict,
+    validate_registration,
+)
 
 SETUP_DIRECTORY = Path("/config/.dumb-setup")
 _HEADER = b"DUMB-CONNECTIONS-1\x00"
@@ -69,7 +73,10 @@ def _check_retained(access, credentials, row, values):
 
 def export_definitions(access, registry, passphrase, *, credentials):
     access.require_manage()
-    instances = registry.list()
+    try:
+        instances = registry.exportable()
+    except RegistryConflict:
+        raise TransferError("Review saved connections before exporting.") from None
     values = [text for row in instances for text in (row.label, row.url)]
     for row in instances:
         _check_retained(access, credentials, row, values)

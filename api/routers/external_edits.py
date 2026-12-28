@@ -195,22 +195,34 @@ class Reviews:
             raise RegistryConflict("The application changed.")
         label, url, private, tls, key, explicit_target = fields
 
-        def check_previous(previous, published, retained):
+        def check_previous(previous, published, inventory, hold):
             if not published and not explicit_target:
                 raise HTTPException(
                     422,
                     "Re-enter the full address, trust settings and credentials to recover this connection.",
                 )
-            if previous is not None and credential_in_metadata(
-                row.service_key, previous, retained
-            ):
-                raise HTTPException(
-                    422,
-                    "Remove credentials from saved names and addresses before rotation.",
-                )
+            for item in inventory:
+                if not published and item.id != row.id:
+                    # The missing key cannot prove any peer clean. Require
+                    # independent full review, even if another edit intervenes.
+                    hold(item.id, "definition")
+                if previous is None:
+                    continue
+                for field in ("label", "url"):
+                    if not credential_in_metadata(
+                        row.service_key, previous, (getattr(item, field),)
+                    ):
+                        continue
+                    if item.id == row.id or not explicit_target:
+                        raise HTTPException(
+                            422,
+                            "Remove credentials from saved names and addresses before rotation.",
+                        )
+                    # A full edit can break a cycle of crossed legacy keys.
+                    # The other field must be replaced before any export.
+                    hold(item.id, field)
 
-        def stage(updated, inventory):
-            retained = [text for item in inventory for text in (item.label, item.url)]
+        def stage(updated, inventory, hold):
             if time.monotonic() >= review[0]:
                 raise RegistryConflict("Review expired.")
             return CredentialStore(policy.ROOT / "credentials").stage_edit(
@@ -220,7 +232,7 @@ class Reviews:
                 updated.revision,
                 key,
                 check_previous=lambda previous, published: check_previous(
-                    previous, published, retained
+                    previous, published, inventory, hold
                 ),
             )
 
@@ -231,6 +243,7 @@ class Reviews:
             allow_private=private,
             verify_tls=tls,
             prepare=stage,
+            full_review=explicit_target,
         )
         return EnrollmentReceipt(record.id, record.revision, record.service_key)
 

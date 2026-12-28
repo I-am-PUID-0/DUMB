@@ -35,6 +35,7 @@ from utils.external_disconnect import (
     DisconnectConflict,
     DisconnectNotFound,
     DisconnectStale,
+    DisconnectSurvivorConflict,
     DisconnectUnavailable,
     DisconnectUncertain,
 )
@@ -100,6 +101,16 @@ class PrivateRoute(APIRoute):
                     },
                     503,
                 )
+            except DisconnectSurvivorConflict as exc:
+                detail = (
+                    "No checks were saved for the other connections. Disconnect the "
+                    "other registered connections in DUMB first, then retry."
+                    if exc.legacy
+                    else "Other connections were added or changed. Restore their "
+                    "previously checked names and addresses or disconnect the new "
+                    "or changed connections, then retry."
+                )
+                response = JSONResponse({"detail": detail}, 409)
             except (RegistryConflict, DisconnectConflict, BlockingIOError):
                 response = JSONResponse(
                     {"detail": "Connection conflict. Refresh and review."}, 409

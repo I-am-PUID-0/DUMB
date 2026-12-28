@@ -46,6 +46,16 @@ class RevisionConflict(CredentialError):
     """The supplied identity or revision is no longer eligible."""
 
 
+class SurvivorConflict(CredentialError):
+    """The retired key cannot be rechecked against the remaining definitions."""
+
+    def __init__(self, *, legacy: bool):
+        super().__init__(
+            "Retirement evidence does not cover the remaining connections."
+        )
+        self.legacy = legacy
+
+
 @dataclass(frozen=True, slots=True)
 class ExternalAccess:
     """Trusted server-side policy result, never constructed from a request body."""
@@ -170,7 +180,7 @@ def _encode(
     return json.dumps(record, separators=(",", ":")).encode()
 
 
-def _read(fd: int, service_id: str, *, survivors=()) -> tuple[list[str], str | None]:
+def _read(fd: int, service_id: str) -> tuple[list[str], str | None, list[str] | None]:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with os.fdopen(os.open(_RECORD, flags, dir_fd=fd), "rb") as handle:
         _private(handle.fileno(), stat.S_IFREG | 0o600)
@@ -197,11 +207,7 @@ def _read(fd: int, service_id: str, *, survivors=()) -> tuple[list[str], str | N
             raise ValueError
         if key is not None:
             _validate_key(key)
-        elif not set(survivors).issubset(reviewed):
-            # A tombstone has no secret to check again. Only unchanged
-            # definitions (or a subset of them) have an earlier decision.
-            raise RevisionConflict("Surviving connection metadata changed.")
-        return revisions, key
+        return revisions, key, reviewed if version == 2 else None
     except (ValueError, TypeError, RecursionError):
         pass
     raise CredentialError("Invalid credential record.")
@@ -246,9 +252,13 @@ def _latest(
     # A previous rename may still be visible despite a failed directory sync.
     # Confirm durability under the same lock before trusting any revision.
     _barrier(fd)
-    revisions, key = _read(fd, service_id, survivors=survivors)
+    revisions, key, reviewed = _read(fd, service_id)
     if revisions[-1] != revision:
         raise RevisionConflict("External credential revision is inactive.")
+    if key is None and not set(survivors).issubset(reviewed or ()):
+        # A tombstone has no secret to check again. Only unchanged
+        # definitions (or a subset of them) have an earlier decision.
+        raise SurvivorConflict(legacy=reviewed is None)
     return revisions, key
 
 
@@ -300,7 +310,7 @@ class CredentialStore:
         with _locked(self._directory, service_id, write=True, recover=fresh) as fd:
             _barrier(fd)
             try:
-                revisions, previous = _read(fd, service_id)
+                revisions, previous, _ = _read(fd, service_id)
             except FileNotFoundError:
                 if not fresh:
                     raise

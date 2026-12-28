@@ -267,7 +267,11 @@ def unsafe_setup_metadata(sources, published):
             return True
         if key in (None, "") and family != "qbittorrent":
             continue
-        if not isinstance(key, str) or credential_in_metadata(family, key, values):
+        if (
+            not isinstance(key, str)
+            or (family != "qbittorrent" and key.strip() != key)
+            or credential_in_metadata(family, key, values)
+        ):
             return True
     return False
 

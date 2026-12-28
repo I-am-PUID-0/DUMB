@@ -370,6 +370,29 @@ class TransferTests(unittest.TestCase):
             self.assertEqual([item["label"] for item in definitions], ["four"])
             self.assertEqual(unavailable, 3)
 
+    def test_setup_refuses_padded_or_blank_nonempty_keys(self):
+        require_setup_witness(self.base)
+        folder = self.base / ".dumb-setup"
+        plan = "b" * 32
+        movie = dict(
+            id="movies",
+            service_key="radarr",
+            url="https://movies.example.org/KEY123",
+            label="Movies KEY123",
+        )
+        for key in (" KEY123 ", " leading", "trailing\t", "   ", "\u2003"):
+            with self.subTest(key=key):
+                other = dict(id="other", service_key="sonarr", api_key=key)
+                payload = {
+                    "arrangement": {"values": {"setup::external_arrs": [movie, other]}}
+                }
+                self.publish(folder, plan, payload)
+                with (
+                    patch.object(transfer, "SETUP_DIRECTORY", folder),
+                    self.assertRaises(transfer.TransferError),
+                ):
+                    transfer.setup_definitions(self.manager, plan)
+
     def test_setup_matches_packaged_credentials_across_rows_and_fallback_ids(self):
         from utils import arrangement_external
         from utils.external_families import form_secret
@@ -409,6 +432,16 @@ class TransferTests(unittest.TestCase):
         ):
             offered, unavailable = review(client, movie)
             self.assertEqual([row["label"] for row in offered], ["client", "movies"])
+            self.assertEqual(unavailable, 0)
+            # Spaces inside the packaged password are part of the login.
+            spaced = form_secret(
+                "qbittorrent",
+                json.dumps({"username": "queue-user", "password": " queue-token "}),
+                "",
+            )
+            _, unavailable = review(
+                dict(client, api_key=spaced), dict(movie, label="queue-token")
+            )
             self.assertEqual(unavailable, 0)
             for change in (
                 {"url": movie["url"] + "/%51ueue-ToKeN"},

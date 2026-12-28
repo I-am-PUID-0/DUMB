@@ -161,9 +161,103 @@ if __name__ == "__main__":
                 self.keys.is_current(self.manager, self.row.id, self.row.revision)
             )
 
+        def export(self):
+            from utils.external_transfer import export_definitions
+
+            return export_definitions(
+                self.manager,
+                ExternalRegistry(self.root / "registry"),
+                "fixture-only-phrase",
+                credentials=self.keys,
+            )
+
+        def test_missing_credential_keeps_unreviewed_peers_out_of_export(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows", "https://shows.example.org/old-marker"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-key")
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body = {"label": "New name"}
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = next(row for row in self.registry.list() if row.id == other.id)
+            self.body.update(
+                url="https://shows.example.org",
+                allow_private=False,
+                verify_tls=True,
+                api_key="replacement-key",
+            )
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_failed_review_publication_keeps_the_export_hold(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "radarr", "Other", "https://other.example.org"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-marker")
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body.update(url=other.url, api_key="clean-key")
+            replace = os.replace
+
+            def interrupt(source, target, **kwargs):
+                if target == "external-instances.json":
+                    raise OSError
+                return replace(source, target, **kwargs)
+
+            token = self.preview()
+            with patch("os.replace", interrupt):
+                self.call("/edit/confirm", token, 503)
+            self.assertTrue(
+                self.keys.is_current(self.manager, other.id, other.revision)
+            )
+            with self.assertRaises(TransferError):
+                self.export()
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_crossed_old_keys_can_be_cleaned_without_an_export_window(self):
+            from utils.external_transfer import TransferError
+
+            for family, path, key in (
+                ("radarr", "second-key", "first-key"),
+                ("sonarr", "first-key", "second-key"),
+            ):
+                row = self.registry.register(
+                    family, "Existing", "https://media.example.org/" + path
+                )
+                self.keys.create(self.manager, row.id, row.revision, key)
+            first, second = self.registry.list()[1:]
+            self.row = first
+            self.body.update(
+                url="https://films.example.org", allow_private=False, verify_tls=True
+            )
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = second
+            self.body.update(url=second.url, api_key="clean-key")
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url="https://shows.example.org")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
         def test_repair_cannot_silently_reuse_an_unverified_address(self):
             from utils.external_transfer import export_definitions, TransferError
 
+            other = self.row
             self.row = self.registry.register(
                 "radarr", "Legacy", "https://library.example.org/retired-key"
             )
@@ -183,6 +277,11 @@ if __name__ == "__main__":
             self.body.update(
                 url="https://library.example.org", allow_private=False, verify_tls=True
             )
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body.update(url=other.url, api_key="checked-key")
             self.call("/edit/confirm", self.preview())
             self.assertTrue(
                 export_definitions(
@@ -283,6 +382,7 @@ if __name__ == "__main__":
         ):
             from utils.external_transfer import export_definitions, TransferError
 
+            other = self.row
             self.row = self.registry.register(
                 "radarr", "Legacy", "https://legacy.example.org/retired-key"
             )
@@ -330,6 +430,11 @@ if __name__ == "__main__":
             )
             self.call("/edit/confirm", self.preview(), 422)
             self.body.update(url="https://new.example.org")
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body.update(url=other.url, api_key="checked-key")
             self.call("/edit/confirm", self.preview())
             self.assertTrue(
                 export_definitions(

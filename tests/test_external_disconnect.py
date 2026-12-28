@@ -13,12 +13,14 @@ from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
     RevisionConflict,
+    SurvivorConflict,
 )
 from utils.external_disconnect import (
     Disconnect,
     DisconnectConflict,
     DisconnectNotFound,
     DisconnectStale,
+    DisconnectSurvivorConflict,
     DisconnectUncertain,
     DisconnectUnavailable,
 )
@@ -282,11 +284,32 @@ class DisconnectTests(unittest.TestCase):
         self.assertTrue(CredentialStore(self.keys).is_current(*self.args))
         self.assertEqual(ExternalRegistry(self.metadata).list(), (self.row,))
 
+    def assert_unverified_survivors(self, *, legacy):
+        before = self.record.read_bytes()
+        with self.assertRaises(SurvivorConflict) as custody:
+            self.credentials.ensure_revoked(*self.args, survivors={"f" * 64})
+        self.assertIs(type(custody.exception), SurvivorConflict)
+        self.assertIs(custody.exception.legacy, legacy)
+        with self.assertRaises(DisconnectSurvivorConflict) as denied:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertIs(type(denied.exception), DisconnectSurvivorConflict)
+        self.assertIs(denied.exception.legacy, legacy)
+        self.assertIsNone(denied.exception.__context__)
+        self.assertEqual(self.record.read_bytes(), before)
+
+    def test_stale_revision_precedes_missing_survivor_evidence(self):
+        newer = uuid4().hex
+        self.credentials.rotate(*self.args, newer, self.key)
+        self.credentials.revoke(self.access, self.row.id, newer)
+        self.enroll("other")
+        with self.assertRaises(DisconnectStale) as failure:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertIs(type(failure.exception), DisconnectStale)
+
     def test_legacy_tombstone_is_not_evidence_for_unchecked_survivors(self):
         self.credentials.ensure_revoked(*self.args)
         other = self.enroll("other")
-        with self.assertRaises(DisconnectConflict):
-            self.restart().confirm(*self.args, confirmed=True)
+        self.assert_unverified_survivors(legacy=True)
         self.assertEqual(len(self.registry.list()), 2)
         self.restart().confirm(self.access, other.id, other.revision, confirmed=True)
         self.restart().confirm(*self.args, confirmed=True)
@@ -313,8 +336,7 @@ class DisconnectTests(unittest.TestCase):
         self.assertNotIn(peer.url, self.record.read_text())
 
         def blocked():
-            with self.assertRaises(DisconnectConflict):
-                self.restart().confirm(*self.args, confirmed=True)
+            self.assert_unverified_survivors(legacy=False)
             with self.assertRaises(TransferError):
                 export_definitions(
                     self.access,

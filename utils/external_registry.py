@@ -214,6 +214,61 @@ def _read(directory):
     return rows
 
 
+_REVIEW_FIELDS = ("definition", "label", "url")
+
+
+def _holds(directory, identifier):
+    """Private, empty markers survive a crash or a key-only rotation."""
+    held = {}
+    for field_name in _REVIEW_FIELDS:
+        name = f".export-review-{identifier}-{field_name}"
+        try:
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if (
+            info.st_uid != os.geteuid()
+            or info.st_mode != stat.S_IFREG | 0o600
+            or info.st_nlink != 1
+            or info.st_size
+        ):
+            raise RegistryUnavailable("Unsafe export review marker.")
+        held[field_name] = name
+    return held
+
+
+def _hold(directory, identifier, field_name):
+    if field_name not in _REVIEW_FIELDS or not _TOKEN.fullmatch(identifier):
+        raise RegistryConflict("Invalid export review.")
+    if field_name not in _holds(directory, identifier):
+        fd = os.open(
+            f".export-review-{identifier}-{field_name}",
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            os.fchmod(fd, 0o600)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    # A failed sync on a previous attempt must not allow key replacement.
+    os.fsync(directory)
+
+
+def _release(directory, held):
+    if not held:
+        return
+    try:
+        for name in held.values():
+            os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    except OSError:
+        raise RegistryCommitUncertain(
+            "Check export review after publication."
+        ) from None
+
+
 def _publish(directory, rows, candidate, prepare=None):
     # Each transaction changes exactly one family group. Never rewrite the
     # legacy inventory with a row an older controller cannot understand.
@@ -319,6 +374,14 @@ class ExternalRegistry:
         with self._locked() as (_, rows):
             return tuple(rows.values())
 
+    def exportable(self):
+        with self._locked() as (directory, rows):
+            if any(_holds(directory, identifier) for identifier in rows):
+                raise RegistryConflict(
+                    "Review saved connection definitions before export."
+                )
+            return tuple(rows.values())
+
     def register(
         self,
         service_key,
@@ -372,6 +435,7 @@ class ExternalRegistry:
         allow_private,
         verify_tls,
         prepare,
+        full_review=False,
     ):
         """Replace reviewed metadata, atomically comparing against the observed row."""
         with self._locked(write=True) as (directory, rows):
@@ -392,12 +456,24 @@ class ExternalRegistry:
                 for other in rows.values()
             ):
                 raise RegistryConflict("Conflicting external registration.")
+            held = _holds(directory, current.id) if full_review else {}
+            if any(
+                field in held and getattr(current, field) == getattr(updated, field)
+                for field in ("label", "url")
+            ):
+                raise InvalidRegistration("Replace credential-bearing metadata.")
             rows[current.id] = updated
-            # Give custody the exact post-change inventory under the same
-            # write lock, never a snapshot from before the transaction.
-            _publish(
-                directory, rows, updated, lambda row: prepare(row, tuple(rows.values()))
-            )
+
+            def stage(row):
+                def hold(identifier, field):
+                    _hold(directory, identifier, field)
+
+                return prepare(row, tuple(rows.values()), hold)
+
+            # A cleanup review counts only after durable publication. A
+            # failed edit can leave a conservative hold, never an export gap.
+            _publish(directory, rows, updated, stage)
+            _release(directory, held)
             return updated
 
     def rename(
@@ -429,5 +505,7 @@ class ExternalRegistry:
                 if before_remove is not None:
                     return before_remove(candidate, tuple(rows.values()))
 
+            held = _holds(directory, row.id)
             _publish(directory, rows, row, retire)
+            _release(directory, held)
             return row

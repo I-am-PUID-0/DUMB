@@ -18,6 +18,7 @@ from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
     RevisionConflict,
+    SurvivorConflict,
 )
 from utils.external_metadata import credential_in_metadata
 from utils.external_registry import ExternalRegistry, RegistryConflict
@@ -29,6 +30,16 @@ class DisconnectError(Exception):
 
 class DisconnectConflict(DisconnectError):
     """Confirmation or dependency requirements are not satisfied."""
+
+
+class DisconnectSurvivorConflict(DisconnectConflict):
+    """A previous retirement did not verify all currently remaining connections."""
+
+    def __init__(self, *, legacy: bool):
+        super().__init__(
+            "Unverified connections remain after an interrupted disconnect."
+        )
+        self.legacy = legacy
 
 
 class DisconnectNotFound(DisconnectConflict):
@@ -131,6 +142,8 @@ class Disconnect:
             failure = DisconnectNotFound("External service not found.")
         except (DisconnectStale, RegistryConflict, RevisionConflict):
             failure = DisconnectStale("External service revision changed.")
+        except SurvivorConflict as exc:
+            failure = DisconnectSurvivorConflict(legacy=exc.legacy)
         except DisconnectConflict:
             failure = DisconnectConflict("External service dependencies are not clear.")
         except Exception:

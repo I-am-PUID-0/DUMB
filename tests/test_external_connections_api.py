@@ -548,6 +548,85 @@ if __name__ == "__main__":
                 "private-marker", next(self.root.rglob("credential.json")).read_text()
             )
 
+        def _retry_after_interrupted_disconnect(self, *, legacy):
+            from utils.external_credentials import ExternalAccess
+
+            self.provision()
+            access = ExternalAccess(True, True, manage=True)
+            registry = routes.ExternalRegistry(self.root / "registry")
+            credentials = routes.CredentialStore(self.root / "credentials")
+
+            def register(name):
+                return registry.register(
+                    "radarr",
+                    name,
+                    "https://arr.example.org/" + name,
+                    on_register=lambda row: credentials.create(
+                        access, row.id, row.revision, "private-marker-" + name
+                    ),
+                )
+
+            row = register("original")
+            if not legacy:
+                other = register("other")
+            target = "/" + row.id
+            headers = {
+                **self.manager,
+                "X-DUMB-Confirm": "disconnect",
+                "If-Match": '"' + row.revision + '"',
+            }
+            replace = os.replace
+
+            def interrupt(source, destination, **kwargs):
+                if destination == "external-instances.json":
+                    raise OSError("private-marker")
+                return replace(source, destination, **kwargs)
+
+            with patch("os.replace", side_effect=interrupt):
+                self.call("DELETE", target, headers=headers, status=503)
+            if legacy:
+                register("new")
+            else:
+                registry.rename(
+                    other.id,
+                    other.revision,
+                    "Changed",
+                    on_change=lambda updated: credentials.stage_edit(
+                        access, other.id, other.revision, updated.revision
+                    ),
+                )
+            before = registry.list()
+            stale = self.call(
+                "DELETE",
+                target,
+                headers={**headers, "If-Match": '"' + "0" * 32 + '"'},
+                status=412,
+            )
+            self.assertEqual(
+                stale.json(), {"detail": "Connection changed. Refresh and review."}
+            )
+            conflict = self.call("DELETE", target, headers=headers, status=409)
+            self.assertEqual(registry.list(), before)
+            self.assertFalse(credentials.is_current(access, row.id, row.revision))
+            self.inspect.assert_not_called()
+            return conflict.json()
+
+        def test_disconnect_with_changed_survivor_has_actionable_conflict(self):
+            self.assertEqual(
+                self._retry_after_interrupted_disconnect(legacy=False),
+                {
+                    "detail": "Other connections were added or changed. Restore their previously checked names and addresses or disconnect the new or changed connections, then retry."
+                },
+            )
+
+        def test_disconnect_with_legacy_tombstone_has_actionable_conflict(self):
+            self.assertEqual(
+                self._retry_after_interrupted_disconnect(legacy=True),
+                {
+                    "detail": "No checks were saved for the other connections. Disconnect the other registered connections in DUMB first, then retry."
+                },
+            )
+
         def test_volatile_and_nested_mounts_are_refused(self):
             self.provision()
             for filesystem in ("overlay", "tmpfs", "ramfs"):
