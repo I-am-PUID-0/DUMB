@@ -7,7 +7,7 @@ cannot supply a destination, command, runtime identifier or filesystem path.
 from __future__ import annotations
 
 import hashlib
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,7 +17,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.routers.external_connections import PrivateRoute, _authorized, _principal
 from utils import agent_protocol as protocol
 from utils import external_connection_policy as policy
-from utils.backup_storage import BackupStorageError
 from utils.remote_agent import AgentError, RemoteAgent
 
 node_router = APIRouter(route_class=PrivateRoute)
@@ -100,6 +99,7 @@ def _translate():
         raise HTTPException(code, detail) from None
 
 
+@contextmanager
 def _binding(node, principal, target, action):
     with _authorized(principal, write=False) as (access, generation, directory):
         nodes = _nodes(directory, access, principal)
@@ -114,7 +114,7 @@ def _binding(node, principal, target, action):
         actor = hashlib.sha256(
             protocol.encode([principal, generation[0], stamp])
         ).hexdigest()
-        return selected, actor, allowed
+        yield selected, actor, allowed
 
 
 @contextmanager
@@ -143,16 +143,25 @@ def _session(node, caller, *, target=None, action=None, applying=False):
     with _translate():
         # Release the configuration lease before a bounded remote wait. One
         # offline peer cannot hold up local management or other services.
-        binding = _binding(node, principal, target, action)
-        selected, actor, allowed = binding
+        with _binding(node, principal, target, action) as binding:
+            selected, actor, allowed = binding
 
+        @contextmanager
         def recheck():
-            # Reauthorize after the handshake, before any command leaves
-            # the controller. A subsequent change is an in-flight revocation.
-            if _principal(credentials) != principal or binding != _binding(
-                node, principal, target, action
-            ):
-                raise AgentError("conflict")
+            # Fence the final pairing check and bounded send, not the TLS
+            # handshake or remote response. Only local contention is a 409.
+            with ExitStack() as lease:
+                try:
+                    if _principal(credentials) != principal:
+                        raise AgentError("conflict")
+                    current = lease.enter_context(
+                        _binding(node, principal, target, action)
+                    )
+                    if current != binding:
+                        raise AgentError("conflict")
+                except BlockingIOError:
+                    raise AgentError("conflict") from None
+                yield
 
         agent = RemoteAgent(
             policy.ROOT / "nodes" / selected,
@@ -164,8 +173,9 @@ def _session(node, caller, *, target=None, action=None, applying=False):
             # Withhold stale results if the operator changed access in flight.
             # An accepted mutation cannot safely be described as a denial.
             try:
-                recheck()
-            except (HTTPException, AgentError, OSError, ValueError, BackupStorageError):
+                with recheck():
+                    pass
+            except Exception:
                 if applying:
                     raise AgentError("uncertain") from None
                 raise

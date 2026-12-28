@@ -369,6 +369,102 @@ if __name__ == "__main__":
                     )
                 )
 
+        def test_no_dispatch_when_pairing_disappears_during_final_login_check(self):
+            from utils import remote_agent
+
+            review = self.review()
+            checks = 0
+
+            def login(credentials):
+                nonlocal checks
+                checks += 1
+                if checks == 2:
+                    (self.peer / "peer.json").unlink()
+                return self.actor
+
+            with (
+                patch.object(nodes, "_principal", login),
+                patch.object(remote_agent, "send", wraps=remote_agent.send) as send,
+            ):
+                self.call("/test/apply", review, 403)
+                self.assertFalse(
+                    any(
+                        call.args[1].get("op") == "apply"
+                        for call in send.call_args_list
+                    )
+                )
+
+        def test_policy_writer_during_handshake_is_a_local_conflict(self):
+            import fcntl
+            import os
+            from utils import remote_agent
+
+            review = self.review()
+            authenticate = remote_agent.authenticate
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+
+            def busy(channel, record):
+                authenticate(channel, record)
+                if not channel.server_side:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            with (
+                patch.object(remote_agent, "authenticate", busy),
+                patch.object(remote_agent, "send", wraps=remote_agent.send) as send,
+            ):
+                self.call("/test/apply", review, 409)
+                self.assertFalse(
+                    any(
+                        call.args[1].get("op") == "apply"
+                        for call in send.call_args_list
+                    )
+                )
+
+        def test_send_holds_policy_lease_but_waiting_for_reply_does_not(self):
+            import fcntl
+            import os
+            from utils import remote_agent
+
+            review = self.review()
+            send, receive = remote_agent.send, remote_agent.receive
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, fd)
+            exclusive = fcntl.LOCK_EX | fcntl.LOCK_NB
+            events = []
+
+            def transmit(channel, payload):
+                if payload.get("op") == "apply":
+                    with self.assertRaises(BlockingIOError):
+                        fcntl.flock(fd, exclusive)
+                    events.append("sent")
+                send(channel, payload)
+
+            def wait(channel, timeout):
+                if not channel.server_side:
+                    fcntl.flock(fd, exclusive)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    events.append("waiting")
+                return receive(channel, timeout)
+
+            with (
+                patch.object(remote_agent, "send", transmit),
+                patch.object(remote_agent, "receive", wait),
+            ):
+                self.call("/test/apply", review)
+            self.assertEqual(events, ["sent", "waiting"])
+
+        def test_invalid_local_auth_data_after_apply_is_uncertain(self):
+            review = self.review()
+            with patch.object(
+                nodes,
+                "_principal",
+                side_effect=[self.actor, self.actor, TypeError("private")],
+            ):
+                result = self.call("/test/apply", review, 503)
+            self.assertIn("uncertain", result["detail"])
+            self.assertNotIn("private", result["detail"])
+
         def test_session_revocation_during_a_remote_call(self):
             for path, body, status in [
                 ("/test/read", {"target": "shared", "action": "visibility"}, 401),

@@ -20,7 +20,7 @@ import ssl
 import sys
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -129,7 +129,7 @@ class RemoteAgent:
     def __init__(self, root, *, expected_node=None, before_send=None):
         self.root = Path(root)
         self.expected_node = expected_node
-        self._before_send = before_send
+        self._before_send = nullcontext if before_send is None else before_send
 
     def inventory(self):
         return self._exchange(op="inventory")
@@ -198,11 +198,10 @@ class RemoteAgent:
                 ) as raw:
                     with context.wrap_socket(raw, server_hostname=address) as channel:
                         authenticate(channel, record)
-                        self._check_pairing(pairing)
-                        if self._before_send is not None:
-                            self._before_send()
-                        sent = request["op"] == "apply"
-                        send(channel, request)
+                        with self._before_send():
+                            self._check_pairing(pairing)
+                            sent = request["op"] == "apply"
+                            send(channel, request)
                         response = receive(channel, 90 if sent else 15)
                         # Do not release a result from a peer revoked in flight.
                         self._check_pairing(pairing)
