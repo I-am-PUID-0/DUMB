@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utils.external_families import ARR_ACTIVITY, FAMILIES
+from utils.external_metadata import check_replacement
 from utils.url_security import validate_url_scheme
 
 _FILENAME = "external-instances.json"
@@ -218,7 +219,7 @@ _REVIEW_FIELDS = ("definition", "label", "url")
 
 
 def _holds(directory, identifier):
-    """Private, empty markers survive a crash or a key-only rotation."""
+    """Private review markers survive a crash or a key-only rotation."""
     held = {}
     for field_name in _REVIEW_FIELDS:
         name = f".export-review-{identifier}-{field_name}"
@@ -230,17 +231,33 @@ def _holds(directory, identifier):
             info.st_uid != os.geteuid()
             or info.st_mode != stat.S_IFREG | 0o600
             or info.st_nlink != 1
-            or info.st_size
+            or info.st_size > 1024
         ):
             raise RegistryUnavailable("Unsafe export review marker.")
         held[field_name] = name
     return held
 
 
-def _hold(directory, identifier, field_name):
+def _evidence(directory, name):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        return stream.read(1025)
+
+
+def _hold(directory, item, field_name, spans):
+    identifier = item.id
     if field_name not in _REVIEW_FIELDS or not _TOKEN.fullmatch(identifier):
         raise RegistryConflict("Invalid export review.")
-    if field_name not in _holds(directory, identifier):
+    # The match coordinates have meaning only on this private revision.
+    # Never save a second copy of a password, key or credential fingerprint.
+    evidence = b""
+    if field_name != "definition":
+        evidence = json.dumps([identifier, item.revision, field_name, spans]).encode()
+    existing = _holds(directory, identifier).get(field_name)
+    if existing:
+        if _evidence(directory, existing) != evidence:
+            raise RegistryConflict("Complete the pending export review first.")
+    else:
         fd = os.open(
             f".export-review-{identifier}-{field_name}",
             os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
@@ -249,11 +266,45 @@ def _hold(directory, identifier, field_name):
         )
         try:
             os.fchmod(fd, 0o600)
+            if os.write(fd, evidence) != len(evidence):
+                raise RegistryUnavailable("Incomplete export review marker.")
             os.fsync(fd)
         finally:
             os.close(fd)
     # A failed sync on a previous attempt must not allow key replacement.
     os.fsync(directory)
+
+
+def _check_holds(directory, held, current, replacement):
+    for field, name in held.items():
+        if field == "definition":
+            continue
+        if replacement is None:
+            raise InvalidRegistration("Review the full connection definition.")
+        try:
+            identifier, revision, source, spans = json.loads(_evidence(directory, name))
+            if (identifier, revision, source) != (current.id, current.revision, field):
+                raise ValueError
+            check_replacement(
+                getattr(current, field), spans, (replacement.label, replacement.url)
+            )
+        except (TypeError, ValueError, RecursionError):
+            raise InvalidRegistration("Check the held connection metadata.") from None
+
+
+def _review_candidate(directory, rows, candidate, *, full_review=False):
+    # Do not let a held value migrate to another row in the interval
+    # between correcting one definition and reviewing its peers.
+    own = {}
+    for item in rows.values():
+        held = _holds(directory, item.id)
+        if item.id == candidate.id:
+            own = held
+            if not full_review:
+                _check_holds(directory, held, item, None)
+                continue
+        _check_holds(directory, held, item, candidate)
+    return own
 
 
 def _release(directory, held):
@@ -415,6 +466,7 @@ class ExternalRegistry:
                 or any(_destination(old.url) == destination for old in rows.values())
             ):
                 raise RegistryConflict("Cannot add this external service.")
+            _review_candidate(directory, rows, row)
             rows[row.id] = row
             _publish(directory, rows, row, on_register)
             return row
@@ -456,24 +508,20 @@ class ExternalRegistry:
                 for other in rows.values()
             ):
                 raise RegistryConflict("Conflicting external registration.")
-            held = _holds(directory, current.id) if full_review else {}
-            if any(
-                field in held and getattr(current, field) == getattr(updated, field)
-                for field in ("label", "url")
-            ):
-                raise InvalidRegistration("Replace credential-bearing metadata.")
+            held = _review_candidate(directory, rows, updated, full_review=full_review)
             rows[current.id] = updated
 
             def stage(row):
-                def hold(identifier, field):
-                    _hold(directory, identifier, field)
+                def hold(identifier, field, spans=None):
+                    _hold(directory, rows[identifier], field, spans)
 
                 return prepare(row, tuple(rows.values()), hold)
 
             # A cleanup review counts only after durable publication. A
             # failed edit can leave a conservative hold, never an export gap.
             _publish(directory, rows, updated, stage)
-            _release(directory, held)
+            if full_review:
+                _release(directory, held)
             return updated
 
     def rename(
@@ -486,6 +534,7 @@ class ExternalRegistry:
             _identity(row)
             if row.revision == old.revision:
                 raise RegistryConflict("Unable to issue a new revision.")
+            _review_candidate(directory, rows, row)
             rows[row.id] = row
             _publish(directory, rows, row, on_change)
             return row

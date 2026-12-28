@@ -247,10 +247,56 @@ if __name__ == "__main__":
             self.call("/edit/confirm", self.preview())
             with self.assertRaises(TransferError):
                 self.export()
+            from utils.external_registry import InvalidRegistration
+
+            with self.assertRaises(InvalidRegistration):
+                self.registry.register(
+                    "sonarr", "new FIRST-key", "https://third.example.org"
+                )
+            existing = self.registry.list()[0]
+            with self.assertRaises(InvalidRegistration):
+                self.registry.rename(existing.id, existing.revision, "Moved first-key")
             self.row = second
             self.body.update(url=second.url, api_key="clean-key")
             self.call("/edit/confirm", self.preview(), 422)
-            self.body.update(url="https://shows.example.org")
+            for url, label in (
+                (second.url + "/changed", "Series"),
+                ("https://shows.example.org/new/FIRST%2Dkey", "Series"),
+                ("https://shows.example.org", "Moved first-key"),
+            ):
+                self.body.update(url=url, label=label)
+                self.call("/edit/confirm", self.preview(), 422)
+                with self.assertRaises(TransferError):
+                    self.export()
+            self.body.update(url="https://shows.example.org", label="Series")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_label_hold_survives_renames_until_the_exposed_value_is_gone(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows OLD%2Dmarker", "https://shows.example.org"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-key")
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body = {"label": "Shows renamed"}
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(
+                url=other.url,
+                label="new old-marker",
+                allow_private=False,
+                verify_tls=True,
+                api_key="other-fresh",
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            with self.assertRaises(TransferError):
+                self.export()
+            for path in (self.root / "registry").glob(".export-review-*"):
+                self.assertNotIn("old-marker", path.read_text().lower())
+            self.body.update(label="Shows")
             self.call("/edit/confirm", self.preview())
             self.assertTrue(self.export())
 

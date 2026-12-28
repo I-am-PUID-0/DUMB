@@ -29,7 +29,7 @@ from utils.external_enrollment import (
     _inspect,
 )
 from utils.external_mapping_policy import declarations, references
-from utils.external_metadata import credential_in_metadata
+from utils.external_metadata import credential_spans
 from utils.external_registry import ExternalRegistry, RegistryConflict
 
 edit_router = APIRouter(route_class=PrivateRoute)
@@ -209,9 +209,10 @@ class Reviews:
                 if previous is None:
                     continue
                 for field in ("label", "url"):
-                    if not credential_in_metadata(
-                        row.service_key, previous, (getattr(item, field),)
-                    ):
+                    spans = credential_spans(
+                        row.service_key, previous, getattr(item, field)
+                    )
+                    if not spans:
                         continue
                     if item.id == row.id or not explicit_target:
                         raise HTTPException(
@@ -220,7 +221,7 @@ class Reviews:
                         )
                     # A full edit can break a cycle of crossed legacy keys.
                     # The other field must be replaced before any export.
-                    hold(item.id, field)
+                    hold(item.id, field, spans)
 
         def stage(updated, inventory, hold):
             if time.monotonic() >= review[0]:
