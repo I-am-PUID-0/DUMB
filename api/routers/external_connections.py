@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from utils import external_connection_policy as policy
+from utils.external_arr_refresh import cancel_refresh
 from utils.external_activity import activity, ViewUnavailable, StaleView
 from utils.external_families import (
     ARR_ACTIVITY,
@@ -287,10 +288,11 @@ def confirm(body: Confirmation, principal=Depends(_principal)):
 @contextmanager
 def _retirement_guard(directory, service_id, revision):
     # The exclusive policy lease covers both declarations and retirement.
-    # Active credential leases also veto removal. Future monitoring or other
-    # persistent consumers must extend this fence before activation.
+    # Other controllers must still obtain an exclusive credential lease.
     if references(declarations(directory), service_id):
         raise DisconnectConflict("Remove storage references before disconnecting.")
+    if not cancel_refresh(service_id, revision):
+        raise DisconnectConflict("A connection check is draining. Retry disconnect.")
     _window.cache_clear()
     yield True
 
