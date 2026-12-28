@@ -73,6 +73,10 @@ class _Superseded(Exception):
     """Stop without publishing anything from this lease."""
 
 
+class _PolicyBusy(BlockingIOError):
+    """A writer temporarily holds the policy lock; no data was revalidated."""
+
+
 def _utc():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -99,7 +103,10 @@ def _inventory(principal):
     # Re-read the grant and registry under the same shared lease as the API.
     # Never promote inspection to a management grant or cache an access object.
     with policy.policy_directory() as directory:
-        fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        try:
+            fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise _PolicyBusy from exc
         _, identity = policy.authorize(directory, principal, write=False)
         rows = ExternalRegistry(policy.ROOT / "registry").list()
         selected = {
@@ -247,6 +254,11 @@ class _Source:
                 self._running[ref] = job
             try:
                 self._refresh(job)
+            except _PolicyBusy:
+                # Keep only the previous observation, with its original age.
+                # The next read must reauthorize and verify its generation
+                # before returning it stale and scheduling a new attempt.
+                pass
             except Exception:
                 # Fail closed on lost authority, changed inputs or unexpected
                 # failures. Never log transport errors or raw upstream content.

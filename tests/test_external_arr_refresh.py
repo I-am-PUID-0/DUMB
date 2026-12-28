@@ -1,3 +1,4 @@
+import fcntl
 import json
 import tempfile
 import unittest
@@ -219,6 +220,41 @@ class ArrRefreshTests(unittest.TestCase):
         self.assertIsNone(missing.result.checked_at)
         self.assertFalse(self.source._cache)
         self.assertEqual(len(self.calls), 4)
+
+    def test_busy_policy_keeps_stale_result_until_authorized_retry(self):
+        row = self.enroll()
+        self.read()
+        self.drain()
+        (original,) = self.read()
+        self.now += 60
+        entered, proceed = Event(), Event()
+        refresh_job = self.source._refresh
+
+        def delayed(job):
+            entered.set()
+            proceed.wait(5)
+            refresh_job(job)
+
+        with patch.object(self.source, "_refresh", side_effect=delayed):
+            try:
+                self.assertEqual(self.read()[0].freshness, "stale")
+                self.assertTrue(entered.wait(5))
+                with policy.policy_directory() as directory:
+                    fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    proceed.set()
+                    self.drain()
+            finally:
+                proceed.set()
+        self.assertEqual(len(self.calls), 2)
+        (retry,) = self.read()
+        self.assertEqual(retry.freshness, "stale")
+        self.assertEqual(retry.result, original.result)
+        self.drain()
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(self.read()[0].freshness, "fresh")
+        self.keys.revoke(self.manager, row.id, row.revision)
+        self.assertEqual(self.read()[0].result.status, "unavailable")
+        self.assertFalse(self.source._cache)
 
     def test_bounded_coalesced_work_and_discard_queued_fifth_probe(self):
         rows = [self.enroll(str(n)) for n in range(5)]
