@@ -126,9 +126,10 @@ def _response(request, response, node):
 class RemoteAgent:
     """Controller end. Use only a provisioned directory selected on the server."""
 
-    def __init__(self, root, *, expected_node=None):
+    def __init__(self, root, *, expected_node=None, before_send=None):
         self.root = Path(root)
         self.expected_node = expected_node
+        self._before_send = before_send
 
     def inventory(self):
         return self._exchange(op="inventory")
@@ -198,6 +199,8 @@ class RemoteAgent:
                     with context.wrap_socket(raw, server_hostname=address) as channel:
                         authenticate(channel, record)
                         self._check_pairing(pairing)
+                        if self._before_send is not None:
+                            self._before_send()
                         sent = request["op"] == "apply"
                         send(channel, request)
                         response = receive(channel, 90 if sent else 15)

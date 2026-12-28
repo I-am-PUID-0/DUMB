@@ -145,16 +145,26 @@ def _session(node, caller, *, target=None, action=None, applying=False):
         # offline peer cannot hold up local management or other services.
         binding = _binding(node, principal, target, action)
         selected, actor, allowed = binding
-        agent = RemoteAgent(policy.ROOT / "nodes" / selected, expected_node=selected)
+
+        def recheck():
+            # Reauthorize after the handshake, before any command leaves
+            # the controller. A subsequent change is an in-flight revocation.
+            if _principal(credentials) != principal or binding != _binding(
+                node, principal, target, action
+            ):
+                raise AgentError("conflict")
+
+        agent = RemoteAgent(
+            policy.ROOT / "nodes" / selected,
+            expected_node=selected,
+            before_send=recheck,
+        )
         with _exchange_slot(selected, principal):
             yield agent, actor, allowed
             # Withhold stale results if the operator changed access in flight.
             # An accepted mutation cannot safely be described as a denial.
             try:
-                if _principal(credentials) != principal or binding != _binding(
-                    node, principal, target, action
-                ):
-                    raise AgentError("conflict")
+                recheck()
             except (HTTPException, AgentError, OSError, ValueError, BackupStorageError):
                 if applying:
                     raise AgentError("uncertain") from None

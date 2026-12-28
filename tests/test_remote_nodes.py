@@ -284,6 +284,91 @@ if __name__ == "__main__":
                 self.call("/slow", status=403)
             self.call("/test")
 
+        def test_concurrent_admission_caps_overlapping_exchanges(self):
+            from concurrent.futures import ThreadPoolExecutor
+            from threading import Barrier
+
+            names = ("test", "second", "third", "fourth")
+            write(
+                self.root / "nodes.json",
+                {
+                    "version": 1,
+                    "nodes": [dict(self.node, id=name) for name in names],
+                },
+            )
+            start = Barrier(8, timeout=10)
+            admitted = Barrier(8, timeout=10)
+
+            def exchange(pair):
+                name, actor = pair
+                start.wait()
+                try:
+                    with nodes._session(name, (actor, actor)):
+                        admitted.wait()
+                        return True
+                except nodes.HTTPException as error:
+                    self.assertEqual(error.status_code, 429)
+                    admitted.wait()
+                    return False
+
+            callers = [
+                (name, actor)
+                for name in names
+                for actor in (self.actor, "local:reader")
+            ]
+            with (
+                patch.object(nodes, "_principal", side_effect=lambda actor: actor),
+                ThreadPoolExecutor(max_workers=8) as pool,
+            ):
+                self.assertEqual(sum(pool.map(exchange, callers)), 6)
+            self.call("/test")
+
+        def test_local_revocation_during_handshake_prevents_apply_dispatch(self):
+            from utils import remote_agent
+
+            authenticate = remote_agent.authenticate
+
+            def withdraw(channel, record):
+                authenticate(channel, record)
+                if not channel.server_side:
+                    self.node["manage"] = []
+                    self.save()
+
+            review = self.review()
+            with (
+                patch.object(remote_agent, "authenticate", withdraw),
+                patch.object(remote_agent, "send", wraps=remote_agent.send) as send,
+            ):
+                self.call("/test/apply", review, 403)
+                self.assertFalse(
+                    any(
+                        call.args[1].get("op") == "apply"
+                        for call in send.call_args_list
+                    )
+                )
+
+            self.node["manage"] = [self.actor]
+            self.save()
+            review = self.review()
+            with (
+                patch.object(
+                    nodes,
+                    "_principal",
+                    side_effect=[
+                        self.actor,
+                        nodes.HTTPException(401, "Session expired."),
+                    ],
+                ),
+                patch.object(remote_agent, "send", wraps=remote_agent.send) as send,
+            ):
+                self.call("/test/apply", review, 401)
+                self.assertFalse(
+                    any(
+                        call.args[1].get("op") == "apply"
+                        for call in send.call_args_list
+                    )
+                )
+
         def test_session_revocation_during_a_remote_call(self):
             for path, body, status in [
                 ("/test/read", {"target": "shared", "action": "visibility"}, 401),
@@ -293,6 +378,7 @@ if __name__ == "__main__":
                     nodes,
                     "_principal",
                     side_effect=[
+                        self.actor,
                         self.actor,
                         nodes.HTTPException(401, "Session expired."),
                     ],
