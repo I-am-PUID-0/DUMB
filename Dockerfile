@@ -332,20 +332,74 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
 ####################################################################################################################################################
 FROM base AS dumb-docs-builder
 ARG DUMB_DOCS_REF
-RUN test -n "${DUMB_DOCS_REF}" && \
-    mkdir -p /tmp/dumb-docs-source /dumb-docs && \
-    curl --fail --silent --show-error --location \
-      --retry 3 --retry-all-errors \
-      "https://github.com/I-am-PUID-0/DUMB_docs/archive/${DUMB_DOCS_REF}.zip" \
-      -o /tmp/dumb-docs.zip && \
-    unzip -q /tmp/dumb-docs.zip -d /tmp/dumb-docs-source && \
-    DOCS_SOURCE="$(find /tmp/dumb-docs-source -mindepth 2 -maxdepth 2 -type d -name docs -print -quit)" && \
-    test -n "${DOCS_SOURCE}" && \
-    cd "${DOCS_SOURCE}" && \
-    find . -type f -name '*.md' -print0 | tar --null -T - -cf - | tar -C /dumb-docs -xf - && \
-    test -s /dumb-docs/index.md && \
-    test -z "$(find /dumb-docs -type f ! -name '*.md' -print -quit)" && \
-    rm -rf /tmp/dumb-docs.zip /tmp/dumb-docs-source
+# Only the Markdown is shipped. Bound scratch space even if the server
+# ignores the partial-clone filter; never unpack the guide media archive.
+RUN --mount=type=tmpfs,target=/tmp/docs-source,size=64m <<'EXPORT_DOCS'
+#!/bin/bash
+set -euo pipefail
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+export GIT_ALLOW_PROTOCOL=https GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+
+retry_git() {
+    for attempt in 1 2 3; do
+        if timeout -k 5s 120s git "$@"; then return 0; fi
+        if [[ $attempt == 3 ]]; then return 1; fi
+        sleep "$attempt"
+    done
+}
+
+# Both CI architectures pass an exact commit. Keep manual branch/tag builds.
+[[ "$DUMB_DOCS_REF" != -* ]]
+git check-ref-format "refs/heads/$DUMB_DOCS_REF"
+cd /tmp/docs-source
+git init --quiet --template= .
+git config core.hooksPath /dev/null
+git remote add origin https://github.com/I-am-PUID-0/DUMB_docs.git
+git config remote.origin.promisor true
+git config remote.origin.partialclonefilter blob:none
+git sparse-checkout set --no-cone '/docs/**/*.md'
+# Repository attributes must not transform blobs or invoke filters.
+printf '%s\n' '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes
+# Git can silently select a tag over a same-named branch. Resolve short
+# names to one exact namespace, never as user-supplied fetch refspecs.
+ref=$DUMB_DOCS_REF
+if [[ "$ref" != HEAD && "$ref" != refs/* && ! "$ref" =~ ^[a-fA-F0-9]{40}$ ]]; then
+    branch="refs/heads/$ref"
+    tag="refs/tags/$ref"
+    matches=$(retry_git ls-remote --refs origin "$branch" "$tag" | cut -f2 | sort -u)
+    if [[ "$matches" != "$branch" && "$matches" != "$tag" ]]; then
+        echo 'Missing or ambiguous documentation ref; use refs/heads/ or refs/tags/.' >&2
+        exit 1
+    fi
+    ref=$matches
+fi
+retry_git fetch --quiet --depth=1 --filter=blob:none --no-tags --no-recurse-submodules origin "$ref"
+commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+if [[ "$DUMB_DOCS_REF" =~ ^[a-fA-F0-9]{40}$ ]]; then
+    [[ "$commit" == "${DUMB_DOCS_REF,,}" ]]
+fi
+retry_git checkout --quiet --detach --no-recurse-submodules "$commit"
+printf 'Bundling documentation from %s\n' "$commit"
+
+[[ -d docs && ! -L docs ]]
+mkdir -p /dumb-docs
+# Drive the export from the pinned tree, not just the files that happened
+# to materialize. Reject links, omissions and any changed checkout bytes.
+git ls-tree -r -z "$commit" -- docs | while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    metadata=${entry%%$'\t'*}
+    [[ "$metadata" =~ ^100(644|755)[[:space:]]blob[[:space:]]([0-9a-f]{40})$ ]]
+    [[ "$path" == *.md ]] || continue
+    expected=${BASH_REMATCH[2]}
+    [[ ! -L "$path" && -f "$path" ]]
+    relative=${path#docs/}
+    (cd docs && cp --parents -t /dumb-docs -- "$relative")
+    [[ "$(git hash-object --no-filters -- "/dumb-docs/$relative")" == "$expected" ]]
+done
+test -s /dumb-docs/index.md
+test -s /dumb-docs/features/ai-assistant.md
+test -z "$(find /dumb-docs ! -type d ! -name '*.md' -print -quit)"
+EXPORT_DOCS
 
 ####################################################################################################################################################
 # Stage 8: final-stage
