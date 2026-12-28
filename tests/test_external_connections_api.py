@@ -530,10 +530,18 @@ if __name__ == "__main__":
             self.call("DELETE", target, status=428)
             self.call("DELETE", target, headers=headers, status=409)
             headers["X-DUMB-Confirm"] = "disconnect"
-            for stale in ["*", 'W/"old"', '"' + ("a" * 32) + '"']:
-                self.call(
-                    "DELETE", target, headers={**headers, "If-Match": stale}, status=412
-                )
+            with patch.object(routes, "cancel_refresh", return_value=False) as cancel:
+                for stale in ["*", 'W/"old"', '"' + ("a" * 32) + '"']:
+                    self.call(
+                        "DELETE",
+                        target,
+                        headers={**headers, "If-Match": stale},
+                        status=412,
+                    )
+                cancel.assert_not_called()
+                self.call("DELETE", target, headers=headers, status=409)
+                cancel.assert_called_once_with(row["id"], row["revision"])
+            self.assertEqual(self.call().json()["services"][0]["id"], row["id"])
             self.inspect.reset_mock()
             self.assertEqual(
                 self.call("DELETE", target, headers=headers, status=204).text, ""

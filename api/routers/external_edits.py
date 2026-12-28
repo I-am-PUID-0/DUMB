@@ -17,6 +17,7 @@ from api.routers.external_connections import (
     _principal,
 )
 from utils import external_connection_policy as policy
+from utils.external_arr_refresh import cancel_refresh
 from utils.external_credentials import (
     CredentialStore,
     CredentialError,
@@ -190,6 +191,8 @@ class Reviews:
             or not hmac.compare_digest(review[1], self.binding(principal, row, fields))
         ):
             raise RegistryConflict("Review the connection again.")
+        if not cancel_refresh(row.id, row.revision):
+            raise RegistryConflict("A connection check is draining. Retry the edit.")
         del self.pending[token]
         if _observe(access, row, fields, self.secret) != review[2]:
             raise RegistryConflict("The application changed.")

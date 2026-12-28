@@ -84,6 +84,18 @@ if __name__ == "__main__":
                 "confirmation": self.call("/edit/preview", self.body)["confirmation"],
             }
 
+        def test_draining_monitor_keeps_the_current_revision_and_review(self):
+            review = self.preview()
+            with patch.object(edits, "cancel_refresh", return_value=False) as cancel:
+                self.call("/edit/confirm", {**review, "confirmation": "invalid"}, 409)
+                cancel.assert_not_called()
+                self.call("/edit/confirm", review, 409)
+                cancel.assert_called_once_with(self.row.id, self.row.revision)
+            self.assertEqual(self.registry.list(), (self.row,))
+            self.assertNotEqual(
+                self.call("/edit/confirm", review)["revision"], self.row.revision
+            )
+
         def test_retest_then_rename_preserves_private_key(self):
             before = next(self.root.rglob("credential.json")).read_bytes()
             self.assertEqual(self.call("/test", {})["version"], "6.0")
