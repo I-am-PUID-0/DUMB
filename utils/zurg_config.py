@@ -15,8 +15,9 @@ class ZurgConfigError(ValueError):
     """The configuration cannot be safely read or updated."""
 
 
-def _load_document(content):
-    parser = YAML(typ="rt")
+def _load_document(content, *, parser=None):
+    if parser is None:
+        parser = YAML(typ="rt")
     parser.preserve_quotes = True
     parser.allow_duplicate_keys = False
     try:

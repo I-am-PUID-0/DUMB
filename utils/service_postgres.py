@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import yaml
 
+from utils.altmount_yaml import load_altmount_yaml
 from utils.download import Downloader
 from utils.global_logger import logger
 from utils.infinidysk_postgres_contracts import (
@@ -1639,7 +1640,7 @@ def apply_service_postgres_config(
             return False
         data = {}
         try:
-            loaded = yaml.safe_load(read_config(config_file)) or {}
+            loaded = load_altmount_yaml(read_config(config_file)) or {}
             data = loaded if isinstance(loaded, dict) else {}
         except (OSError, yaml.YAMLError) as exc:
             logger.warning("Could not update AltMount database config: %s", exc)

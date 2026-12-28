@@ -18,6 +18,89 @@ class FakeConfigManager:
 
 
 class AltMountSettingsTests(unittest.TestCase):
+    def test_yaml_sync_preserves_timestamp_text_and_native_types(self):
+        stamp = "2025-03-04T05:06:07.123456789+05:30"
+        utc = "2025-03-04T05:06:07Z"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "config.yaml"
+            config = {"config_file": str(path), "env": {"ALTMOUNT_API_KEY": "A" * 33}}
+            for sync in (
+                altmount_settings.sync_altmount_managed_config,
+                lambda cfg: altmount_settings._sync_altmount_config(cfg, []),
+            ):
+                with self.subTest(sync=sync):
+                    path.write_text(
+                        f"providers:\n  - last_speed_test_time: {stamp}\n"
+                        "    enabled: false\n    priority: 2\n"
+                        f"history: [{utc}, '{stamp}', null]\n"
+                    )
+                    sync(config)
+                    rendered = yaml.safe_load(path.read_text())
+                    self.assertEqual(
+                        rendered["providers"],
+                        [
+                            {
+                                "last_speed_test_time": stamp,
+                                "enabled": False,
+                                "priority": 2,
+                            }
+                        ],
+                    )
+                    self.assertEqual(rendered["history"], [utc, stamp, None])
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    with patch.object(
+                        altmount_settings, "atomic_write_private_text"
+                    ) as write:
+                        sync(config)
+                        write.assert_not_called()
+
+    def test_managed_sync_repairs_only_legacy_provider_times_even_without_other_edits(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "config.yaml"
+            config = {"config_file": str(path), "config_dir": tmpdir}
+            altmount_settings.write_altmount_default_config(config)
+            legacy = "2025-03-04 05:06:07.123456-04:00"
+            path.write_text(
+                path.read_text().replace(
+                    "providers: []",
+                    f"providers:\n  - last_speed_test_time: {legacy}\n"
+                    f"    name: '{legacy}'\n"
+                    "  - last_speed_test_time: 2025-03-04 05:06:07+00:00\n"
+                    "  - last_speed_test_time: '2025-02-30 12:34:56+01:00'\n"
+                    "  - last_speed_test_time: null\n"
+                    f"unrelated:\n  last_speed_test_time: '{legacy}'",
+                )
+            )
+            altmount_settings.sync_altmount_managed_config(config)
+            rendered = yaml.safe_load(path.read_text())
+            providers = rendered["providers"]
+            self.assertEqual(
+                providers[0]["last_speed_test_time"], "2025-03-04T05:06:07.123456-04:00"
+            )
+            self.assertEqual(providers[0]["name"], legacy)
+            self.assertEqual(
+                providers[1]["last_speed_test_time"], "2025-03-04T05:06:07+00:00"
+            )
+            self.assertEqual(
+                providers[2]["last_speed_test_time"], "2025-02-30 12:34:56+01:00"
+            )
+            self.assertIsNone(providers[3]["last_speed_test_time"])
+            self.assertEqual(rendered["unrelated"]["last_speed_test_time"], legacy)
+            with patch.object(altmount_settings, "atomic_write_private_text") as write:
+                altmount_settings.sync_altmount_managed_config(config)
+                write.assert_not_called()
+
+    def test_altmount_loader_stays_safe_and_does_not_change_global_yaml_types(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "config.yaml"
+            path.write_text("unsupported: !unknown value\n")
+            with self.assertRaises(yaml.YAMLError):
+                altmount_settings._load_yaml(str(path))
+            stamp = "2025-03-04T05:06:07Z"
+            self.assertNotIsInstance(yaml.safe_load(stamp), str)
+
     def test_collect_arr_entries_filters_enabled_altmount_instances(self):
         fake_config = FakeConfigManager(
             {
