@@ -148,6 +148,8 @@ if __name__ == "__main__":
         def test_missing_key_can_be_replaced_but_tombstone_cannot(self):
             next(self.root.rglob("credential.json")).unlink()
             self.call("/test", {}, 502)
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
             result = self.call("/edit/confirm", self.preview())
             self.row = self.registry.list()[0]
             self.assertTrue(
@@ -158,6 +160,323 @@ if __name__ == "__main__":
             self.assertFalse(
                 self.keys.is_current(self.manager, self.row.id, self.row.revision)
             )
+
+        def export(self):
+            from utils.external_transfer import export_definitions
+
+            return export_definitions(
+                self.manager,
+                ExternalRegistry(self.root / "registry"),
+                "fixture-only-phrase",
+                credentials=self.keys,
+            )
+
+        def test_missing_credential_keeps_unreviewed_peers_out_of_export(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows", "https://shows.example.org/old-marker"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-key")
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body = {"label": "New name"}
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = next(row for row in self.registry.list() if row.id == other.id)
+            self.body.update(
+                url="https://shows.example.org",
+                allow_private=False,
+                verify_tls=True,
+                api_key="replacement-key",
+            )
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_failed_review_publication_keeps_the_export_hold(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "radarr", "Other", "https://other.example.org"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-marker")
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body.update(url=other.url, api_key="clean-key")
+            replace = os.replace
+
+            def interrupt(source, target, **kwargs):
+                if target == "external-instances.json":
+                    raise OSError
+                return replace(source, target, **kwargs)
+
+            token = self.preview()
+            with patch("os.replace", interrupt):
+                self.call("/edit/confirm", token, 503)
+            self.assertTrue(
+                self.keys.is_current(self.manager, other.id, other.revision)
+            )
+            with self.assertRaises(TransferError):
+                self.export()
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_crossed_old_keys_can_be_cleaned_without_an_export_window(self):
+            from utils.external_transfer import TransferError
+
+            for family, path, key in (
+                ("radarr", "second-key", "first-key"),
+                ("sonarr", "first-key", "second-key"),
+            ):
+                row = self.registry.register(
+                    family, "Existing", "https://media.example.org/" + path
+                )
+                self.keys.create(self.manager, row.id, row.revision, key)
+            first, second = self.registry.list()[1:]
+            self.row = first
+            self.body.update(
+                url="https://films.example.org", allow_private=False, verify_tls=True
+            )
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            from utils.external_registry import InvalidRegistration
+
+            with self.assertRaises(InvalidRegistration):
+                self.registry.register(
+                    "sonarr", "new FIRST-key", "https://third.example.org"
+                )
+            existing = self.registry.list()[0]
+            with self.assertRaises(InvalidRegistration):
+                self.registry.rename(existing.id, existing.revision, "Moved first-key")
+            self.row = second
+            self.body.update(url=second.url, api_key="clean-key")
+            self.call("/edit/confirm", self.preview(), 422)
+            for url, label in (
+                (second.url + "/changed", "Series"),
+                ("https://shows.example.org/new/FIRST%2Dkey", "Series"),
+                ("https://shows.example.org", "Moved first-key"),
+            ):
+                self.body.update(url=url, label=label)
+                self.call("/edit/confirm", self.preview(), 422)
+                with self.assertRaises(TransferError):
+                    self.export()
+            self.body.update(url="https://shows.example.org", label="Series")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def _interrupt_hold_release(self, *, fail_unlink):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows old-marker", "https://shows.example.org/old-marker"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-secret")
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body.update(
+                url="https://shows.example.org", label="Shows", api_key="clean-key"
+            )
+            token = self.preview()
+            original_replace, original_sync, original_unlink = (
+                os.replace,
+                os.fsync,
+                os.unlink,
+            )
+            published = False
+            removals = []
+
+            def replace(source, target, **kwargs):
+                nonlocal published
+                original_replace(source, target, **kwargs)
+                if target == "external-instances.json":
+                    published = True
+
+            def sync(fd):
+                if published and not fail_unlink:
+                    raise OSError
+                original_sync(fd)
+
+            def unlink(name, **kwargs):
+                if published and name.startswith(".export-review-"):
+                    removals.append(name)
+                    if fail_unlink and len(removals) == 2:
+                        raise OSError
+                original_unlink(name, **kwargs)
+
+            with (
+                patch("os.replace", replace),
+                patch("os.fsync", sync),
+                patch("os.unlink", unlink),
+            ):
+                self.call("/edit/confirm", token, 503)
+            self.assertTrue(published)
+            self.registry = ExternalRegistry(self.root / "registry")
+            self.row = next(row for row in self.registry.list() if row.id == other.id)
+            self.assertNotEqual(self.row.revision, other.revision)
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+            with self.assertRaises(TransferError):
+                self.export()
+            if fail_unlink:
+                self.assertEqual(len(removals), 2)
+                self.call("/edit/confirm", self.preview())
+            else:
+                self.row = self.registry.list()[0]
+                self.body = {"label": "Films"}
+                self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+            self.assertFalse(list((self.root / "registry").glob(".export-*")))
+
+        def test_full_review_recovers_partial_hold_unlink(self):
+            self._interrupt_hold_release(fail_unlink=True)
+
+        def test_unrelated_edit_recovers_hold_after_publication_sync_failure(self):
+            self._interrupt_hold_release(fail_unlink=False)
+
+        def test_label_hold_survives_renames_until_the_exposed_value_is_gone(self):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows OLD%2Dmarker", "https://shows.example.org"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-key")
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body = {"label": "Shows renamed"}
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(
+                url=other.url,
+                label="new old-marker",
+                allow_private=False,
+                verify_tls=True,
+                api_key="other-fresh",
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            with self.assertRaises(TransferError):
+                self.export()
+            for path in (self.root / "registry").glob(".export-review-*"):
+                self.assertNotIn("old-marker", path.read_text().lower())
+            self.body.update(label="Shows")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+
+        def test_repair_cannot_silently_reuse_an_unverified_address(self):
+            from utils.external_transfer import export_definitions, TransferError
+
+            other = self.row
+            self.row = self.registry.register(
+                "radarr", "Legacy", "https://library.example.org/retired-key"
+            )
+            self.keys.create(
+                self.manager, self.row.id, self.row.revision, "retired-key"
+            )
+            (self.root / "credentials" / self.row.id / "credential.json").unlink()
+            token = self.preview()
+            self.call("/edit/confirm", token, 422)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            self.body.update(
+                url="https://library.example.org", allow_private=False, verify_tls=True
+            )
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body.update(url=other.url, api_key="checked-key")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            )
+
+        def test_downloader_password_matching_only_url_syntax_allows_rotation(self):
+            from utils.external_families import form_secret
+            from utils.external_transfer import export_definitions
+            from utils.external_metadata import credential_in_metadata
+
+            old = form_secret(
+                "qbittorrent",
+                json.dumps({"username": "example-user", "password": "https"}),
+                "Queue",
+            )
+            self.row = self.registry.register(
+                "qbittorrent", "Queue", "https://client.example.org"
+            )
+            self.keys.create(self.manager, self.row.id, self.row.revision, old)
+            for value in (
+                "Name HTTPS",
+                "https://https.example.org",
+                "https://client.example.org/h%74tps",
+            ):
+                self.assertTrue(credential_in_metadata("qbittorrent", old, (value,)))
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            )
+            self.body.update(
+                api_key=json.dumps(
+                    {"username": "example-user", "password": "fresh-marker"}
+                )
+            )
+            updated = self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, updated["revision"])
+            )
+
+        def test_rotation_rechecks_the_retained_inventory_under_the_revision_lock(self):
+            review = self.preview()
+            revise = ExternalRegistry.revise
+
+            def insert_before_lock(registry, *args, **kwargs):
+                registry.register(
+                    "sonarr", "Shows", "https://tv.example.org/old%2Dmarker"
+                )
+                return revise(registry, *args, **kwargs)
+
+            with patch.object(ExternalRegistry, "revise", insert_before_lock):
+                self.call("/edit/confirm", review, 422)
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+
+        def test_rotation_cannot_publish_old_or_new_credentials_as_metadata(self):
+            old = self.row
+            self.body.update(
+                url="https://other.example.org/OLD%2Dmarker",
+                allow_private=False,
+                verify_tls=True,
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            self.assertEqual(self.registry.list(), (old,))
+            self.assertTrue(self.keys.is_current(self.manager, old.id, old.revision))
+            self.body.update(url="https://other.example.org/fresh%2Dmarker")
+            self.probe.reset_mock()
+            self.call("/edit/preview", self.body, 422)
+            self.probe.assert_not_called()
 
         def test_failed_publication_restores_previous_key_and_record(self):
             review = self.preview()
@@ -175,6 +494,74 @@ if __name__ == "__main__":
             self.keys.use(self.manager, self.row.id, self.row.revision, seen.append)
             self.assertEqual(seen, ["old-marker"])
 
+        def test_directory_sync_failure_requires_full_review_and_checks_staged_key(
+            self,
+        ):
+            from utils.external_transfer import export_definitions, TransferError
+
+            other = self.row
+            self.row = self.registry.register(
+                "radarr", "Legacy", "https://legacy.example.org/retired-key"
+            )
+            self.keys.create(
+                self.manager, self.row.id, self.row.revision, "retired-key"
+            )
+            self.body.update(
+                url="https://new.example.org",
+                allow_private=False,
+                verify_tls=True,
+                api_key="staged-key",
+            )
+            review = self.preview()
+            original = os.fsync
+            replaced = False
+            replace = os.replace
+
+            def record(source, target, **kwargs):
+                nonlocal replaced
+                replace(source, target, **kwargs)
+                if target == "credential.json":
+                    replaced = True
+
+            def fail_sync(fd):
+                if replaced:
+                    raise OSError
+                original(fd)
+
+            with patch("os.replace", record), patch("os.fsync", fail_sync):
+                self.call("/edit/confirm", review, 503)
+            self.assertTrue(replaced)
+            self.body = {"label": "Recovered", "api_key": "new-key"}
+            self.call("/edit/confirm", self.preview(), 422)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            self.body.update(
+                url="https://new.example.org/staged%2Dkey",
+                allow_private=False,
+                verify_tls=True,
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url="https://new.example.org")
+            self.call("/edit/confirm", self.preview())
+            with self.assertRaises(TransferError):
+                self.export()
+            self.row = other
+            self.body.update(url=other.url, api_key="checked-key")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            )
+
         def test_crash_after_staging_requires_fresh_verification(self):
             self.keys.stage_edit(
                 self.manager, self.row.id, self.row.revision, "b" * 32, "unpublished"
@@ -182,6 +569,8 @@ if __name__ == "__main__":
             with self.assertRaises(CredentialError):
                 self.keys.use(self.manager, self.row.id, self.row.revision, self.fail)
             self.call("/test", {}, 502)
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
             self.call("/edit/confirm", self.preview())
             updated = self.registry.list()[0]
             seen = []

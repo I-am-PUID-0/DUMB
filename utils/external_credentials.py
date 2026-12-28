@@ -24,7 +24,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +44,16 @@ class CredentialCommitUncertain(CredentialError):
 
 class RevisionConflict(CredentialError):
     """The supplied identity or revision is no longer eligible."""
+
+
+class SurvivorConflict(CredentialError):
+    """The retired key cannot be rechecked against the remaining definitions."""
+
+    def __init__(self, *, legacy: bool):
+        super().__init__(
+            "Retirement evidence does not cover the remaining connections."
+        )
+        self.legacy = legacy
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,11 +160,27 @@ def _locked(
         raise CredentialError("External credential storage unavailable.") from None
 
 
-def _encode(service_id: str, revisions: list[str], key: str | None) -> bytes:
-    return json.dumps([1, service_id, revisions, key], separators=(",", ":")).encode()
+def _encode(
+    service_id: str, revisions: list[str], key: str | None, reviewed=()
+) -> bytes:
+    # Only a terminal tombstone needs survivor evidence. Keep ordinary
+    # credentials and empty retirements compatible with the original format.
+    record = [1, service_id, revisions, key]
+    if reviewed:
+        if (
+            key is not None
+            or len(reviewed) > 31
+            or any(
+                not isinstance(item, str) or not re.fullmatch(r"[a-f0-9]{64}", item)
+                for item in reviewed
+            )
+        ):
+            raise CredentialError("Invalid retirement evidence.")
+        record = [2, service_id, revisions, None, sorted(set(reviewed))]
+    return json.dumps(record, separators=(",", ":")).encode()
 
 
-def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
+def _read(fd: int, service_id: str) -> tuple[list[str], str | None, list[str] | None]:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with os.fdopen(os.open(_RECORD, flags, dir_fd=fd), "rb") as handle:
         _private(handle.fileno(), stat.S_IFREG | 0o600)
@@ -163,14 +189,16 @@ def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
             raise CredentialError("Unsafe credential record.")
         raw = handle.read(_MAX_BYTES + 1)
     try:
-        version, owner, revisions, key = json.loads(raw)
+        version, owner, revisions, key, *evidence = json.loads(raw)
+        reviewed = evidence[0] if evidence else []
         if (
-            version != 1
+            not isinstance(reviewed, list)
+            or version not in (1, 2)
             or owner != service_id
             or not isinstance(revisions, list)
             or not revisions
             or len(raw) != info.st_size
-            or _encode(service_id, revisions, key) != raw
+            or _encode(service_id, revisions, key, reviewed) != raw
         ):
             raise ValueError
         for revision in revisions:
@@ -179,14 +207,16 @@ def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
             raise ValueError
         if key is not None:
             _validate_key(key)
-        return revisions, key
+        return revisions, key, reviewed if version == 2 else None
     except (ValueError, TypeError, RecursionError):
         pass
     raise CredentialError("Invalid credential record.")
 
 
-def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> None:
-    raw = _encode(service_id, revisions, key)
+def _write(
+    fd: int, service_id: str, revisions: list[str], key: str | None, *, reviewed=()
+) -> None:
+    raw = _encode(service_id, revisions, key, reviewed)
     if len(raw) > _MAX_BYTES:
         raise CredentialError("Credential revision capacity reached. Re-enroll.")
     # One writer per instance. A crash may leave an uncommitted temporary file;
@@ -215,19 +245,21 @@ def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> N
     _barrier(fd)
 
 
-def _latest(fd: int, service_id: str, revision: str) -> tuple[list[str], str | None]:
+def _latest(
+    fd: int, service_id: str, revision: str
+) -> tuple[list[str], str | None, list[str] | None]:
     _identifier(revision)
     # A previous rename may still be visible despite a failed directory sync.
     # Confirm durability under the same lock before trusting any revision.
     _barrier(fd)
-    revisions, key = _read(fd, service_id)
+    revisions, key, reviewed = _read(fd, service_id)
     if revisions[-1] != revision:
         raise RevisionConflict("External credential revision is inactive.")
-    return revisions, key
+    return revisions, key, reviewed
 
 
 def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
-    revisions, key = _latest(fd, service_id, revision)
+    revisions, key, _ = _latest(fd, service_id, revision)
     if key is None:
         raise RevisionConflict("External credential revision is inactive.")
     return revisions, key
@@ -248,7 +280,16 @@ class CredentialStore:
         with _locked(self._directory, service_id, create=True, write=True) as fd:
             _write(fd, service_id, [revision], key)
 
-    def stage_edit(self, access, service_id, revision, new_revision, replacement=None):
+    def stage_edit(
+        self,
+        access,
+        service_id,
+        revision,
+        new_revision,
+        replacement=None,
+        *,
+        check_previous=None,
+    ):
         """Called only under the registry's exact revision lock.
 
         Keep a private undo closure until metadata publication. Interrupted
@@ -265,7 +306,7 @@ class CredentialStore:
         with _locked(self._directory, service_id, write=True, recover=fresh) as fd:
             _barrier(fd)
             try:
-                revisions, previous = _read(fd, service_id)
+                revisions, previous, _ = _read(fd, service_id)
             except FileNotFoundError:
                 if not fresh:
                     raise
@@ -279,6 +320,12 @@ class CredentialStore:
                     raise RevisionConflict("Inactive external revision.")
             if new_revision in revisions:
                 raise RevisionConflict("Duplicate credential revision.")
+            if fresh and check_previous is not None:
+                # Only a trusted local validator may inspect the key. Refuse
+                # before dropping the only record of the previous credential.
+                check_previous(
+                    previous, previous is not None and revisions[-1] == revision
+                )
             _write(
                 fd,
                 service_id,
@@ -323,19 +370,51 @@ class CredentialStore:
             revisions, _ = _active(fd, service_id, expected_revision)
             _write(fd, service_id, revisions, None)
 
+    def _retired_peer(self, service_id: str, revision: str) -> bool:
+        """Only a durable, terminal tombstone for this exact row is conclusive."""
+        try:
+            with _locked(self._directory, service_id) as fd:
+                _, key, _ = _latest(fd, service_id, revision)
+                return key is None
+        except CredentialError:
+            # Busy, unreadable, missing, uncertain and stale all count as live.
+            return False
+
     def ensure_revoked(
-        self, access: ExternalAccess, service_id: str, expected_revision: str
+        self,
+        access: ExternalAccess,
+        service_id: str,
+        expected_revision: str,
+        *,
+        check_previous=None,
+        survivors=(),
     ) -> None:
         """Complete a disconnect even after a crash following key retirement.
 
         Only a durable tombstone for this exact revision counts as retired.
-        Missing, unreadable and mismatched records remain errors.
+        Missing, unreadable and mismatched records remain errors. Under the
+        registry write lock, survivors may map fingerprints to (ID, revision).
+        Only the fingerprints are persisted.
         """
         access.require_manage()
         with _locked(self._directory, service_id, write=True) as fd:
-            revisions, key = _latest(fd, service_id, expected_revision)
-            if key is not None:
-                _write(fd, service_id, revisions, None)
+            _, key, reviewed = _latest(fd, service_id, expected_revision)
+            if key is None:
+                # Only retry needs peer evidence. Two interrupted retirements
+                # must not block each other when neither key can be used again.
+                for fingerprint in set(survivors).difference(reviewed or ()):
+                    if not isinstance(survivors, Mapping) or not self._retired_peer(
+                        *survivors[fingerprint]
+                    ):
+                        raise SurvivorConflict(legacy=reviewed is None)
+                return
+            if check_previous is not None:
+                check_previous(key)
+            elif survivors:
+                raise CredentialError("Missing retirement check.")
+            # Tombstones cannot be reactivated; only the final revision
+            # is needed to retry. Leave room for the bounded evidence.
+            _write(fd, service_id, [expected_revision], None, reviewed=survivors)
 
     def is_current(
         self, access: ExternalAccess, service_id: str, revision: str

@@ -7,6 +7,8 @@ partial disconnect: reconcile by exact ID and revision, not display label.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -16,7 +18,9 @@ from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
     RevisionConflict,
+    SurvivorConflict,
 )
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import ExternalRegistry, RegistryConflict
 
 
@@ -26,6 +30,16 @@ class DisconnectError(Exception):
 
 class DisconnectConflict(DisconnectError):
     """Confirmation or dependency requirements are not satisfied."""
+
+
+class DisconnectSurvivorConflict(DisconnectConflict):
+    """A previous retirement did not verify all currently remaining connections."""
+
+    def __init__(self, *, legacy: bool):
+        super().__init__(
+            "Unverified connections remain after an interrupted disconnect."
+        )
+        self.legacy = legacy
 
 
 class DisconnectNotFound(DisconnectConflict):
@@ -81,10 +95,33 @@ class Disconnect:
 
         retired = False
 
-        def retire(row):
+        def retire(row, remaining):
             nonlocal retired
+
+            def check_previous(key):
+                # Never discard the only evidence that another definition
+                # contains this credential. A tombstone retry has no key.
+                values = [text for item in remaining for text in (item.label, item.url)]
+                if values and credential_in_metadata(row.service_key, key, values):
+                    raise DisconnectConflict
+
+            # Bind the decision to the exact display names and addresses,
+            # not to the secret or to an order-dependent registry snapshot.
+            survivors = {}
+            for item in remaining:
+                metadata = json.dumps([item.label, item.url]).encode()
+                survivors[hashlib.sha256(metadata).hexdigest()] = (
+                    item.id,
+                    item.revision,
+                )
             try:
-                self._credentials.ensure_revoked(access, row.id, row.revision)
+                self._credentials.ensure_revoked(
+                    access,
+                    row.id,
+                    row.revision,
+                    check_previous=check_previous,
+                    survivors=survivors,
+                )
             except CredentialCommitUncertain:
                 retired = True
                 raise
@@ -108,6 +145,8 @@ class Disconnect:
             failure = DisconnectNotFound("External service not found.")
         except (DisconnectStale, RegistryConflict, RevisionConflict):
             failure = DisconnectStale("External service revision changed.")
+        except SurvivorConflict as exc:
+            failure = DisconnectSurvivorConflict(legacy=exc.legacy)
         except DisconnectConflict:
             failure = DisconnectConflict("External service dependencies are not clear.")
         except Exception:

@@ -35,10 +35,12 @@ from utils.external_disconnect import (
     DisconnectConflict,
     DisconnectNotFound,
     DisconnectStale,
+    DisconnectSurvivorConflict,
     DisconnectUnavailable,
     DisconnectUncertain,
 )
 from utils.external_enrollment import Candidate, Enrollment, EnrollmentError
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import (
     ExternalRegistry,
     InvalidRegistration,
@@ -99,6 +101,17 @@ class PrivateRoute(APIRoute):
                     },
                     503,
                 )
+            except DisconnectSurvivorConflict as exc:
+                detail = (
+                    "No checks were saved for the other connections. Verify their "
+                    "credential storage. Review dependencies before disconnecting "
+                    "any remaining active connections, then retry."
+                    if exc.legacy
+                    else "Other connections were added or changed. Restore their "
+                    "previously checked names and addresses or disconnect the new "
+                    "or changed connections, then retry."
+                )
+                response = JSONResponse({"detail": detail}, 409)
             except (RegistryConflict, DisconnectConflict, BlockingIOError):
                 response = JSONResponse(
                     {"detail": "Connection conflict. Refresh and review."}, 409
@@ -190,11 +203,12 @@ class ConnectionInput(BaseModel):
         if (
             not host
             or "://" in label
-            or self.api_key.get_secret_value() in self.label
+            or credential_in_metadata(self.service_key, key, (self.label, self.url))
             or (("." in host or ":" in host) and host.casefold().rstrip(".") in label)
         ):
             raise HTTPException(
-                422, "Use a display name without addresses or credentials."
+                422,
+                "Keep credentials out of names and addresses, and addresses out of display names.",
             )
         return Candidate(
             self.service_key,

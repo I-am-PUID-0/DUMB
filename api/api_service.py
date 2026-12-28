@@ -49,6 +49,7 @@ from api.routers.notifications import notifications_router
 from api.routers.authelia import authelia_router
 from api.routers.rclone_optimizer import rclone_optimizer_router
 from api.routers.media_protection import media_protection_router
+from api.routers.external_transfer import transfer_router
 from api.routers.preferences import preferences_router
 from api.routers.service_policies import service_policies_router
 from utils.config_loader import CONFIG_MANAGER
@@ -351,6 +352,11 @@ def create_app() -> FastAPI:
     app.include_router(config_router, prefix="/config", tags=["Configuration"])
     app.include_router(
         service_policies_router, prefix="/config", tags=["Service Policies"]
+    )
+    app.include_router(
+        transfer_router,
+        prefix="/process/external-connections/transfer",
+        tags=["External definitions"],
     )
     app.include_router(preferences_router, prefix="/preferences", tags=["Preferences"])
     app.include_router(health_router, prefix="/health", tags=["Health"])

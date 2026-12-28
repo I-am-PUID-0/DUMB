@@ -8,6 +8,7 @@ at connection time with the pinned API transport. Records are not API responses.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -20,6 +21,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from utils.external_families import ARR_ACTIVITY, FAMILIES
+from utils.external_metadata import check_replacement
 from utils.url_security import validate_url_scheme
 
 _FILENAME = "external-instances.json"
@@ -136,9 +138,9 @@ def _registration_destination(
 
 def validate_registration(
     service_key, label, url, allow_private=False, verify_tls=True
-) -> None:
-    """Validate syntax before discovery. Does not resolve, connect or access storage."""
-    _registration_destination(service_key, label, url, allow_private, verify_tls)
+) -> str:
+    """Return a canonical comparison key without contacting the destination."""
+    return _registration_destination(service_key, label, url, allow_private, verify_tls)
 
 
 def _identity(row: ExternalInstance) -> str:
@@ -214,6 +216,139 @@ def _read(directory):
     return rows
 
 
+_REVIEW_FIELDS = ("definition", "label", "url")
+
+
+def _holds(directory, identifier):
+    """Private review markers survive a crash or a key-only rotation."""
+    held = {}
+    for field_name in _REVIEW_FIELDS:
+        name = f".export-review-{identifier}-{field_name}"
+        try:
+            info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if (
+            info.st_uid != os.geteuid()
+            or info.st_mode != stat.S_IFREG | 0o600
+            or info.st_nlink != 1
+            or info.st_size > 1024
+        ):
+            raise RegistryUnavailable("Unsafe export review marker.")
+        held[field_name] = name
+    return held
+
+
+def _evidence(directory, name):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        return stream.read(1025)
+
+
+def _hold(directory, item, field_name, spans):
+    identifier = item.id
+    if field_name not in _REVIEW_FIELDS or not _TOKEN.fullmatch(identifier):
+        raise RegistryConflict("Invalid export review.")
+    # The match coordinates have meaning only on this private revision.
+    # Never save a second copy of a password, key or credential fingerprint.
+    evidence = b""
+    if field_name != "definition":
+        evidence = json.dumps([identifier, item.revision, field_name, spans]).encode()
+    existing = _holds(directory, identifier).get(field_name)
+    if existing:
+        if _evidence(directory, existing) != evidence:
+            raise RegistryConflict("Complete the pending export review first.")
+    else:
+        fd = os.open(
+            f".export-review-{identifier}-{field_name}",
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            os.fchmod(fd, 0o600)
+            if os.write(fd, evidence) != len(evidence):
+                raise RegistryUnavailable("Incomplete export review marker.")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    # A failed sync on a previous attempt must not allow key replacement.
+    os.fsync(directory)
+
+
+def _check_holds(directory, held, current, replacement):
+    for field, name in held.items():
+        if field == "definition":
+            continue
+        if replacement is None:
+            raise InvalidRegistration("Review the full connection definition.")
+        try:
+            identifier, revision, source, spans = json.loads(_evidence(directory, name))
+            if (identifier, revision, source) != (current.id, current.revision, field):
+                raise ValueError
+            check_replacement(
+                getattr(current, field), spans, (replacement.label, replacement.url)
+            )
+        except (TypeError, ValueError, RecursionError):
+            raise InvalidRegistration("Check the held connection metadata.") from None
+
+
+def _review_candidate(directory, rows, candidate, *, full_review=False):
+    # Do not let a held value migrate to another row in the interval
+    # between correcting one definition and reviewing its peers.
+    own = {}
+    for item in rows.values():
+        held = _holds(directory, item.id)
+        if item.id == candidate.id:
+            own = held
+            if not full_review:
+                _check_holds(directory, held, item, None)
+                continue
+        _check_holds(directory, held, item, candidate)
+    return own
+
+
+def _release(directory, held):
+    if not held:
+        return
+    try:
+        for name in held.values():
+            os.unlink(name, dir_fd=directory)
+        os.fsync(directory)
+    except OSError:
+        raise RegistryCommitUncertain(
+            "Check export review after publication."
+        ) from None
+
+
+def _successor(row):
+    # Include the random successor revision and all reviewed fields. No
+    # credential, prior exposed text or plaintext address goes in the proof.
+    data = json.dumps(asdict(row), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).digest()
+
+
+def _finish_review(directory, row):
+    name = f".export-successor-{row.id}"
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if (
+        info.st_uid != os.geteuid()
+        or info.st_mode != stat.S_IFREG | 0o600
+        or info.st_nlink != 1
+        or info.st_size != 32
+    ):
+        raise RegistryUnavailable("Unsafe review completion record.")
+    # Only the exact successor proves publication. Before replacement a
+    # failed edit leaves the old holds intact. After replacement a failed
+    # cleanup can leave just a subset, so sync removals before the proof.
+    if _evidence(directory, name) == _successor(row):
+        _release(directory, _holds(directory, row.id))
+    _release(directory, {"successor": name})
+
+
 def _publish(directory, rows, candidate, prepare=None):
     # Each transaction changes exactly one family group. Never rewrite the
     # legacy inventory with a row an older controller cannot understand.
@@ -225,6 +360,10 @@ def _publish(directory, rows, candidate, prepare=None):
         ],
     }
     encoded = json.dumps(data).encode("utf-8")
+    _replace_private(directory, filename, encoded, candidate, prepare)
+
+
+def _replace_private(directory, filename, encoded, candidate=None, prepare=None):
     if len(encoded) > _MAX_BYTES:
         raise RegistryConflict("External registry size limit exceeded.")
     temporary = f".{filename}.{uuid.uuid4().hex}"
@@ -306,6 +445,9 @@ class ExternalRegistry:
                 rows = None
             if rows is None:
                 raise RegistryUnavailable("Inconsistent external registry.")
+            if write:
+                for row in rows.values():
+                    _finish_review(descriptor, row)
             yield descriptor, rows
             return
         except OSError:
@@ -317,6 +459,14 @@ class ExternalRegistry:
 
     def list(self) -> tuple[ExternalInstance, ...]:
         with self._locked() as (_, rows):
+            return tuple(rows.values())
+
+    def exportable(self):
+        with self._locked() as (directory, rows):
+            if any(_holds(directory, identifier) for identifier in rows):
+                raise RegistryConflict(
+                    "Review saved connection definitions before export."
+                )
             return tuple(rows.values())
 
     def register(
@@ -352,6 +502,7 @@ class ExternalRegistry:
                 or any(_destination(old.url) == destination for old in rows.values())
             ):
                 raise RegistryConflict("Cannot add this external service.")
+            _review_candidate(directory, rows, row)
             rows[row.id] = row
             _publish(directory, rows, row, on_register)
             return row
@@ -372,6 +523,7 @@ class ExternalRegistry:
         allow_private,
         verify_tls,
         prepare,
+        full_review=False,
     ):
         """Replace reviewed metadata, atomically comparing against the observed row."""
         with self._locked(write=True) as (directory, rows):
@@ -392,8 +544,29 @@ class ExternalRegistry:
                 for other in rows.values()
             ):
                 raise RegistryConflict("Conflicting external registration.")
+            held = _review_candidate(directory, rows, updated, full_review=full_review)
             rows[current.id] = updated
-            _publish(directory, rows, updated, prepare)
+
+            def stage(row):
+                def hold(identifier, field, spans=None):
+                    _hold(directory, rows[identifier], field, spans)
+
+                return prepare(row, tuple(rows.values()), hold)
+
+            # A cleanup review counts only after durable publication. A
+            # failed edit can leave a conservative hold, never an export gap.
+            if full_review and held:
+                _replace_private(
+                    directory, f".export-successor-{updated.id}", _successor(updated)
+                )
+            _publish(directory, rows, updated, stage)
+            if full_review and held:
+                try:
+                    _finish_review(directory, updated)
+                except (OSError, RegistryUnavailable):
+                    raise RegistryCommitUncertain(
+                        "Verify published review cleanup."
+                    ) from None
             return updated
 
     def rename(
@@ -406,6 +579,7 @@ class ExternalRegistry:
             _identity(row)
             if row.revision == old.revision:
                 raise RegistryConflict("Unable to issue a new revision.")
+            _review_candidate(directory, rows, row)
             rows[row.id] = row
             _publish(directory, rows, row, on_change)
             return row
@@ -413,11 +587,19 @@ class ExternalRegistry:
     def remove(self, identifier, revision, *, before_remove=None) -> ExternalInstance:
         """Check the revision and retire local state under the same write lock.
 
-        The optional callback runs after staging, before publication. It must
-        not re-enter the registry. Irreversible retirement returns no rollback.
+        The optional callback receives the removed row and surviving rows
+        after staging, before publication. It must not re-enter the registry.
+        Irreversible retirement returns no rollback.
         """
         with self._locked(write=True) as (directory, rows):
             row = self._current(rows, identifier, revision)
             del rows[row.id]
-            _publish(directory, rows, row, before_remove)
+
+            def retire(candidate):
+                if before_remove is not None:
+                    return before_remove(candidate, tuple(rows.values()))
+
+            held = _holds(directory, row.id)
+            _publish(directory, rows, row, retire)
+            _release(directory, held)
             return row

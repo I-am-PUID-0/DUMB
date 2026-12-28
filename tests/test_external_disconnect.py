@@ -1,3 +1,4 @@
+import fcntl
 import os
 import tempfile
 import unittest
@@ -13,12 +14,14 @@ from utils.external_credentials import (
     CredentialStore,
     ExternalAccess,
     RevisionConflict,
+    SurvivorConflict,
 )
 from utils.external_disconnect import (
     Disconnect,
     DisconnectConflict,
     DisconnectNotFound,
     DisconnectStale,
+    DisconnectSurvivorConflict,
     DisconnectUncertain,
     DisconnectUnavailable,
 )
@@ -119,6 +122,43 @@ class DisconnectTests(unittest.TestCase):
         )
         self.assertEqual(self.registry.list(), (other, replacement))
         self.guard.assert_called_once()
+
+    def test_disconnect_cannot_make_another_rows_embedded_key_exportable(self):
+        from utils.external_transfer import (
+            TransferError,
+            export_definitions,
+            restore_definitions,
+        )
+
+        other = self.registry.register(
+            "sonarr",
+            "Series",
+            "https://tv.example.org/" + self.key.upper().replace("-", "%2D"),
+        )
+        self.credentials.create(self.access, other.id, other.revision, "unrelated-key")
+        phrase = "synthetic fixture phrase"
+
+        def export():
+            return export_definitions(
+                self.access, self.registry, phrase, credentials=self.credentials
+            )
+
+        with self.assertRaises(TransferError):
+            export()
+        with self.assertRaises(DisconnectConflict) as denied:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertNotIn(self.key, str(denied.exception))
+        self.assertTrue(self.credentials.is_current(*self.args))
+        with self.assertRaises(TransferError):
+            export()
+
+        # Remove the offending definition first, then retire the original
+        # credential. A clean third connection must still be exportable.
+        clean = self.enroll("clean")
+        self.restart().confirm(self.access, other.id, other.revision, confirmed=True)
+        self.restart().confirm(*self.args, confirmed=True)
+        restored = restore_definitions(self.access, export(), phrase)
+        self.assertEqual([item["url"] for item in restored], [clean.url])
 
     def test_dependency_fence_denies_uncertainty_and_sanitizes_failures(self):
         for value in (None, False, 1, "yes"):
@@ -244,6 +284,174 @@ class DisconnectTests(unittest.TestCase):
         self.assertIsNone(failure.exception.__context__)
         self.assertTrue(CredentialStore(self.keys).is_current(*self.args))
         self.assertEqual(ExternalRegistry(self.metadata).list(), (self.row,))
+
+    def assert_unverified_survivors(self, *, legacy):
+        before = self.record.read_bytes()
+        with self.assertRaises(SurvivorConflict) as custody:
+            self.credentials.ensure_revoked(*self.args, survivors={"f" * 64})
+        self.assertIs(type(custody.exception), SurvivorConflict)
+        self.assertIs(custody.exception.legacy, legacy)
+        with self.assertRaises(DisconnectSurvivorConflict) as denied:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertIs(type(denied.exception), DisconnectSurvivorConflict)
+        self.assertIs(denied.exception.legacy, legacy)
+        self.assertIsNone(denied.exception.__context__)
+        self.assertEqual(self.record.read_bytes(), before)
+
+    def test_stale_revision_precedes_missing_survivor_evidence(self):
+        newer = uuid4().hex
+        self.credentials.rotate(*self.args, newer, self.key)
+        self.credentials.revoke(self.access, self.row.id, newer)
+        self.enroll("other")
+        with self.assertRaises(DisconnectStale) as failure:
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertIs(type(failure.exception), DisconnectStale)
+
+    def test_legacy_tombstone_is_not_evidence_for_unchecked_survivors(self):
+        self.credentials.ensure_revoked(*self.args)
+        other = self.enroll("other")
+        self.assert_unverified_survivors(legacy=True)
+        self.assertEqual(len(self.registry.list()), 2)
+        self.restart().confirm(self.access, other.id, other.revision, confirmed=True)
+        self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), ())
+
+    def test_multiple_legacy_tombstones_can_each_finish_after_restart(self):
+        from utils.external_transfer import TransferError, export_definitions
+
+        rows = (self.row, self.enroll("second"), self.enroll("third"))
+        for row in rows:
+            # Older retirement could stop after key removal, before metadata.
+            self.credentials.revoke(self.access, row.id, row.revision)
+        with patch("utils.external_credentials._write", side_effect=AssertionError):
+            for row in rows:
+                with self.assertRaises(TransferError):
+                    export_definitions(
+                        self.access,
+                        self.registry,
+                        "example transfer phrase",
+                        credentials=self.credentials,
+                    )
+                self.restart().confirm(
+                    self.access, row.id, row.revision, confirmed=True
+                )
+        self.assertEqual(self.registry.list(), ())
+
+    def test_retry_counts_every_unproven_peer_as_a_survivor(self):
+        self.credentials.revoke(*self.args)
+        pending = self.enroll("pending")
+        self.credentials.revoke(self.access, pending.id, pending.revision)
+        other = self.enroll("active")
+        # One exact tombstone does not exempt a different, active peer.
+        self.assert_unverified_survivors(legacy=True)
+        newer = uuid4().hex
+        self.credentials.rotate(self.access, other.id, other.revision, newer, self.key)
+        self.credentials.revoke(self.access, other.id, newer)
+        self.assert_unverified_survivors(legacy=True)
+        path = self.keys / other.id / "credential.json"
+        path.write_bytes(b"{}")
+        self.assert_unverified_survivors(legacy=True)
+        path.unlink()
+        self.assert_unverified_survivors(legacy=True)
+        self.assertEqual(self.registry.list(), (self.row, pending, other))
+
+    def test_peer_tombstone_requires_safe_storage_and_directory_sync(self):
+        self.credentials.revoke(*self.args)
+        other = self.enroll("pending")
+        self.credentials.revoke(self.access, other.id, other.revision)
+        directory = self.keys / other.id
+        path = directory / "credential.json"
+        path.chmod(0o644)
+        self.assert_unverified_survivors(legacy=True)
+        path.chmod(0o600)
+        locked = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assert_unverified_survivors(legacy=True)
+        finally:
+            os.close(locked)
+        sync = os.fsync
+
+        def fail_peer_sync(fd):
+            if os.path.samestat(os.fstat(fd), directory.stat()):
+                raise OSError("private-marker")
+            sync(fd)
+
+        with patch("os.fsync", side_effect=fail_peer_sync):
+            self.assert_unverified_survivors(legacy=True)
+        self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), (other,))
+
+    def test_fresh_retirement_and_covered_retry_do_not_require_peer_custody(self):
+        peer = self.enroll("unavailable")
+        (self.keys / peer.id / "credential.json").unlink()
+        replace = os.replace
+
+        def interrupt(source, target, **kwargs):
+            if target == "external-instances.json":
+                raise OSError
+            replace(source, target, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=interrupt),
+            self.assertRaises(DisconnectUncertain),
+        ):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertFalse(self.credentials.is_current(*self.args))
+        with patch.object(CredentialStore, "_retired_peer", side_effect=AssertionError):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), (peer,))
+
+    def test_interrupted_retirement_cannot_cover_new_or_changed_definitions(self):
+        from utils.external_transfer import export_definitions, TransferError
+
+        self.key, retired = "unrelated-fixture", self.key
+        peer = self.enroll("other")
+        replace = os.replace
+
+        def interrupt(source, target, **kwargs):
+            if target == "external-instances.json":
+                raise OSError
+            replace(source, target, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=interrupt),
+            self.assertRaises(DisconnectUncertain),
+        ):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertNotIn(retired, self.record.read_text())
+        self.assertNotIn(peer.url, self.record.read_text())
+
+        def blocked():
+            self.assert_unverified_survivors(legacy=False)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.access,
+                    self.registry,
+                    "example transfer phrase",
+                    credentials=self.credentials,
+                )
+
+        def relabel(row, label):
+            return self.registry.rename(
+                row.id,
+                row.revision,
+                label,
+                on_change=lambda updated: self.credentials.stage_edit(
+                    self.access, row.id, row.revision, updated.revision
+                ),
+            )
+
+        # A new connection can carry the retired credential even when its
+        # own key is unrelated. A changed label on an old row is also new.
+        added = self.enroll(retired)
+        blocked()
+        self.restart().confirm(self.access, added.id, added.revision, confirmed=True)
+        changed = relabel(peer, retired)
+        blocked()
+        relabel(changed, peer.label)
+        self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual([row.id for row in self.registry.list()], [peer.id])
 
     def test_crash_after_revocation_restarts_from_exact_tombstone(self):
         replace = os.replace
