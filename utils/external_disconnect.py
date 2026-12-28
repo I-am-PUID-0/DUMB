@@ -107,10 +107,13 @@ class Disconnect:
 
             # Bind the decision to the exact display names and addresses,
             # not to the secret or to an order-dependent registry snapshot.
-            survivors = {
-                hashlib.sha256(json.dumps([item.label, item.url]).encode()).hexdigest()
-                for item in remaining
-            }
+            survivors = {}
+            for item in remaining:
+                metadata = json.dumps([item.label, item.url]).encode()
+                survivors[hashlib.sha256(metadata).hexdigest()] = (
+                    item.id,
+                    item.revision,
+                )
             try:
                 self._credentials.ensure_revoked(
                     access,

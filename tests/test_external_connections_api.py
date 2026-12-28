@@ -623,7 +623,7 @@ if __name__ == "__main__":
             self.assertEqual(
                 self._retry_after_interrupted_disconnect(legacy=True),
                 {
-                    "detail": "No checks were saved for the other connections. Disconnect the other registered connections in DUMB first, then retry."
+                    "detail": "No checks were saved for the other connections. Verify their credential storage. Review dependencies before disconnecting any remaining active connections, then retry."
                 },
             )
 

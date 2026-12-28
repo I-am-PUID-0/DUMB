@@ -103,8 +103,9 @@ class PrivateRoute(APIRoute):
                 )
             except DisconnectSurvivorConflict as exc:
                 detail = (
-                    "No checks were saved for the other connections. Disconnect the "
-                    "other registered connections in DUMB first, then retry."
+                    "No checks were saved for the other connections. Verify their "
+                    "credential storage. Review dependencies before disconnecting "
+                    "any remaining active connections, then retry."
                     if exc.legacy
                     else "Other connections were added or changed. Restore their "
                     "previously checked names and addresses or disconnect the new "

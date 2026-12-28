@@ -24,7 +24,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -246,8 +246,8 @@ def _write(
 
 
 def _latest(
-    fd: int, service_id: str, revision: str, *, survivors=()
-) -> tuple[list[str], str | None]:
+    fd: int, service_id: str, revision: str
+) -> tuple[list[str], str | None, list[str] | None]:
     _identifier(revision)
     # A previous rename may still be visible despite a failed directory sync.
     # Confirm durability under the same lock before trusting any revision.
@@ -255,15 +255,11 @@ def _latest(
     revisions, key, reviewed = _read(fd, service_id)
     if revisions[-1] != revision:
         raise RevisionConflict("External credential revision is inactive.")
-    if key is None and not set(survivors).issubset(reviewed or ()):
-        # A tombstone has no secret to check again. Only unchanged
-        # definitions (or a subset of them) have an earlier decision.
-        raise SurvivorConflict(legacy=reviewed is None)
-    return revisions, key
+    return revisions, key, reviewed
 
 
 def _active(fd: int, service_id: str, revision: str) -> tuple[list[str], str]:
-    revisions, key = _latest(fd, service_id, revision)
+    revisions, key, _ = _latest(fd, service_id, revision)
     if key is None:
         raise RevisionConflict("External credential revision is inactive.")
     return revisions, key
@@ -374,6 +370,16 @@ class CredentialStore:
             revisions, _ = _active(fd, service_id, expected_revision)
             _write(fd, service_id, revisions, None)
 
+    def _retired_peer(self, service_id: str, revision: str) -> bool:
+        """Only a durable, terminal tombstone for this exact row is conclusive."""
+        try:
+            with _locked(self._directory, service_id) as fd:
+                _, key, _ = _latest(fd, service_id, revision)
+                return key is None
+        except CredentialError:
+            # Busy, unreadable, missing, uncertain and stale all count as live.
+            return False
+
     def ensure_revoked(
         self,
         access: ExternalAccess,
@@ -386,19 +392,29 @@ class CredentialStore:
         """Complete a disconnect even after a crash following key retirement.
 
         Only a durable tombstone for this exact revision counts as retired.
-        Missing, unreadable and mismatched records remain errors.
+        Missing, unreadable and mismatched records remain errors. Under the
+        registry write lock, survivors may map fingerprints to (ID, revision).
+        Only the fingerprints are persisted.
         """
         access.require_manage()
         with _locked(self._directory, service_id, write=True) as fd:
-            _, key = _latest(fd, service_id, expected_revision, survivors=survivors)
-            if key is not None:
-                if check_previous is not None:
-                    check_previous(key)
-                elif survivors:
-                    raise CredentialError("Missing retirement check.")
-                # Tombstones cannot be reactivated; only the final revision
-                # is needed to retry. Leave room for the bounded evidence.
-                _write(fd, service_id, [expected_revision], None, reviewed=survivors)
+            _, key, reviewed = _latest(fd, service_id, expected_revision)
+            if key is None:
+                # Only retry needs peer evidence. Two interrupted retirements
+                # must not block each other when neither key can be used again.
+                for fingerprint in set(survivors).difference(reviewed or ()):
+                    if not isinstance(survivors, Mapping) or not self._retired_peer(
+                        *survivors[fingerprint]
+                    ):
+                        raise SurvivorConflict(legacy=reviewed is None)
+                return
+            if check_previous is not None:
+                check_previous(key)
+            elif survivors:
+                raise CredentialError("Missing retirement check.")
+            # Tombstones cannot be reactivated; only the final revision
+            # is needed to retry. Leave room for the bounded evidence.
+            _write(fd, service_id, [expected_revision], None, reviewed=survivors)
 
     def is_current(
         self, access: ExternalAccess, service_id: str, revision: str

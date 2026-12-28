@@ -8,6 +8,7 @@ at connection time with the pinned API transport. Records are not API responses.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
@@ -320,6 +321,34 @@ def _release(directory, held):
         ) from None
 
 
+def _successor(row):
+    # Include the random successor revision and all reviewed fields. No
+    # credential, prior exposed text or plaintext address goes in the proof.
+    data = json.dumps(asdict(row), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).digest()
+
+
+def _finish_review(directory, row):
+    name = f".export-successor-{row.id}"
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if (
+        info.st_uid != os.geteuid()
+        or info.st_mode != stat.S_IFREG | 0o600
+        or info.st_nlink != 1
+        or info.st_size != 32
+    ):
+        raise RegistryUnavailable("Unsafe review completion record.")
+    # Only the exact successor proves publication. Before replacement a
+    # failed edit leaves the old holds intact. After replacement a failed
+    # cleanup can leave just a subset, so sync removals before the proof.
+    if _evidence(directory, name) == _successor(row):
+        _release(directory, _holds(directory, row.id))
+    _release(directory, {"successor": name})
+
+
 def _publish(directory, rows, candidate, prepare=None):
     # Each transaction changes exactly one family group. Never rewrite the
     # legacy inventory with a row an older controller cannot understand.
@@ -331,6 +360,10 @@ def _publish(directory, rows, candidate, prepare=None):
         ],
     }
     encoded = json.dumps(data).encode("utf-8")
+    _replace_private(directory, filename, encoded, candidate, prepare)
+
+
+def _replace_private(directory, filename, encoded, candidate=None, prepare=None):
     if len(encoded) > _MAX_BYTES:
         raise RegistryConflict("External registry size limit exceeded.")
     temporary = f".{filename}.{uuid.uuid4().hex}"
@@ -412,6 +445,9 @@ class ExternalRegistry:
                 rows = None
             if rows is None:
                 raise RegistryUnavailable("Inconsistent external registry.")
+            if write:
+                for row in rows.values():
+                    _finish_review(descriptor, row)
             yield descriptor, rows
             return
         except OSError:
@@ -519,9 +555,18 @@ class ExternalRegistry:
 
             # A cleanup review counts only after durable publication. A
             # failed edit can leave a conservative hold, never an export gap.
+            if full_review and held:
+                _replace_private(
+                    directory, f".export-successor-{updated.id}", _successor(updated)
+                )
             _publish(directory, rows, updated, stage)
-            if full_review:
-                _release(directory, held)
+            if full_review and held:
+                try:
+                    _finish_review(directory, updated)
+                except (OSError, RegistryUnavailable):
+                    raise RegistryCommitUncertain(
+                        "Verify published review cleanup."
+                    ) from None
             return updated
 
     def rename(

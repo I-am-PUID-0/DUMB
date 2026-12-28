@@ -272,6 +272,77 @@ if __name__ == "__main__":
             self.call("/edit/confirm", self.preview())
             self.assertTrue(self.export())
 
+        def _interrupt_hold_release(self, *, fail_unlink):
+            from utils.external_transfer import TransferError
+
+            other = self.registry.register(
+                "sonarr", "Shows old-marker", "https://shows.example.org/old-marker"
+            )
+            self.keys.create(self.manager, other.id, other.revision, "other-secret")
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
+            self.call("/edit/confirm", self.preview())
+            self.row = other
+            self.body.update(
+                url="https://shows.example.org", label="Shows", api_key="clean-key"
+            )
+            token = self.preview()
+            original_replace, original_sync, original_unlink = (
+                os.replace,
+                os.fsync,
+                os.unlink,
+            )
+            published = False
+            removals = []
+
+            def replace(source, target, **kwargs):
+                nonlocal published
+                original_replace(source, target, **kwargs)
+                if target == "external-instances.json":
+                    published = True
+
+            def sync(fd):
+                if published and not fail_unlink:
+                    raise OSError
+                original_sync(fd)
+
+            def unlink(name, **kwargs):
+                if published and name.startswith(".export-review-"):
+                    removals.append(name)
+                    if fail_unlink and len(removals) == 2:
+                        raise OSError
+                original_unlink(name, **kwargs)
+
+            with (
+                patch("os.replace", replace),
+                patch("os.fsync", sync),
+                patch("os.unlink", unlink),
+            ):
+                self.call("/edit/confirm", token, 503)
+            self.assertTrue(published)
+            self.registry = ExternalRegistry(self.root / "registry")
+            self.row = next(row for row in self.registry.list() if row.id == other.id)
+            self.assertNotEqual(self.row.revision, other.revision)
+            self.assertTrue(
+                self.keys.is_current(self.manager, self.row.id, self.row.revision)
+            )
+            with self.assertRaises(TransferError):
+                self.export()
+            if fail_unlink:
+                self.assertEqual(len(removals), 2)
+                self.call("/edit/confirm", self.preview())
+            else:
+                self.row = self.registry.list()[0]
+                self.body = {"label": "Films"}
+                self.call("/edit/confirm", self.preview())
+            self.assertTrue(self.export())
+            self.assertFalse(list((self.root / "registry").glob(".export-*")))
+
+        def test_full_review_recovers_partial_hold_unlink(self):
+            self._interrupt_hold_release(fail_unlink=True)
+
+        def test_unrelated_edit_recovers_hold_after_publication_sync_failure(self):
+            self._interrupt_hold_release(fail_unlink=False)
+
         def test_label_hold_survives_renames_until_the_exposed_value_is_gone(self):
             from utils.external_transfer import TransferError
 
