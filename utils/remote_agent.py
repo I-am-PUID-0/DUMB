@@ -80,6 +80,13 @@ def _validate(request):
     if operation in ("preview", "apply"):
         fields.add("actor")
         require(matches(DIGEST, request.get("actor")))
+    if (
+        operation in ("preview", "apply")
+        and action == "update"
+        and "allow_rollback" in request
+    ):
+        require(request["allow_rollback"] is True)
+        fields.add("allow_rollback")
     if operation == "apply":
         fields |= {"revision", "confirmation"}
         require(
@@ -121,6 +128,11 @@ def _response(request, response, node):
     return value
 
 
+def _rollback_option(action, enabled):
+    require(type(enabled) is bool and (not enabled or action == "update"))
+    return {"allow_rollback": True} if enabled else {}
+
+
 class RemoteAgent:
     """Controller end. Use only a provisioned directory selected on the server."""
 
@@ -133,13 +145,25 @@ class RemoteAgent:
     def read(self, target, action):
         return self._exchange(op="read", target=target, action=action)
 
-    def preview(self, target, action, principal):
+    def preview(self, target, action, principal, *, allow_rollback=False):
         return self._exchange(
-            op="preview", target=target, action=action, actor=_actor(principal)
+            op="preview",
+            target=target,
+            action=action,
+            actor=_actor(principal),
+            **_rollback_option(action, allow_rollback),
         )
 
     def apply(
-        self, target, action, principal, revision, confirmation, *, consent=False
+        self,
+        target,
+        action,
+        principal,
+        revision,
+        confirmation,
+        *,
+        consent=False,
+        allow_rollback=False,
     ):
         require(consent is True, "unauthorized")
         return self._exchange(
@@ -149,6 +173,7 @@ class RemoteAgent:
             actor=_actor(principal),
             revision=revision,
             confirmation=confirmation,
+            **_rollback_option(action, allow_rollback),
         )
 
     def _exchange(self, **request):
@@ -270,6 +295,13 @@ class _Dispatcher:
             grant = allowed.get(request["target"])
             action = request["action"]
             require(grant and action in grant["actions"], "unauthorized")
+            if action == "update":
+                # Controller authority can only narrow the host's local grant.
+                grant = {
+                    **grant,
+                    "allow_rollback": request.get("allow_rollback") is True
+                    and "rollback" in grant["actions"],
+                }
             # Serialize access to operator-managed targets. Never queue a
             # second approval behind slow host work or retain work offline.
             require(self.lock.acquire(blocking=False), "conflict")
@@ -280,7 +312,13 @@ class _Dispatcher:
                     else self.docker(directory, grant)
                 )
                 if request["op"] == "read":
-                    return result(action, provider.execute(action, None))
+                    observation = result(action, provider.execute(action, None))
+                    require(
+                        peer(directory) == expected_peer
+                        and load(directory, "grants.json", MAX_GRANTS)[1] == stamp,
+                        "unauthorized",
+                    )
+                    return observation
                 return self._change(directory, request, provider, identity, stamp)
             finally:
                 self.lock.release()
@@ -297,7 +335,9 @@ class _Dispatcher:
                 "conflict",
             )
         snapshot = provider.snapshot(action)
-        revision = hashlib.sha256(encode([identity, stamp, snapshot])).hexdigest()
+        revision = hashlib.sha256(
+            encode([identity, stamp, snapshot, request.get("allow_rollback", False)])
+        ).hexdigest()
         binding = (request["actor"], request["target"], action, revision)
         now = time.monotonic()
         self.pending = {

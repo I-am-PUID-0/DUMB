@@ -15,6 +15,7 @@ import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+SUPPORTS_CONDITIONAL_ROLLBACK = True
 MAX_FRAME = 16384
 READ = {"visibility", "status", "metrics", "logs"}
 CHANGE = {"probe", "adopt", "start", "stop", "restart", "deploy", "update", "rollback"}
