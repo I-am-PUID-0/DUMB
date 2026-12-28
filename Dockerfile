@@ -360,7 +360,20 @@ git config remote.origin.partialclonefilter blob:none
 git sparse-checkout set --no-cone '/docs/**/*.md'
 # Repository attributes must not transform blobs or invoke filters.
 printf '%s\n' '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes
-retry_git fetch --quiet --depth=1 --filter=blob:none --no-tags --no-recurse-submodules origin "$DUMB_DOCS_REF"
+# Git can silently select a tag over a same-named branch. Resolve short
+# names to one exact namespace, never as user-supplied fetch refspecs.
+ref=$DUMB_DOCS_REF
+if [[ "$ref" != HEAD && "$ref" != refs/* && ! "$ref" =~ ^[a-fA-F0-9]{40}$ ]]; then
+    branch="refs/heads/$ref"
+    tag="refs/tags/$ref"
+    matches=$(retry_git ls-remote --refs origin "$branch" "$tag" | cut -f2 | sort -u)
+    if [[ "$matches" != "$branch" && "$matches" != "$tag" ]]; then
+        echo 'Missing or ambiguous documentation ref; use refs/heads/ or refs/tags/.' >&2
+        exit 1
+    fi
+    ref=$matches
+fi
+retry_git fetch --quiet --depth=1 --filter=blob:none --no-tags --no-recurse-submodules origin "$ref"
 commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
 if [[ "$DUMB_DOCS_REF" =~ ^[a-fA-F0-9]{40}$ ]]; then
     [[ "$commit" == "${DUMB_DOCS_REF,,}" ]]
@@ -374,9 +387,9 @@ mkdir -p /dumb-docs
 # to materialize. Reject links, omissions and any changed checkout bytes.
 git ls-tree -r -z "$commit" -- docs | while IFS= read -r -d '' entry; do
     path=${entry#*$'\t'}
-    [[ "$path" == *.md ]] || continue
     metadata=${entry%%$'\t'*}
     [[ "$metadata" =~ ^100(644|755)[[:space:]]blob[[:space:]]([0-9a-f]{40})$ ]]
+    [[ "$path" == *.md ]] || continue
     expected=${BASH_REMATCH[2]}
     [[ ! -L "$path" && -f "$path" ]]
     relative=${path#docs/}

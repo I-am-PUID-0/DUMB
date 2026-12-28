@@ -60,7 +60,9 @@ class ImageDocsTests(unittest.TestCase):
 
     def snapshot(self):
         self.git("add", "-f", ".")
-        tree = self.git("write-tree")
+        return self.commit_tree(self.git("write-tree"))
+
+    def commit_tree(self, tree):
         # A synthetic object, independent of the developer's Git identity.
         raw = f"tree {tree}\nauthor - <> 1 +0000\ncommitter - <> 1 +0000\n\nfixture\n"
         sha = self.git(
@@ -138,6 +140,40 @@ class ImageDocsTests(unittest.TestCase):
         result = self.export("master")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(pin, result.stdout)
+
+    def test_colliding_manual_branch_and_tag_require_an_explicit_ref(self):
+        tag = self.snapshot()
+        self.git("update-ref", "refs/tags/release", tag)
+        (self.repo / "docs/index.md").write_text("branch")
+        branch = self.snapshot()
+        self.git("update-ref", "refs/heads/release", branch)
+        self.assertNotEqual(self.export("release").returncode, 0)
+        self.assertFalse(self.output.exists())
+        self.source = self.root / "explicit checkout"
+        self.source.mkdir()
+        result = self.export("refs/heads/release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(branch, result.stdout)
+
+    def test_manual_tag_and_leading_plus_are_literal(self):
+        tag = self.snapshot()
+        self.git("update-ref", "refs/tags/+release", tag)
+        (self.repo / "docs/index.md").write_text("branch")
+        self.git("update-ref", "refs/heads/release", self.snapshot())
+        result = self.export("+release")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(tag, result.stdout)
+
+    def test_directory_link_cannot_silently_hide_pages(self):
+        (self.repo / "docs/linked").symlink_to("features", target_is_directory=True)
+        self.assertNotEqual(self.export(self.snapshot()).returncode, 0)
+
+    def test_gitlink_cannot_silently_hide_pages(self):
+        pin = self.snapshot()
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{pin},docs/linked")
+        tree = self.git("write-tree")
+        target = self.commit_tree(tree)
+        self.assertNotEqual(self.export(target).returncode, 0)
 
     def test_missing_ordinary_page_fails_the_export(self):
         self.assertNotEqual(
