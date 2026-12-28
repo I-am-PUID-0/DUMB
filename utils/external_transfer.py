@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 from utils.external_credentials import CredentialError
-from utils.external_metadata import contains_secret, credential_in_metadata
+from utils.external_metadata import credential_in_metadata
 from utils.external_registry import InvalidRegistration, validate_registration
 
 SETUP_DIRECTORY = Path("/config/.dumb-setup")
@@ -112,7 +112,7 @@ def restore_definitions(access, archive, passphrase):
 
 def setup_definitions(access, plan_id):
     """Read only an explicitly selected existing private input record."""
-    from utils.arrangement_state import SetupStore
+    from utils.arrangement_state import SetupStore, unsafe_setup_metadata
     from utils.arrangement_external import rows
     from utils.external_registry import _destination
 
@@ -143,8 +143,7 @@ def setup_definitions(access, plan_id):
             raise ValueError
         # Metadata from one entry can contain another one's credential. Check
         # the complete source, including entries this version cannot enroll.
-        keys = [row["api_key"] for row in sources if row.get("api_key")]
-        if not all(isinstance(key, str) for key in keys):
+        if unsafe_setup_metadata(sources, published):
             raise ValueError
         candidates = []
         counts = Counter()
@@ -176,8 +175,6 @@ def setup_definitions(access, plan_id):
             if not isinstance(url, str) or not isinstance(original, str):
                 continue
             label = original.strip()[:120].rstrip() or row["id"]
-            if contains_secret((original, label, url), keys):
-                raise ValueError
             item = dict(
                 service_key=row["service_key"],
                 label=label,
@@ -198,8 +195,6 @@ def setup_definitions(access, plan_id):
                 and host.casefold().rstrip(".") in label.casefold()
             ):
                 # Enrollment doesn't permit endpoints in inspector-visible names.
-                if contains_secret((row["id"],), keys):
-                    raise ValueError
                 item["label"] = row["id"]
             candidates.append((destination, item))
         # Never select a winner for conflicting destinations. Keep unrelated

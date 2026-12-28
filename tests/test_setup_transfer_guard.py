@@ -112,6 +112,73 @@ class SetupTransferGuardTests(unittest.TestCase):
         self.edit("second-replacement")
         self.assert_blocked("second-replacement")
 
+    def test_removed_packaged_login_still_guards_the_original_plan(self):
+        from utils import arrangement_external
+        from utils.external_families import form_secret
+
+        require_setup_witness(self.store.path)
+        self.entries[0]["url"] += "/%51UEUE-ToKeN"
+        clean = form_secret(
+            "qbittorrent",
+            json.dumps({"username": "client-account", "password": "clean-marker"}),
+            "",
+        )
+        compromised = form_secret(
+            "qbittorrent",
+            json.dumps({"username": "client-account", "password": "queue-token"}),
+            "",
+        )
+        self.entries[1].update(service_key="qbittorrent", api_key=clean)
+        # Keep the supported Setup families unchanged. Simulate a reader
+        # supporting packaged logins, including an older, unchecked snapshot.
+        with patch.object(
+            arrangement_external,
+            "FAMILIES",
+            (*arrangement_external.FAMILIES, "qbittorrent"),
+        ):
+            self.start()
+            self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)
+            with self.store.state_lock():
+                previous = self.store.read("inputs", self.plan)
+                previous["payload"]["arrangement"]["values"][EXTERNAL][1][
+                    "api_key"
+                ] = compromised
+                self.store.write("inputs", self.plan, previous)
+            self.setup.operate(
+                self.run, "recheck", values={EXTERNAL: deepcopy(self.entries[:1])}
+            )
+            self.setup.run_pending(self.run)
+            self.assertIs(self.store.read("inputs", self.plan)[FLAG], True)
+            self.edit(clean)
+            self.assert_blocked(clean)
+
+    def test_changed_login_cannot_reenable_a_credential_bearing_fallback_id(self):
+        from utils import arrangement_external
+        from utils.external_families import form_secret
+
+        require_setup_witness(self.store.path)
+        self.entries[0].update(id="Queue-Login", label="movies.example.org")
+
+        def package(username):
+            return form_secret(
+                "qbittorrent",
+                json.dumps({"username": username, "password": "clean-marker"}),
+                "",
+            )
+
+        clean = package("client-account")
+        self.entries[1].update(service_key="qbittorrent", api_key=clean)
+        with patch.object(
+            arrangement_external,
+            "FAMILIES",
+            (*arrangement_external.FAMILIES, "qbittorrent"),
+        ):
+            self.start()
+            self.assertIs(self.store.read("inputs", self.plan)[FLAG], False)
+            self.edit(package("queue-login"))
+            self.edit(clean)
+            self.assert_blocked(clean)
+
     def test_temporarily_edited_metadata_cannot_hide_a_later_key(self):
         self.entries[0]["label"] = "Movies intermediate-key"
         self.start()

@@ -282,6 +282,68 @@ class DisconnectTests(unittest.TestCase):
         self.assertTrue(CredentialStore(self.keys).is_current(*self.args))
         self.assertEqual(ExternalRegistry(self.metadata).list(), (self.row,))
 
+    def test_legacy_tombstone_is_not_evidence_for_unchecked_survivors(self):
+        self.credentials.ensure_revoked(*self.args)
+        other = self.enroll("other")
+        with self.assertRaises(DisconnectConflict):
+            self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(len(self.registry.list()), 2)
+        self.restart().confirm(self.access, other.id, other.revision, confirmed=True)
+        self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual(self.registry.list(), ())
+
+    def test_interrupted_retirement_cannot_cover_new_or_changed_definitions(self):
+        from utils.external_transfer import export_definitions, TransferError
+
+        self.key, retired = "unrelated-fixture", self.key
+        peer = self.enroll("other")
+        replace = os.replace
+
+        def interrupt(source, target, **kwargs):
+            if target == "external-instances.json":
+                raise OSError
+            replace(source, target, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=interrupt),
+            self.assertRaises(DisconnectUncertain),
+        ):
+            self.service.confirm(*self.args, confirmed=True)
+        self.assertNotIn(retired, self.record.read_text())
+        self.assertNotIn(peer.url, self.record.read_text())
+
+        def blocked():
+            with self.assertRaises(DisconnectConflict):
+                self.restart().confirm(*self.args, confirmed=True)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.access,
+                    self.registry,
+                    "example transfer phrase",
+                    credentials=self.credentials,
+                )
+
+        def relabel(row, label):
+            return self.registry.rename(
+                row.id,
+                row.revision,
+                label,
+                on_change=lambda updated: self.credentials.stage_edit(
+                    self.access, row.id, row.revision, updated.revision
+                ),
+            )
+
+        # A new connection can carry the retired credential even when its
+        # own key is unrelated. A changed label on an old row is also new.
+        added = self.enroll(retired)
+        blocked()
+        self.restart().confirm(self.access, added.id, added.revision, confirmed=True)
+        changed = relabel(peer, retired)
+        blocked()
+        relabel(changed, peer.label)
+        self.restart().confirm(*self.args, confirmed=True)
+        self.assertEqual([row.id for row in self.registry.list()], [peer.id])
+
     def test_crash_after_revocation_restarts_from_exact_tombstone(self):
         replace = os.replace
 

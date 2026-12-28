@@ -241,9 +241,39 @@ def _merge_inputs(saved, edits, fields):
     return merged
 
 
+def unsafe_setup_metadata(sources, published):
+    """Check every transferable field against each source's own credential format."""
+    from utils.arrangement_external import FAMILIES
+    from utils.external_metadata import credential_in_metadata
+
+    # Only the immutable projection can ever be offered. Redacted rows stay
+    # unavailable, but their credentials still protect every other entry.
+    values = []
+    for row in published:
+        if "[configured URL]" in (row.get("url"), row.get("label")):
+            continue
+        # The stable ID can replace a blank or endpoint-bearing display name.
+        values.extend(
+            row[name]
+            for name in ("id", "label", "url", "service_key")
+            if isinstance(row.get(name), str)
+        )
+        if isinstance(row.get("label"), str):
+            values.append(row["label"].strip()[:120].rstrip())
+
+    for row in sources:
+        family, key = row["service_key"], row.get("api_key")
+        if family not in FAMILIES:
+            return True
+        if key in (None, "") and family != "qbittorrent":
+            continue
+        if not isinstance(key, str) or credential_in_metadata(family, key, values):
+            return True
+    return False
+
+
 def _unsafe_external_metadata(store, plan_id, previous, current, *, plan=None):
     """Check transferable plan metadata against all keys on both sides of an edit."""
-    from utils.external_metadata import contains_secret
 
     try:
         if plan is None:
@@ -254,18 +284,7 @@ def _unsafe_external_metadata(store, plan_id, previous, current, *, plan=None):
             for rows in (previous, current, published)
         ):
             return True
-        keys = [row["api_key"] for row in (*previous, *current) if row.get("api_key")]
-        # Only the immutable projection can ever be offered. Redacted rows
-        # stay unavailable, but their keys still protect every other entry.
-        metadata = (
-            row.get(name)
-            for row in published
-            if "[configured URL]" not in (row.get("url"), row.get("label"))
-            for name in ("id", "label", "url", "service_key")
-        )
-        return any(not isinstance(key, str) for key in keys) or contains_secret(
-            metadata, keys
-        )
+        return unsafe_setup_metadata((*previous, *current), published)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         # Unreadable history must not stop setup or reveal private input data.
         return True

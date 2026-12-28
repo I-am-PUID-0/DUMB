@@ -278,6 +278,68 @@ if __name__ == "__main__":
             self.keys.use(self.manager, self.row.id, self.row.revision, seen.append)
             self.assertEqual(seen, ["old-marker"])
 
+        def test_directory_sync_failure_requires_full_review_and_checks_staged_key(
+            self,
+        ):
+            from utils.external_transfer import export_definitions, TransferError
+
+            self.row = self.registry.register(
+                "radarr", "Legacy", "https://legacy.example.org/retired-key"
+            )
+            self.keys.create(
+                self.manager, self.row.id, self.row.revision, "retired-key"
+            )
+            self.body.update(
+                url="https://new.example.org",
+                allow_private=False,
+                verify_tls=True,
+                api_key="staged-key",
+            )
+            review = self.preview()
+            original = os.fsync
+            replaced = False
+            replace = os.replace
+
+            def record(source, target, **kwargs):
+                nonlocal replaced
+                replace(source, target, **kwargs)
+                if target == "credential.json":
+                    replaced = True
+
+            def fail_sync(fd):
+                if replaced:
+                    raise OSError
+                original(fd)
+
+            with patch("os.replace", record), patch("os.fsync", fail_sync):
+                self.call("/edit/confirm", review, 503)
+            self.assertTrue(replaced)
+            self.body = {"label": "Recovered", "api_key": "new-key"}
+            self.call("/edit/confirm", self.preview(), 422)
+            with self.assertRaises(TransferError):
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            self.body.update(
+                url="https://new.example.org/staged%2Dkey",
+                allow_private=False,
+                verify_tls=True,
+            )
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url="https://new.example.org")
+            self.call("/edit/confirm", self.preview())
+            self.assertTrue(
+                export_definitions(
+                    self.manager,
+                    self.registry,
+                    "fixture-only-phrase",
+                    credentials=self.keys,
+                )
+            )
+
         def test_crash_after_staging_requires_fresh_verification(self):
             self.keys.stage_edit(
                 self.manager, self.row.id, self.row.revision, "b" * 32, "unpublished"
@@ -285,6 +347,8 @@ if __name__ == "__main__":
             with self.assertRaises(CredentialError):
                 self.keys.use(self.manager, self.row.id, self.row.revision, self.fail)
             self.call("/test", {}, 502)
+            self.call("/edit/confirm", self.preview(), 422)
+            self.body.update(url=self.row.url, allow_private=False, verify_tls=True)
             self.call("/edit/confirm", self.preview())
             updated = self.registry.list()[0]
             seen = []

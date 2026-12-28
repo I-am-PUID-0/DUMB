@@ -150,11 +150,27 @@ def _locked(
         raise CredentialError("External credential storage unavailable.") from None
 
 
-def _encode(service_id: str, revisions: list[str], key: str | None) -> bytes:
-    return json.dumps([1, service_id, revisions, key], separators=(",", ":")).encode()
+def _encode(
+    service_id: str, revisions: list[str], key: str | None, reviewed=()
+) -> bytes:
+    # Only a terminal tombstone needs survivor evidence. Keep ordinary
+    # credentials and empty retirements compatible with the original format.
+    record = [1, service_id, revisions, key]
+    if reviewed:
+        if (
+            key is not None
+            or len(reviewed) > 31
+            or any(
+                not isinstance(item, str) or not re.fullmatch(r"[a-f0-9]{64}", item)
+                for item in reviewed
+            )
+        ):
+            raise CredentialError("Invalid retirement evidence.")
+        record = [2, service_id, revisions, None, sorted(set(reviewed))]
+    return json.dumps(record, separators=(",", ":")).encode()
 
 
-def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
+def _read(fd: int, service_id: str, *, survivors=()) -> tuple[list[str], str | None]:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with os.fdopen(os.open(_RECORD, flags, dir_fd=fd), "rb") as handle:
         _private(handle.fileno(), stat.S_IFREG | 0o600)
@@ -163,14 +179,16 @@ def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
             raise CredentialError("Unsafe credential record.")
         raw = handle.read(_MAX_BYTES + 1)
     try:
-        version, owner, revisions, key = json.loads(raw)
+        version, owner, revisions, key, *evidence = json.loads(raw)
+        reviewed = evidence[0] if evidence else []
         if (
-            version != 1
+            not isinstance(reviewed, list)
+            or version not in (1, 2)
             or owner != service_id
             or not isinstance(revisions, list)
             or not revisions
             or len(raw) != info.st_size
-            or _encode(service_id, revisions, key) != raw
+            or _encode(service_id, revisions, key, reviewed) != raw
         ):
             raise ValueError
         for revision in revisions:
@@ -179,14 +197,20 @@ def _read(fd: int, service_id: str) -> tuple[list[str], str | None]:
             raise ValueError
         if key is not None:
             _validate_key(key)
+        elif not set(survivors).issubset(reviewed):
+            # A tombstone has no secret to check again. Only unchanged
+            # definitions (or a subset of them) have an earlier decision.
+            raise RevisionConflict("Surviving connection metadata changed.")
         return revisions, key
     except (ValueError, TypeError, RecursionError):
         pass
     raise CredentialError("Invalid credential record.")
 
 
-def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> None:
-    raw = _encode(service_id, revisions, key)
+def _write(
+    fd: int, service_id: str, revisions: list[str], key: str | None, *, reviewed=()
+) -> None:
+    raw = _encode(service_id, revisions, key, reviewed)
     if len(raw) > _MAX_BYTES:
         raise CredentialError("Credential revision capacity reached. Re-enroll.")
     # One writer per instance. A crash may leave an uncommitted temporary file;
@@ -215,12 +239,14 @@ def _write(fd: int, service_id: str, revisions: list[str], key: str | None) -> N
     _barrier(fd)
 
 
-def _latest(fd: int, service_id: str, revision: str) -> tuple[list[str], str | None]:
+def _latest(
+    fd: int, service_id: str, revision: str, *, survivors=()
+) -> tuple[list[str], str | None]:
     _identifier(revision)
     # A previous rename may still be visible despite a failed directory sync.
     # Confirm durability under the same lock before trusting any revision.
     _barrier(fd)
-    revisions, key = _read(fd, service_id)
+    revisions, key = _read(fd, service_id, survivors=survivors)
     if revisions[-1] != revision:
         raise RevisionConflict("External credential revision is inactive.")
     return revisions, key
@@ -291,7 +317,9 @@ class CredentialStore:
             if fresh and check_previous is not None:
                 # Only a trusted local validator may inspect the key. Refuse
                 # before dropping the only record of the previous credential.
-                check_previous(previous)
+                check_previous(
+                    previous, previous is not None and revisions[-1] == revision
+                )
             _write(
                 fd,
                 service_id,
@@ -343,6 +371,7 @@ class CredentialStore:
         expected_revision: str,
         *,
         check_previous=None,
+        survivors=(),
     ) -> None:
         """Complete a disconnect even after a crash following key retirement.
 
@@ -351,11 +380,15 @@ class CredentialStore:
         """
         access.require_manage()
         with _locked(self._directory, service_id, write=True) as fd:
-            revisions, key = _latest(fd, service_id, expected_revision)
+            _, key = _latest(fd, service_id, expected_revision, survivors=survivors)
             if key is not None:
                 if check_previous is not None:
                     check_previous(key)
-                _write(fd, service_id, revisions, None)
+                elif survivors:
+                    raise CredentialError("Missing retirement check.")
+                # Tombstones cannot be reactivated; only the final revision
+                # is needed to retry. Leave room for the bounded evidence.
+                _write(fd, service_id, [expected_revision], None, reviewed=survivors)
 
     def is_current(
         self, access: ExternalAccess, service_id: str, revision: str

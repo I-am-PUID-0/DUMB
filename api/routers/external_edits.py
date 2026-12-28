@@ -195,15 +195,15 @@ class Reviews:
             raise RegistryConflict("The application changed.")
         label, url, private, tls, key, explicit_target = fields
 
-        def check_previous(previous, retained):
-            if previous is None:
-                if not explicit_target:
-                    raise HTTPException(
-                        422,
-                        "Re-enter the full address, trust settings and credentials to recover this connection.",
-                    )
-                return
-            if credential_in_metadata(row.service_key, previous, retained):
+        def check_previous(previous, published, retained):
+            if not published and not explicit_target:
+                raise HTTPException(
+                    422,
+                    "Re-enter the full address, trust settings and credentials to recover this connection.",
+                )
+            if previous is not None and credential_in_metadata(
+                row.service_key, previous, retained
+            ):
                 raise HTTPException(
                     422,
                     "Remove credentials from saved names and addresses before rotation.",
@@ -219,7 +219,9 @@ class Reviews:
                 row.revision,
                 updated.revision,
                 key,
-                check_previous=lambda previous: check_previous(previous, retained),
+                check_previous=lambda previous, published: check_previous(
+                    previous, published, retained
+                ),
             )
 
         record = ExternalRegistry(policy.ROOT / "registry").revise(

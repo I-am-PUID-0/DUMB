@@ -370,6 +370,63 @@ class TransferTests(unittest.TestCase):
             self.assertEqual([item["label"] for item in definitions], ["four"])
             self.assertEqual(unavailable, 3)
 
+    def test_setup_matches_packaged_credentials_across_rows_and_fallback_ids(self):
+        from utils import arrangement_external
+        from utils.external_families import form_secret
+
+        require_setup_witness(self.base)
+        folder = self.base / ".dumb-setup"
+        plan = "d" * 32
+        login = json.dumps({"username": "queue-user", "password": "queue-token"})
+        key = form_secret("qbittorrent", login, "")
+        client = dict(
+            id="client",
+            service_key="qbittorrent",
+            url="https://queue.example.org",
+            api_key=key,
+        )
+        movie = dict(
+            id="movies", service_key="radarr", url="https://movies.example.org"
+        )
+
+        def review(*entries):
+            self.publish(
+                folder,
+                plan,
+                {"arrangement": {"values": {"setup::external_arrs": list(entries)}}},
+            )
+            with patch.object(transfer, "SETUP_DIRECTORY", folder):
+                return transfer.setup_definitions(self.manager, plan)
+
+        # Current setup is Arr-only. Exercise a possible future family through
+        # the same reader, without extending the production setup allowlist.
+        with self.assertRaises(transfer.TransferError):
+            review(client, movie)
+        with patch.object(
+            arrangement_external,
+            "FAMILIES",
+            (*arrangement_external.FAMILIES, "qbittorrent"),
+        ):
+            offered, unavailable = review(client, movie)
+            self.assertEqual([row["label"] for row in offered], ["client", "movies"])
+            self.assertEqual(unavailable, 0)
+            for change in (
+                {"url": movie["url"] + "/%51ueue-ToKeN"},
+                {"label": "Movies QUEUE-token"},
+                {"label": "Queue-user"},
+                {"label": "movies.example.org", "id": "queue-token"},
+                {"id": "queue-user"},
+                {"label": key},
+            ):
+                with (
+                    self.subTest(field=next(iter(change))),
+                    self.assertRaises(transfer.TransferError),
+                ):
+                    review(dict(movie, **change), client)
+            for invalid in (login, "plain-text", "e30=", "", 42):
+                with self.assertRaises(transfer.TransferError):
+                    review(movie, dict(client, api_key=invalid))
+
     def test_omitted_rows_still_exclude_every_duplicate_destination(self):
         require_setup_witness(self.base)
         folder = self.base / ".dumb-setup"

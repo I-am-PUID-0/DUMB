@@ -7,6 +7,8 @@ partial disconnect: reconcile by exact ID and revision, not display label.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -92,9 +94,19 @@ class Disconnect:
                 if values and credential_in_metadata(row.service_key, key, values):
                     raise DisconnectConflict
 
+            # Bind the decision to the exact display names and addresses,
+            # not to the secret or to an order-dependent registry snapshot.
+            survivors = {
+                hashlib.sha256(json.dumps([item.label, item.url]).encode()).hexdigest()
+                for item in remaining
+            }
             try:
                 self._credentials.ensure_revoked(
-                    access, row.id, row.revision, check_previous=check_previous
+                    access,
+                    row.id,
+                    row.revision,
+                    check_previous=check_previous,
+                    survivors=survivors,
                 )
             except CredentialCommitUncertain:
                 retired = True
