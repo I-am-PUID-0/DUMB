@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.53">
+    <meta name="dumb-docs-package-version" content="1.27.54">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="ae2925e93432d2b3b0811a9124c00e718c75ea01">
-    <meta name="dumb-docs-release-tag" content="1.27.53">
+    <meta name="dumb-docs-build-commit" content="2a09d68c512468d4aa65db7930e48527808dd4cd">
+    <meta name="dumb-docs-release-tag" content="1.27.54">
   
 
     
@@ -6679,15 +6679,21 @@
 <li>Check <strong>I approve this controller-only check</strong> and choose <strong>Run diagnostics</strong>. Review <strong>Controller results</strong> for each directory and operation.</li>
 </ol>
 <p><strong>Unknown</strong> does not mean success. The same device or mount does not prove hard links work. These checks use an isolated worker as the host-approved account in DUMB's mount namespace. They do not establish access by an external service, playback or successful import.</p>
-<p>If a write check times out or cleanup is incomplete, wait for the worker to exit. Inspect the two selected directories on the original mounts for matching <code>.dumb-check-&lt;32hex&gt;0</code> and <code>.dumb-check-&lt;32hex&gt;1</code> directories. Identify only the temporary <code>marker</code>, <code>probe-hard</code> and <code>probe-soft</code> entries that belong to that check. Never follow replacement links or delete recursively. If you cannot establish ownership, stop and investigate locally.</p>
+<p>The dashboard must be able to read this tab's cleanup warning before it allows storage edits or checks. If it cannot, restore access to tab storage and choose <strong>Recheck tab storage</strong>. A pending warning pauses storage edits and new checks until you verify cleanup. If the dashboard can confirm there is no pending warning but cannot save a new one, use a read-only check instead.</p>
+<p>If a check is interrupted, open <strong>Diagnostics</strong> and note the <strong>Configuration revision</strong>, <strong>Original source</strong> and <strong>Original destination</strong> if shown. When the configuration still matches, verify the displayed locations on the controller. If the paths are missing or the configuration has changed, <strong>do not substitute the current paths</strong>.</p>
+<p>The revision identifies the whole configuration. It is not a checksum of <code>storage.json</code>. Another save can replace <code>storage.previous.json</code>. Use a private copy only if a record from the time of the check ties that exact copy to the displayed revision, or independently confirms both original location IDs, controller paths and mounts. Sort the copy's locations by ID and count from 1. Verify that the two numbered entries match the recorded pair, in order, on the original mounts.</p>
+<p>If no copy can be verified, preserve the warning and any evidence. Ask the controller operator to find the original snapshot or mount records. Do not delete files or acknowledge cleanup on a guess. A restart can release a worker reservation, but it cannot identify the original directories or prove cleanup.</p>
+<p>Wait for the worker to exit. Inspect the two selected directories on the original mounts for matching <code>.dumb-check-&lt;32hex&gt;0</code> and <code>.dumb-check-&lt;32hex&gt;1</code> directories. Identify only the temporary <code>marker</code>, <code>probe-hard</code> and <code>probe-soft</code> entries that belong to that check. Never follow replacement links or delete recursively. If you cannot establish ownership, stop and investigate locally.</p>
 <p>For manual cleanup, confirm that all previous check workers have exited. Remove only identified test entries and their empty scratch directories. <strong>Sync both selected parent directories successfully</strong>, even if no remnants were visible. Use the <a href="../remote-agents/#recover-an-interrupted-storage-probe">two-directory sync example</a> with the controller's actual roots. On failure preserve the evidence, leave the warning in place and resolve the storage problem before another check. These controller diagnostics do not use an agent receipt.</p>
 <p>After verifying cleanup, select <strong>I verified cleanup on the controller</strong> and <strong>Acknowledge cleanup</strong> if prompted. This clears a warning in the current dashboard tab only. It does not remove files, stop workers or prove cleanup on another host.</p>
+<p>A timed-out check may still be waiting on the filesystem. While the worker is running, DUMB can refuse another check, an InfiniDysk migration or an installation backup. After confirming the worker has exited and verifying cleanup, run an authorized <strong>read-only</strong> check to clear any remaining reservation. If that is not possible, check for active work before arranging a safe controller restart. Acknowledging the dashboard warning does not release the worker.</p>
 <h2 id="recover-a-previous-document">Recover a previous document<a class="headerlink" href="#recover-a-previous-document" title="Permanent link">&para;</a></h2>
 <p>A save retains the prior document as <code>access.previous.json</code> or <code>storage.previous.json</code> in the private directory. The first storage save records an empty inventory if none existed. This is a single previous copy, not a history or a backup of credentials.</p>
 <p>If a save is interrupted, an <code>access.pending.json</code> or <code>storage.pending.json</code> file may hold the document that was active just before the attempted change. Another dashboard save of that document is blocked while its pending file remains.</p>
+<p>While <code>storage.pending.json</code> remains, DUMB also blocks connection edits, disconnects and mapping previews or changes. The previous storage document may still need those connections. You can inspect saved connections and view the active mapping options, but those options do not tell you which document to restore.</p>
 <ol>
 <li>Stop the controller and preserve the active, previous and pending files privately. Do not assume which generation is current from the error alone.</li>
-<li>Compare all available copies with the approved change. If the old document is still active, keep the existing previous copy. If the new document is active, the matching pending predecessor is the rollback copy. Verify the identities, paths and grants before choosing which version to keep.</li>
+<li>Compare all available copies with the approved change. If the old document is still active, keep the existing previous copy. If the new document is active, the matching pending predecessor is the rollback copy. It may be identical to the previous copy if the interruption occurred just before DUMB cleared the pending file. Verify the identities, paths and grants before choosing which version to keep.</li>
 <li>Restore the reviewed active and previous documents as controller-owned, mode-<code>0600</code> regular files. Move the pending file out of the active directory only after accounting for both versions. Do not restore an entire credential directory to recover permissions.</li>
 <li>Start DUMB and confirm that the intended administrator can sign in, review current grants and load the declarations. If any generation is uncertain, keep the files intact for local review.</li>
 </ol>
@@ -6772,11 +6778,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.53</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.53">Release notes</a>
+              <span>Documentation release 1.27.54</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.54">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;ae2925e93432d2b3b0811a9124c00e718c75ea01" title="Documentation source commit ae2925e93432d2b3b0811a9124c00e718c75ea01">Source ae2925e9</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a09d68c512468d4aa65db7930e48527808dd4cd" title="Documentation source commit 2a09d68c512468d4aa65db7930e48527808dd4cd">Source 2a09d68c</a>
             
             
           </div>

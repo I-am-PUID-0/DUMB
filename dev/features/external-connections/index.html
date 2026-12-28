@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.53">
+    <meta name="dumb-docs-package-version" content="1.27.54">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="ae2925e93432d2b3b0811a9124c00e718c75ea01">
-    <meta name="dumb-docs-release-tag" content="1.27.53">
+    <meta name="dumb-docs-build-commit" content="2a09d68c512468d4aa65db7930e48527808dd4cd">
+    <meta name="dumb-docs-release-tag" content="1.27.54">
   
 
     
@@ -1913,6 +1913,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Prepare private storage
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#if-a-connection-change-was-interrupted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If a connection change was interrupted
       </span>
     </span>
   </a>
@@ -6565,6 +6576,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#if-a-connection-change-was-interrupted" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        If a connection change was interrupted
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#if-a-connection-fails" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6841,6 +6863,7 @@
 <li>Reload the list, run <strong>Test saved connection</strong> and review any storage views you removed. The saved ID stays the same, but a successful edit changes the revision. Do not reuse a previous approval or storage revision.</li>
 </ol>
 <p>This updates the copy DUMB uses. It does not change a password or issue a new token in the remote application. If a save is interrupted, reload and <a href="#if-a-connection-fails">check the outcome</a> before attempting another change.</p>
+<p><strong>If the saved credential is missing or an interrupted edit left it out of sync</strong>, use <strong>Change address or trust settings</strong>, even when the server has not moved. Re-enter the verified address without any embedded key, confirm the display name and both trust settings, and supply a fresh credential. <strong>Replace credentials</strong> alone cannot verify an address when the previous key is unverified. A connection already retired by disconnect cannot be repaired this way.</p>
 <h2 id="back-up-or-adopt-connection-definitions">Back up or adopt connection definitions<a class="headerlink" href="#back-up-or-adopt-connection-definitions" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Backup and recovery</strong> in the external connections dialog. This is separate from <a href="../installation-backups/">installation backups</a>. A definition contains the app type, display name, address and private network and TLS choices. It does <strong>not</strong> include credentials, grants, IDs, revisions, storage mappings, media or remote application data.</p>
 <ul>
@@ -6849,9 +6872,15 @@
 <li><strong>Adopt from setup:</strong> enter the 32-character lowercase hexadecimal <strong>Setup plan ID</strong>, not the run ID, then choose <strong>Preview definitions</strong>. Only the specified retained plan is read. Nothing is scanned, and saved setup credentials and selections are not copied or changed.</li>
 </ul>
 <p>Previews can reveal private addresses. Verify the source of the file or plan before using it. Neither preview contacts a server or enrolls a connection. Choose <strong>Use definition</strong> for one entry, verify the address and trust settings again, supply fresh credentials, then choose <strong>Test connection</strong> and <strong>Confirm connection</strong>. Repeat for other entries only if needed. An existing connection is not overwritten; <a href="#test-or-update-a-saved-connection">edit it instead</a>.</p>
-<p><strong>If only some setup entries appear:</strong> a plan can contain both eligible and unsupported external Arr entries. <strong>Setup entries unavailable on this controller</strong> counts entries that this controller cannot offer. The other eligible definitions remain available. <strong>No eligible definitions found</strong> means there is nothing to select; it does not mean the original entries were deleted. Check the plan ID, app support and saved addresses. A blank display name falls back to the setup entry ID. Check the address rather than relying on a shortened name.</p>
-<p><strong>If the whole preview fails:</strong> check for duplicate destinations or sensitive information in the original labels and addresses. DUMB can reject the complete review rather than return unsafe details. An encrypted archive is checked as a whole, not filtered like a mixed setup plan. Keep the original file intact, verify its passphrase and use a controller that supports the exported applications. Do not publish the file or paste its contents into a support report.</p>
+<p><strong>If only some setup entries appear:</strong> a plan can contain both eligible and unsupported external Arr entries. <strong>Setup entries unavailable on this controller</strong> counts entries that this controller cannot offer. The other eligible definitions remain available. <strong>No eligible definitions found</strong> means there is nothing to select; it does not mean the original entries were deleted. Check the plan ID, app support and saved addresses. DUMB skips incomplete or redacted entries. If entries point to the same destination, DUMB skips all of them rather than picking one. A blank display name or one containing the server address falls back to the setup entry ID. Check the address rather than relying on a shortened name.</p>
+<p><strong>If the whole preview fails:</strong> check for sensitive information in the original labels and addresses. DUMB can reject the complete review rather than return unsafe details. An encrypted archive is checked as a whole, not filtered like a mixed setup plan. Keep the original file intact, verify its passphrase and use a controller that supports the exported applications. Do not publish the file or paste its contents into a support report.</p>
+<p><strong>If setup was edited:</strong> wait until any save finishes, then preview again. DUMB compares the retained connection details with the plan you selected. If an address or trust setting has changed since that plan was created, use a new plan containing the intended settings or enter the connection manually. Do not edit saved setup files to make them match.</p>
+<p><strong>If export is refused:</strong> DUMB checks the saved connection names and addresses against the credentials it holds. A missing or retired credential, or a credential embedded in a name or proxy path, can block the entire export. Review the affected connections privately. Replace or recover missing credentials and use a clean base address and display name. If a secret was exposed, rotate it in the application and update its other clients. Never put credentials in a URL.</p>
+<p>A common qBittorrent username can also match an unrelated display name or part of an address. Choose a distinct name and a verified address that does not contain the login. Do not change the destination just to bypass the check.</p>
+<p>After recovering a missing or out-of-sync credential, DUMB cannot check the other definitions against the lost credential. Export stays blocked until you <a href="#test-or-update-a-saved-connection">review each remaining connection</a> using <strong>Change address or trust settings</strong>. Check the name, enter a clean full address, confirm both trust choices and supply fresh credentials. A rename or key-only change does not complete this review.</p>
+<p>Older plans without a verified credential history cannot be adopted, even if the saved addresses look correct. A plan that exposed a key in its metadata can remain ineligible after the key changes. Adoption also requires the private setup filesystem to preserve user extended attributes. If a restore, an older controller or the filesystem loses that evidence, use a new plan on supported storage or enter the connection manually. Setup itself can still run. Do not add attributes by hand or restore old credentials to bypass the check.</p>
 <h2 id="before-switching-to-an-older-controller">Before switching to an older controller<a class="headerlink" href="#before-switching-to-an-older-controller" title="Permanent link">&para;</a></h2>
+<p>Finish any interrupted disconnect on the compatible controller first. Older versions cannot verify the record of which other connections were checked during retirement. A downgrade is not a way to clear a pending export review.</p>
 <p>Controllers with expanded application support keep Radarr and Sonarr records in <code>registry/external-instances.json</code> and additional families in <code>registry/external-applications.json</code> under the <a href="#prepare-private-storage">private connection directory</a>. Older controllers cannot manage the additional records. An empty or shorter list on an old version does not mean those credentials were retired.</p>
 <ol>
 <li>While the compatible controller is running, <a href="#back-up-or-adopt-connection-definitions">export encrypted definitions</a> and keep the passphrase separately. Record any storage references you need to recreate. The export does not include credentials or grants.</li>
@@ -6880,6 +6909,8 @@
 </ol>
 <p>Remote path mappings apply by <strong>host</strong>, not by client ID or port. DUMB refuses ambiguous shared hosts, disabled or mismatched clients and conflicting overlapping paths rather than replacing a mapping. If the request fails after submission or the result is uncertain, check the native mapping before deciding whether another preview is needed. Do not retry automatically.</p>
 <h2 id="disconnect-without-deleting-the-remote-service">Disconnect without deleting the remote service<a class="headerlink" href="#disconnect-without-deleting-the-remote-service" title="Permanent link">&para;</a></h2>
+<p>DUMB can block disconnect or credential rotation if another saved name or address contains the credential being retired. Review the other definitions privately and correct the affected name or address first. Do not delete private key files to work around the check. If a credential was exposed, rotate it in the remote application and update its clients.</p>
+<p>If two definitions contain each other's credentials, use <strong>Change address or trust settings</strong> to correct one connection, then the other. Remove the exposed text completely from both names and addresses. Confirm each change separately. Export remains blocked between changes. If saving a clean replacement was interrupted, check private storage and confirm a fresh full review. Do not remove the review markers manually.</p>
 <p>If a storage declaration references this connection, disconnect is blocked. An unreadable or invalid declaration must also be corrected before DUMB can check for references. Check the affected workflow, remove only that connection's references from <code>storage.json</code> and reload the list. Removing a declaration does <strong>not</strong> delete the native mapping. Review any mapping you no longer need directly in Radarr or Sonarr.</p>
 <p>Under <strong>Saved connections</strong>, check the application, display name and short ID. Choose <strong>Disconnect</strong>, then <strong>Confirm disconnect</strong>. Check that the selected entry disappears. A different entry with the same name is a different connection.</p>
 <p>DUMB forgets its active local key and removes the connection. It does not uninstall the remote app, delete media, change setup history, invalidate the API key on the remote server or rewrite historical backups. If the key was exposed, rotate it in the remote application and update its other clients separately.</p>
@@ -6954,13 +6985,30 @@
 <a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span>/var/lib/dumb-external-connections/storage.json
 </code></pre></div>
 <p>For the access policy, use <code>access.next</code> and <code>access.json</code> instead. On Docker, lock the actual bind-mounted directory, not a copy. The command waits for other operations using the same lock. If you cannot take that lock, stop DUMB before replacing the file. Reload connections and start a new review after any change.</p>
+<h2 id="if-a-connection-change-was-interrupted">If a connection change was interrupted<a class="headerlink" href="#if-a-connection-change-was-interrupted" title="Permanent link">&para;</a></h2>
+<p>Signing in again or refreshing a session can close the dialog while DUMB is saving a change. If you see <strong>An earlier connection change may have been applied</strong>, do not repeat it yet. The warning does not store the account, server, credential or action.</p>
+<ul>
+<li><strong>Connect:</strong> reload <strong>Saved connections</strong> and compare the IDs with your list from before the change. Names can repeat, and a lost confirmation may leave you without the new ID. The list does not show addresses. If the result is unclear, privately <a href="#back-up-or-adopt-connection-definitions">export the current definitions and preview that archive</a>. Check for the intended application and full address without choosing <strong>Use definition</strong>. The archive shows destinations, not IDs. If you cannot verify whether the destination is already saved, ask the controller operator to check before connecting again.</li>
+<li><strong>Address or trust change:</strong> neither the saved list nor the edit form shows the current address and trust settings. Verify the intended destination independently. Start a fresh edit, choose <strong>Change address or trust settings</strong>, enter the full address and both trust choices, and supply a fresh credential. Confirm the review and wait for a successful save before acknowledging the warning.</li>
+<li><strong>Credential rotation:</strong> <strong>Test saved connection</strong> checks whether the saved credential works. If both credentials are valid, a successful test cannot tell you which one DUMB saved. Keep the old credential valid while you reconcile the change. If needed, start a fresh edit with <strong>Replace credentials</strong>, supply the intended credential, confirm the review and wait for a successful save. If DUMB requires the full destination, follow the <a href="#test-or-update-a-saved-connection">saved connection recovery steps</a>. Test again before retiring the old credential, and check whether other clients still use it.</li>
+<li><strong>Disconnect:</strong> check whether the original entry disappeared. If it remains, its key may already be retired. A failed test or a dashboard message about a busy connection or storage dependency does not identify the cause. Before retrying, ask the controller operator to <a href="#if-a-connection-fails">verify the interrupted disconnect</a>.</li>
+<li><strong>Path mapping:</strong> check the mapping in the external application itself. Reloading the connection list cannot confirm a remote write.</li>
+<li><strong>Administration:</strong> reload the grants or storage declarations. If a save is still blocked, follow <a href="../external-administration/#recover-a-previous-document">document recovery</a>.</li>
+</ul>
+<p>Choose <strong>Acknowledge connection check</strong> only after verification. This clears the warning in the current tab. It does not finish, repeat or undo the change.</p>
 <h2 id="if-a-connection-fails">If a connection fails<a class="headerlink" href="#if-a-connection-fails" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Button missing:</strong> check the backend version and the installed dashboard under <strong>Tools → Updates</strong>. A saved <a href="../../services/dumb/dumb-frontend/#frontend-pin">frontend source selection</a> can keep an older dashboard after a Docker image or native controller update. Both components must support external connections.</li>
 <li><strong>Sign-in or permission error:</strong> sign in again, then check that DUMB authentication is enabled and that the correct account has the required permission.</li>
 <li><strong>Test failed:</strong> check the address from DUMB's network, certificate, API key, application type and base path. Do not share the key or a full request body in support reports.</li>
 <li><strong>Duplicate or changed connection:</strong> select <strong>Reload connections</strong> and review the current entries. A different name does not make the same destination a new server.</li>
-<li><strong>Storage error or uncertain result:</strong> check the mount, policy and ownership, then reload. A listed entry is not proof that its key is still active. If disconnection stopped after key retirement, verify the same connection and confirm disconnect again. Never restore an old key to undo a partial operation. If the state is unclear, stop and reconcile it before registering another connection.</li>
+<li><strong>Storage error or uncertain result:</strong> check the mount, policy and ownership, then reload. A listed entry is not proof that its key is still active.</li>
+<li><strong>Interrupted disconnect:</strong> pause other connection edits. The dashboard uses the same message for several conflicts. Do not disconnect other entries based on that message. Ask the controller operator to check the original request's HTTP 409 response detail privately, if available, and verify the affected entry and dependencies before deciding whether to retry. Do not replay a disconnect just to get the response.<ul>
+<li>If the controller confirms that other connections changed, restore their previously checked, credential-free names and addresses or arrange to disconnect only the new or changed entries.</li>
+<li>If the controller explicitly reports that no checks were saved, ask the operator to distinguish active connections from interrupted retirements. DUMB can recognize another fully retired key for the exact saved revision. An active or unverified entry still blocks the retry. Verify private storage first. If disconnecting other entries is necessary, plan for lost local credentials, dependencies and re-enrollment before approving any removal.</li>
+<li>If the cause is unclear, keep the records intact and investigate with the operator. Never restore an old key or delete records by hand.</li>
+</ul>
+</li>
 </ul>
 <p>For clients, see the <a href="../../api/process/#external-connections">external connections API</a>.</p>
 
@@ -7044,11 +7092,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.53</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.53">Release notes</a>
+              <span>Documentation release 1.27.54</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.54">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;ae2925e93432d2b3b0811a9124c00e718c75ea01" title="Documentation source commit ae2925e93432d2b3b0811a9124c00e718c75ea01">Source ae2925e9</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;2a09d68c512468d4aa65db7930e48527808dd4cd" title="Documentation source commit 2a09d68c512468d4aa65db7930e48527808dd4cd">Source 2a09d68c</a>
             
             
           </div>
