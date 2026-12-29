@@ -11,6 +11,7 @@ from utils.dependencies import (
     resolve_path,
     get_optional_current_user,
 )
+from utils.altmount_yaml import altmount_yaml_parser
 from utils.config_loader import CONFIG_MANAGER, find_service_config
 from utils.security_audit import annotate
 from utils.config_write_lock import CONFIGURATION_WRITE_LOCK
@@ -283,8 +284,11 @@ def _preserve_redacted_media_protection_secrets(
     return safe_updates
 
 
-def load_config_file(config_path):
-    yaml = YAML(typ="safe")
+def _service_yaml_reader(service_key):
+    return altmount_yaml_parser() if service_key == "altmount" else YAML(typ="safe")
+
+
+def load_config_file(config_path, *, service_key=None):
     raw_config = None
     config_data = None
     config_format = None
@@ -296,7 +300,7 @@ def load_config_file(config_path):
             config_format = "json"
         elif config_path.suffix in [".yaml", ".yml"]:
             raw_config = read_config(config_path).decode("utf-8")
-            config_data = yaml.load(raw_config)
+            config_data = _service_yaml_reader(service_key).load(raw_config)
             config_format = "yaml"
         elif config_path.suffix in [".conf", ".config"]:
             if "postgresql" in config_path.name.lower():
@@ -330,9 +334,10 @@ def load_config_file(config_path):
     return raw_config, config_data, config_format
 
 
-def save_config_file(config_path, config_data, config_format, updates=None):
+def save_config_file(
+    config_path, config_data, config_format, updates=None, *, service_key=None
+):
     yaml = YAML(typ="rt")
-    safe_yaml = YAML(typ="safe")
     try:
         if updates and config_format == "xml" and isinstance(updates, str):
             try:
@@ -371,7 +376,7 @@ def save_config_file(config_path, config_data, config_format, updates=None):
                     config_data.update(updates)
             elif isinstance(updates, str):
                 if config_format == "yaml":
-                    updates_dict = safe_yaml.load(updates)
+                    updates_dict = _service_yaml_reader(service_key).load(updates)
                     config_data.update(updates_dict)
                 elif config_format == "json":
                     updates_dict = json.loads(updates)
@@ -1331,8 +1336,8 @@ def handle_service_config(
     if not config_path.exists():
         raise HTTPException(status_code=404, detail="Config file not found.")
 
+    config_key = str(service_path or "").split(".", 1)[0].strip().lower()
     if updates:
-        config_key = str(service_path or "").split(".", 1)[0].strip().lower()
         guarded_service = config_key in {"infinidysk", "postgres"}
         with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
             namespace_blocked = infinidysk_namespace_migration_active()
@@ -1350,10 +1355,18 @@ def handle_service_config(
                         "database migration."
                     ),
                 )
-            raw_config, config_data, config_format = load_config_file(config_path)
+            raw_config, config_data, config_format = load_config_file(
+                config_path, service_key=config_key
+            )
             before_service_file = copy.deepcopy(config_data)
             try:
-                save_config_file(config_path, config_data, config_format, updates)
+                save_config_file(
+                    config_path,
+                    config_data,
+                    config_format,
+                    updates,
+                    service_key=config_key,
+                )
             except HTTPException:
                 logger.error("Failed to validate service config update.")
                 raise
@@ -1365,7 +1378,9 @@ def handle_service_config(
 
         logger.info(f"Config for {service_name} updated successfully.")
         try:
-            _, after_service_file, _ = load_config_file(config_path)
+            _, after_service_file, _ = load_config_file(
+                config_path, service_key=config_key
+            )
         except Exception:
             after_service_file = config_data
         record_config_change(
@@ -1382,7 +1397,9 @@ def handle_service_config(
             "service_path": service_path,
         }
 
-    raw_config, config_data, config_format = load_config_file(config_path)
+    raw_config, config_data, config_format = load_config_file(
+        config_path, service_key=config_key
+    )
     logger.info(f"Config for {service_name} retrieved successfully.")
     return {
         "service": service_name,

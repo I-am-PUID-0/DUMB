@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from utils.altmount_yaml import load_altmount_yaml, repair_provider_times
 from utils.config_loader import CONFIG_MANAGER
 from utils.integration_result import (
     ActionResult,
@@ -135,7 +136,7 @@ def _load_yaml(path: str) -> dict[str, Any]:
     if not os.path.isfile(path):
         return {}
     with open(path, "r", encoding="utf-8") as handle:
-        loaded = yaml.safe_load(handle) or {}
+        loaded = load_altmount_yaml(handle) or {}
     return loaded if isinstance(loaded, dict) else {}
 
 
@@ -626,7 +627,7 @@ def sync_altmount_managed_config(config: dict) -> None:
         logger.warning("Could not read AltMount config for managed sync: %s", exc)
         return
 
-    changed = False
+    changed = repair_provider_times(data)
     mount_path = config.get("mount_path") or "/mnt/debrid/altmount"
     if data.get("mount_path") != mount_path:
         data["mount_path"] = mount_path
