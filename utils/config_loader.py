@@ -285,6 +285,10 @@ class ConfigManager:
                     frontend.get("branch_enabled")
                     or frontend.get("release_version_enabled")
                     or any(
+                        key in frontend and frontend[key] != defaults.get(key)
+                        for key in ("config_dir", "command")
+                    )
+                    or any(
                         key in frontend
                         and str(frontend[key]).strip().casefold()
                         != str(defaults.get(key)).strip().casefold()

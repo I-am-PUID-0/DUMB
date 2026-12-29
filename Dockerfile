@@ -499,7 +499,8 @@ COPY . /./
 # A dev build derives this once from its stable baseline and requested source.
 # The SDK and its dependencies are not installed in the runtime image.
 RUN if [ -n "$DUMB_API_VERSION" ]; then \
-      python3 /scripts/sync_dev_version.py --root / --stamp-image --version "$DUMB_API_VERSION"; \
+      python3 /scripts/sync_dev_version.py --root / --stamp-image --version "$DUMB_API_VERSION" && \
+      PYTHONPATH=/ python3 -B /scripts/resolve_frontend_build.py --stamp-dev-image; \
     fi
 
 # Stamp only fresh image programs, never a persistent/runtime override tree.
