@@ -64,6 +64,7 @@ _PUBLIC_JOB = {
     "operation",
     "cleanup_required",
     "rollback_unavailable_reason",
+    "external_cutover",
     "preview_id",
     "cancel_requested",
 }
@@ -391,6 +392,7 @@ class InfiniDyskV2PostgresManager:
         self.clock = clock
         self._lock = threading.RLock()
         self._previews = {}
+        self._cutover_protection = None
         self._thread = None
         self._worker_job_id = None
         self._start_cancel = threading.Event()
@@ -657,7 +659,14 @@ class InfiniDyskV2PostgresManager:
             )
             self._save(job)
             return job
-        job.pop("native_transfer_mismatch", None)
+        if backend in {"postgres", "postgresql"} and not migration:
+            from utils.infinidysk_v2_postgres_recovery import reconcile_external
+
+            if reconcile_external(self, job, native):
+                return job
+        # A vanished transfer cannot clear a previously observed mismatch.
+        if migration:
+            job.pop("native_transfer_mismatch", None)
         if job.get("native_admission_attempted") is True and not job.get(
             "native_admission_confirmed"
         ):
@@ -864,6 +873,8 @@ class InfiniDyskV2PostgresManager:
                 and bool(
                     job
                     and job.get("status") == "syncing"
+                    and native.get("backend") == "sqlite"
+                    and (native.get("migration") or {}).get("state") == "syncing"
                     and not (native.get("migration") or {}).get("error")
                 ),
                 "cancel": ready
@@ -891,6 +902,11 @@ class InfiniDyskV2PostgresManager:
             return {
                 "protocol": 1,
                 "provider": native.get("backend"),
+                "protection": (
+                    self._cutover_protection.status(job)
+                    if actions["cutover"] and self._cutover_protection
+                    else None
+                ),
                 "job": self._public(job),
                 "ready": ready,
                 "blockers": blockers,
@@ -1437,24 +1453,31 @@ class InfiniDyskV2PostgresManager:
             )
         return job
 
+    def _require_syncing(self, job):
+        native = self._native()
+        self._require_native_target(job, native)
+        if (
+            native.get("backend") != "sqlite"
+            or native.get("env_managed")
+            or native["migration"].get("state") != "syncing"
+            or native["migration"].get("error")
+        ):
+            raise NativePostgresError("The transfer is no longer ready to switch.")
+
     def cutover(self, request):
         with self._lock:
             job = self._action_job(request, "cutover")
-            self._require_native_target(job, self._native())
-            manager = getattr(self.process_handler, "media_protection_manager", None)
-            protection = (
-                manager.begin_planned(
-                    self._service().get("process_name", "InfiniDysk"),
-                    "native_postgres",
-                    "safe",
-                )
-                if manager
-                else None
+            from utils.infinidysk_v2_protection import CutoverProtection
+
+            self._require_syncing(job)
+            if self._cutover_protection is None:
+                self._cutover_protection = CutoverProtection()
+            protection = self._cutover_protection.begin(
+                getattr(self.process_handler, "media_protection_manager", None),
+                self._service().get("process_name", "InfiniDysk"),
+                job,
+                request,
             )
-            if protection and protection.get("status") == "deferred":
-                raise NativePostgresError(
-                    "Library protection deferred PostgreSQL cutover."
-                )
             if protection and protection.get("token"):
                 job["protection_token_private"] = protection["token"]
             try:
@@ -1464,7 +1487,7 @@ class InfiniDyskV2PostgresManager:
                     message="Native cutover is draining and restarting the application.",
                 )
                 self._save(job)
-                self._require_native_target(job, self._native())
+                self._require_syncing(job)
                 result = self._native("POST", "/api/v1/database/cutover")
                 job["native_started_ms"] = result.get("started_ms")
                 self._save(job)
