@@ -3218,7 +3218,9 @@ class InstallationBackupManager:
 
     def _verify_retained(self, job):
         plan = job.get("plan") or {}
-        if plan.get("runtimes"):
+        # An empty map still proves no programs were on the root overlay.
+        # Losing a dedicated program mount must not silently change that.
+        if "runtimes" in plan:
             verify_runtimes(plan, self._workspace("restore-preview"))
         verify_aliases(self.config, plan)
 

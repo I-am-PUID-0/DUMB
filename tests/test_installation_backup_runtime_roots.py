@@ -269,6 +269,32 @@ class OverlayProgramRestoreTests(unittest.TestCase):
         )
         self.assertTrue(self.manager.has_blocking_job())
 
+    def test_lost_program_mount_during_shutdown_cannot_resume_image_writers(self):
+        self.mount["path"] = str(self.root)
+        request = self.restore_request(self.reference)
+        plan = self.manager._previews[request["preview_token"]]["plan"]
+        self.assertEqual(plan["runtimes"], {})
+        quiesce = self.manager._quiesce
+
+        def lose_mount(identifier):
+            quiesce(identifier)
+            self.mount["path"] = "/"
+
+        with patch.object(self.manager, "_quiesce", side_effect=lose_mount):
+            job = self.restore(request)
+        self.assertFalse(job.get("mutated"))
+        self.assertEqual(job["status"], "recovery_required")
+        self.assertEqual(self.handler.events, [("stop", "App")])
+        with self.assertRaises(InstallationBackupError):
+            self.manager.rollback(
+                job["job_id"], {"confirmation": job["rollback_confirmation_text"]}
+            )
+        self.assertTrue(self.manager.has_blocking_job())
+        self.assertEqual(self.marker.read_bytes(), b"current")
+        self.mount["path"] = str(self.root)
+        self.rollback(job)
+        self.assertEqual(self.handler.events, [("stop", "App")])
+
     def test_overlay_bind_override_is_not_an_image_root(self):
         self.mount["path"] = str(self.root)
         request = self.restore_request(self.reference)
