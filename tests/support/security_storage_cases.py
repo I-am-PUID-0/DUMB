@@ -478,6 +478,7 @@ class StorageTests(unittest.TestCase):
             )
         state = m.overview()["health"]["storage"]
         self.assertEqual(state["last_pressure"], expected)
+        self.assertEqual(self.store.evicted, expected["evicted"])
         self.assertGreater(expected["evicted"], 0)
         self.assertGreater(expected["before_bytes"], 10 * MIB)
         self.assertLessEqual(expected["after_bytes"], 9 * MIB)
