@@ -414,6 +414,9 @@ MAX_GRANTS = 16384
 class AgentServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     """One private listener, at most four handshakes and one host action."""
 
+    # Rebind the paired endpoint after a TLS session leaves TIME_WAIT
+    # sockets. Do not enable SO_REUSEPORT: only one listener may own it.
+    allow_reuse_address = True
     daemon_threads = True
     request_queue_size = 4
 
