@@ -50,7 +50,13 @@ def _servers(raw):
                 if not inside:
                     continue
                 name = header[2:-2].strip()
-                if not name or name in sections or len(sections) >= 64:
+                if (
+                    not name
+                    or '"' in name
+                    or "'" in name
+                    or name in sections
+                    or len(sections) >= 64
+                ):
                     raise ValueError
                 current = sections[name] = {}
             else:
@@ -71,7 +77,9 @@ def _servers(raw):
             continue
         key, separator, value = line.partition("=")
         key = key.strip()
-        if not separator or current is None:
+        if not separator or current is None or not re.fullmatch(r"[A-Za-z0-9_]+", key):
+            raise ValueError
+        if key.lower() in _FIELDS and key not in _FIELDS:
             raise ValueError
         if key in _FIELDS:
             if key in current:
