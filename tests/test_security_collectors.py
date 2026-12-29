@@ -222,7 +222,23 @@ class Processes(unittest.TestCase):
         inv = self.inventory()
         inv.scan(False, {})
         self.assertEqual(inv.rows[3]["rule"], "unknown-process")
-        self.assertIn("without a matching", inv.rows[3]["context"])
+        self.assertIn("no verified service", inv.rows[3]["context"])
+
+    def test_partial_controller_child_does_not_claim_a_missing_receipt(self):
+        path = self.process(3, 2, "python")
+        for name in ("exe", "status"):
+            with self.subTest(missing=name):
+                original = path / name
+                saved = path / "saved"
+                original.rename(saved)
+                try:
+                    inv = self.inventory()
+                    inv.scan(False, {})
+                    self.assertEqual(inv.rows[3]["rule"], "unknown-process")
+                    self.assertIn("unavailable", inv.rows[3]["context"])
+                    self.assertNotIn("no verified service", inv.rows[3]["context"])
+                finally:
+                    saved.rename(original)
 
     def test_diagnostic_evidence_does_not_exempt_sockets_or_files(self):
         from utils import security_diagnostics as diagnostics

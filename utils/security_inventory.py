@@ -406,7 +406,10 @@ class Inventory:
             )
         elif ownership == "unrecognized":
             if parent == self.pid:
-                reason = "Controller child without a matching managed service or diagnostic receipt."
+                if uid is None or gid is None or not path or deleted:
+                    reason = "Controller child: identity or executable unavailable; diagnostic attribution could not be verified."
+                else:
+                    reason = "Controller child: no verified service or active diagnostic match."
             elif not parent or parent not in self.stats:
                 reason = "Parent not visible. An external launch or maintenance task cannot be verified."
             else:
