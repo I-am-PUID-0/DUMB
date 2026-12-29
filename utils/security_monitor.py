@@ -7,7 +7,7 @@ import os
 from threading import Event, Lock, RLock, Thread
 import time
 
-from utils import security_registration, security_storage
+from utils import security_probe_context, security_registration, security_storage
 from utils.security_audit import audit_row
 from uuid import uuid4
 from utils.security_bursts import burst_events
@@ -504,6 +504,12 @@ class Monitor:
             if due:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
                 config["_lxc_guest"] = guest
+                if "network" in due:
+                    config["_security_provider_dns"] = bool(
+                        policy.provider_dns
+                        and network_sample
+                        and started < network_sample[1]
+                    )
                 result = self.collector.collect(due, config, managed, previous)
                 # A missing socket in a partial baseline is not evidence of
                 # an idle service. Re-establish coverage before measuring growth.
@@ -570,6 +576,20 @@ class Monitor:
                                     "INSERT OR REPLACE INTO metadata VALUES(?,?)",
                                     (section, json.dumps(rows)),
                                 )
+                if (
+                    "network" in due
+                    and policy.network_sec
+                    and complete.get("network")
+                    and network_sample
+                ):
+                    security_probe_context.reconcile(
+                        db,
+                        self.inventory.get("network", ()),
+                        result.get("network", ()),
+                        network_sample,
+                        now,
+                        time.monotonic(),
+                    )
                 registrations = self.registrations
                 if "network" in due and registrations:
                     registrations = security_registration.network_tick(

@@ -1,4 +1,4 @@
-"""Local SABnzbd pool context, not a provider lookup or proof of TLS."""
+"""SABnzbd pool evidence, never proof of provider identity or TLS."""
 
 from collections import Counter
 import ipaddress
@@ -8,6 +8,7 @@ import re
 import stat
 
 from utils.security_inventory import service_label
+from utils.security_pool import compare_answers, run_reader
 from utils.security_listeners import valid_port
 from utils.security_targets import _excluded_mounts, mapping_for, verified_target
 
@@ -105,7 +106,7 @@ def _servers(raw):
             peer = str(ipaddress.ip_address(host)), port
         except ValueError:
             # Include limits as context, never turn a hostname into an exemption.
-            unresolved.append((port, limit))
+            unresolved.append((host, port, limit))
             continue
         if peer in capacity:
             raise ValueError
@@ -205,7 +206,7 @@ def explain(config, rows, public, complete):
     ):
         return False, "Not all public sockets match the managed SABnzbd outbound pool."
     limits, unresolved, trusted = _limits(config, app)
-    total = sum(limits.values()) + sum(limit for _, limit in unresolved)
+    total = sum(limits.values()) + sum(limit for _, _, limit in unresolved)
     context = f"SABnzbd: {len(public)} observed sockets; {total} configured TLS connections maximum."
     actual = Counter(
         (str(ipaddress.ip_address(r["endpoint"])), r["port"]) for r in public
@@ -213,7 +214,18 @@ def explain(config, rows, public, complete):
     if not trusted:
         context += " Settings permissions do not establish trust."
     if unresolved:
-        if len(actual) == 1 and (owner["port"], len(public)) in unresolved:
+        if trusted and config.get("_security_provider_dns") is True:
+            answers = run_reader(config, {"names": [name for name, _, _ in unresolved]})
+            pools = [(ip, port, limit, None) for (ip, port), limit in limits.items()]
+            pools.extend(
+                (addresses, port, limit, None)
+                for addresses, (_, port, limit) in zip(answers, unresolved, strict=True)
+            )
+            return False, context + " " + compare_answers(pools, actual, exact=False)
+        if len(actual) == 1 and any(
+            (owner["port"], len(public)) == (port, limit)
+            for _, port, limit in unresolved
+        ):
             context += " The count equals one server limit on this port."
         return False, context + " Provider hostnames are not resolved by Security."
     if not trusted:

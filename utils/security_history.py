@@ -258,18 +258,36 @@ class History:
                 and "revision" in meta
                 and meta.get("lxc_guest_revision") == self.revision
             )
-            return policy.model_copy(update={"lxc_guest": consent}), self.identity
+            provider_dns = bool(
+                policy.enabled
+                and policy.network_sec
+                and "revision" in meta
+                and meta.get("provider_dns_revision") == self.revision
+            )
+            return (
+                policy.model_copy(
+                    update={"lxc_guest": consent, "provider_dns": provider_dns}
+                ),
+                self.identity,
+            )
 
     @staticmethod
     def save_policy(db, policy, revision):
         security_storage.reset(db)
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
-        # controller cannot silently re-enable guest scope on the next upgrade.
+        # controller cannot silently opt back into guest scope or DNS lookups.
         db.execute(
             "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-            (policy.model_dump_json(exclude={"lxc_guest"}),),
+            (policy.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
         )
+        if policy.provider_dns:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('provider_dns_revision',?)",
+                (revision,),
+            )
+        else:
+            db.execute("DELETE FROM metadata WHERE key='provider_dns_revision'")
         if policy.lxc_guest:
             db.execute(
                 "INSERT OR REPLACE INTO metadata VALUES('lxc_guest_revision',?)",

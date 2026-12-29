@@ -313,7 +313,37 @@ class Processes(unittest.TestCase):
         inv.scan(False, {})
         self.assertEqual(inv.rows[3]["rule"], "unknown-process")
         self.assertIn("Parent not visible", inv.rows[3]["context"])
+        self.assertEqual(inv.rows[3]["launch_origin"], "external_candidate")
         self.assertNotIn("do-not-read-this", json.dumps(inv.rows))
+
+    def test_launch_origin_requires_visible_generation_and_preserves_warnings(self):
+        self.process(3, 2, "node")
+        self.process(4, 3, "psql")
+        self.process(5, 0, "node")
+        self.process(6, 5, "psql")
+        self.process(7, 1, "node")
+        self.endpoint(6, 100, peer="01010101:01BB")
+        inv = self.inventory()
+        inv.scan(True, {})
+        for pid, expected in (
+            (3, "controller_child"),
+            (4, "controller_descendant"),
+            (5, "external_candidate"),
+            (6, "external_candidate"),
+            (7, "unknown"),
+        ):
+            row = inv.rows[pid]
+            self.assertEqual(row["launch_origin"], expected)
+            self.assertEqual(row["rule"], "unknown-process")
+            self.assertEqual(row["ownership"], "unrecognized")
+        [peer] = inv.network()
+        self.assertEqual(peer["launch_origin"], "external_candidate")
+        self.assertEqual(peer["rule"], "unknown-public-peer")
+        self.assertNotIn("do-not-read-this", json.dumps(inv.rows))
+        (self.proc / "5/stat").write_text("5 (changed) S 0 " + "0 " * 17 + "999")
+        self.assertEqual(inv._process(6)["launch_origin"], "unknown")
+        inv.container = False
+        self.assertEqual(inv._process(5)["launch_origin"], "unknown")
 
     def test_healthcheck_read_does_not_mask_a_second_writable_descriptor(self):
         path, _ = self.health_probe()
@@ -700,6 +730,9 @@ class Processes(unittest.TestCase):
         self.assertEqual(len(rows), 4)
         self.assertNotIn("rule", rows[100])
         self.assertIn("FFprobe", rows[100]["context"])
+        self.assertEqual(rows[100]["ffprobe_match"], "same_sample")
+        self.assertNotIn("listener_unpaired", rows[100])
+        self.assertTrue(rows[102]["listener_unpaired"])
         self.assertIn("not sampled", rows[100]["context"])
         self.assertNotIn("infinidysk_native", rows[101])
         self.assertEqual(rows[102]["rule"], "unexpected-listener")
@@ -786,6 +819,8 @@ class Processes(unittest.TestCase):
         def unexpected():
             for row in self.native().network(listeners_only=True):
                 self.assertEqual(row["rule"], "unexpected-listener")
+                self.assertNotIn("listener_unpaired", row)
+                self.assertNotIn("ffprobe_match", row)
 
         unexpected()
         (self.proc / "5/fd/102").unlink()
