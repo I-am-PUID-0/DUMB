@@ -102,11 +102,23 @@ def _identity(info):
     return info.st_dev, info.st_ino
 
 
+def _traversal_identity(fd):
+    info = os.fstat(fd)
+    return [
+        info.st_dev,
+        info.st_ino,
+        info.st_ctime_ns,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+    ]
+
+
 _FLAGS = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 @contextmanager
-def _directory(path, excluded, mapping=None, *, direct=False):
+def _directory(path, excluded, mapping=None, *, direct=False, ancestry=None):
     """Pin a no-follow chain; an alias target must stay on its data-root mount."""
     if (
         path.anchor != "/"
@@ -124,10 +136,14 @@ def _directory(path, excluded, mapping=None, *, direct=False):
     if mapping:
         anchor = mapping.logical if direct else mapping.destination.parent
     try:
+        if ancestry is not None:
+            ancestry.append(_traversal_identity(fd))
         for depth, part in enumerate(path.parts[1:-1], start=1):
             child = os.open(part, _FLAGS | os.O_DIRECTORY, dir_fd=fd)
             os.close(fd)
             fd = child
+            if ancestry is not None:
+                ancestry.append(_traversal_identity(fd))
             if mapping is not None:
                 if depth == len(anchor.parts) - 1:
                     mount = _mount(fd)
@@ -166,7 +182,7 @@ class Binding:
 
 
 @contextmanager
-def open_target(path, excluded, mapping=None, watch=None):
+def open_target(path, excluded, mapping=None, watch=None, *, ancestry=None):
     """Read one declared alias as data. Walk its expected destination independently."""
     alias = None
     watched = True
@@ -192,7 +208,10 @@ def open_target(path, excluded, mapping=None, watch=None):
     direct = bool(mapping and not alias and path.is_relative_to(mapping.logical))
     if mapping and not direct and not path.is_relative_to(mapping.destination):
         mapping = None
-    with _directory(path, excluded, mapping, direct=direct) as (directory, mount):
+    with _directory(path, excluded, mapping, direct=direct, ancestry=ancestry) as (
+        directory,
+        mount,
+    ):
         if watch:
             watched = watch(directory, path.name) and watched
         try:
