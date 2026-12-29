@@ -540,53 +540,84 @@ class UserManagementSecurityTests(unittest.TestCase):
                         user_management.get_dynamic_workers("/mnt/media"), 16
                     )
 
+    def test_controller_path_via_directory_alias_is_not_service_owned(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "config"
+            root.mkdir()
+            (root / "users.json").touch(mode=0o600)
+            link = base / "alias"
+            link.symlink_to(root)
+            with (
+                patch.object(user_management.controller_storage, "CONFIG_ROOT", root),
+                patch.object(os, "chown") as transfer,
+            ):
+                for path in (link / "users.json", root):
+                    ok, _ = user_management.chown_single(path, os.geteuid() + 1, 12345)
+                    self.assertFalse(ok)
+                transfer.assert_not_called()
+
     def test_chown_single_changes_symlink_ownership_without_following_target(self):
-        path = "/managed/link"
-        original = types.SimpleNamespace(
-            st_uid=10,
-            st_gid=20,
-            st_mode=stat.S_IFLNK | 0o777,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
-        repaired = types.SimpleNamespace(
-            st_uid=1000,
-            st_gid=1001,
-            st_mode=stat.S_IFLNK | 0o777,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, "target")
+            target.touch()
+            link = Path(tmp, "link")
+            link.symlink_to(target)
+            original = link.lstat()
+            before = target.stat()
+            uid, gid = original.st_uid + 1, original.st_gid + 1
 
-        with (
-            patch.object(user_management.os, "stat", side_effect=[original, repaired]),
-            patch.object(user_management.os, "chown") as chown,
-        ):
-            result = user_management.chown_single(path, 1000, 1001)
+            def verify(anchor, user, group):
+                self.assertEqual((user, group), (uid, gid))
+                self.assertTrue(os.path.samestat(os.stat(anchor), original))
+                self.assertTrue(stat.S_ISLNK(os.stat(anchor).st_mode))
 
-        self.assertEqual(result, (True, None))
-        chown.assert_called_once_with(path, 1000, 1001, follow_symlinks=False)
+            if os.geteuid() == 0:
+                self.assertTrue(user_management.chown_single(link, uid, gid)[0])
+                self.assertEqual((link.lstat().st_uid, link.lstat().st_gid), (uid, gid))
+            else:
+                with (
+                    patch.object(
+                        user_management.os, "chown", side_effect=verify
+                    ) as transfer,
+                    self.assertRaisesRegex(RuntimeError, "filesystem kept ownership"),
+                ):
+                    user_management.chown_single(link, uid, gid)
+                transfer.assert_called_once()
+            self.assertEqual(before, target.stat())
 
     def test_chown_single_verifies_requested_ownership_was_applied(self):
-        path = "/managed/file"
-        original = types.SimpleNamespace(
-            st_uid=10,
-            st_gid=20,
-            st_mode=stat.S_IFREG | 0o600,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
-
-        with (
-            patch.object(user_management.os, "stat", side_effect=[original, original]),
-            patch.object(user_management.os, "chown"),
-        ):
-            with self.assertRaisesRegex(
-                RuntimeError, "filesystem kept ownership 10:20"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "file")
+            path.touch()
+            with (
+                patch.object(user_management.os, "chown"),
+                self.assertRaisesRegex(RuntimeError, "filesystem kept ownership"),
             ):
-                user_management.chown_single(path, 1000, 1001)
+                user_management.chown_single(path, os.geteuid() + 1, os.getegid() + 1)
+
+    def test_chown_rejects_changed_entry_before_transfer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "original")
+            path.touch()
+            replacement = Path(tmp, "other")
+            replacement.touch()
+            real_open = os.open
+
+            def swap(name, flags, **kwargs):
+                replacement.replace(path)
+                return real_open(name, flags, **kwargs)
+
+            with (
+                patch.object(os, "open", side_effect=swap),
+                patch.object(os, "chown") as transfer,
+            ):
+                self.assertFalse(
+                    user_management.chown_single(
+                        path, os.geteuid() + 1, os.getegid() + 1
+                    )[0]
+                )
+                transfer.assert_not_called()
 
     def test_chown_recursive_does_not_walk_a_symlink_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:

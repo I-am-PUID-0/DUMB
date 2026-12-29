@@ -22,7 +22,8 @@ class AuthenticationStorageError(PermissionError):
 
     def __init__(self):
         super().__init__(
-            "Authentication storage unavailable. Verify the private users.json and its ownership. "
+            "Authentication storage unavailable. Check that users.json and its "
+            "directory are controller-owned and not writable by other accounts. "
             "For updates, mount its writable parent directory rather than a single file."
         )
 
@@ -226,7 +227,9 @@ def _service_access(info, owner, mode):
     return owner, mode if info.st_gid == owner[1] else mode & 0o600
 
 
-def restrict_config(path, *, private=False, owner=None, managed_owner=False):
+def restrict_config(
+    path, *, private=False, owner=None, managed_owner=False, preserve_mount=False
+):
     """Reconcile one known file. Only generated settings can change owners."""
     path = _absolute(path)
     try:
@@ -252,7 +255,9 @@ def restrict_config(path, *, private=False, owner=None, managed_owner=False):
             fd = _open(parent, path.name, info, os.O_RDONLY)
             try:
                 _verify_parent(path, parent)
-                if desired != original and _mount_id(fd) != _mount_id(parent):
+                if (preserve_mount or desired != original) and _mount_id(
+                    fd
+                ) != _mount_id(parent):
                     raise PermissionError(
                         "Set managed ownership on the host for this mounted file."
                     )

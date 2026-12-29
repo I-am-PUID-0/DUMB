@@ -71,16 +71,15 @@ def _auth_enabled():
         DEFAULT_AUTH_CONFIG_PATH,
         UserConfig,
     )
-    import stat
+    from utils.controller_storage import check_auth_storage
+    from utils.managed_config_files import read_config
 
     # AuthConfigManager initializes missing files. Observers must never do so.
     path = os.environ.get(AUTH_CONFIG_PATH_ENV) or DEFAULT_AUTH_CONFIG_PATH
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as handle:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return False
-            return UserConfig.model_validate_json(handle.read(1024 * 1024)).enabled
+        check_auth_storage(path)
+        raw = read_config(path)
+        return len(raw) <= 1024 * 1024 and UserConfig.model_validate_json(raw).enabled
     except (OSError, ValueError):
         return False
 

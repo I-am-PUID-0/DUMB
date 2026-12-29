@@ -2930,6 +2930,9 @@ class InstallationBackupManager:
                 "The archive changed between preview and staged restore."
             )
         self._verify_staged_controller(plan, stage)
+        from utils.controller_storage import secure_restore
+
+        secure_restore(plan["roots"], stage, self.config_manager.config)
         if self._binding() != job["config_binding"]:
             raise InstallationBackupError(
                 "Managed configuration changed before restore quiescence."

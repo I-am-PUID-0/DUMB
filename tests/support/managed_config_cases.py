@@ -152,6 +152,44 @@ class ManagedWriters(unittest.TestCase):
         )
         self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_auth_override_does_not_chmod_an_independent_mount(self):
+        from utils.managed_config_files import AuthenticationStorageError
+
+        path = self.root / "auth" / "users.json"
+        AuthConfigManager(str(path))
+        before = path.read_bytes()
+        path.chmod(0o644)
+
+        def mount(fd):
+            return int(os.path.samestat(os.fstat(fd), path.stat()))
+
+        with (
+            patch("utils.managed_config_files._mount_id", side_effect=mount),
+            self.assertRaises(AuthenticationStorageError),
+        ):
+            AuthConfigManager(str(path))
+        self.assertEqual(mode(path), 0o644)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_auth_directory_drift_rolls_back_and_blocks_monitor(self):
+        from utils.managed_config_files import AuthenticationStorageError
+        from utils.security_monitor import _auth_enabled
+
+        path = self.root / "auth" / "users.json"
+        with patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(path)):
+            manager = AuthConfigManager()
+            manager.enable_auth()
+            before = path.read_bytes()
+            self.assertTrue(_auth_enabled())
+            path.parent.chmod(0o777)
+            self.assertFalse(_auth_enabled())
+            with self.assertRaises(AuthenticationStorageError):
+                manager.disable_auth()
+            with self.assertRaises(AuthenticationStorageError):
+                AuthConfigManager()
+            self.assertTrue(manager.is_auth_enabled())
+            self.assertEqual(path.read_bytes(), before)
+
     def test_auth_file_mount_and_corrupt_state_cannot_disable_authentication(self):
         from utils.managed_config_files import AuthenticationStorageError
 
