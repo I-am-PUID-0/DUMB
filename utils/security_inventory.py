@@ -12,7 +12,7 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
-from utils import security_dns, security_healthcheck
+from utils import security_dns, security_healthcheck, security_local
 from utils.security_listeners import (
     probe_listeners,
     silo_compatibility,
@@ -991,4 +991,13 @@ class Inventory:
                     "Verify why an unrecognized process has this public peer.",
                 )
             results[key] = row
+        if (
+            not listeners_only
+            and self.complete
+            and self.container
+            and not self.lxc_guest
+            and self.boot
+            and len(sockets) <= MAX_ROWS
+        ):
+            security_local.mark_local_peers(self, results.values(), _ports)
         return list(results.values())

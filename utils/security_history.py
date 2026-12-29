@@ -311,10 +311,12 @@ class History:
             SELECT id FROM records WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
-        over_limit = self.size(db) > limit
+        before = self.size(db)
+        over_limit = before > limit
         if policy.enabled and policy.history_days and (expired or over_limit):
             security_storage.note_limit(db, now)
         if over_limit:
+            evicted = 0
             # Evict old observations before findings/audit. Keep active operator
             # exceptions; their count and length are separately limited.
             for condition in (
@@ -329,9 +331,11 @@ class History:
                         f"""DELETE FROM records WHERE id IN
                          (SELECT id FROM records WHERE {condition} ORDER BY last_seen,id LIMIT 512)"""
                     ).rowcount
-                    self.evicted += deleted
+                    evicted += deleted
                     if not deleted:
                         break
+            self.evicted += evicted
+            security_storage.note_pressure(db, now, before, self.size(db), evicted)
 
     @staticmethod
     def row(record):

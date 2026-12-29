@@ -289,6 +289,105 @@ class StorageTests(unittest.TestCase):
             (3000, "192.0.2.1", 3),
         )
 
+    def test_settled_local_pairs_keep_both_generations_and_unknown_direction(self):
+        def pair(i, ticks=789, **changes):
+            return socket_row(
+                i,
+                **{
+                    "scope": "installation",
+                    "direction": "unknown",
+                    "confidence": "unknown",
+                    "endpoint": "127.0.0.1",
+                    "local_address": "127.0.0.1",
+                    "port": 8989,
+                    "local_peer": dict(
+                        pid=90, start_ticks=ticks, service="TV", user=1000
+                    ),
+                    **changes,
+                },
+            )
+
+        with self.store.transaction() as db:
+            for i in range(4):
+                self.store.add(
+                    db, "network", pair(i + 1, 789 + i % 2), self.now, "last observed"
+                )
+            variants = [
+                {"local_peer": None},
+                {"local_peer": {"pid": 1}},
+                {"local_peer": dict(pid=12, start_ticks=345, user=1000, service="TV")},
+                {
+                    "local_peer": dict(
+                        pid=90, start_ticks=789, user=1000, service="TV", extra=True
+                    )
+                },
+                {"protocol": []},
+                {"managed_socket": False},
+                {"confidence": "inferred"},
+                {"scope": "host-local"},
+                {"local_port": 123},
+                {"local_address": "192.0.2.1"},
+                {"endpoint": "192.0.2.2"},
+                {"state": "CLOSE_WAIT"},
+                {"protocol": "UDP"},
+                {"context": "review"},
+                {"port": 80},
+                {"rule": "alert"},
+                {"guest_process": "guest"},
+            ]
+            for index, changes in enumerate(variants, 10):
+                for i in range(2):
+                    self.store.add(
+                        db,
+                        "network",
+                        pair(2 * index + i, **changes),
+                        self.now,
+                        "last observed",
+                    )
+            storage.compact(db, self.now + 1800)
+
+        groups = self.monitor.history(section="network", status="grouped")["items"]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual({r["local_peer"]["start_ticks"] for r in groups}, {789, 790})
+        for row in groups:
+            self.assertEqual(
+                (row["pid"], row["start_ticks"], row["port"]), (12, 345, 8989)
+            )
+            self.assertEqual(
+                (row["direction"], row["confidence"]), ("unknown", "unknown")
+            )
+            self.assertEqual((row["occurrences"], row["count"]), (2, 2))
+            self.assertNotIn("local_port", row)
+        self.assertEqual(
+            self.monitor.history(section="network", status="last observed")["total"],
+            2 * len(variants),
+        )
+
+    def test_headroom_forecast_and_age_expiry_are_not_budget_pressure(self):
+        p = self.monitor.policy
+        with self.store.transaction() as db:
+
+            def read(used, seconds=3600):
+                return storage.storage(db, p, used * MIB, self.now + seconds)
+
+            for i in range(13):
+                storage.sample_usage(db, (476 + i) * MIB, self.now + i * 300)
+            current = read(488)
+            self.assertEqual(current["seconds_to_budget"], 3600)
+            self.assertEqual(read(494)["seconds_to_budget"], 1800)
+            self.assertEqual(read(494)["estimated_days"], current["estimated_days"])
+            self.assertIsNone(current["last_pressure"])
+            for used, seconds in ((500, 3600), (488, 4201), (488, 3599)):
+                self.assertIsNone(read(used, seconds)["seconds_to_budget"])
+            self.store.add(
+                db, "network", socket_row(22), self.now - 31 * 86400, "last observed"
+            )
+            self.store.prune(db, p, self.now + 3600)
+            state = read(488)
+            self.assertEqual(state["state"], "limited")
+            self.assertIsNone(state["last_pressure"])
+            self.assertIsNone(state["seconds_to_budget"])
+
     def test_storage_projections_require_sufficient_uninterrupted_evidence(self):
         policy = self.monitor.policy
         with self.store.transaction() as db:
@@ -359,8 +458,33 @@ class StorageTests(unittest.TestCase):
                 db, "findings", socket_row(4, rule="fixture"), self.now, "open"
             )
             self.store.add(db, "audit", socket_row(4), self.now)
-            self.store.prune(db, m.policy, int(time.time()))
+            before = self.store.size(db)
+            initial = db.execute("SELECT count(*) FROM records").fetchone()[0]
+            stamp = int(time.time())
+            db.execute("SAVEPOINT pressure")
+            self.store.prune(db, m.policy, stamp)
+            db.execute("ROLLBACK TO pressure")
+            db.execute("RELEASE pressure")
+            self.assertIsNone(
+                storage.storage(db, m.policy, before, stamp)["last_pressure"]
+            )
+            self.store.prune(db, m.policy, stamp)
+            remaining = db.execute("SELECT count(*) FROM records").fetchone()[0]
+            expected = dict(
+                at=stamp,
+                before_bytes=before,
+                after_bytes=self.store.size(db),
+                evicted=initial - remaining,
+            )
         state = m.overview()["health"]["storage"]
+        self.assertEqual(state["last_pressure"], expected)
+        self.assertGreater(expected["evicted"], 0)
+        self.assertGreater(expected["before_bytes"], 10 * MIB)
+        self.assertLessEqual(expected["after_bytes"], 9 * MIB)
+        self.assertIsNone(state["seconds_to_budget"])
+        self.assertEqual(
+            self.create().overview()["health"]["storage"]["last_pressure"], expected
+        )
         self.assertLessEqual(state["used_bytes"], 10 * MIB)
         self.assertEqual(state["state"], "limited")
         self.assertEqual(state["oldest_activity"], self.now)
@@ -370,6 +494,7 @@ class StorageTests(unittest.TestCase):
             self.create().overview()["health"]["storage"]["state"], "limited"
         )
         m.action("purge", "operator")
+        self.assertIsNone(m.overview()["health"]["storage"]["last_pressure"])
         state = m.overview()["health"]["storage"]
         self.assertEqual(state["state"], "measuring")
         self.assertIsNone(state["oldest_activity"])

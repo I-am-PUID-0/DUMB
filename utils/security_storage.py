@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from utils.security_dns import resolver_peer
+from utils.security_local import verified_pair
 
 DAY = 86400
 BUCKET = 300
@@ -63,7 +64,11 @@ def _identity(record):
     ):
         return None
     dns = row.get("dns_resolver_socket") is True
-    if dns:
+    paired = "local_peer" in row
+    if paired:
+        if dns or not verified_pair(row):
+            return None
+    elif dns:
         if not resolver_peer(row):
             return None
     elif (
@@ -110,6 +115,8 @@ def _identity(record):
     fixed = "local_port" if inbound else "port"
     summary[fixed] = row[fixed]
     summary["service"] = record["service"]
+    if paired:
+        summary["local_peer"] = row["local_peer"]
     if dns:
         summary["dns_resolver_socket"] = True
     if row.get("infinidysk_native") is True:
@@ -119,6 +126,8 @@ def _identity(record):
     )
     key = "group:" + hashlib.sha256(signature.encode()).hexdigest()
     description = "local resolver" if dns else row["direction"]
+    if paired:
+        description = "managed loopback pair (direction unknown)"
     summary["summary"] = (
         f"{row['protocol']} {description} · {row['endpoint']} · {'local' if inbound else 'remote'} port {row[fixed]}"
     )
@@ -206,7 +215,7 @@ def compact(db, now):
 
 def reset(db):
     db.execute(
-        "DELETE FROM metadata WHERE key IN ('network_cursor','usage_samples','usage_limit')"
+        "DELETE FROM metadata WHERE key IN ('network_cursor','usage_samples','usage_limit','last_pressure')"
     )
 
 
@@ -214,6 +223,28 @@ def note_limit(db, now):
     """Do not mistake discarded evidence for low growth."""
     db.execute("DELETE FROM metadata WHERE key='usage_samples'")
     _save(db, "usage_limit", now)
+
+
+def note_pressure(db, now, before, after, evicted):
+    """Persist the latest budget pass atomically with its deletions, not age expiry."""
+    _save(
+        db,
+        "last_pressure",
+        dict(at=now, before_bytes=before, after_bytes=after, evicted=evicted),
+    )
+
+
+def _pressure(db, now, budget):
+    value = _load(db, "last_pressure")
+    if (
+        isinstance(value, dict)
+        and value.keys() == {"at", "before_bytes", "after_bytes", "evicted"}
+        and all(type(n) is int and 0 <= n < 2**63 for n in value.values())
+        and 0 < value["at"] <= now
+        and value["before_bytes"] > budget
+    ):
+        return value
+    return None
 
 
 def _samples(db):
@@ -269,6 +300,8 @@ def storage(db, policy, used, now):
         oldest_activity=oldest,
         growth_bytes_per_day=None,
         estimated_days=None,
+        seconds_to_budget=None,
+        last_pressure=_pressure(db, now, budget),
         measured_seconds=0,
         state="measuring",
     )
@@ -293,4 +326,5 @@ def storage(db, policy, used, now):
         state="estimating",
         growth_bytes_per_day=daily,
         estimated_days=min(policy.history_days, budget / daily),
+        seconds_to_budget=((budget - used) * DAY + daily - 1) // daily,
     )
