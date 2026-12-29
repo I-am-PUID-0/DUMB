@@ -1,3 +1,4 @@
+import errno
 import json
 import socket
 import subprocess
@@ -12,7 +13,7 @@ from unittest.mock import patch, Mock
 from tests.agent_fixture import pair, restarted, running, write
 from utils import agent_protocol as protocol
 from utils import agent_probes
-from utils.remote_agent import AgentError, RemoteAgent
+from utils.remote_agent import AgentError, AgentServer, RemoteAgent
 
 
 class AgentTests(unittest.TestCase):
@@ -356,6 +357,22 @@ class AgentTests(unittest.TestCase):
         receipt.unlink()
         self.assertTrue(self.apply(self.preview())["cleanup_complete"])
         self.assertFalse(list(self.host.glob("probe-*.json")))
+
+    def test_immediate_restart_keeps_the_paired_endpoint_exclusive(self):
+        files = (self.host / "peer.json", self.controller / "peer.json")
+        before = [path.read_bytes() for path in files]
+        self.assertEqual(self.client.inventory()["node"], "test")
+        self.server.shutdown()
+        self.server.server_close()
+        for _ in range(2):
+            with restarted(self.host):
+                self.assertEqual([path.read_bytes() for path in files], before)
+                self.assertEqual(self.client.inventory()["node"], "test")
+                with self.assertRaises(OSError) as busy:
+                    with AgentServer(self.host):
+                        self.fail("A second listener acquired the paired endpoint")
+                self.assertEqual(busy.exception.errno, errno.EADDRINUSE)
+                self.assertEqual(self.client.inventory()["node"], "test")
 
     def test_retry_fixture_bind_if_another_listener_acquires_port(self):
         path = self.path / "collision"

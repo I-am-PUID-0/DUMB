@@ -112,13 +112,14 @@ def pair(path):
 
 
 @contextmanager
-def running(root, *, docker=None):
+def running(root, *, docker=None, retry_port=True):
+    """Only a fresh fixture may reselect a port after a bind collision."""
     for attempt in range(5):
         try:
             server = AgentServer(root, docker=docker)
             break
         except OSError as exc:
-            if exc.errno != errno.EADDRINUSE or attempt == 4:
+            if not retry_port or exc.errno != errno.EADDRINUSE or attempt == 4:
                 raise
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
@@ -178,7 +179,7 @@ def restarted(root):
 
 
 if __name__ == "__main__":
-    with running(Path(sys.argv[1])):
+    with running(Path(sys.argv[1]), retry_port=False):
         sys.stdout.buffer.write(b"1")
         sys.stdout.buffer.flush()
         sys.stdin.buffer.read(1)
