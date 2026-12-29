@@ -9245,6 +9245,9 @@ def setup_audiobookshelf(
                 )
             with _get_install_lock("audiobookshelf"):
                 install_audiobookshelf_runtime(config)
+            if not install_only:
+                # The client type follows the newly activated generation.
+                launch = audiobookshelf_launch_config(config)
         if install_only:
             return True, None
         for field in ("config_dir", "metadata_dir"):

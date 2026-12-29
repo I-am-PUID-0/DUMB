@@ -18,6 +18,13 @@ from utils.audiobookshelf_build_ownership import (
     normalize_sqlite_prebuild,
     snapshot_candidate,
 )
+from utils.audiobookshelf_client import (
+    AudiobookshelfInstallError,
+    client_ready,
+    install_client,
+    paired_client,
+    resolve_client,
+)
 from utils.download import Downloader
 from utils.install_cache import (
     InstallCache,
@@ -37,7 +44,7 @@ from utils.runtime_artifacts import (
 )
 from utils.transactional_install import DirectoryReleaseTransaction
 
-AUDIOBOOKSHELF_REPO_OWNER = "advplyr"
+AUDIOBOOKSHELF_REPO_OWNER = "audiobookshelf"
 AUDIOBOOKSHELF_REPO_NAME = "audiobookshelf"
 AUDIOBOOKSHELF_ROUTER_BASE = "/audiobookshelf"
 _VERSION = re.compile(r"v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)")
@@ -47,8 +54,8 @@ _SERVICE = "audiobookshelf"
 _BUILDER = "audiobookshelf-artifact-v1"
 
 
-class AudiobookshelfInstallError(RuntimeError):
-    pass
+_LAST_V2 = "v2.39.0"
+_LAST_V2_COMMIT = "59fedc7ebd3f1b623a335ec14736de6f6d8c0331"
 
 
 def _valid_branch(branch: str) -> bool:
@@ -77,9 +84,12 @@ def audiobookshelf_install_selector(config: dict) -> str:
         ("repo_owner", AUDIOBOOKSHELF_REPO_OWNER),
         ("repo_name", AUDIOBOOKSHELF_REPO_NAME),
     ):
-        if str(config.get(key) or expected).lower() != expected.lower():
+        value = str(config.get(key) or expected).lower()
+        if key == "repo_owner" and value == "advplyr":
+            continue  # Legacy installations predate the official organization.
+        if value != expected.lower():
             raise AudiobookshelfInstallError(
-                "Audiobookshelf installation uses its official advplyr/audiobookshelf repository."
+                "Audiobookshelf installation uses its official audiobookshelf/audiobookshelf repository."
             )
     commit = str(config.get("commit_sha") or "").strip().lower()
     if commit:
@@ -156,6 +166,10 @@ def _valid_source_metadata(metadata: dict) -> bool:
     if not (
         package_version
         and package_version.group(1) == version
+        and (
+            version.startswith("2.")
+            or (version.startswith("3.") and paired_client(metadata))
+        )
         and _SHA.fullmatch(commit)
         and metadata.get("node_major") == 24
     ):
@@ -216,6 +230,14 @@ def audiobookshelf_runtime_owned(runtime: str | Path) -> bool:
     return _recognized_runtime(Path(runtime))
 
 
+def audiobookshelf_react_path(runtime: str | Path) -> str:
+    """Late 2.x enables an optional Next server on any nonempty override."""
+    root = Path(runtime)
+    if _recognized_runtime(root) and _version(root).startswith("3."):
+        return str(root / "client-react")
+    return ""
+
+
 def audiobookshelf_runtime_ready(runtime: str | Path) -> bool:
     root = Path(runtime)
     if not _recognized_runtime(root):
@@ -236,9 +258,16 @@ def audiobookshelf_runtime_ready(runtime: str | Path) -> bool:
             path.is_file() and not path.is_symlink()
             for path in (
                 root / "dist-server/index.js",
-                root / "client/dist/index.html",
                 root / "node_modules/sqlite3/package.json",
             )
+        )
+        and (
+            client_ready(root, metadata)
+            and _read_json(root / "package.json").get("clientReactRelease")
+            == metadata["client_release"]
+            if version.startswith("3.")
+            else (root / "client/dist/index.html").is_file()
+            and not (root / "client/dist/index.html").is_symlink()
         )
         and any(path.is_file() for path in native_bindings)
     )
@@ -270,7 +299,7 @@ def audiobookshelf_runtime_matches_selection(
     return bool(match and _version(root) == match.group(1))
 
 
-def _resolve_release(downloader: Downloader, selector: str) -> dict:
+def _resolve_release(downloader: Downloader, selector: str, current_major=None) -> dict:
     tag = selector
     if selector == "latest":
         tag, error = downloader.get_latest_release(
@@ -285,6 +314,12 @@ def _resolve_release(downloader: Downloader, selector: str) -> dict:
         raise AudiobookshelfInstallError(
             "Audiobookshelf returned an invalid release tag."
         )
+    version = match.group(1)
+    fallback = (
+        selector == "latest" and current_major == "2" and not version.startswith("2.")
+    )
+    if fallback:
+        tag, version = _LAST_V2, _LAST_V2.removeprefix("v")
     release, error = downloader.fetch_github_release_info(
         AUDIOBOOKSHELF_REPO_OWNER, AUDIOBOOKSHELF_REPO_NAME, tag
     )
@@ -300,6 +335,10 @@ def _resolve_release(downloader: Downloader, selector: str) -> dict:
     commit, error = downloader.get_ref_commit_sha(
         AUDIOBOOKSHELF_REPO_OWNER, AUDIOBOOKSHELF_REPO_NAME, f"refs/tags/{tag}"
     )
+    if fallback and commit != _LAST_V2_COMMIT:
+        raise AudiobookshelfInstallError(
+            "The supported Audiobookshelf 2 release commit could not be verified."
+        )
     if not _SHA.fullmatch(str(commit or "")):
         raise AudiobookshelfInstallError(
             error or "Cannot resolve the Audiobookshelf release commit."
@@ -307,12 +346,12 @@ def _resolve_release(downloader: Downloader, selector: str) -> dict:
     return {
         "source_kind": "release",
         "release_tag": tag,
-        "version": match.group(1),
+        "version": version,
         "commit_sha": commit,
     }
 
 
-def _source_package_version(downloader: Downloader, commit: str) -> str:
+def _source_package(downloader: Downloader, commit: str) -> dict:
     # GitHub serves the immutable file with the raw media type. Only official
     # API URLs receive the configured GitHub credentials.
     url = (
@@ -340,10 +379,10 @@ def _source_package_version(downloader: Downloader, commit: str) -> str:
         raise AudiobookshelfInstallError(
             "Cannot read a valid Audiobookshelf package version at the selected source commit."
         )
-    return version
+    return package
 
 
-def _resolve_target(downloader: Downloader, selector: str) -> dict:
+def _resolve_target(downloader: Downloader, selector: str, current_major=None) -> dict:
     if selector.startswith("commit:"):
         kind = "commit"
         branch = ""
@@ -354,7 +393,8 @@ def _resolve_target(downloader: Downloader, selector: str) -> dict:
         # A tag with the same name must never satisfy a requested branch.
         ref = f"refs/heads/{branch}"
     else:
-        return _resolve_release(downloader, selector)
+        release = _resolve_release(downloader, selector, current_major)
+        return _qualify_target(downloader, release, current_major)
     commit, error = downloader.get_ref_commit_sha(
         AUDIOBOOKSHELF_REPO_OWNER, AUDIOBOOKSHELF_REPO_NAME, ref
     )
@@ -362,13 +402,86 @@ def _resolve_target(downloader: Downloader, selector: str) -> dict:
         raise AudiobookshelfInstallError(
             error or "Cannot resolve the requested Audiobookshelf source commit."
         )
-    return {
-        "source_kind": kind,
-        "branch": branch,
-        "release_tag": "",
-        "version": _source_package_version(downloader, commit),
-        "commit_sha": commit,
-    }
+    package = _source_package(downloader, commit)
+    return _qualify_target(
+        downloader,
+        {
+            "source_kind": kind,
+            "branch": branch,
+            "release_tag": "",
+            "version": package["version"],
+            "commit_sha": commit,
+        },
+        current_major,
+        package,
+    )
+
+
+def _qualify_target(downloader, target, current_major, package=None):
+    major = target["version"].split(".")[0]
+    if major not in {"2", "3"}:
+        raise AudiobookshelfInstallError(
+            "Choose a supported Audiobookshelf 2.x or 3.x release."
+        )
+    if current_major == "3" and major == "2":
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf 3 data cannot be downgraded to 2. Keep the existing data and use a 3.x release."
+        )
+    if current_major == "2" and major == "3" and target["source_kind"] == "branch":
+        raise AudiobookshelfInstallError(
+            "Back up Audiobookshelf data and select a specific 3.x release or full commit before upgrading from 2.x."
+        )
+    if major == "3":
+        package = package or _source_package(downloader, target["commit_sha"])
+        if package["version"] != target["version"]:
+            raise AudiobookshelfInstallError(
+                "Audiobookshelf source package version does not match the selected target."
+            )
+        target.update(resolve_client(downloader, package))
+    return target
+
+
+def _installed_major(config, runtime, receipt, selector):
+    """A missing disposable program is not proof of an empty installation."""
+    versions = set()
+    if receipt:
+        versions.add(receipt["identity"]["version"].split(".")[0])
+    if _recognized_runtime(runtime):
+        versions.add(_metadata(runtime)["version"].split(".")[0])
+    if len(versions) > 1:
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf program and accepted generation disagree. Preserve both for review."
+        )
+    if versions:
+        return versions.pop()
+    if selector == "latest" or selector.startswith("branch:"):
+        for field, fallback in (
+            ("config_dir", "/audiobookshelf/config"),
+            ("metadata_dir", "/audiobookshelf/metadata"),
+        ):
+            path = Path(config.get(field) or fallback)
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISDIR(info.st_mode) or any(path.iterdir()):
+                raise AudiobookshelfInstallError(
+                    "Existing Audiobookshelf data has no verified program version. Back it up and select its matching release or full commit before starting."
+                )
+    return None
+
+
+def _check_client_binding(target, receipt):
+    if not receipt or not paired_client(target):
+        return
+    accepted = receipt["identity"]
+    if (
+        accepted.get("client_release") == target["client_release"]
+        and accepted.get("client_sha256") != target["client_sha256"]
+    ):
+        raise AudiobookshelfInstallError(
+            "The published Audiobookshelf React archive changed for an accepted release. Preserve the existing runtime for review."
+        )
 
 
 def audiobookshelf_target_status(
@@ -376,7 +489,16 @@ def audiobookshelf_target_status(
 ) -> dict:
     selector = audiobookshelf_install_selector(config)
     runtime = Path(config.get("runtime_dir") or "/opt/audiobookshelf")
-    target = _resolve_target(downloader or Downloader(), selector)
+    try:
+        receipt = runtime_install_state().read(_SERVICE, runtime)
+        _accepted_source(receipt)
+        major = _installed_major(config, runtime, receipt, selector)
+    except (OSError, ValueError) as error:
+        raise AudiobookshelfInstallError(
+            "Cannot verify the previous Audiobookshelf installation. Preserve its data and check the installation record."
+        ) from error
+    target = _resolve_target(downloader or Downloader(), selector, major)
+    _check_client_binding(target, receipt)
     ready = audiobookshelf_runtime_ready(runtime)
     current = _metadata(runtime) if ready else {}
     return {
@@ -393,7 +515,7 @@ def audiobookshelf_target_status(
             ready
             and audiobookshelf_runtime_matches_selection(runtime, selector)
             and current.get("version") == target["version"]
-            and current.get("commit_sha") == target["commit_sha"]
+            and _source_identity(current) == _source_identity(target)
         ),
         "release_tag": target["release_tag"],
         "commit_sha": target["commit_sha"],
@@ -539,14 +661,14 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
         raise AudiobookshelfInstallError(
             "Audiobookshelf source package version does not match the selected target."
         )
-    for relative in (
-        "package-lock.json",
-        "client/package.json",
-        "client/package-lock.json",
-    ):
+    react = expected_version.startswith("3.")
+    required = ["package-lock.json"]
+    if not react:
+        required.extend(("client/package.json", "client/package-lock.json"))
+    for relative in required:
         if not (root / relative).is_file():
             raise AudiobookshelfInstallError("Audiobookshelf source is incomplete.")
-    if (
+    if not react and (
         str(_read_json(root / "client/package.json").get("version") or "")
         != expected_version
     ):
@@ -559,12 +681,13 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
         raise AudiobookshelfInstallError(str(exc)) from exc
     _run(["npm", "ci", "--include=dev", "--no-audit", "--no-fund"], root, env)
     _run(["npm", "run", "build:server"], root, env)
-    _run(
-        ["npm", "ci", "--include=dev", "--no-audit", "--no-fund"],
-        root / "client",
-        env,
-    )
-    _run(["npm", "run", "generate"], root / "client", env)
+    if not react:
+        _run(
+            ["npm", "ci", "--include=dev", "--no-audit", "--no-fund"],
+            root / "client",
+            env,
+        )
+        _run(["npm", "run", "generate"], root / "client", env)
     _run(["npm", "prune", "--omit=dev", "--no-audit", "--no-fund"], root, env)
     # Root-run prebuild-install preserves SQLite archive UID/GID and modes.
     # Adopt only this fresh candidate's pinned build output before native code
@@ -581,7 +704,11 @@ def _build_candidate(root: Path, env: dict, expected_version: str) -> None:
     )
     _run(["node", "-e", validation], root, env, timeout=30)
     _run(["node", "--check", "dist-server/index.js"], root, env, timeout=30)
-    for relative in ("dist-server/index.js", "client/dist/index.html"):
+    for relative in (
+        ("dist-server/index.js",)
+        if react
+        else ("dist-server/index.js", "client/dist/index.html")
+    ):
         if not (root / relative).is_file():
             raise AudiobookshelfInstallError(
                 "Audiobookshelf build did not produce the server and web client."
@@ -674,6 +801,16 @@ def audiobookshelf_compatibility():
     }
 
 
+def _build_profile(compatibility, identity):
+    if not paired_client(identity):
+        return compatibility
+    return {
+        **compatibility,
+        "builder": "audiobookshelf-react-artifact-v1",
+        "build_flags": "npm-ci+server-build+verified-react+production-prune;router-base=/audiobookshelf",
+    }
+
+
 def _source_identity(metadata):
     kind = _source_kind(metadata)
     result = {
@@ -685,6 +822,11 @@ def _source_identity(metadata):
         result["release_tag"] = metadata.get("release_tag", "")
     elif kind == "branch":
         result["branch"] = metadata.get("branch", "")
+    if paired_client(metadata):
+        result.update(
+            client_release=metadata["client_release"],
+            client_sha256=metadata["client_sha256"],
+        )
     return result
 
 
@@ -788,6 +930,7 @@ def _reuse_runtime(
 ):
     if not audiobookshelf_runtime_matches_selection(runtime, selector):
         return None
+    _installed_major(config, runtime, receipt, selector)
     data_paths = tuple(
         os.path.realpath(config.get(key) or default)
         for key, default in (
@@ -798,6 +941,8 @@ def _reuse_runtime(
     before = _runtime_observation(runtime, cache)
     metadata = _metadata(runtime)
     identity = _source_identity(metadata)
+    compatibility = _build_profile(compatibility, identity)
+    _check_client_binding(identity, receipt)
     if receipt and receipt["selector"] == selector:
         if receipt["identity"] != identity:
             raise AudiobookshelfInstallError(
@@ -822,6 +967,10 @@ def _reuse_runtime(
     try:
         payload_digest(cache, runtime)
     except (OSError, ValueError):
+        if paired_client(identity):
+            raise AudiobookshelfInstallError(
+                "The Audiobookshelf React runtime failed controller ownership checks."
+            ) from None
         # Preserve historically runnable trees without changing their modes or
         # treating them as cache execution authority. Only their source choice
         # is remembered so recreation can rebuild that exact official source.
@@ -930,6 +1079,7 @@ def install_audiobookshelf_runtime(
         state = install_state or runtime_install_state()
         receipt = state.read(_SERVICE, runtime)
         _accepted_source(receipt)
+        current_major = _installed_major(config, runtime, receipt, selector)
         cache = cache or InstallCache(root=install_cache_root())
         compatibility = compatibility or audiobookshelf_compatibility()
         if not force:
@@ -955,7 +1105,9 @@ def install_audiobookshelf_runtime(
     ):
         release = _source_identity(_metadata(runtime))
     else:
-        release = _resolve_target(client, selector)
+        release = _resolve_target(client, selector, current_major)
+    _check_client_binding(release, receipt)
+    compatibility = _build_profile(compatibility, release)
     source_sha = (
         receipt.get("package_sha256")
         if receipt and receipt["identity"].get("commit_sha") == release["commit_sha"]
@@ -1030,6 +1182,16 @@ def install_audiobookshelf_runtime(
                 raise AudiobookshelfInstallError(
                     "Audiobookshelf source download did not provide verified byte identity."
                 )
+            if release["version"].startswith("3."):
+                package = _read_json(candidate / "package.json")
+                if (
+                    _version(candidate) != release["version"]
+                    or package.get("clientReactRelease") != release["client_release"]
+                ):
+                    raise AudiobookshelfInstallError(
+                        "The downloaded Audiobookshelf server does not match its selected React release."
+                    )
+                install_client(client, candidate, release, env, _run)
             _build_candidate(candidate, env, release["version"])
             metadata = {
                 **release,
@@ -1064,11 +1226,15 @@ def install_audiobookshelf_runtime(
         _assert_prepared_selection(
             config, selector, runtime, data_paths, runtime_observation, cache
         )
+        if current_major is None:
+            _installed_major(config, runtime, receipt, selector)
         if before_activate is not None:
             before_activate()
         _assert_prepared_selection(
             config, selector, runtime, data_paths, runtime_observation, cache
         )
+        if current_major is None:
+            _installed_major(config, runtime, receipt, selector)
         transaction.activate()
         state.write(
             _SERVICE,
