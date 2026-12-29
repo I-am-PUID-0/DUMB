@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.56">
+    <meta name="dumb-docs-package-version" content="1.27.57">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="df1cf4a337bc88ea18f53850b75d149f0c89d18e">
-    <meta name="dumb-docs-release-tag" content="1.27.56">
+    <meta name="dumb-docs-build-commit" content="b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5">
+    <meta name="dumb-docs-release-tag" content="1.27.57">
   
 
     
@@ -6739,10 +6739,10 @@
   </div>
   <p>Review open findings and check which processes and connections DUMB can see.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/122dbb63fa44-7f8b0d2c26cf-3185bcdd24a3/light/security.webp" aria-label="Open full-size image: Security monitoring">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/130017e6782b-7f8b0d2c26cf-51a7d69b49c2/light/security.webp" aria-label="Open full-size image: Security monitoring">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/122dbb63fa44-7f8b0d2c26cf-3185bcdd24a3/dark/security.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/122dbb63fa44-7f8b0d2c26cf-3185bcdd24a3/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/130017e6782b-7f8b0d2c26cf-51a7d69b49c2/dark/security.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/130017e6782b-7f8b0d2c26cf-51a7d69b49c2/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6867,9 +6867,10 @@
 </ol>
 <p><strong>Refresh snapshot</strong> refreshes current data, not a saved history search. Run <strong>Search history</strong> again for newer observations. Check <strong>Last scan</strong>, not just the time your browser retrieved the snapshot.</p>
 <h3 id="read-a-grouped-connection">Read a grouped connection<a class="headerlink" href="#read-a-grouped-connection" title="Permanent link">&para;</a></h3>
-<p>A <strong>Grouped</strong> row combines routine, unflagged TCP sessions that have ended. A record becomes eligible for grouping in five-minute windows only if it is still retained at least 15 minutes after its last observation. Storage pressure can remove it sooner. DUMB groups records only for the same managed process instance, peer and server port. Restarting a process creates a new identity even if Linux reuses its process ID.</p>
-<p>For example, if DUMB observed each of three connections twice, the grouped row shows <strong>3 sessions</strong> and <strong>6 samples</strong>. The group keeps the first and last observations, but not each temporary client port. These are observed connections, not a complete traffic log.</p>
-<p>Only outbound connections and local inbound traffic (loopback or a matching pair inside this installation or dedicated guest) qualify. External inbound connections, flagged activity, findings and audits are not folded into these groups. Live sockets stay separate. Older records without the required evidence may stay separate too.</p>
+<p>A <strong>Grouped</strong> row combines routine, unflagged socket records that have ended. A record becomes eligible for grouping in five-minute windows only if it is still retained at least 15 minutes after its last observation. Storage pressure can remove it sooner. DUMB groups records only for the same managed process instance, peer and server port. Restarting a process creates a new identity even if Linux reuses its process ID.</p>
+<p>For example, if DUMB observed each of three TCP connections twice, the grouped row shows <strong>3 sessions</strong> and <strong>6 samples</strong>. The group keeps the first and last observations, but not each temporary client port. These are observed connections, not a complete traffic log.</p>
+<p>For TCP, only outbound connections and local inbound traffic (loopback or a matching pair inside this installation or dedicated guest) qualify. External inbound connections, flagged activity, findings and audits are not folded into these groups. Live sockets stay separate. Older records without the required evidence may stay separate too.</p>
+<p>On supported Docker installations, <strong>UDP local resolver</strong> groups cover sockets to the configured local DNS resolver. Expand the row to compare <strong>sockets</strong> with <strong>Samples</strong> on dashboards that distinguish them. Neither count tells you how many DNS queries were sent. DUMB does not inspect packets or record the names requested. Direction remains unknown. Other UDP traffic stays separate.</p>
 <h3 id="check-why-a-connection-is-expected">Check why a connection is expected<a class="headerlink" href="#check-why-a-connection-is-expected" title="Permanent link">&para;</a></h3>
 <p>Expand a row in <strong>Network</strong>. Compare <strong>Context</strong> (when shown), the owning process, bind address and port. Expected sockets stay visible. A familiar port alone never identifies a service.</p>
 <ul>
@@ -6880,6 +6881,10 @@
 <h3 id="investigate-an-infinidysk-connection-burst">Investigate an InfiniDysk connection burst<a class="headerlink" href="#investigate-an-infinidysk-connection-burst" title="Permanent link">&para;</a></h3>
 <p>A burst means the number of observed connections grew quickly. Compare the peers with your provider settings and connection limits in <a href="../../services/core/infinidysk/#generation-2-configuration">InfiniDysk 2</a>. Security checks local provider settings and connection pool data only for a possible burst. It does not look up hostnames or contact providers.</p>
 <p>If every destination matches a configured numeric IP address and port and the connections fit the configured capacity, look for an explanation in <strong>Activity</strong> instead of a generic burst finding. If a provider uses a hostname, a matching port and connection count cannot confirm its address. The finding remains; use the capacity information, when available, to investigate. Mixed destinations, excess connections or missing evidence also keep the finding eligible for alerts.</p>
+<h3 id="investigate-a-sabnzbd-connection-burst">Investigate a SABnzbd connection burst<a class="headerlink" href="#investigate-a-sabnzbd-connection-burst" title="Permanent link">&para;</a></h3>
+<p>A download can open many connections at once. On controllers that recognize the <a href="../../services/optional/sabnzbd/#manual-first-time-setup">managed SABnzbd downloader</a>, expand the event in <strong>Activity</strong> or <strong>Findings</strong>. Compare <strong>Context</strong> with the enabled servers, ports and connection limits in SABnzbd.</p>
+<p>A complete sample can explain the burst when all observed public connections belong to the same verified downloader, match configured numeric TLS server addresses and ports, and fit each server's limit. Security compares local settings, not live provider counters. It does not verify the TLS handshake.</p>
+<p>A matching count alone is not enough. Provider hostnames, untrusted settings or incomplete evidence leave the burst eligible for a finding. Keep the hostname your provider recommends rather than switching to an address just to clear a warning.</p>
 <h2 id="investigate-a-dumb-sign-in">Investigate a DUMB sign-in<a class="headerlink" href="#investigate-a-dumb-sign-in" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Security → Audit</strong>. Select the local <strong>Period</strong> to check and leave <strong>Service instance</strong> blank.</li>
@@ -6971,6 +6976,14 @@
 <p>For service configuration, search <strong>Audit</strong> for <code>read_service_config</code> to find requests to view settings or <code>write_service_config</code> to find requests with updates. Check <strong>Outcome</strong> too: a rejected write is not a saved change.</p>
 <p><strong>Detection sensitivity</strong> controls which rules produce findings. <strong>Balanced</strong> starts at medium severity. <strong>Strict</strong> includes low severity, while <strong>High only</strong> starts at high. This is distinct from which findings send a notification.</p>
 <p>Open <strong>Overview → Review baseline</strong> to see learned process identities and public peers. Learning requires activity history. Learned patterns describe previous observations; they do not grant trust. For example, a new content delivery address after an update can be normal. Verify the update and its source before dismissing an unexpected executable change.</p>
+<h3 id="check-who-can-access-settings">Check who can access settings<a class="headerlink" href="#check-who-can-access-settings" title="Permanent link">&para;</a></h3>
+<p>In <strong>Security → Posture</strong>, look for separate checks for the settings file and its parent directory. On controllers with effective access checks:</p>
+<ol>
+<li>Compare the <strong>Managed service identity</strong> and <strong>Non-service test identity</strong> results for controller settings, authentication and environment files. <strong>Expanded integrity targets</strong> also checks selected application settings with the non-service identity.</li>
+<li>Check both results for each identity. File access concerns reading or writing; parent access concerns possible replacement. Restrictive file permissions do not guarantee that the directory is protected.</li>
+<li>Review <a href="../configuration/#verify-access-to-managed-settings">ownership, permissions and access control lists</a> on the host. Preserve access needed by the responsible app. For a separately mounted file, check the source directory on the host. Recheck <strong>Posture</strong> after the next scheduled scan.</li>
+</ol>
+<p>These checks do not read the file contents or attempt writes. A warning describes possible access, not an action taken. A pass applies only to the identity and check shown. A mode-bit check alone cannot establish effective access. Missing or <strong>Unknown</strong> results do not establish that access is denied.</p>
 <h3 id="what-file-checks-cover">What file checks cover<a class="headerlink" href="#what-file-checks-cover" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Open <strong>Security → Overview → Integrity targets</strong> and select <strong>Inspect targets</strong>, or go directly to <strong>Integrity</strong>. If file checks are off, choose <strong>Standard</strong> or <strong>Enhanced</strong> in <strong>Security → Settings</strong>, review the retention limits and select <strong>Save settings</strong>.</li>
@@ -7008,6 +7021,8 @@
 <h3 id="interpret-open-files-and-health-checks">Interpret open files and health checks<a class="headerlink" href="#interpret-open-files-and-health-checks" title="Permanent link">&para;</a></h3>
 <p>With open-file sampling enabled, <strong>Integrity</strong> can show a process holding a monitored file open. DUMB uses the same verified target identity as the integrity check, so a service path and its managed data mapping can refer to one file. An open file alone does not prove a read or identify who changed it.</p>
 <p>In Docker, DUMB needs matching process evidence to identify its packaged probe as <strong>DUMB health check</strong>. A Python process name, user ID or timing alone is not enough. Only the verified probe's expected read-only file descriptor for controller settings is exempt from the cross-service warning. This does not exempt authentication files, other services' settings or network activity. Ambiguous processes remain subject to normal checks.</p>
+<p>On controllers with maintenance attribution, expand a row in <strong>Processes</strong> and check <strong>Context</strong>. A verified health check can originate from Docker or the controller. <strong>DUMB storage diagnostic</strong> identifies a running storage check matched to the controller's own worker. That label does not exempt file or network activity from review.</p>
+<p>If the parent is not visible or the controller cannot verify the launch, a process can remain <strong>Unrecognized</strong>. Compare its timing with your maintenance records, but do not treat a matching time or executable name as proof.</p>
 <h2 id="understand-network-scope">Understand network scope<a class="headerlink" href="#understand-network-scope" title="Permanent link">&para;</a></h2>
 <p>Security focuses on processes in this DUMB installation. A connection can show a remote peer without making that peer's other traffic part of the report. An address can belong to a proxy rather than the original client. Direction may be inferred or unknown. A UDP endpoint is not an established session.</p>
 <table>
@@ -7173,11 +7188,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.56</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.56">Release notes</a>
+              <span>Documentation release 1.27.57</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.57">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;df1cf4a337bc88ea18f53850b75d149f0c89d18e" title="Documentation source commit df1cf4a337bc88ea18f53850b75d149f0c89d18e">Source df1cf4a3</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5" title="Documentation source commit b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5">Source b1ec8d7d</a>
             
             
           </div>

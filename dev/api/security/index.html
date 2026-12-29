@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.56">
+    <meta name="dumb-docs-package-version" content="1.27.57">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="df1cf4a337bc88ea18f53850b75d149f0c89d18e">
-    <meta name="dumb-docs-release-tag" content="1.27.56">
+    <meta name="dumb-docs-build-commit" content="b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5">
+    <meta name="dumb-docs-release-tag" content="1.27.57">
   
 
     
@@ -6773,7 +6773,15 @@
 </tr>
 </tbody>
 </table>
-<p>A process with <code>ownership: "healthcheck"</code> and <code>service: "DUMB health check"</code> is the verified packaged Docker probe. Only the expected read-only controller settings descriptor is exempt from the cross-service warning. Authentication files, other service settings and network activity are not exempt. See <a href="../../features/security/#what-file-checks-cover">integrity and open-file checks</a> for mapping and attribution limits.</p>
+<p>A process with <code>ownership: "healthcheck"</code> and <code>service: "DUMB health check"</code> is the verified packaged probe. On controllers with maintenance attribution, <code>context</code> can distinguish Docker and controller launches. Only the expected read-only controller settings descriptor is exempt from the cross-service warning. Authentication files, other service settings and network activity are not exempt. See <a href="../../features/security/#what-file-checks-cover">integrity and open-file checks</a> for mapping and attribution limits.</p>
+<p>A supervised storage worker can report <code>ownership: "diagnostic"</code> and <code>service: "DUMB storage diagnostic"</code> while its active launch, process generation, identity and interpreter match. This does not exempt its file or network activity. For <code>ownership: "unrecognized"</code>, optional <code>context</code> can explain missing parent or launch evidence. Do not parse this text as a status code.</p>
+<h3 id="read-settings-access-checks">Read settings access checks<a class="headerlink" href="#read-settings-access-checks" title="Permanent link">&para;</a></h3>
+<p>On supporting controllers, <code>inventory.posture</code> reports separate file and parent checks. Read <code>service</code>, <code>summary</code> and <code>result</code> (<code>pass</code>, <code>finding</code> or <code>unknown</code>). A finding can include an <code>access-</code> rule, for example <code>access-sample-application-settings-parent</code>. The existing <code>permission-</code> rules describe world read/write mode bits only.</p>
+<ul>
+<li><code>service</code> in the rule identifies the configured service account; <code>sample</code> identifies one distinct test identity. Probes run without supplementary groups or effective capabilities.</li>
+<li><code>file</code> checks read and write access. <code>parent</code> checks potential replacement through the containing directory, accounting for sticky permissions. A separate file mount makes the parent check inconclusive.</li>
+<li><code>expanded: true</code> adds selected application settings for the test identity. These checks follow <code>posture_sec</code>, not the file integrity schedule. Unavailable probes or unverified targets are not passes. See <a href="../../features/security/#check-who-can-access-settings">settings access checks</a>.</li>
+</ul>
 <h3 id="read-the-retention-estimate">Read the retention estimate<a class="headerlink" href="#read-the-retention-estimate" title="Permanent link">&para;</a></h3>
 <p>The optional <code>health.storage</code> object describes one local security database:</p>
 <table>
@@ -6826,8 +6834,11 @@
 <li>For <code>section</code> use <code>processes</code>, <code>network</code>, <code>accounts</code>, <code>integrity</code>, <code>files</code>, <code>posture</code>, <code>audit</code>, <code>findings</code>, <code>exceptions</code>, <code>baseline</code>, <code>sensor</code> or <code>intelligence</code>.</li>
 </ul>
 <h3 id="interpret-grouped-tcp-history">Interpret grouped TCP history<a class="headerlink" href="#interpret-grouped-tcp-history" title="Permanent link">&para;</a></h3>
-<p>A network history row with <code>status: "grouped"</code> combines eligible ended socket records in a five-minute window. Only records still retained at least 15 minutes after <code>last_seen</code> qualify. This is not a minimum retention guarantee; storage pressure can evict data earlier. <code>count</code> is the number of samples and <code>occurrences</code> is the number of combined socket records shown as sessions. Neither is a packet count.</p>
+<p>A TCP history row with <code>status: "grouped"</code> combines eligible ended socket records in a five-minute window. Only records still retained at least 15 minutes after <code>last_seen</code> qualify. This is not a minimum retention guarantee; storage pressure can evict data earlier. <code>count</code> is the number of samples and <code>occurrences</code> is the number of combined socket records shown as sessions. Neither is a packet count.</p>
 <p>Groups preserve the managed process generation (PID and start ticks), peer, server port and first and last observation times. Do not expect the transient client port or individual socket inode. Only unflagged outbound or local inbound TCP traffic qualifies. Local inbound means loopback or a matching pair inside the installation or opted-in guest. Do not assume older records will be grouped. <a href="../../features/security/#read-a-grouped-connection">See the operator example</a>.</p>
+<h3 id="interpret-grouped-resolver-sockets">Interpret grouped resolver sockets<a class="headerlink" href="#interpret-grouped-resolver-sockets" title="Permanent link">&para;</a></h3>
+<p>On supported Docker installations, a network row can carry <code>dns_resolver_socket: true</code> for a managed UDP peer matching the configured local resolver. Only eligible ended records with that evidence can share a group under the same timing and process constraints as TCP. Older unmarked UDP records are not grouped retroactively.</p>
+<p>For these <code>grouped</code> rows, <code>occurrences</code> counts sockets and <code>count</code> counts samples. Expect <code>protocol: "UDP"</code>, <code>state: "PEER"</code>, <code>scope: "host-local"</code> and the resolver's <code>port</code>. Both <code>direction</code> and <code>confidence</code> remain <code>unknown</code>. Do not infer DNS names, query counts or packets from these observations.</p>
 <h3 id="interpret-a-finding">Interpret a finding<a class="headerlink" href="#interpret-a-finding" title="Permanent link">&para;</a></h3>
 <p>Findings in <code>GET /security/overview</code> and <code>POST /security/history</code> can include <code>observation_state</code> alongside the review <code>status</code>. For example, <code>{"status":"open","observation_state":"historical"}</code> means the finding still needs review even though a later complete sample no longer matched it.</p>
 <table>
@@ -6864,6 +6875,8 @@
 <li>A local FFprobe listener requires matching child connection evidence. Silo compatibility ports and Traefik's separate API port are evaluated against the owning service's configuration. An expected port does not remove an administrative exposure warning.</li>
 <li>Only a fully matched set of numeric provider endpoints within configured capacity can explain a candidate <a href="../../features/security/#investigate-an-infinidysk-connection-burst">connection burst</a> instead of a generic finding. Hostnames can provide capacity context, not proof of a matching peer. Missing or incomplete evidence is not an exemption.</li>
 </ul>
+<p>On supporting controllers, <code>sabnzbd_native: true</code> identifies a verified managed SABnzbd process, not a verified provider. A complete sample must match the same managed listener and established outbound connections against trusted local settings. Each numeric destination must fit its enabled TLS server's connection limit. No hostname lookup, live provider counter or TLS handshake check is performed.</p>
+<p>A matched burst can appear as an informational <code>provider-pool</code> event in network history when activity recording is enabled. Otherwise <code>connection-burst</code> remains subject to the configured finding policy. A capacity hint in <code>context</code> is not a match. See <a href="../../features/security/#investigate-a-sabnzbd-connection-burst">SABnzbd burst checks</a>.</p>
 <h2 id="read-and-change-settings">Read and change settings<a class="headerlink" href="#read-and-change-settings" title="Permanent link">&para;</a></h2>
 <p>Read <code>GET /security/overview</code> before editing. Keep <code>installation_id</code> and <code>revision</code> from the same response as <code>settings</code> and <code>presets</code>. The installation ID and revision are strings. Treat the revision as an opaque value, not a sequence number.</p>
 <p>Send three fields to <code>PUT /security/settings</code>: copy <code>installation_id</code> into <code>expected_installation_id</code>, copy <code>revision</code> into <code>expected_revision</code>, and put the policy in <code>settings</code>. For example, to enable Standard <strong>for the first time</strong>, when the overview reports an empty installation ID and revision <code>initial</code>, send:</p>
@@ -7145,11 +7158,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.56</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.56">Release notes</a>
+              <span>Documentation release 1.27.57</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.57">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;df1cf4a337bc88ea18f53850b75d149f0c89d18e" title="Documentation source commit df1cf4a337bc88ea18f53850b75d149f0c89d18e">Source df1cf4a3</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5" title="Documentation source commit b1ec8d7d6cfe48b43f336b488a20a4ee4b34c9b5">Source b1ec8d7d</a>
             
             
           </div>

@@ -1,0 +1,4572 @@
+{
+  "schema_version": 2,
+  "channel": "dev",
+  "frontend": {
+    "commit": "7f8b0d2c26cfd1a60b64702a20686dfd3fb81905",
+    "ref": "dev",
+    "repository": "https://github.com/I-am-PUID-0/dmbdb",
+    "tag": null,
+    "version": "1.94.0"
+  },
+  "backend": {
+    "commit": "130017e6782b0ed5c84b23b01ea75a71055b17ea",
+    "ref": "dev",
+    "repository": "https://github.com/I-am-PUID-0/DUMB",
+    "tag": null,
+    "version": "2.27.0"
+  },
+  "plan_sha256": "97423b88b60fa953d756e562223bc75deda426310076eaf63ce1b6fcbd18e089",
+  "catalog_sha256": "c61132760c56c789c8512c9c94d685096a000b4492829d188d6ae71713427eab",
+  "dataset_sha256": "7f52c30bd48e7c312401013a1c3d4a6388da3272df454f971c013aed7265010c",
+  "tooling_sha256": "2130d23c0fb607740d4d38f67814568609e09ad085b01d6d35c75ce4359e294b",
+  "capability_source_sha256": "823f5590da8315b19ae11850ba2ceee5d987e13df82b300992da3e46622090ba",
+  "complete": true,
+  "coverage_complete": true,
+  "scope": "Actual packaged Nuxt application. Example service configuration is isolated; no production DUMB installation or provider account is contacted.",
+  "captured_at": "2026-12-29T01:08:44.128Z",
+  "dataset": "Public example API/WebSocket responses; system CPU/memory and task-owned process counters are sampled from the capture container.",
+  "fixed_time": "2026-11-19T12:00:00.000Z",
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "native_apps": {
+    "sonarr": {
+      "application": "Sonarr",
+      "image": "lscr.io/linuxserver/sonarr@sha256:c7d1df25e428da6c9ace05daea0d34e59522978a3843ea1944812f855af4086c",
+      "version": "4.0.20.3014"
+    }
+  },
+  "native_app_observations": {
+    "sonarr": {
+      "application": "Sonarr",
+      "version": "4.0.20.3014",
+      "image": "lscr.io/linuxserver/sonarr@sha256:c7d1df25e428da6c9ace05daea0d34e59522978a3843ea1944812f855af4086c",
+      "verified": true,
+      "version_verification": "Observed from the isolated application API.",
+      "image_verification": "Pinned image attested by the demo-service launcher and capture plan."
+    }
+  },
+  "measurements": {
+    "source": "Linux cgroup v2 numeric CPU and memory counters",
+    "observed_at": "2026-12-29T01:08:44.160Z",
+    "interval_ms": 500,
+    "samples": 720,
+    "fields": [
+      "cpu_percent",
+      "memory_working_set_percent",
+      "task_owned_process_cpu_percent",
+      "task_owned_process_rss"
+    ],
+    "scope": "Sampled capture container counters; example service identities and other API data remain simulated."
+  },
+  "capture_manifest_sha256": "79771dea88022f9602385d9cc42d688cbf5bfcf613e869ecdcf8c85065a1e67c",
+  "simulated_operations": [
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs/example-run/actions/review-provider",
+      "profile": "setup-connections",
+      "operation": "in_memory_example_recheck"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-progress",
+      "operation": "in_memory_simulated_setup_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-result",
+      "operation": "in_memory_simulated_setup_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-error",
+      "operation": "in_memory_simulated_setup_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs/example-run/actions/review-provider",
+      "profile": "setup-connections",
+      "operation": "in_memory_example_recheck"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-progress",
+      "operation": "in_memory_simulated_setup_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-result",
+      "operation": "in_memory_simulated_setup_run"
+    },
+    {
+      "method": "POST",
+      "path": "/api/process/setup/runs",
+      "profile": "onboarding-error",
+      "operation": "in_memory_simulated_setup_run"
+    }
+  ],
+  "coverage": [
+    {
+      "id": "dashboard",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "dark/dashboard.webp"
+      ]
+    },
+    {
+      "id": "dashboard-expanded",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "dark/dashboard-expanded.webp",
+        "dark/dashboard-expanded.webm"
+      ]
+    },
+    {
+      "id": "live-service-map",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "dark/live-service-map.webp",
+        "dark/live-service-map.webm"
+      ]
+    },
+    {
+      "id": "service-controls",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "dark/service-controls.webp"
+      ]
+    },
+    {
+      "id": "service-logs",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "dark/service-logs.webp",
+        "dark/service-logs.webm"
+      ]
+    },
+    {
+      "id": "realtime-logs",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/index",
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "dark/realtime-logs.webp"
+      ]
+    },
+    {
+      "id": "updates",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/auto-update"
+      ],
+      "artifacts": [
+        "dark/updates.webp",
+        "dark/updates.webm"
+      ]
+    },
+    {
+      "id": "dependencies",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "dark/dependencies.webp",
+        "dark/dependencies.webm"
+      ]
+    },
+    {
+      "id": "auto-restart",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/auto-restart"
+      ],
+      "artifacts": [
+        "dark/auto-restart.webp",
+        "dark/auto-restart.webm"
+      ]
+    },
+    {
+      "id": "configuration",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration"
+      ],
+      "artifacts": [
+        "dark/configuration.webp",
+        "dark/configuration.webm"
+      ]
+    },
+    {
+      "id": "disabled-services",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "dark/disabled-services.webp"
+      ]
+    },
+    {
+      "id": "metrics",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/metrics"
+      ],
+      "artifacts": [
+        "dark/metrics.webp"
+      ]
+    },
+    {
+      "id": "security",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/security"
+      ],
+      "artifacts": [
+        "dark/security.webp"
+      ]
+    },
+    {
+      "id": "settings-overview",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-overview.webp"
+      ]
+    },
+    {
+      "id": "settings-appearance",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-appearance.webp",
+        "dark/settings-appearance.webm"
+      ]
+    },
+    {
+      "id": "settings-about",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-about.webp"
+      ]
+    },
+    {
+      "id": "settings-service-artwork",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-service-artwork.webp"
+      ]
+    },
+    {
+      "id": "settings-dashboard",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-dashboard.webp"
+      ]
+    },
+    {
+      "id": "settings-tokens",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration"
+      ],
+      "artifacts": [
+        "dark/settings-tokens.webp"
+      ]
+    },
+    {
+      "id": "settings-log-timestamps",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "dark/settings-log-timestamps.webp"
+      ]
+    },
+    {
+      "id": "settings-embedded-uis",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "dark/settings-embedded-uis.webp"
+      ]
+    },
+    {
+      "id": "settings-authentication",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "dark/settings-authentication.webp"
+      ]
+    },
+    {
+      "id": "settings-auth-provider",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "dark/settings-auth-provider.webp"
+      ]
+    },
+    {
+      "id": "settings-notifications",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/notifications"
+      ],
+      "artifacts": [
+        "dark/settings-notifications.webp"
+      ]
+    },
+    {
+      "id": "settings-backups",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/installation-backups"
+      ],
+      "artifacts": [
+        "dark/settings-backups.webp"
+      ]
+    },
+    {
+      "id": "settings-service-policies",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-service-policies.webp",
+        "dark/settings-service-policies.webm"
+      ]
+    },
+    {
+      "id": "settings-advanced",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "dark/settings-advanced.webp"
+      ]
+    },
+    {
+      "id": "settings-support",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "contributing"
+      ],
+      "artifacts": [
+        "dark/settings-support.webp"
+      ]
+    },
+    {
+      "id": "login",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "dark/login.webp"
+      ]
+    },
+    {
+      "id": "account-setup",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "dark/account-setup.webp"
+      ]
+    },
+    {
+      "id": "ai-overview",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "dark/ai-overview.webp"
+      ]
+    },
+    {
+      "id": "ai-provider",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "dark/ai-provider.webp"
+      ]
+    },
+    {
+      "id": "onboarding-services",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-services.webp"
+      ]
+    },
+    {
+      "id": "onboarding-preflight",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-preflight.webp"
+      ]
+    },
+    {
+      "id": "onboarding-provider",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-provider.webp"
+      ]
+    },
+    {
+      "id": "onboarding-companions",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-companions.webp"
+      ]
+    },
+    {
+      "id": "onboarding-options",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-options.webp"
+      ]
+    },
+    {
+      "id": "onboarding-embedded-uis",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "dark/onboarding-embedded-uis.webp"
+      ]
+    },
+    {
+      "id": "onboarding-installation",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/onboarding-installation.webp"
+      ]
+    },
+    {
+      "id": "onboarding-review",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "dark/onboarding-review.webp",
+        "dark/onboarding-review.webm"
+      ]
+    },
+    {
+      "id": "setup-connections",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "dark/setup-connections.webp"
+      ]
+    },
+    {
+      "id": "settings-onboarding",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "dark/settings-onboarding.webp"
+      ]
+    },
+    {
+      "id": "settings-contributors",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "contributing"
+      ],
+      "artifacts": [
+        "dark/settings-contributors.webp"
+      ]
+    },
+    {
+      "id": "api-configuration",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration",
+        "api/index"
+      ],
+      "artifacts": [
+        "dark/api-configuration.webp"
+      ]
+    },
+    {
+      "id": "onboarding-progress",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "dark/onboarding-progress.webp"
+      ]
+    },
+    {
+      "id": "onboarding-result",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "dark/onboarding-result.webp"
+      ]
+    },
+    {
+      "id": "onboarding-error",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "dark/onboarding-error.webp"
+      ]
+    },
+    {
+      "id": "ai-provider-openai",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "dark/ai-provider-openai.webp"
+      ]
+    },
+    {
+      "id": "ai-provider-gemini",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "dark/ai-provider-gemini.webp"
+      ]
+    },
+    {
+      "id": "embedded-sonarr",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "dark/embedded-sonarr.webp",
+        "dark/embedded-sonarr.webm"
+      ]
+    },
+    {
+      "id": "database-health",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/metrics",
+        "frontend/metrics"
+      ],
+      "artifacts": [
+        "dark/database-health.webp"
+      ]
+    },
+    {
+      "id": "library-protection",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/media-library-protection"
+      ],
+      "artifacts": [
+        "dark/library-protection.webp"
+      ]
+    },
+    {
+      "id": "symlink-tools",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/symlinks"
+      ],
+      "artifacts": [
+        "dark/symlink-tools.webp"
+      ]
+    },
+    {
+      "id": "rclone-optimizer",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/rclone-optimizer"
+      ],
+      "artifacts": [
+        "dark/rclone-optimizer.webp"
+      ]
+    },
+    {
+      "id": "infinidysk-v2-install",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "services/core/infinidysk-installation",
+        "features/infinidysk-v2-migration"
+      ],
+      "artifacts": [
+        "dark/infinidysk-v2-install.webp"
+      ]
+    },
+    {
+      "id": "infinidysk-namespace-migration",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "services/core/infinidysk-migration"
+      ],
+      "artifacts": [
+        "dark/infinidysk-namespace-migration.webp"
+      ]
+    },
+    {
+      "id": "postgres-migration",
+      "theme": "dark",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/arr-postgres-migration",
+        "services/dependent/postgres"
+      ],
+      "artifacts": [
+        "dark/postgres-migration.webp"
+      ]
+    },
+    {
+      "id": "dashboard",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "light/dashboard.webp"
+      ]
+    },
+    {
+      "id": "dashboard-expanded",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "light/dashboard-expanded.webp",
+        "light/dashboard-expanded.webm"
+      ]
+    },
+    {
+      "id": "live-service-map",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "light/live-service-map.webp",
+        "light/live-service-map.webm"
+      ]
+    },
+    {
+      "id": "service-controls",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "light/service-controls.webp"
+      ]
+    },
+    {
+      "id": "service-logs",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "light/service-logs.webp",
+        "light/service-logs.webm"
+      ]
+    },
+    {
+      "id": "realtime-logs",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/index",
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "light/realtime-logs.webp"
+      ]
+    },
+    {
+      "id": "updates",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/auto-update"
+      ],
+      "artifacts": [
+        "light/updates.webp",
+        "light/updates.webm"
+      ]
+    },
+    {
+      "id": "dependencies",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "light/dependencies.webp",
+        "light/dependencies.webm"
+      ]
+    },
+    {
+      "id": "auto-restart",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/auto-restart"
+      ],
+      "artifacts": [
+        "light/auto-restart.webp",
+        "light/auto-restart.webm"
+      ]
+    },
+    {
+      "id": "configuration",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration"
+      ],
+      "artifacts": [
+        "light/configuration.webp",
+        "light/configuration.webm"
+      ]
+    },
+    {
+      "id": "disabled-services",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/dashboard"
+      ],
+      "artifacts": [
+        "light/disabled-services.webp"
+      ]
+    },
+    {
+      "id": "metrics",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/metrics"
+      ],
+      "artifacts": [
+        "light/metrics.webp"
+      ]
+    },
+    {
+      "id": "security",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/security"
+      ],
+      "artifacts": [
+        "light/security.webp"
+      ]
+    },
+    {
+      "id": "settings-overview",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-overview.webp"
+      ]
+    },
+    {
+      "id": "settings-appearance",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-appearance.webp",
+        "light/settings-appearance.webm"
+      ]
+    },
+    {
+      "id": "settings-about",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-about.webp"
+      ]
+    },
+    {
+      "id": "settings-service-artwork",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-service-artwork.webp"
+      ]
+    },
+    {
+      "id": "settings-dashboard",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-dashboard.webp"
+      ]
+    },
+    {
+      "id": "settings-tokens",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration"
+      ],
+      "artifacts": [
+        "light/settings-tokens.webp"
+      ]
+    },
+    {
+      "id": "settings-log-timestamps",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "frontend/service-pages"
+      ],
+      "artifacts": [
+        "light/settings-log-timestamps.webp"
+      ]
+    },
+    {
+      "id": "settings-embedded-uis",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "light/settings-embedded-uis.webp"
+      ]
+    },
+    {
+      "id": "settings-authentication",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "light/settings-authentication.webp"
+      ]
+    },
+    {
+      "id": "settings-auth-provider",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "light/settings-auth-provider.webp"
+      ]
+    },
+    {
+      "id": "settings-notifications",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/notifications"
+      ],
+      "artifacts": [
+        "light/settings-notifications.webp"
+      ]
+    },
+    {
+      "id": "settings-backups",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/installation-backups"
+      ],
+      "artifacts": [
+        "light/settings-backups.webp"
+      ]
+    },
+    {
+      "id": "settings-service-policies",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-service-policies.webp",
+        "light/settings-service-policies.webm"
+      ]
+    },
+    {
+      "id": "settings-advanced",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings"
+      ],
+      "artifacts": [
+        "light/settings-advanced.webp"
+      ]
+    },
+    {
+      "id": "settings-support",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "contributing"
+      ],
+      "artifacts": [
+        "light/settings-support.webp"
+      ]
+    },
+    {
+      "id": "login",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "light/login.webp"
+      ]
+    },
+    {
+      "id": "account-setup",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/authentication"
+      ],
+      "artifacts": [
+        "light/account-setup.webp"
+      ]
+    },
+    {
+      "id": "ai-overview",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "light/ai-overview.webp"
+      ]
+    },
+    {
+      "id": "ai-provider",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "light/ai-provider.webp"
+      ]
+    },
+    {
+      "id": "onboarding-services",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-services.webp"
+      ]
+    },
+    {
+      "id": "onboarding-preflight",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-preflight.webp"
+      ]
+    },
+    {
+      "id": "onboarding-provider",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-provider.webp"
+      ]
+    },
+    {
+      "id": "onboarding-companions",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-companions.webp"
+      ]
+    },
+    {
+      "id": "onboarding-options",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-options.webp"
+      ]
+    },
+    {
+      "id": "onboarding-embedded-uis",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "light/onboarding-embedded-uis.webp"
+      ]
+    },
+    {
+      "id": "onboarding-installation",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/onboarding-installation.webp"
+      ]
+    },
+    {
+      "id": "onboarding-review",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "light/onboarding-review.webp",
+        "light/onboarding-review.webm"
+      ]
+    },
+    {
+      "id": "setup-connections",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "light/setup-connections.webp"
+      ]
+    },
+    {
+      "id": "settings-onboarding",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "frontend/onboarding"
+      ],
+      "artifacts": [
+        "light/settings-onboarding.webp"
+      ]
+    },
+    {
+      "id": "settings-contributors",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/settings",
+        "contributing"
+      ],
+      "artifacts": [
+        "light/settings-contributors.webp"
+      ]
+    },
+    {
+      "id": "api-configuration",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/configuration",
+        "api/index"
+      ],
+      "artifacts": [
+        "light/api-configuration.webp"
+      ]
+    },
+    {
+      "id": "onboarding-progress",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "light/onboarding-progress.webp"
+      ]
+    },
+    {
+      "id": "onboarding-result",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "light/onboarding-result.webp"
+      ]
+    },
+    {
+      "id": "onboarding-error",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "frontend/onboarding",
+        "features/setup-checklist"
+      ],
+      "artifacts": [
+        "light/onboarding-error.webp"
+      ]
+    },
+    {
+      "id": "ai-provider-openai",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "light/ai-provider-openai.webp"
+      ]
+    },
+    {
+      "id": "ai-provider-gemini",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/ai-assistant"
+      ],
+      "artifacts": [
+        "light/ai-provider-gemini.webp"
+      ]
+    },
+    {
+      "id": "embedded-sonarr",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/embedded-ui"
+      ],
+      "artifacts": [
+        "light/embedded-sonarr.webp",
+        "light/embedded-sonarr.webm"
+      ]
+    },
+    {
+      "id": "database-health",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/metrics",
+        "frontend/metrics"
+      ],
+      "artifacts": [
+        "light/database-health.webp"
+      ]
+    },
+    {
+      "id": "library-protection",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/media-library-protection"
+      ],
+      "artifacts": [
+        "light/library-protection.webp"
+      ]
+    },
+    {
+      "id": "symlink-tools",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/symlinks"
+      ],
+      "artifacts": [
+        "light/symlink-tools.webp"
+      ]
+    },
+    {
+      "id": "rclone-optimizer",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/rclone-optimizer"
+      ],
+      "artifacts": [
+        "light/rclone-optimizer.webp"
+      ]
+    },
+    {
+      "id": "infinidysk-v2-install",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "services/core/infinidysk-installation",
+        "features/infinidysk-v2-migration"
+      ],
+      "artifacts": [
+        "light/infinidysk-v2-install.webp"
+      ]
+    },
+    {
+      "id": "infinidysk-namespace-migration",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "services/core/infinidysk-migration"
+      ],
+      "artifacts": [
+        "light/infinidysk-namespace-migration.webp"
+      ]
+    },
+    {
+      "id": "postgres-migration",
+      "theme": "light",
+      "status": "captured",
+      "required": true,
+      "features": [
+        "features/arr-postgres-migration",
+        "services/dependent/postgres"
+      ],
+      "artifacts": [
+        "light/postgres-migration.webp"
+      ]
+    }
+  ],
+  "files": [
+    {
+      "path": "dark/dashboard.webp",
+      "sha256": "8557dd177acf1f148cb87505e3ff3229289b0f6f2bf9b48dcee4418f2a8734c0",
+      "bytes": 88434,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dashboard",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Review service health and dashboard controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/dashboard-expanded.webp",
+      "sha256": "f2658fd38e55943da36c512327682412a5f102a96a2e46b1e9e3dddda3b9de0c",
+      "bytes": 68708,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dashboard-expanded",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Expand the dashboard cards to inspect service versions, ports and recovery policies.",
+        "Expand service cards",
+        "Inspect the expanded Sonarr card"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/dashboard-expanded.webm",
+      "sha256": "c8e5a9baaa643f409afcabdb1fa18aa510088cf63dba027b84d810c7fc3cac2b",
+      "bytes": 2401588,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "dashboard-expanded",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Expand the dashboard cards to inspect service versions, ports and recovery policies.",
+        "Expand service cards",
+        "Inspect the expanded Sonarr card"
+      ],
+      "poster": "dark/dashboard-expanded.webp",
+      "chapters": [
+        {
+          "label": "Expand service cards",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Inspect the expanded Sonarr card",
+          "at_seconds": 6.6
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/live-service-map.webp",
+      "sha256": "54ff8e8e3e8bcf93aa269d47c225b64646c2a38fb03f59d8005a77e33b7616fd",
+      "bytes": 80480,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "live-service-map",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/process-map",
+      "actions": [
+        "Select Sonarr on the live map, inspect its dependency paths and return to the highlighted connection.",
+        "Trace Sonarr on the live map",
+        "Inspect dependency paths",
+        "Return to the live topology"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/live-service-map.webm",
+      "sha256": "4418824b4ed46bc0cb520746149a2c8d5d9899a405e2c1dd70f823e4dd5c0e55",
+      "bytes": 3192969,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "live-service-map",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/process-map",
+      "actions": [
+        "Select Sonarr on the live map, inspect its dependency paths and return to the highlighted connection.",
+        "Trace Sonarr on the live map",
+        "Inspect dependency paths",
+        "Return to the live topology"
+      ],
+      "poster": "dark/live-service-map.webp",
+      "chapters": [
+        {
+          "label": "Trace Sonarr on the live map",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Inspect dependency paths",
+          "at_seconds": 5.6
+        },
+        {
+          "label": "Return to the live topology",
+          "at_seconds": 11.4
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/service-controls.webp",
+      "sha256": "b184cea767258abbc22e4a33d888927339860f0d1691e4fff58e3b7cb0d4e189",
+      "bytes": 52280,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "service-controls",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review a service's health and lifecycle controls without operating it."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/service-logs.webp",
+      "sha256": "a2905447b1111634965a74f8437515d0eaf5d80e2bc8cc57d08b43b49f49170d",
+      "bytes": 66026,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "service-logs",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open native logs, filter lines and pause refresh.",
+        "Open Service Logs",
+        "Isolate a warning",
+        "Pause automatic refresh"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/service-logs.webm",
+      "sha256": "c9c2d1c79e4e86b619e504ce4ef5b3ad4326964735f07a315c8a044d4f867e26",
+      "bytes": 2347237,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "service-logs",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open native logs, filter lines and pause refresh.",
+        "Open Service Logs",
+        "Isolate a warning",
+        "Pause automatic refresh"
+      ],
+      "poster": "dark/service-logs.webp",
+      "chapters": [
+        {
+          "label": "Open Service Logs",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Isolate a warning",
+          "at_seconds": 10
+        },
+        {
+          "label": "Pause automatic refresh",
+          "at_seconds": 15.4
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/realtime-logs.webp",
+      "sha256": "1d644b373c1b7901066447ac8499607d1e77d3832de2c85786f1d6174f00038c",
+      "bytes": 37790,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "realtime-logs",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/rtl",
+      "actions": [
+        "Read the actual global Real-Time Logs page with explicitly labeled public example log messages."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/updates.webp",
+      "sha256": "6c54ac89631a0b2131fab8c788e827da77f724e3b18c4b5666af2e151007e43a",
+      "bytes": 38732,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "updates",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Check an example available update without installing it.",
+        "Open Service tools",
+        "Choose Updates",
+        "Check for updates without installing"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/updates.webm",
+      "sha256": "4b902a9642d736b8f20e560129547e0243b3a70c10306092753a04861c72b3ce",
+      "bytes": 2181963,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "updates",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Check an example available update without installing it.",
+        "Open Service tools",
+        "Choose Updates",
+        "Check for updates without installing"
+      ],
+      "poster": "dark/updates.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Choose Updates",
+          "at_seconds": 6
+        },
+        {
+          "label": "Check for updates without installing",
+          "at_seconds": 10.2
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/dependencies.webp",
+      "sha256": "e88b137ae7dc78111cc7d989215dd8ffeb8e9a25e9bafa1c812f8c77b7b75c3e",
+      "bytes": 27300,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dependencies",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Read startup dependencies and switch to Flow.",
+        "Open Service tools",
+        "Choose Dependencies",
+        "Show the dependency flow"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/dependencies.webm",
+      "sha256": "4bd88d9f6d31f2da6fa65505551af31aac28cad2b5adfbac5029d44c8cdd9c24",
+      "bytes": 1959989,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "dependencies",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Read startup dependencies and switch to Flow.",
+        "Open Service tools",
+        "Choose Dependencies",
+        "Show the dependency flow"
+      ],
+      "poster": "dark/dependencies.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.8
+        },
+        {
+          "label": "Choose Dependencies",
+          "at_seconds": 6.1
+        },
+        {
+          "label": "Show the dependency flow",
+          "at_seconds": 12.8
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/auto-restart.webp",
+      "sha256": "01036a0ecd97a4964ec57a3d681e033582ad36abe34ac663d7b3c3d53c99af1c",
+      "bytes": 44054,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "auto-restart",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review global and service recovery guardrails without applying them.",
+        "Open Service tools",
+        "Choose Auto-restart"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/auto-restart.webm",
+      "sha256": "a960577b1081308db80b37c0cbdd7618f5c430e7b30bf2b06992d674b8210b4f",
+      "bytes": 2362651,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "auto-restart",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review global and service recovery guardrails without applying them.",
+        "Open Service tools",
+        "Choose Auto-restart"
+      ],
+      "poster": "dark/auto-restart.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Choose Auto-restart",
+          "at_seconds": 6
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/configuration.webp",
+      "sha256": "ad92e31033c3700cd469a586b2089abfe855f710c50d8381ce6c52e5c525770d",
+      "bytes": 52214,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "configuration",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Compare DUMB Config and Service Config without editing.",
+        "Review settings managed by DUMB",
+        "Return to DUMB configuration"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/configuration.webm",
+      "sha256": "99cea417c16b990be299cc60f92c3e840adfb0eccb12317fb5ad2925c823ff1d",
+      "bytes": 1646863,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "configuration",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Compare DUMB Config and Service Config without editing.",
+        "Review settings managed by DUMB",
+        "Return to DUMB configuration"
+      ],
+      "poster": "dark/configuration.webp",
+      "chapters": [
+        {
+          "label": "Review settings managed by DUMB",
+          "at_seconds": 1.8
+        },
+        {
+          "label": "Return to DUMB configuration",
+          "at_seconds": 7.5
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/disabled-services.webp",
+      "sha256": "509fed37e56db91c1492123d5a49e50cbd191239b3a83bf9ded5e52e6e960647",
+      "bytes": 89496,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "disabled-services",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Find an example disabled service using the sidebar filters."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/metrics.webp",
+      "sha256": "0acc5131d76a4fa82fe60f794005d1360e20d7c67eb7f2269b4d7a4693369dae",
+      "bytes": 64100,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "metrics",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/metrics",
+      "actions": [
+        "Inspect actual sampled container CPU and memory in the real Metrics UI."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/security.webp",
+      "sha256": "10b00cee6131c6fb7a4d8988c9fe21f10b0375e6fc1567efa9b38d6d18e62309",
+      "bytes": 67928,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "security",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/dumb-security",
+      "actions": [
+        "Inspect example findings and coverage in the authenticated Security workspace."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-overview.webp",
+      "sha256": "54b028790eba5bb24dc65bbab215bf896b31c8870322d8b846aac7d4f71f3b2e",
+      "bytes": 45352,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-overview",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the Settings page and its section navigation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-appearance.webp",
+      "sha256": "6c19fc6bc9e714d9a8ef442db81508f10733c80449bb05ea45a0bbb98d4c6233",
+      "bytes": 76832,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-appearance",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review theme choices in the selected light or dark appearance.",
+        "Review Appearance"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-appearance.webm",
+      "sha256": "2699a9e9da669005286a5eb7aee43571599783b669051be2749432c95a7fffec",
+      "bytes": 1430351,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "settings-appearance",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review theme choices in the selected light or dark appearance.",
+        "Review Appearance"
+      ],
+      "poster": "dark/settings-appearance.webp",
+      "chapters": [
+        {
+          "label": "Review Appearance",
+          "at_seconds": 1.7
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/settings-about.webp",
+      "sha256": "b276d639b992ce2b745756c83e38ebefa30478fef61a72f32ab9cef5ab7cfd64",
+      "bytes": 50358,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-about",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Compare independent backend and frontend versions."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-service-artwork.webp",
+      "sha256": "57f339d83e50c0f9f0823192690689e5bc41b3d556970cb2d3db6b756e13132c",
+      "bytes": 114552,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-service-artwork",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review icon credits and license notices for supported services."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-dashboard.webp",
+      "sha256": "5aa6a54c96384aec9bd7c5afb486b285e64c197e16ea25b90f3db8b6108c9689",
+      "bytes": 53786,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-dashboard",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Choose dashboard cards, stack health and the default service map view."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-tokens.webp",
+      "sha256": "4ef5e82bef61177c46ba236a9531ad5b0b8364d8ddf2a04a0505cec491e9fb99",
+      "bytes": 49402,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-tokens",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate token fields; keep credentials blank."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-log-timestamps.webp",
+      "sha256": "cfee15fc3651c70c46628ee1f331f8c9b65c4083c4c8b83414a896cccb8b964b",
+      "bytes": 54196,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-log-timestamps",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review date and time formatting controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-embedded-uis.webp",
+      "sha256": "f9b9e902623f0e8024277c76aab131924b27aaff02cd8746437c2e25a0ae1156",
+      "bytes": 58876,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-embedded-uis",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real embedded-service enablement controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-authentication.webp",
+      "sha256": "8288996f2d19a22b5e5d50f62e97fa0f522611b424d92b7ab619208425085d7f",
+      "bytes": 91716,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-authentication",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review authentication and local-account management."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-auth-provider.webp",
+      "sha256": "d48050aa547adfe2fea6d074dd13d6c2b79ed21cda53fa3348b06129333b12cf",
+      "bytes": 109912,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-auth-provider",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review OIDC provider settings without discovery or saving."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-notifications.webp",
+      "sha256": "be9cad53bd18d4f76eac1c383f05aecb65fcee11f2d78126ec4a1e4474fccd66",
+      "bytes": 104350,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-notifications",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review notification destinations, event routing and delivery history."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-backups.webp",
+      "sha256": "f21230e16eb2f5aaac2ae6937602fe7e0d46bd7237b304cd27587025332b79fe",
+      "bytes": 84452,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-backups",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real backup/restore panel without preparing or starting a backup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-service-policies.webp",
+      "sha256": "2db5a3b9b28ce43cb3f01f29c50dd502475c200e79184dfa90e864e4e8985ae0",
+      "bytes": 79472,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-service-policies",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Find Sonarr and review its update, restart and logging policies without saving changes.",
+        "Review Service Policies",
+        "Find the Sonarr instance",
+        "Review the Sonarr instance policy without saving changes"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-service-policies.webm",
+      "sha256": "4ba8808d97d2ff6447c3b3fc0551b554a6036d077a75c7f23945c245d411dfd2",
+      "bytes": 2183302,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "settings-service-policies",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Find Sonarr and review its update, restart and logging policies without saving changes.",
+        "Review Service Policies",
+        "Find the Sonarr instance",
+        "Review the Sonarr instance policy without saving changes"
+      ],
+      "poster": "dark/settings-service-policies.webp",
+      "chapters": [
+        {
+          "label": "Review Service Policies",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Find the Sonarr instance",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Review the Sonarr instance policy without saving changes",
+          "at_seconds": 4.3
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/settings-advanced.webp",
+      "sha256": "51706aaea2b3c574d819cdf94e2543a43f7e45cbd6ef104d65f54e5a6ee9a990",
+      "bytes": 80218,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-advanced",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review available service utilities and optional diagnostics."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-support.webp",
+      "sha256": "813413f6c62bcc54a0a06b3a0568d486026c00361deaec5c50dc169239e66ce1",
+      "bytes": 57712,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-support",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate project support and contribution links."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/login.webp",
+      "sha256": "97948f78467bd246d4a09da22e66a4047c57aab798b713dd906bd225a831fe3e",
+      "bytes": 58760,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "login",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/login",
+      "actions": [
+        "Show the real sign-in form with blank credentials."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/account-setup.webp",
+      "sha256": "299067a20009794af0638bb155a7cb0af3c60ce68b5fcc490089bfee984b3050",
+      "bytes": 38484,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "account-setup",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/setup",
+      "actions": [
+        "Show the real initial account form without submitting it."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/ai-overview.webp",
+      "sha256": "0867e31ec3a9259607d06cc34012e495eed4ed08c7ca4b635f21ba1b4d9146c8",
+      "bytes": 46950,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-overview",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review diagnostic scope and evidence controls without provider calls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/ai-provider.webp",
+      "sha256": "200b706fd6c9450ef70d3f3d75ac0fa114d66d2dc5f7c86a34ee8d4a1c394077",
+      "bytes": 69134,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the provider form with no credential or live model call."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-services.webp",
+      "sha256": "0532be8f12a56a8a69fe213cd46f3b962efa5e3347129cb960df13e071b064f2",
+      "bytes": 40276,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-services",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Choose example services in the actual packaged onboarding wizard."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-preflight.webp",
+      "sha256": "a5e62a4f8caa6a14fdf26a327097bb11e0028495acb962dc81398fd40bd256fc",
+      "bytes": 42728,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-preflight",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review example readiness checks and explicit unknown storage readiness."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-provider.webp",
+      "sha256": "7acf7a8bb578f8788bac8c7be99425f6b42e0eeffa2b14784f8ddf13ec29e725",
+      "bytes": 34264,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-provider",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review a provider credential step using a visibly example value."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-companions.webp",
+      "sha256": "7e280d31d8772273820e04d32b6b188106a91bbd8326b874e89e46b3b4398061",
+      "bytes": 51372,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-companions",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review optional companion service selection."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-options.webp",
+      "sha256": "38f3630a2c3527567e42b9e56e0e689120a18ca07397308cdbd32f601e148cac",
+      "bytes": 36140,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-options",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review selected service options."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-embedded-uis.webp",
+      "sha256": "b36b783a93d1b4cdf5318ae88e3708e8d57e7ee6128beb20d660d2978573a33f",
+      "bytes": 49714,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-embedded-uis",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review embedded-service access in onboarding."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-installation.webp",
+      "sha256": "99e96f2e460a10ed37d5bfe94ab9974d78943cfc9d3bb845c6b6c303a2b452a7",
+      "bytes": 56366,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-installation",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review installation choices before startup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-review.webp",
+      "sha256": "027e2c415c826398213b7b216938c7b3c6e0fd6b66e24972acdcb67441b87ab7",
+      "bytes": 58232,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-review",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Walk through the real wizard to its review; never click Start services.",
+        "Onboarding: services",
+        "Onboarding: preflight",
+        "Onboarding: provider",
+        "Onboarding: companions",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: installation",
+        "Onboarding: embedded-uis",
+        "Onboarding: review"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-review.webm",
+      "sha256": "7d1af9b146f3c4ea0e29cdc857293586782861c6265b85adece513181756c732",
+      "bytes": 4725020,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "onboarding-review",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Walk through the real wizard to its review; never click Start services.",
+        "Onboarding: services",
+        "Onboarding: preflight",
+        "Onboarding: provider",
+        "Onboarding: companions",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: installation",
+        "Onboarding: embedded-uis",
+        "Onboarding: review"
+      ],
+      "poster": "dark/onboarding-review.webp",
+      "chapters": [
+        {
+          "label": "Onboarding: services",
+          "at_seconds": 1.3
+        },
+        {
+          "label": "Onboarding: preflight",
+          "at_seconds": 7.2
+        },
+        {
+          "label": "Onboarding: provider",
+          "at_seconds": 11.2
+        },
+        {
+          "label": "Onboarding: companions",
+          "at_seconds": 15.2
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 19.2
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 23.1
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 27.1
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 31.1
+        },
+        {
+          "label": "Onboarding: installation",
+          "at_seconds": 35.1
+        },
+        {
+          "label": "Onboarding: embedded-uis",
+          "at_seconds": 39.1
+        },
+        {
+          "label": "Onboarding: review",
+          "at_seconds": 43.1
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/setup-connections.webp",
+      "sha256": "7b39ddd3e24c43ef4e0fda44cb2582aecf35b36e6b6b8b5a02914a66afa19dbb",
+      "bytes": 81170,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "setup-connections",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/setup-connections",
+      "actions": [
+        "Review retained example connection tasks; no operation is claimed successful."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-onboarding.webp",
+      "sha256": "4f3bd4a8a848ce60696cdec0e04c6a803467630095ce5adea624804f660dd3d0",
+      "bytes": 75258,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-onboarding",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate the real guided-setup launch control without resetting the installation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/settings-contributors.webp",
+      "sha256": "6a56fd98113f17dbf3f0b4fa7b54fc28ce2cb49d2c6cbd21ae6f6f7590c7584e",
+      "bytes": 45372,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-contributors",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real contributor section; external contributor requests use an explicit empty example response."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/api-configuration.webp",
+      "sha256": "64e599b87329b4edd5375d37e57c56b74b0d99b6d821901f8baa5347f6b222ac",
+      "bytes": 71308,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "api-configuration",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/DUMB%20API",
+      "actions": [
+        "Review DUMB API configuration in the actual frontend editor without saving."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-progress.webp",
+      "sha256": "a27adf05a1a2131de5d01f263e17fe9012f09844d7fe8aae27e21bd45d79d5bb",
+      "bytes": 39766,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-progress",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup progress example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-result.webp",
+      "sha256": "fb841181a387610f1a0004ceeccff50866b4e26d62e0919037556af5d0fb81e6",
+      "bytes": 35410,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-result",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup result example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/onboarding-error.webp",
+      "sha256": "6d57f6dee0b826e4c1010a530b8ee1b8aadea7ba8f4c6ac11f6a554f189220f1",
+      "bytes": 43066,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-error",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup error example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/ai-provider-openai.webp",
+      "sha256": "026ca2429d5b8d9f94d9a0cd846b2c5e742735f74988edf757ed47f08278988a",
+      "bytes": 79076,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider-openai",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the openai provider form using unsaved example values; no provider request is sent."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/ai-provider-gemini.webp",
+      "sha256": "f8182f2aa813fc9b82a42d7c18233f85d3452684c9015f2645a47350ef9c7283",
+      "bytes": 81940,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider-gemini",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the gemini provider form using unsaved example values; no provider request is sent."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/embedded-sonarr.webp",
+      "sha256": "a2df69da1c3c35947ff705a75925bfecfe27d52a81f03d5e9a950d5729ce38c0",
+      "bytes": 49886,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "embedded-sonarr",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open an actual isolated Sonarr application through the frontend, never a substitute HTML screen.",
+        "Open Sonarr inside DUMB"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/embedded-sonarr.webm",
+      "sha256": "9a9be06164baf3c509c91fde26f9959c8ec613cc88a802e4166a1de8d6b9b833",
+      "bytes": 920347,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "embedded-sonarr",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open an actual isolated Sonarr application through the frontend, never a substitute HTML screen.",
+        "Open Sonarr inside DUMB"
+      ],
+      "poster": "dark/embedded-sonarr.webp",
+      "chapters": [
+        {
+          "label": "Open Sonarr inside DUMB",
+          "at_seconds": 1.7
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "dark/database-health.webp",
+      "sha256": "f807667faa3e63f0b7c54a0a694984b6db2b8aa644e2bf073e2a7a93438e0783",
+      "bytes": 38442,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "database-health",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review passive database monitoring controls with example disabled-state evidence; do not enable monitoring or request a fresh probe."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/library-protection.webp",
+      "sha256": "88932ac2d88c31d013a6d8dc56f4c3382c685a429f0df18bd516233ddb68b685",
+      "bytes": 79260,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "library-protection",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Plex%20Media%20Server",
+      "actions": [
+        "Review example library protection and Plex settings without changing policy, scanning, or contacting Plex."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/symlink-tools.webp",
+      "sha256": "2cdf992d6734ff8d947baeda49587c61495e160e49ced70160ab675b4dd04829",
+      "bytes": 52066,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "symlink-tools",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Open the real Symlinks panel and inspect repair, snapshot and schedule controls without running an operation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/rclone-optimizer.webp",
+      "sha256": "739686c5ff91ca1bfeac2a4ec90f20c5c8b6703e0bb1854f4ebd87e04ba89137",
+      "bytes": 93702,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "rclone-optimizer",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Rclone",
+      "actions": [
+        "Review real optimizer safety limits and example content discovery; no benchmark, provider read, apply or rollback is requested."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/infinidysk-v2-install.webp",
+      "sha256": "8d574fb3a111c922a8639ccabe210a0f2d754ca39e39f29b32e1976c6ddf6c90",
+      "bytes": 93662,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "infinidysk-v2-install",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Review fresh-install mount and backup choices in the guarded InfiniDysk 2 panel; no preview, preparation or installation starts."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/infinidysk-namespace-migration.webp",
+      "sha256": "656ed52ca4419a10917a48329bf57d404d311a0b7ae60429228a9f9218be83f5",
+      "bytes": 97192,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "infinidysk-namespace-migration",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Review legacy identity and full-namespace choices using example eligibility; do not run preflight, migration, playback control or cleanup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "dark/postgres-migration.webp",
+      "sha256": "41cc4decac9cc9e2df5e5f6446e9210dd1e1c11a368c17349928acf5530e757a",
+      "bytes": 66724,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "postgres-migration",
+      "theme": "dark",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Inspect the source-shaped read-only preflight and backup requirements; no rehearsal, cutover or rollback is performed."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/dashboard.webp",
+      "sha256": "38a2dd1ca88fee028e195363a33e12dcfc4c0d725f1ef29a901797af384c1a82",
+      "bytes": 89716,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dashboard",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Review service health and dashboard controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/dashboard-expanded.webp",
+      "sha256": "1aab08074f6d028e1e438dcc8c62da1d180472ab9db084fb9521476e85656995",
+      "bytes": 71186,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dashboard-expanded",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Expand the dashboard cards to inspect service versions, ports and recovery policies.",
+        "Expand service cards",
+        "Inspect the expanded Sonarr card"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/dashboard-expanded.webm",
+      "sha256": "8d6739de41c23e3485e39e08f2e02fe4567e6e3578efbd4b09cae1a869d2399a",
+      "bytes": 2465227,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "dashboard-expanded",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Expand the dashboard cards to inspect service versions, ports and recovery policies.",
+        "Expand service cards",
+        "Inspect the expanded Sonarr card"
+      ],
+      "poster": "light/dashboard-expanded.webp",
+      "chapters": [
+        {
+          "label": "Expand service cards",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Inspect the expanded Sonarr card",
+          "at_seconds": 6.6
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/live-service-map.webp",
+      "sha256": "9ffa5f5227fb16fb1083c3907c8385498eb793777838103af5d626af95167457",
+      "bytes": 80470,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "live-service-map",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/process-map",
+      "actions": [
+        "Select Sonarr on the live map, inspect its dependency paths and return to the highlighted connection.",
+        "Trace Sonarr on the live map",
+        "Inspect dependency paths",
+        "Return to the live topology"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/live-service-map.webm",
+      "sha256": "f5bbada601f29b963e38984a0c611af7ea551a3288b37df3e4874b5b9a326cdb",
+      "bytes": 3302255,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "live-service-map",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/process-map",
+      "actions": [
+        "Select Sonarr on the live map, inspect its dependency paths and return to the highlighted connection.",
+        "Trace Sonarr on the live map",
+        "Inspect dependency paths",
+        "Return to the live topology"
+      ],
+      "poster": "light/live-service-map.webp",
+      "chapters": [
+        {
+          "label": "Trace Sonarr on the live map",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Inspect dependency paths",
+          "at_seconds": 5.6
+        },
+        {
+          "label": "Return to the live topology",
+          "at_seconds": 11.4
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/service-controls.webp",
+      "sha256": "7d6431d05158c0bddcfbf368e14114de88a72e258b29a63a72d8cf484feadbad",
+      "bytes": 52968,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "service-controls",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review a service's health and lifecycle controls without operating it."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/service-logs.webp",
+      "sha256": "1b0369cd4254d3c5afac338cbd8a5bb9be5d657cfe5ef31279a704d4fdda8ae6",
+      "bytes": 62814,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "service-logs",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open native logs, filter lines and pause refresh.",
+        "Open Service Logs",
+        "Isolate a warning",
+        "Pause automatic refresh"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/service-logs.webm",
+      "sha256": "e47b06676845a3c9b401accea72fabbd8f9be3586cdef684462226607084bef0",
+      "bytes": 2504102,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "service-logs",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open native logs, filter lines and pause refresh.",
+        "Open Service Logs",
+        "Isolate a warning",
+        "Pause automatic refresh"
+      ],
+      "poster": "light/service-logs.webp",
+      "chapters": [
+        {
+          "label": "Open Service Logs",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Isolate a warning",
+          "at_seconds": 10.1
+        },
+        {
+          "label": "Pause automatic refresh",
+          "at_seconds": 15.4
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/realtime-logs.webp",
+      "sha256": "9a7d7cdd431c307329d489f2dc755dceac81eee1e45e65efc1c0c62592c1e4d6",
+      "bytes": 38016,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "realtime-logs",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/rtl",
+      "actions": [
+        "Read the actual global Real-Time Logs page with explicitly labeled public example log messages."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/updates.webp",
+      "sha256": "79c51f98f1f6b33ab6fe4b8d0f74456b9460735eec8bcefda9c1227aa68ba124",
+      "bytes": 38822,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "updates",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Check an example available update without installing it.",
+        "Open Service tools",
+        "Choose Updates",
+        "Check for updates without installing"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/updates.webm",
+      "sha256": "1dda69487f85193e786ddcd2a89f8a4178fcddea753ef4edb394c686ad379cd2",
+      "bytes": 2328544,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "updates",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Check an example available update without installing it.",
+        "Open Service tools",
+        "Choose Updates",
+        "Check for updates without installing"
+      ],
+      "poster": "light/updates.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Choose Updates",
+          "at_seconds": 6
+        },
+        {
+          "label": "Check for updates without installing",
+          "at_seconds": 10.1
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/dependencies.webp",
+      "sha256": "6e0dc0dfcf72e4b5cfe337399df65efa02b3fa87a9fdf46786b77fe22b70da43",
+      "bytes": 27286,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "dependencies",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Read startup dependencies and switch to Flow.",
+        "Open Service tools",
+        "Choose Dependencies",
+        "Show the dependency flow"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/dependencies.webm",
+      "sha256": "13fd1e35e9997bc5603a156699580d4cfba1256f25342c2f76c6b1341ffbe211",
+      "bytes": 2022263,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "dependencies",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Read startup dependencies and switch to Flow.",
+        "Open Service tools",
+        "Choose Dependencies",
+        "Show the dependency flow"
+      ],
+      "poster": "light/dependencies.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Choose Dependencies",
+          "at_seconds": 6
+        },
+        {
+          "label": "Show the dependency flow",
+          "at_seconds": 12.7
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/auto-restart.webp",
+      "sha256": "c25f78d8a1fa56dfd701349230b72c2351a5ef444e67059c5ac8db4259c14431",
+      "bytes": 44066,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "auto-restart",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review global and service recovery guardrails without applying them.",
+        "Open Service tools",
+        "Choose Auto-restart"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/auto-restart.webm",
+      "sha256": "7f36de10dbb75008a609eecde5a1b3e9174e09c94c09b4f2f64f976ee9861d16",
+      "bytes": 2362038,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "auto-restart",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review global and service recovery guardrails without applying them.",
+        "Open Service tools",
+        "Choose Auto-restart"
+      ],
+      "poster": "light/auto-restart.webp",
+      "chapters": [
+        {
+          "label": "Open Service tools",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Choose Auto-restart",
+          "at_seconds": 6
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/configuration.webp",
+      "sha256": "d93373acdccc064fd5110d249e81c657d084e861da051a9e69d8616691cc75d2",
+      "bytes": 52988,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "configuration",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Compare DUMB Config and Service Config without editing.",
+        "Review settings managed by DUMB",
+        "Return to DUMB configuration"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/configuration.webm",
+      "sha256": "5af409f9cff066f6b12da5147373a3b0789a1edcf52cb7ef56619f6cc2ea39d7",
+      "bytes": 1655099,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "configuration",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Compare DUMB Config and Service Config without editing.",
+        "Review settings managed by DUMB",
+        "Return to DUMB configuration"
+      ],
+      "poster": "light/configuration.webp",
+      "chapters": [
+        {
+          "label": "Review settings managed by DUMB",
+          "at_seconds": 1.7
+        },
+        {
+          "label": "Return to DUMB configuration",
+          "at_seconds": 7.4
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/disabled-services.webp",
+      "sha256": "c6373fc2f613fc1cdb3dd2624dfb71c334360c722439f03e3a32e6f60e882b71",
+      "bytes": 91046,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "disabled-services",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/",
+      "actions": [
+        "Find an example disabled service using the sidebar filters."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/metrics.webp",
+      "sha256": "c8457f0e15f582f14c2e6082af76ef9884b9f7651687240805800bbebab5c13d",
+      "bytes": 57080,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "metrics",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/metrics",
+      "actions": [
+        "Inspect actual sampled container CPU and memory in the real Metrics UI."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/security.webp",
+      "sha256": "b5105500d6a91dedb73cac2a28f00babb7de61d75673f186304b100762bc4643",
+      "bytes": 69246,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "security",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/dumb-security",
+      "actions": [
+        "Inspect example findings and coverage in the authenticated Security workspace."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-overview.webp",
+      "sha256": "ad89f8c64682e72a9e5fca844ecebe938b6f4a79767e33e5a72a623ac71442bd",
+      "bytes": 44716,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-overview",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the Settings page and its section navigation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-appearance.webp",
+      "sha256": "7f9da7244602b9fc3e332c89a6ac33ef966e61d0a8f48c8b416012a7f975249f",
+      "bytes": 75816,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-appearance",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review theme choices in the selected light or dark appearance.",
+        "Review Appearance"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-appearance.webm",
+      "sha256": "0caf8912655ebc392cfe42db9cdcebe8e9fe653044d8f6cd35cd2a5b05b16582",
+      "bytes": 1472698,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "settings-appearance",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review theme choices in the selected light or dark appearance.",
+        "Review Appearance"
+      ],
+      "poster": "light/settings-appearance.webp",
+      "chapters": [
+        {
+          "label": "Review Appearance",
+          "at_seconds": 1.7
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/settings-about.webp",
+      "sha256": "4d205e01c7e4395841029dee27340251ad5da52eeaec91b8163fba7e7c9204c9",
+      "bytes": 50412,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-about",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Compare independent backend and frontend versions."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-service-artwork.webp",
+      "sha256": "bd21637f5af86d5212a69677328096a5c4ad0a16bb152337b771da76516156dd",
+      "bytes": 113016,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-service-artwork",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review icon credits and license notices for supported services."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-dashboard.webp",
+      "sha256": "4611fef7c2868cfd2d4ebb06ffdf93f145bbb4f77f9b27a2eeabb2f1f350346f",
+      "bytes": 52308,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-dashboard",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Choose dashboard cards, stack health and the default service map view."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-tokens.webp",
+      "sha256": "d66570deed9260094d33d6484fda3daaa1243e8484752ed75a4abd64e9757431",
+      "bytes": 48094,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-tokens",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate token fields; keep credentials blank."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-log-timestamps.webp",
+      "sha256": "40fb670dc7f858468c47bc6e4f2c05d3a76ca3ca4daa03303a487c024327f8d4",
+      "bytes": 52602,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-log-timestamps",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review date and time formatting controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-embedded-uis.webp",
+      "sha256": "77f698420ac98eb55bb063a90b24b9e1a89fb05e2b9f738adb55285a481a006e",
+      "bytes": 57864,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-embedded-uis",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real embedded-service enablement controls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-authentication.webp",
+      "sha256": "47252aa8323b81a61571150043add6fa6ba0b7c58f195cc2d67fbc06b01ec339",
+      "bytes": 92162,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-authentication",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review authentication and local-account management."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-auth-provider.webp",
+      "sha256": "963e4da194bbf892e3a9d31bd145b99c93cd03e5322e4017b1fa4987963fb5e0",
+      "bytes": 110810,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-auth-provider",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review OIDC provider settings without discovery or saving."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-notifications.webp",
+      "sha256": "8f5bc71b0e590e0f0178cf44e4f5f6a7b93e61d1acc119808bb8384e43376d0b",
+      "bytes": 101772,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-notifications",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review notification destinations, event routing and delivery history."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-backups.webp",
+      "sha256": "398b06ef69bcd17d02d773694406ec77c7633886642c64c3fd8b95c94370547d",
+      "bytes": 83478,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-backups",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real backup/restore panel without preparing or starting a backup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-service-policies.webp",
+      "sha256": "8158cd93154f4dfc80ba4ca250f7189fc9c9d184464ee19fa306ca8d3f54467b",
+      "bytes": 80078,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-service-policies",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Find Sonarr and review its update, restart and logging policies without saving changes.",
+        "Review Service Policies",
+        "Find the Sonarr instance",
+        "Review the Sonarr instance policy without saving changes"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-service-policies.webm",
+      "sha256": "6e0f7606be6f70ffafb8cf2a90a0de2aef128ac817a750a5191dca4494069a74",
+      "bytes": 2287039,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "settings-service-policies",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Find Sonarr and review its update, restart and logging policies without saving changes.",
+        "Review Service Policies",
+        "Find the Sonarr instance",
+        "Review the Sonarr instance policy without saving changes"
+      ],
+      "poster": "light/settings-service-policies.webp",
+      "chapters": [
+        {
+          "label": "Review Service Policies",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Find the Sonarr instance",
+          "at_seconds": 1.6
+        },
+        {
+          "label": "Review the Sonarr instance policy without saving changes",
+          "at_seconds": 4.3
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/settings-advanced.webp",
+      "sha256": "1a93313cdc9911e947b118d24fd0a38dfc204c7a7e18d13ba79ead0e2d9bca56",
+      "bytes": 80148,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-advanced",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review available service utilities and optional diagnostics."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-support.webp",
+      "sha256": "ab14c0fb1a7342b4c2bf940f03015bbde92974558ff00d04161585591f27f8fc",
+      "bytes": 56400,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-support",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate project support and contribution links."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/login.webp",
+      "sha256": "620312c4e305f2d39ee0eade67ee2e5378cbbcb2f83b9f48650f36ddea0743d1",
+      "bytes": 56256,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "login",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/login",
+      "actions": [
+        "Show the real sign-in form with blank credentials."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/account-setup.webp",
+      "sha256": "519457495f4dc1db11d9426233650057a82f2d59acec0a45bb81097401dcf0c9",
+      "bytes": 37854,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "account-setup",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/setup",
+      "actions": [
+        "Show the real initial account form without submitting it."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/ai-overview.webp",
+      "sha256": "a34dc0cf08bcf70cafab426f4987b890bd109c9ab3da493b5150cc5b7e68c308",
+      "bytes": 48990,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-overview",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review diagnostic scope and evidence controls without provider calls."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/ai-provider.webp",
+      "sha256": "3c9ccbb34ac69b8cbab48ab74a683f1ae6139e371b732752b815b59b8832011f",
+      "bytes": 68560,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the provider form with no credential or live model call."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-services.webp",
+      "sha256": "e858793df9c3c251057e06f28dacdb14e5bc44f00b52a68307d589bbdcb7cfbc",
+      "bytes": 40948,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-services",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Choose example services in the actual packaged onboarding wizard."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-preflight.webp",
+      "sha256": "760cb8967a20f224b0e4247592021ef1ccad3f9880b63bf416e6d6face02be82",
+      "bytes": 42698,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-preflight",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review example readiness checks and explicit unknown storage readiness."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-provider.webp",
+      "sha256": "c8d4bddcd9db6bdcaa763f0f2aaddc0637ea3a47d7f1cf7d8617afd6e6b5ef6c",
+      "bytes": 33792,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-provider",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review a provider credential step using a visibly example value."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-companions.webp",
+      "sha256": "9a7f09fc1cdc6c4b0ca99573c6ec25ed2503f757de9435750b37f7b69ad52027",
+      "bytes": 51452,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-companions",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review optional companion service selection."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-options.webp",
+      "sha256": "453881369527a56b982c87ba7b2ba430734c28198dd9f4c14c85ff6c276fa2e4",
+      "bytes": 35888,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-options",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review selected service options."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-embedded-uis.webp",
+      "sha256": "86222b61b5d72e23b8fa128e54049931770cefabde232e3384120eea5a67c686",
+      "bytes": 50064,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-embedded-uis",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review embedded-service access in onboarding."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-installation.webp",
+      "sha256": "5d9643b8853cf23dc1f4a1dbf0bf5ed3f5558ae4d9c2e4f189815083358aabf7",
+      "bytes": 55436,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-installation",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Review installation choices before startup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-review.webp",
+      "sha256": "18bc70af3bb526214bf3234e6e75ec78d64d281e1423c4d8f1d5d1edca0b0ad7",
+      "bytes": 56034,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-review",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Walk through the real wizard to its review; never click Start services.",
+        "Onboarding: services",
+        "Onboarding: preflight",
+        "Onboarding: provider",
+        "Onboarding: companions",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: installation",
+        "Onboarding: embedded-uis",
+        "Onboarding: review"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-review.webm",
+      "sha256": "6d7576433110812a39df9fcd24c849db14b31754d12726490f8556ec7c84562d",
+      "bytes": 4823334,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "onboarding-review",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Walk through the real wizard to its review; never click Start services.",
+        "Onboarding: services",
+        "Onboarding: preflight",
+        "Onboarding: provider",
+        "Onboarding: companions",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: options",
+        "Onboarding: installation",
+        "Onboarding: embedded-uis",
+        "Onboarding: review"
+      ],
+      "poster": "light/onboarding-review.webp",
+      "chapters": [
+        {
+          "label": "Onboarding: services",
+          "at_seconds": 1.4
+        },
+        {
+          "label": "Onboarding: preflight",
+          "at_seconds": 7.3
+        },
+        {
+          "label": "Onboarding: provider",
+          "at_seconds": 11.3
+        },
+        {
+          "label": "Onboarding: companions",
+          "at_seconds": 15.3
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 19.2
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 23.2
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 27.2
+        },
+        {
+          "label": "Onboarding: options",
+          "at_seconds": 31.2
+        },
+        {
+          "label": "Onboarding: installation",
+          "at_seconds": 35.2
+        },
+        {
+          "label": "Onboarding: embedded-uis",
+          "at_seconds": 39.1
+        },
+        {
+          "label": "Onboarding: review",
+          "at_seconds": 43.1
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/setup-connections.webp",
+      "sha256": "90f19cef3fcfa7f81fec6649d8036e7e3be308c0fae6a34f0ffdc365faa91e0e",
+      "bytes": 82100,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "setup-connections",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/setup-connections",
+      "actions": [
+        "Review retained example connection tasks; no operation is claimed successful."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-onboarding.webp",
+      "sha256": "44b1ac64aeb536e4346652ad57509a71b2afd20ec70c1962cccdd55d5f4ca0de",
+      "bytes": 74096,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-onboarding",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Locate the real guided-setup launch control without resetting the installation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/settings-contributors.webp",
+      "sha256": "0097900ba2ba7e8965415dd49d5291cc20f295aad1d1f40ce6ecb6990c12dff0",
+      "bytes": 44628,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "settings-contributors",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/settings",
+      "actions": [
+        "Review the real contributor section; external contributor requests use an explicit empty example response."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/api-configuration.webp",
+      "sha256": "833f7f9d0ff6495c62d8b1d8ef70f6a6a8e64c1b95930742f05bc2f856bf031e",
+      "bytes": 68434,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "api-configuration",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/DUMB%20API",
+      "actions": [
+        "Review DUMB API configuration in the actual frontend editor without saving."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-progress.webp",
+      "sha256": "ef1b54993ba2b27b9ef6949ede42c028a54a1f3c5dcc449025e7589789492444",
+      "bytes": 39062,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-progress",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup progress example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-result.webp",
+      "sha256": "5fbbb5f12d49fca0e5509956bc5cece14c5af18fa95a7046cd6fd14fef393bdc",
+      "bytes": 34686,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-result",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup result example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/onboarding-error.webp",
+      "sha256": "49bba8bc9b546d1ef9e100eccd8a3e76f3f73b126df4ddeeac1b2a4a2f2fbadb",
+      "bytes": 38708,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "onboarding-error",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/onboarding",
+      "actions": [
+        "Simulated setup error example in the real packaged wizard; in-memory responses only, no application was installed or started."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/ai-provider-openai.webp",
+      "sha256": "445ba4ac7723c1e2a80a8dd44a668d8a1d4b9e0f55a5abb2cdcdbc757586e8f1",
+      "bytes": 78352,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider-openai",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the openai provider form using unsaved example values; no provider request is sent."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/ai-provider-gemini.webp",
+      "sha256": "92cc16b681d47b84ad76bb0dd304b0c64e982154651f980580225716242e922c",
+      "bytes": 81362,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "ai-provider-gemini",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/ai",
+      "actions": [
+        "Review the gemini provider form using unsaved example values; no provider request is sent."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/embedded-sonarr.webp",
+      "sha256": "92c60f8c9c785669cf9f884649072ae32e5925c059a2be579d50ca53172f6f38",
+      "bytes": 49954,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "embedded-sonarr",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open an actual isolated Sonarr application through the frontend, never a substitute HTML screen.",
+        "Open Sonarr inside DUMB"
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/embedded-sonarr.webm",
+      "sha256": "441d52a20011c8345151a7b8e94436c944cee53b7317e6c74a9bcf75578a8dbf",
+      "bytes": 987160,
+      "kind": "video",
+      "media_type": "video/webm",
+      "scenario": "embedded-sonarr",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Open an actual isolated Sonarr application through the frontend, never a substitute HTML screen.",
+        "Open Sonarr inside DUMB"
+      ],
+      "poster": "light/embedded-sonarr.webp",
+      "chapters": [
+        {
+          "label": "Open Sonarr inside DUMB",
+          "at_seconds": 1.8
+        }
+      ],
+      "pointer_emphasis": true,
+      "pacing": {
+        "tools_menu_ms": 2500,
+        "menu_choice_ms": 1600,
+        "result_ms": 2200
+      }
+    },
+    {
+      "path": "light/database-health.webp",
+      "sha256": "9168172e8e10acbffe4f854345c403cb08297c268bf4f9efa41001b38a4ffec9",
+      "bytes": 38274,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "database-health",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Review passive database monitoring controls with example disabled-state evidence; do not enable monitoring or request a fresh probe."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/library-protection.webp",
+      "sha256": "29cd411b49fd43fd65c2ff8030e72f5b8eb758d43d18c3d31dfbe479e28cd680",
+      "bytes": 74942,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "library-protection",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Plex%20Media%20Server",
+      "actions": [
+        "Review example library protection and Plex settings without changing policy, scanning, or contacting Plex."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/symlink-tools.webp",
+      "sha256": "95508090ed6cfc9f0838e1cefcdb9d12c475902682b02909fa8fea3c259ebc8e",
+      "bytes": 52602,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "symlink-tools",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Open the real Symlinks panel and inspect repair, snapshot and schedule controls without running an operation."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/rclone-optimizer.webp",
+      "sha256": "fa7543d8e9af878812822582693106d8586c93706217403802a9823142eb44f2",
+      "bytes": 76678,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "rclone-optimizer",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Rclone",
+      "actions": [
+        "Review real optimizer safety limits and example content discovery; no benchmark, provider read, apply or rollback is requested."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/infinidysk-v2-install.webp",
+      "sha256": "9b58a6042fcedd4a7c0404d00bdd4ac4eef50b2d76245bc33f0c8c22d4a720f4",
+      "bytes": 92486,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "infinidysk-v2-install",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Review fresh-install mount and backup choices in the guarded InfiniDysk 2 panel; no preview, preparation or installation starts."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/infinidysk-namespace-migration.webp",
+      "sha256": "f59ffb2d61890584fbb1b586d1e16135de894553f1d7f3cbc1add824d7686541",
+      "bytes": 50192,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "infinidysk-namespace-migration",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/InfiniDysk",
+      "actions": [
+        "Review legacy identity and full-namespace choices using example eligibility; do not run preflight, migration, playback control or cleanup."
+      ],
+      "quality": 90
+    },
+    {
+      "path": "light/postgres-migration.webp",
+      "sha256": "04a533d851cc426f3a546107ecb858ac0f72a53a24337b2390f99f792a965913",
+      "bytes": 65182,
+      "kind": "image",
+      "media_type": "image/webp",
+      "scenario": "postgres-migration",
+      "theme": "light",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "route": "/services/Sonarr",
+      "actions": [
+        "Inspect the source-shaped read-only preflight and backup requirements; no rehearsal, cutover or rollback is performed."
+      ],
+      "quality": 90
+    }
+  ]
+}
