@@ -52,6 +52,12 @@ from utils.installation_backup_inventory import (
     verify_cold_postgres,
 )
 
+from utils.installation_backup_aliases import (
+    alias_bindings,
+    verify_aliases,
+    runtime_bindings,
+    verify_runtimes,
+)
 from utils.installation_backup_limits import paired_workspace_bytes
 from utils.installation_backup_codec import compression_kind
 from utils.service_backup import (
@@ -875,7 +881,10 @@ class InstallationBackupManager:
         )
         self._verify_controller_proof(metadata, proof)
         return {
-            key: value for key, value in proof.items() if key != "service_configuration"
+            key: value
+            for key, value in proof.items()
+            if key
+            not in {"service_configuration", "root_link_sha256", "runtime_sha256"}
         }
 
     def _critical_binding(self):
@@ -2554,7 +2563,8 @@ class InstallationBackupManager:
             for root in roots:
                 path = Path(root.get("path", ""))
                 if (
-                    not path.is_absolute()
+                    path.anchor != "/"
+                    or str(path) != root.get("path")
                     or str(path) != os.path.normpath(str(path))
                     or _forbidden(path)
                     or (
@@ -2588,6 +2598,8 @@ class InstallationBackupManager:
                             "The archive contains overlapping restore roots."
                         )
             ensure_local_restore_roots(roots)
+            aliases = alias_bindings(self.config, roots, proof)
+            runtimes = runtime_bindings(roots, proof, scratch)
             # A fresh container can have new auth/config, but published container paths never remap.
             bindings = {
                 root["id"]: _mount_binding(
@@ -2596,6 +2608,7 @@ class InstallationBackupManager:
                     else root["path"]
                 )
                 for root in roots
+                if root["id"] not in aliases
             }
             # Also retain local monitoring state when restoring an older archive
             # whose manifest predates the security exclusion.
@@ -2650,6 +2663,8 @@ class InstallationBackupManager:
                 "metadata": metadata,
                 "proof": {k: v for k, v in proof.items() if k != "metadata"},
                 "bindings": bindings,
+                "aliases": aliases,
+                "runtimes": runtimes,
                 "roots": roots,
                 "protected": protected,
             }
@@ -2795,7 +2810,10 @@ class InstallationBackupManager:
                 raise InstallationBackupError(_BLOCKER)
             record = self._validated_request("restore", request)
             plan = record["plan"]
+            verify_aliases(self.config, plan)
             for root in plan["roots"]:
+                if root["id"] in plan.get("aliases", {}):
+                    continue
                 path = Path(root["path"])
                 if (
                     _mount_binding(path.parent if root["kind"] != "directory" else path)
@@ -2930,6 +2948,7 @@ class InstallationBackupManager:
                 "The archive changed between preview and staged restore."
             )
         self._verify_staged_controller(plan, stage)
+        verify_aliases(self.config, plan, stage=stage)
         from utils.controller_storage import secure_restore
 
         secure_restore(plan["roots"], stage, self.config_manager.config)
@@ -2937,7 +2956,10 @@ class InstallationBackupManager:
             raise InstallationBackupError(
                 "Managed configuration changed before restore quiescence."
             )
+        verify_runtimes(plan, scratch)
         self._quiesce(identifier)
+        verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan, stage=stage)
         self._progress(
             identifier,
             "replacing",
@@ -2948,12 +2970,19 @@ class InstallationBackupManager:
         from utils.installation_backup_restore import prepare, apply
 
         for root in plan["roots"]:
+            if root["id"] in plan["aliases"]:
+                # The physical directory has its own transaction. Never create
+                # a rollback holder directly beneath the filesystem root.
+                continue
             target = Path(root["path"])
             anchor = target.parent if root["kind"] != "directory" else target
             if _mount_binding(anchor) != plan["bindings"][root["id"]]:
                 raise InstallationBackupError("A restore target filesystem changed.")
             while not anchor.exists():
                 anchor = anchor.parent
+            if root["id"] in plan["runtimes"]:
+                # Already byte- and metadata-identical; never move image layers.
+                continue
             required = plan["proof"]["root_sizes"][root["id"]]
             if shutil.disk_usage(anchor).free < required + (required + 9) // 10:
                 raise InstallationBackupError(
@@ -2967,6 +2996,8 @@ class InstallationBackupManager:
                 root, stage / root["id"], identifier, plan["protected"], persist
             )
             apply(row, persist)
+        verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan)
         expected = hashlib.sha256(
             Path(self.config_manager.file_path).read_bytes()
         ).hexdigest()
@@ -3149,6 +3180,10 @@ class InstallationBackupManager:
     def _rollback_roots(self, identifier, job):
         from utils.installation_backup_restore import rollback, validate
 
+        plan = job.get("plan") or {}
+        if plan.get("runtimes"):
+            verify_runtimes(plan, self._workspace("restore-preview"))
+        verify_aliases(self.config, plan)
         rows = job.get("rollback_journal") or []
         for row in rows:
             validate(row)

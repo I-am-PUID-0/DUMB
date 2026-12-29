@@ -1,0 +1,162 @@
+"""Use real verified archives with only the container mount topology simulated."""
+
+import os
+import unittest
+from unittest.mock import patch
+
+from tests import test_installation_backup as fixtures
+from utils import installation_backup_aliases as aliases
+from utils import installation_backup_archive as archive
+from utils.installation_backup import InstallationBackupError
+
+
+class OverlayProgramRestoreTests(unittest.TestCase):
+    join_worker = fixtures.ManagerTests.join_worker
+    start_backup = fixtures.ManagerTests.start_backup
+    restore_request = fixtures.ManagerTests.restore_request
+
+    def setUp(self):
+        fixtures.ManagerTests.setUp(self)
+        self.cli = self.root / "cli_debrid"
+        self.zilean = self.root / "zilean"
+        self.programs = [self.cli, self.zilean]
+        self.marker = self.application / "state"
+        self.marker.write_bytes(b"archived")
+        for program in self.programs:
+            (program / "venv" / "bin").mkdir(parents=True)
+            (program / "venv" / "bin" / "app").write_bytes(b"program")
+            (program / ".env").write_bytes(b"setting")
+            (program / "data").symlink_to(self.application)
+        paths = frozenset(str(program) for program in self.programs)
+        self.config.config["fixture"].update(
+            runtime_dir=str(self.cli), install_dir=str(self.zilean)
+        )
+        self.config.save_config()
+        self.stack.enter_context(patch.object(archive, "IMAGE_PROGRAMS", paths))
+        self.stack.enter_context(patch.object(aliases, "_IMAGE_PROGRAMS", paths))
+        self.mount = {"path": "/", "filesystem": "overlay"}
+        self.stack.enter_context(
+            patch.object(aliases, "require_local_path", return_value=self.mount)
+        )
+        backup = self.start_backup()
+        self.assertEqual(backup["status"], "completed", backup)
+        self.reference = backup["result"]["archive"]["reference"]
+        self.marker.write_bytes(b"current")
+        self.handler.events.clear()
+
+    def restore(self, request):
+        identifier = self.manager.restore_start(request)["job"]["job_id"]
+        self.join_worker()
+        return self.manager._job(identifier)
+
+    def rollback(self, job):
+        result = self.manager.rollback(
+            job["job_id"], {"confirmation": job["rollback_confirmation_text"]}
+        )
+        self.assertEqual(result["job"]["status"], "rolled_back")
+        self.assertEqual(self.marker.read_bytes(), b"current")
+
+    def test_identical_overlay_programs_stay_in_place_through_restore_and_rollback(
+        self,
+    ):
+        stamps = [program.stat().st_ctime_ns for program in self.programs]
+        job = self.restore(self.restore_request(self.reference))
+        self.assertEqual(job["status"], "completed", job.get("message"))
+        plan = job["plan"]
+        ids = {
+            root["id"]
+            for root in plan["roots"]
+            if root["path"] in aliases._IMAGE_PROGRAMS
+        }
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(set(plan["runtimes"]), ids)
+        self.assertEqual(set(plan["proof"]["runtime_sha256"]), ids)
+        self.assertFalse(
+            ids.intersection(row["root"]["id"] for row in job["rollback_journal"])
+        )
+        self.assertEqual(self.marker.read_bytes(), b"archived")
+        self.rollback(job)
+        self.assertEqual(
+            stamps, [program.stat().st_ctime_ns for program in self.programs]
+        )
+
+    def test_same_size_and_timestamp_changes_cannot_hide_modified_settings_or_code(
+        self,
+    ):
+        for program in self.programs:
+            for relative in (".env", "venv/bin/app"):
+                with self.subTest(program=program.name, entry=relative):
+                    path = program / relative
+                    original = path.read_bytes()
+                    times = (path.stat().st_atime_ns, path.stat().st_mtime_ns)
+                    path.write_bytes(b"changed")
+                    os.utime(path, ns=times)
+                    preview = self.manager.restore_preview(
+                        {"reference": self.reference}
+                    )
+                    self.assertFalse(preview["ready"])
+                    self.assertEqual(path.read_bytes(), b"changed")
+                    self.assertEqual(self.marker.read_bytes(), b"current")
+                    self.assertEqual(self.handler.events, [])
+                    path.write_bytes(original)
+                    os.utime(path, ns=times)
+
+    def test_post_preview_drift_aborts_before_stopping_writers_or_moving_roots(self):
+        request = self.restore_request(self.reference)
+        added = self.zilean / "new-setting"
+        added.write_bytes(b"newer state")
+        job = self.restore(request)
+        self.assertEqual(job["status"], "failed", job.get("message"))
+        self.assertFalse(job.get("mutated"))
+        self.assertFalse(job.get("rollback_journal"))
+        self.assertEqual(self.handler.events, [])
+        self.assertEqual(added.read_bytes(), b"newer state")
+        self.assertEqual(self.marker.read_bytes(), b"current")
+
+    def test_missing_evidence_missing_root_and_link_substitution_are_refused(self):
+        request = self.restore_request(self.reference)
+        plan = self.manager._previews[request["preview_token"]]["plan"]
+        scratch = self.manager._workspace("restore-preview")
+        with self.assertRaises(archive.InstallationArchiveError):
+            aliases.runtime_bindings(plan["roots"], {}, scratch)
+        saved = self.root / "retained"
+        self.cli.rename(saved)
+        with self.assertRaises(archive.InstallationArchiveError):
+            aliases.runtime_bindings(plan["roots"], plan["proof"], scratch)
+        self.cli.symlink_to(saved)
+        with self.assertRaises(archive.InstallationArchiveError):
+            aliases.runtime_bindings(plan["roots"], plan["proof"], scratch)
+        self.assertEqual(self.handler.events, [])
+        self.assertEqual((saved / ".env").read_bytes(), b"setting")
+
+    def test_runtime_drift_blocks_rollback_before_moving_originals(self):
+        job = self.restore(self.restore_request(self.reference))
+        self.assertEqual(job["status"], "completed", job.get("message"))
+        changed = self.cli / ".env"
+        changed.write_bytes(b"changed")
+        with self.assertRaises(InstallationBackupError):
+            self.manager.rollback(
+                job["job_id"], {"confirmation": job["rollback_confirmation_text"]}
+            )
+        recovery = self.manager.get_job(job["job_id"])["job"]
+        self.assertEqual(recovery["status"], "recovery_required")
+        self.assertTrue(recovery["can_rollback"])
+        self.assertEqual(changed.read_bytes(), b"changed")
+        self.assertEqual(self.marker.read_bytes(), b"archived")
+
+    def test_ordinary_filesystems_restore_and_roll_back_changed_program_state(self):
+        self.mount["filesystem"] = "ext4"
+        source = self.cli / ".env"
+        source.write_bytes(b"changed")
+        job = self.restore(self.restore_request(self.reference))
+        self.assertEqual(job["status"], "completed", job.get("message"))
+        self.assertEqual(job["plan"]["runtimes"], {})
+        self.assertEqual(source.read_bytes(), b"setting")
+        self.rollback(job)
+        self.assertEqual(source.read_bytes(), b"changed")
+
+    def test_overlay_bind_override_is_not_an_image_root(self):
+        self.mount["path"] = str(self.root)
+        request = self.restore_request(self.reference)
+        plan = self.manager._previews[request["preview_token"]]["plan"]
+        self.assertEqual(plan["runtimes"], {})

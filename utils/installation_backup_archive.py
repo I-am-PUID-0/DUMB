@@ -27,6 +27,7 @@ from utils.installation_backup_codec import (
 
 from utils.backup_storage import _directory, mount_records, require_local_path
 from utils.security_storage_marker import has_security_marker
+from utils.runtime_origins import RUNTIME_PATHS
 from utils.infinidysk_v2_archive import _BoundedTarInfo, ArchiveError as _TarSafetyError
 from utils.infinidysk_v2_inventory import (
     _open_directory,
@@ -48,6 +49,7 @@ from utils.installation_backup_limits import (
 
 FORMAT = "dumb-installation-backup"
 SCHEMA = 1
+IMAGE_PROGRAMS = frozenset(RUNTIME_PATHS[key] for key in ("cli_debrid", "zilean"))
 MAX_METADATA = MAX_INSTALLATION_METADATA_BYTES
 MAX_RECORD = MAX_INSTALLATION_RECORD_BYTES
 FOOTER = "installation-manifest.jsonl"
@@ -971,6 +973,7 @@ def _inspect_archive(
     footer = False
     count = logical = 0
     root_sizes = {}
+    root_link_sha256 = {}
     controller_sha256 = {}
     root_ids = set()
     # The stored stream's closed size is exact for compressed and plain
@@ -1121,6 +1124,14 @@ def _inspect_archive(
                         if info.isdir()
                         else "symlink" if info.issym() else "file"
                     )
+                    if (
+                        actual_kind == "symlink"
+                        and metadata["schema_version"] == SCHEMA
+                    ):
+                        # Capture the verified literal link without exposing its target.
+                        root_link_sha256[parts[1]] = hashlib.sha256(
+                            os.fsencode(row["link"])
+                        ).hexdigest()
                     if expected_root.get("kind") != actual_kind:
                         raise InstallationArchiveError(
                             "An archive root type differs from its versioned inventory."
@@ -1275,9 +1286,25 @@ def _inspect_archive(
                     ns=(row["mtime_ns"], row["mtime_ns"]),
                     follow_symlinks=False,
                 )
+        # Derive a comparison proof from the same verified, ordered rows as
+        # inventory(). Include every file, link and metadata field, even for
+        # mutable data which the program-origin check deliberately excludes.
+        programs = {
+            root["id"]: hashlib.sha256()
+            for root in metadata["roots"]
+            if metadata["schema_version"] == SCHEMA
+            and root.get("path") in IMAGE_PROGRAMS
+            and root["kind"] == "directory"
+        }
         digest = hashlib.sha256()
-        for (payload,) in database.execute("SELECT payload FROM entries ORDER BY name"):
+        for name, payload in database.execute(
+            "SELECT name, payload FROM entries ORDER BY name"
+        ):
             digest.update(payload + b"\n")
+            if programs:
+                root_id = name.split(b"/", 2)[1].decode("utf-8", "surrogatepass")
+                if root_id in programs:
+                    programs[root_id].update(payload + b"\n")
             counters.report()
         counters.report(force=True, complete=True)
         return {
@@ -1292,6 +1319,12 @@ def _inspect_archive(
             "entries": count,
             "logical_bytes": logical,
             "root_sizes": root_sizes,
+            **({"root_link_sha256": root_link_sha256} if root_link_sha256 else {}),
+            **(
+                {"runtime_sha256": {k: v.hexdigest() for k, v in programs.items()}}
+                if programs
+                else {}
+            ),
             "ledger_bytes": ledger_footprint(database),
             "controller_sha256": controller_sha256,
             "fingerprint": digest.hexdigest(),
