@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from utils.auth import get_password_hash, verify_password
+from utils.controller_storage import check_auth_storage
 from utils.managed_config_files import (
     AuthenticationStorageError,
     read_config,
@@ -58,6 +59,10 @@ class AuthConfigManager:
             or os.environ.get(AUTH_CONFIG_PATH_ENV)
             or DEFAULT_AUTH_CONFIG_PATH
         )
+        if not os.path.isabs(resolved_path) or ".." in os.fsdecode(resolved_path).split(
+            os.sep
+        ):
+            raise AuthenticationStorageError()
         self.config_path = os.path.abspath(resolved_path)
         try:
             self._ensure_config_exists()
@@ -70,7 +75,7 @@ class AuthConfigManager:
 
     def _ensure_config_exists(self):
         """Create default config file if it doesn't exist"""
-        if not os.path.exists(self.config_path):
+        if not check_auth_storage(self.config_path, initialize=True):
             # Create default config with auth disabled and auto-generated JWT secret
             default_config = {
                 "enabled": False,
@@ -88,7 +93,8 @@ class AuthConfigManager:
             except FileExistsError:
                 # A parallel first request has already initialized the key.
                 pass
-        restrict_config(self.config_path, private=True)
+        restrict_config(self.config_path, private=True, preserve_mount=True)
+        check_auth_storage(self.config_path)
 
     def _generate_jwt_secret(self) -> str:
         """
@@ -132,6 +138,7 @@ class AuthConfigManager:
         }
 
         try:
+            check_auth_storage(self.config_path)
             write_config(
                 self.config_path,
                 json.dumps(config_dict, indent=2),

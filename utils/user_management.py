@@ -1,5 +1,6 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
+from utils import controller_storage
 from utils.managed_data_aliases import managed_data_aliases
 from utils.setup_storage import block_setup_storage
 from utils.security_storage_marker import (
@@ -44,24 +45,9 @@ NETWORK_FILESYSTEM_TYPES = {
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
 MANAGED_CONFIG_MAX_ENTRIES = 100000
 MANAGED_CONFIG_MAX_DEPTH = 64
-PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
-    {
-        ".dumb-setup",
-        "installation-backups",
-        "backup-storage",
-        "silo-updates",
-        "notice-preferences",
-        "startup-notice-preferences",
-        "cleanuparr-notice-preferences",
-        "cleanuparr-native-signin-preferences",
-    }
-)
-STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})
-CONTROLLER_OWNED_CONFIG_ENTRIES = (
-    frozenset({"arr-postgres-migration", "migrations", ".dumb-security"})
-    | PRIVATE_CONTROLLER_CONFIG_ENTRIES
-    | STRICT_CONTROLLER_CONFIG_ENTRIES
-)
+PRIVATE_CONTROLLER_CONFIG_ENTRIES = controller_storage.PRIVATE_CONTROLLER_CONFIG_ENTRIES
+STRICT_CONTROLLER_CONFIG_ENTRIES = controller_storage.STRICT_CONTROLLER_CONFIG_ENTRIES
+CONTROLLER_OWNED_CONFIG_ENTRIES = controller_storage.CONTROLLER_OWNED_CONFIG_ENTRIES
 
 
 def _controller_state_mount_id(descriptor):
@@ -447,7 +433,26 @@ def chown_single(path, user_id, group_id):
             return True, None
         if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
             raise ValueError(f"Refusing to change shared file ownership: {path}")
-        os.chown(path, user_id, group_id, follow_symlinks=False)
+        # Pin even a symlink *itself*. Neither a final-component swap nor
+        # replacing an ancestor may redirect this transfer onto private state.
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            anchor = f"/proc/self/fd/{fd}"
+            current = os.fstat(fd)
+            if (
+                not os.path.samestat(stat_info, current)
+                or stat_info.st_ctime_ns != current.st_ctime_ns
+                or stat.S_ISREG(current.st_mode)
+                and current.st_nlink != 1
+                or controller_storage.protected_path(os.readlink(anchor))
+            ):
+                return (
+                    False,
+                    "Application ownership target changed or is controller-reserved.",
+                )
+            os.chown(anchor, user_id, group_id)
+        finally:
+            os.close(fd)
         updated_stat = os.stat(path, follow_symlinks=False)
         if (
             not os.path.samestat(stat_info, updated_stat)
@@ -543,6 +548,8 @@ def chown_recursive(
 ):
     """Repair descendants, optionally beneath a root mount checked by the caller."""
     try:
+        if controller_storage.protected_path(directory):
+            return False, "Application ownership cannot include controller settings."
         try:
             root_stat = os.lstat(directory)
         except FileNotFoundError:
@@ -977,9 +984,16 @@ def chown_startup_directory(
     """Verify and repair managed config ownership, including nested entries."""
     try:
         os.makedirs(directory, exist_ok=True)
-        root_owned, ownership_error = chown_single(directory, user_id, group_id)
-        if not root_owned:
-            return False, ownership_error
+        reserved = frozenset()
+        if Path(directory).absolute() == controller_storage.CONFIG_ROOT:
+            controller_storage.prepare_controller_storage(user_id, group_id)
+            reserved = controller_storage.reserved_entries(
+                controller_storage.CONFIG_ROOT
+            )
+        else:
+            root_owned, ownership_error = chown_single(directory, user_id, group_id)
+            if not root_owned:
+                return False, ownership_error
         config_fd = os.open(
             directory,
             os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -996,6 +1010,9 @@ def chown_startup_directory(
         mounted_paths = _mounted_paths()
         with os.scandir(directory) as entries:
             for entry in entries:
+                if entry.name in reserved:
+                    skipped += 1
+                    continue
                 if entry.name in controller_owned_entries:
                     if entry.name == ".dumb-security":
                         # Optional, controller-private evidence. Never adopt an
