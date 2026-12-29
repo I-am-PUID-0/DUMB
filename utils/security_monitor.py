@@ -582,6 +582,15 @@ class Monitor:
                         now,
                         started,
                     )
+                elif "network" in due and registrations:
+                    registrations = security_registration.network_tick(
+                        registrations,
+                        self.inventory.get("network", ()),
+                        result.get("network", ()),
+                        complete.get("network", False),
+                        now,
+                        started,
+                    )
                 for event in bursts:
                     if event["rule"] == "provider-pool":
                         if policy.history_days:
@@ -956,6 +965,7 @@ class Monitor:
                 self._clear()
                 self.wake.set()
             elif action == "reset_baseline":
+                db.commit()
                 self.inventory.pop("network", None)
                 self.inventory.pop("processes", None)
                 self.registrations.clear()

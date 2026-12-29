@@ -698,6 +698,155 @@ class MonitoringTests(unittest.TestCase):
                 m.history(section="findings", q="Later matched")["total"], 1
             )
 
+    def test_registration_reset_waits_for_database_commit(self):
+        self.configure()
+        m = self.monitor
+        self.startup_samples()
+        self.scan()
+        before = (deepcopy(m.inventory), m.due.copy(), m.registrations.copy())
+        self.assertTrue(before[2])
+        m.wake.clear()
+        act = m.store.act
+
+        def refuse(db, *args):
+            act(db, *args)
+            db.set_authorizer(
+                lambda op, name, *_: (
+                    sqlite3.SQLITE_DENY
+                    if op == sqlite3.SQLITE_TRANSACTION and name == "COMMIT"
+                    else sqlite3.SQLITE_OK
+                )
+            )
+
+        with (
+            patch.object(m.store, "act", side_effect=refuse),
+            self.assertRaises(sqlite3.DatabaseError),
+        ):
+            m.action("reset_baseline", "operator")
+        self.assertEqual(m.registrations, before[2])
+        self.assertEqual(m.inventory, before[0])
+        self.assertEqual(m.due, before[1])
+        self.assertFalse(m.wake.is_set())
+        self.assertTrue(m.overview()["baseline"]["count"])
+        m.action("reset_baseline", "operator")
+        self.assertFalse(m.registrations)
+        self.assertNotIn("network", m.inventory)
+        self.assertFalse(m.due)
+        self.assertTrue(m.wake.is_set())
+
+    def network_tick(self):
+        self.monitor.due["network"] = 0
+        self.monitor.due["processes"] = time.monotonic() + 60
+        self.monitor.tick()
+
+    def test_registration_follows_unchanged_socket_on_network_only_ticks(self):
+        self.configure(history_days=0)
+        m = self.monitor
+        stamp, register, _, _ = self.startup_samples()
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            clock.return_value += 1
+            self.network_tick()
+            self.assertNotIn("processes", self.collector.collect.call_args.args[0])
+            self.data["network"].pop()
+            clock.return_value += 1
+            self.network_tick()
+            register()
+            clock.return_value += 2
+            self.scan()
+            rows = m.history(section="findings", service="Unrecognized")["items"]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(
+                sorted((r["count"], r["last_seen"]) for r in rows),
+                [(2, stamp + 1), (3, stamp + 2)],
+            )
+            self.assertTrue(
+                all(r.get("registration_service") == "Example" for r in rows)
+            )
+
+    def test_registration_network_only_rejects_changed_replaced_or_ambiguous_evidence(
+        self,
+    ):
+        m = self.monitor
+        for case in (
+            "changed",
+            "replaced",
+            "duplicate",
+            "incomplete",
+            "returned",
+            "expired",
+            "rewound",
+        ):
+            with self.subTest(case=case):
+                self.configure(history_days=0)
+                m.action("purge", "operator")
+                stamp, register, _, _ = self.startup_samples()
+                self.data["network"] = self.data["network"][:1]
+                with patch(
+                    "utils.security_monitor.time.time", return_value=stamp
+                ) as clock:
+                    self.scan()
+                    [initial] = m.history(section="findings")["items"]
+                    if case == "changed":
+                        self.data["network"][0]["port"] = 9090
+                    if case == "replaced":
+                        m.action("resolve", "operator", initial["id"])
+                    if case == "duplicate":
+                        self.data["network"] *= 2
+                    if case == "incomplete":
+                        collect = self.collector.collect.side_effect
+
+                        def partial(sections, *args):
+                            value = collect(sections, *args)
+                            if "processes" not in sections:
+                                value["_complete"]["network"] = False
+                            return value
+
+                        self.collector.collect.side_effect = partial
+                    if case == "returned":
+                        row = self.data["network"].pop()
+                        clock.return_value += 1
+                        self.network_tick()
+                        self.data["network"].append(row)
+                    clock.return_value = stamp + {"expired": 32, "rewound": -1}.get(
+                        case, 2
+                    )
+                    self.network_tick()
+                    register()
+                    clock.return_value = stamp + (37 if case == "expired" else 4)
+                    self.scan()
+                    self.assertEqual(
+                        m.history(section="findings", q="Later matched")["total"], 0
+                    )
+
+    def test_registration_network_renewal_requires_committed_scheduled_sample(self):
+        self.configure(history_days=0)
+        m = self.monitor
+        stamp, register, _, _ = self.startup_samples()
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            original = m.registrations.copy()
+            clock.return_value += 1
+            m.action("scan_network", "operator")
+            self.assertEqual(m.registrations, original)
+            with (
+                patch.object(m, "_expire", side_effect=sqlite3.OperationalError),
+                self.assertRaises(sqlite3.OperationalError),
+            ):
+                self.network_tick()
+            self.assertEqual(m.registrations, original)
+            self.assertTrue(
+                all(r["count"] == 1 for r in m.history(section="findings")["items"])
+            )
+            self.network_tick()
+            self.assertNotEqual(m.registrations, original)
+            register()
+            clock.return_value += 2
+            self.scan()
+            self.assertEqual(
+                m.history(section="findings", q="Later matched")["total"], 2
+            )
+
     def test_failed_registration_commit_preserves_originals_and_retries(self):
         self.configure(history_days=0)
         m = self.monitor

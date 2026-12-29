@@ -1,7 +1,7 @@
 """Explain short service registration races, never suppress their evidence."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 
 from utils.security_history import finding_key
@@ -21,6 +21,43 @@ class _Pending:
     stamp: int
     clock: float
     section: str
+    record_id: int
+    evidence_key: str
+    last_seen: int
+
+    def fresh(self, now, clock):
+        return (
+            self.last_seen <= now <= self.stamp + _WINDOW
+            and 0 <= clock - self.clock <= _WINDOW
+        )
+
+
+def network_tick(pending, previous, rows, complete, now, clock):
+    """Follow repeated findings only, without making a process match here."""
+    before = {r["key"]: r for r in previous}
+    after = {r["key"]: r for r in rows}
+    unambiguous = len(before) == len(previous) and len(after) == len(rows)
+    waiting = {}
+    for key, candidate in pending.items():
+        if not candidate.fresh(now, clock):
+            continue
+        if candidate.section != "network":
+            waiting[key] = candidate
+            continue
+        if not complete or not unambiguous:
+            continue
+        current = after.get(candidate.evidence_key)
+        if current is None or current.get("service") != "Unrecognized":
+            # An ended warning can still be attributed to its original
+            # process. Never advance it on a different owner or a gap.
+            waiting[key] = candidate
+        elif (
+            before.get(candidate.evidence_key) == current
+            and finding_key(current) == key
+        ):
+            # The bounded lease still starts at the original process sample.
+            waiting[key] = replace(candidate, last_seen=now)
+    return waiting
 
 
 def _lineage(row, processes, identity):
@@ -94,16 +131,17 @@ def _annotate(db, key, candidate, row, now):
     # Only revisit the last exact finding from the captured sample. Do not
     # change original subjects, times, review state, counts or notifications.
     record = db.execute(
-        """SELECT id,payload FROM records INDEXED BY by_section
-           WHERE section='findings' AND key=? AND last_seen=? AND service='Unrecognized'
-           ORDER BY id DESC LIMIT 1""",
-        (key, candidate.stamp),
+        """SELECT id,payload FROM records WHERE id=? AND section='findings'
+           AND key=? AND last_seen=? AND service='Unrecognized'""",
+        (candidate.record_id, key, candidate.last_seen),
     ).fetchone()
     if not record:
         return
     payload = json.loads(record["payload"])
-    if payload.get("evidence_section") != candidate.section or payload.get(
-        "registration_at"
+    if (
+        payload.get("evidence_section") != candidate.section
+        or payload.get("evidence_key") != candidate.evidence_key
+        or payload.get("registration_at")
     ):
         return
     label = row["service"]
@@ -133,10 +171,7 @@ def reconcile(db, pending, result, complete, config, managed, now, clock):
     waiting = {}
     names = None
     for key, candidate in pending.items():
-        if not (
-            0 <= now - candidate.stamp <= _WINDOW
-            and 0 <= clock - candidate.clock <= _WINDOW
-        ):
+        if not candidate.fresh(now, clock):
             continue
         if candidate.section == "network" and "network" in result and not network_ok:
             continue
@@ -154,6 +189,7 @@ def reconcile(db, pending, result, complete, config, managed, now, clock):
             )
         if _registered(current, processes, managed, names, candidate.stamp, now):
             _annotate(db, key, candidate, current, now)
+    lookups = 0
     for section, rules in (
         ("network", {"unexpected-listener", "unknown-public-peer"}),
         ("processes", {"unknown-process"}),
@@ -161,7 +197,7 @@ def reconcile(db, pending, result, complete, config, managed, now, clock):
         if section == "network" and not network_ok:
             continue
         for row in result.get(section, ()):
-            if len(waiting) >= _LIMIT:
+            if len(waiting) >= _LIMIT or lookups >= _LIMIT:
                 break
             if row.get("rule") not in rules or row["service"] != "Unrecognized":
                 continue
@@ -183,7 +219,25 @@ def reconcile(db, pending, result, complete, config, managed, now, clock):
                 continue
             chain = _lineage(process, processes, identity)
             if chain:
-                waiting[finding_key(row)] = _Pending(
-                    process["pid"], chain, now, clock, section
-                )
+                key = finding_key(row)
+                lookups += 1
+                # A resolved finding can be followed by a new record with
+                # the same key. Bind only the row observed in this batch.
+                record = db.execute(
+                    """SELECT id FROM records INDEXED BY by_section
+                       WHERE section='findings' AND key=? AND last_seen=? AND status!='resolved'
+                       ORDER BY id DESC LIMIT 1""",
+                    (key, now),
+                ).fetchone()
+                if record:
+                    waiting[key] = _Pending(
+                        process["pid"],
+                        chain,
+                        now,
+                        clock,
+                        section,
+                        record["id"],
+                        row["key"],
+                        now,
+                    )
     return waiting
