@@ -1841,6 +1841,22 @@ class ProcessHandler:
             if key == "cleanuparr":
                 # Native ASP.NET content is immutable; mutable state uses its env path.
                 popen_options["cwd"] = config_for_wait.get("runtime_dir")
+            # Reconcile only known, dedicated settings directories, not arbitrary
+            # bind paths or everything owned by a service. Never run from scans.
+            if (
+                not prepared_only
+                and key
+                and isinstance(config_for_wait, dict)
+                and config_for_wait.get("config_dir") == config_dir
+            ):
+                from utils.settings_inheritance import protect_settings_directory
+
+                protect_settings_directory(
+                    key,
+                    config_for_wait,
+                    getattr(CONFIG_MANAGER, "config", None),
+                    self.logger,
+                )
             if clyde_supervised:
                 from utils.clyde_pipes import clyde_popen
 

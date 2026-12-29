@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 from utils.security_targets import _mount, open_target
+from utils.settings_inheritance import inheritance
 
 _LIMIT = 256
 _APPLICATION = "application settings"
@@ -20,7 +21,7 @@ class _Snapshot:
     mode: int
     request: list
     mounts: tuple
-    parent_mode: int
+    inheritance: str
 
     @property
     def same_mount(self):
@@ -49,7 +50,6 @@ def _snapshot(path, excluded, mapping):
                 mounts = _mount(directory), _mount(leaf)
             finally:
                 os.close(leaf)
-            folder = os.fstat(directory)
             request = [
                 str(target.physical),
                 ancestry,
@@ -63,7 +63,11 @@ def _snapshot(path, excluded, mapping):
                 ],
             ]
             return _Snapshot(
-                target.identity, info.st_mode, request, mounts, folder.st_mode
+                target.identity,
+                info.st_mode,
+                request,
+                mounts,
+                inheritance(directory) if mounts[0] == mounts[1] else "unknown",
             )
     except (OSError, ValueError, IndexError):
         return None
@@ -132,6 +136,12 @@ def _rows(service, role, actor, result, snapshot):
             continue
         read, write, replace = result
         if kind == "parent":
+            if role == _APPLICATION:
+                row["inheritance"] = snapshot.inheritance
+                if snapshot.inheritance == "permissive":
+                    row["context"] = (
+                        "A default ACL can reintroduce access when the application replaces a file."
+                    )
             if not snapshot.same_mount:
                 row.update(
                     summary=f"{role}: {subject} — separate mount; parent replacement not assessed",
@@ -171,6 +181,30 @@ def _rows(service, role, actor, result, snapshot):
                 severity = "medium"
             row.update(rule=rule, severity=severity)
         yield row
+
+
+def _inherited(service, snapshot):
+    state = snapshot.inheritance if snapshot else "unknown"
+    row = dict(
+        key=f"{service}:application-settings-inheritance",
+        service=service,
+        severity="info",
+        inheritance=state,
+        result="unknown" if state == "unknown" else "pass",
+        summary={
+            "permissive": "Default ACL can grant other accounts access to replacement settings",
+            "none": "No POSIX default ACL detected on the settings directory",
+            "restricted": "Default ACL does not grant other accounts read or write access",
+            "unknown": "Settings directory inheritance could not be verified",
+        }[state],
+        context="Applies to new entries. This does not prove access to the current settings file.",
+        remediation="Review the exact settings directory and inherited permissions on the host. Keep the service account's access. Do not change the entire mount.",
+    )
+    if state == "permissive":
+        row.update(
+            rule="permissive-settings-inheritance", severity="medium", result="finding"
+        )
+    return row
 
 
 def access_posture(config, targets, mappings, excluded, problems):
@@ -227,6 +261,8 @@ def access_posture(config, targets, mappings, excluded, problems):
             if risky:
                 row.update(rule=key, severity="medium")
             rows.append(row)
+        else:
+            rows.append(_inherited(service, snapshot))
         for actor, answers in results.items():
             if actor == "service" and role == _APPLICATION:
                 continue
