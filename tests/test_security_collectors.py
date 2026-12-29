@@ -211,6 +211,94 @@ class Processes(unittest.TestCase):
         (path / "fd/3").unlink()
         both_flagged()
 
+    def test_controller_health_check_requires_direct_parent_and_marker(self):
+        path, _ = self.health_probe()
+        (path / "stat").write_text("3 (probe) S 2 " + "0 " * 17 + "3")
+        inv = self.inventory()
+        inv.scan(False, {})
+        self.assertEqual(inv.rows[3]["ownership"], "healthcheck")
+        self.assertIn("Controller-launched", inv.rows[3]["context"])
+        (path / "fd/3").unlink()
+        inv = self.inventory()
+        inv.scan(False, {})
+        self.assertEqual(inv.rows[3]["rule"], "unknown-process")
+        self.assertIn("without a matching", inv.rows[3]["context"])
+
+    def test_diagnostic_evidence_does_not_exempt_sockets_or_files(self):
+        from utils import security_diagnostics as diagnostics
+
+        path = self.process(3, 2, "python")
+        (path / "exe").unlink()
+        (path / "exe").symlink_to(Path(sys.executable).resolve())
+        leaf = self.proc / "settings"
+        leaf.touch()
+        (path / "fd/4").symlink_to(leaf)
+        sensitive = {str(leaf): ("DUMB", "controller settings")}
+        child = SimpleNamespace(pid=3, returncode=None)
+        self.listen(3, 44, 7001)
+        self.endpoint(3, 45, peer="08080808:01BB")
+
+        def sample():
+            inv = self.inventory()
+            inv.scan(True, sensitive)
+            return inv
+
+        with (
+            patch.object(diagnostics.os, "getpid", return_value=2),
+            patch.object(diagnostics.time, "monotonic", return_value=10),
+            patch.object(diagnostics, "_active", (child, 3, 1234, 1234, 11)),
+        ):
+            inv = sample()
+            self.assertEqual(inv.rows[3]["ownership"], "diagnostic")
+            self.assertEqual(
+                inv.files(sensitive)[0]["rule"], "cross-service-descriptor"
+            )
+            self.assertEqual(
+                {r["rule"] for r in inv.network()},
+                {"unexpected-listener", "unknown-public-peer"},
+            )
+            child.returncode = 0
+            self.assertEqual(sample().rows[3]["rule"], "unknown-process")
+            child.returncode = None
+            for receipt in (
+                (child, 3, 1234, 1234, 10),
+                (child, 4, 1234, 1234, 11),
+                (child, 3, 0, 1234, 11),
+            ):
+                with patch.object(diagnostics, "_active", receipt):
+                    self.assertEqual(sample().rows[3]["rule"], "unknown-process")
+        self.assertEqual(sample().rows[3]["rule"], "unknown-process")
+
+    def test_diagnostic_receipt_ends_on_error_and_requires_real_controller_parent(self):
+        import io
+        from utils import security_diagnostics as diagnostics
+
+        child = SimpleNamespace(pid=3, returncode=None)
+        for parent in (2, 5):
+            record = f"3 (test ) worker) S {parent} " + "0 " * 17 + "9"
+            with (
+                patch("builtins.open", return_value=io.BytesIO(record.encode())),
+                patch.object(diagnostics.os, "getpid", return_value=2),
+                self.assertRaises(TimeoutError),
+            ):
+                with diagnostics.storage_probe(child, 1234, 1234, 6):
+                    self.assertEqual(diagnostics._active is not None, parent == 2)
+                    if parent == 2:
+                        self.assertEqual(diagnostics._active[1], 9)
+                    raise TimeoutError
+            self.assertIsNone(diagnostics._active)
+        with patch("builtins.open", side_effect=FileNotFoundError):
+            with diagnostics.storage_probe(child, 1234, 1234, 6):
+                self.assertIsNone(diagnostics._active)
+
+    def test_unregistered_launch_is_not_trusted_by_name_or_parent_absence(self):
+        self.process(3, 0, "node", uid=0)
+        inv = self.inventory()
+        inv.scan(False, {})
+        self.assertEqual(inv.rows[3]["rule"], "unknown-process")
+        self.assertIn("Parent not visible", inv.rows[3]["context"])
+        self.assertNotIn("do-not-read-this", json.dumps(inv.rows))
+
     def test_healthcheck_read_does_not_mask_a_second_writable_descriptor(self):
         path, _ = self.health_probe()
         leaf = self.proc / "settings"

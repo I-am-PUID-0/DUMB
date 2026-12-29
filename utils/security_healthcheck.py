@@ -64,7 +64,15 @@ def attributed(inv, pid, uid, gid):
     if (
         not inv.container
         or inv.lxc_guest
-        or parent != 0
+        or parent not in {0, inv.pid}
+        or (
+            parent == inv.pid
+            and (
+                parent not in inv.stats
+                or ticks < inv.stats[parent][1]
+                or not inv._current(parent)
+            )
+        )
         or (uid, gid) != (0, 0)
         or not inv.boot
     ):

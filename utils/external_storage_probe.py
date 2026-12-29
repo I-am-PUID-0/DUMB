@@ -15,6 +15,7 @@ from utils import infinidysk_migration_admission as admission
 from utils.external_admin import InvalidEdit
 from utils.external_credentials import AccessDenied
 from utils.storage_paths import CONTROLLER, root_for
+from utils.security_diagnostics import storage_probe
 
 _BUSY = threading.Lock()
 _UNREAPED = None
@@ -81,7 +82,8 @@ def _run(uid, gid, request):
         token = admission.reserve_infinidysk_external_mutation("API storage diagnostic")
         child = _start(uid, gid)
         try:
-            output, _ = child.communicate(request, timeout=_TIMEOUT)
+            with storage_probe(child, uid, gid, _TIMEOUT):
+                output, _ = child.communicate(request, timeout=_TIMEOUT)
             if child.returncode != 0 or len(output) > 4096:
                 raise ProbeUnavailable
             return json.loads(output)

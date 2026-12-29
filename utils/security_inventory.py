@@ -18,6 +18,7 @@ from utils.security_listeners import (
     silo_compatibility,
     traefik_api_port,
 )
+from utils.security_diagnostics import storage_worker
 from utils.security_lxc import lxc_guest_available
 from utils.security_targets import managed_image_matches
 
@@ -43,6 +44,7 @@ def service_label(name):
         "Unrecognized",
         "LXC guest",
         "DUMB health check",
+        "DUMB storage diagnostic",
     }:
         return safe
     # '~' cannot appear in a literal label, so a configured name cannot
@@ -371,6 +373,12 @@ class Inventory:
             and security_healthcheck.attributed(self, pid, uid, gid)
         ):
             display, ownership = "DUMB health check", "healthcheck"
+        elif (
+            ownership == "unrecognized"
+            and not deleted
+            and storage_worker(self, pid, uid, gid, path)
+        ):
+            display, ownership = "DUMB storage diagnostic", "diagnostic"
         if ownership == "child" and exe in _HELPERS.get(kind, ()):
             ownership = "helper"
         row = dict(
@@ -388,9 +396,24 @@ class Inventory:
             severity="info",
         )
         if ownership == "healthcheck":
+            origin = "Controller-launched" if parent == self.pid else "Packaged Docker"
             row["context"] = (
-                "Packaged controller health check: interpreter, namespace and script lock matched."
+                f"{origin} health check: interpreter, namespace and script lock matched."
             )
+        elif ownership == "diagnostic":
+            row["context"] = (
+                "Controller storage diagnostic: active worker, identity and process generation matched."
+            )
+        elif ownership == "unrecognized":
+            if parent == self.pid:
+                reason = "Controller child without a matching managed service or diagnostic receipt."
+            elif not parent or parent not in self.stats:
+                reason = "Parent not visible. An external launch or maintenance task cannot be verified."
+            else:
+                reason = (
+                    "No verified service or controller task in the observed ancestry."
+                )
+            row["context"] = reason
         if ownership == "guest":
             # The shared display label isn't an application identity. Keep
             # the boot/PID/start generation on all evidence from this process.
@@ -891,7 +914,12 @@ class Inventory:
                         row["context"] = context
                 elif (pid, inode) in probes and port not in ports:
                     row["context"] = probes[pid, inode]
-                if process["ownership"] in {"unrecognized", "guest", "healthcheck"} or (
+                if process["ownership"] in {
+                    "unrecognized",
+                    "guest",
+                    "healthcheck",
+                    "diagnostic",
+                } or (
                     not row.get("context")
                     and port not in ports
                     and (
@@ -918,6 +946,7 @@ class Inventory:
                 "unrecognized",
                 "guest",
                 "healthcheck",
+                "diagnostic",
             }:
                 _flag(
                     row,
