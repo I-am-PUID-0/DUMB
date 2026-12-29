@@ -726,7 +726,7 @@ class Inventory:
             name = self.service_names.get(pid)
             kind, app = self.profiles.get(name, ("", {}))
             if (
-                kind not in {"silo", "traefik", "infinidysk"}
+                kind not in {"silo", "traefik", "infinidysk", "sabnzbd"}
                 or app.get("enabled") is not True
             ):
                 continue
@@ -755,6 +755,17 @@ class Inventory:
                             "infinidysk",
                         )
                     }
+                elif kind == "sabnzbd":
+                    # The managed installer copies this interpreter into its
+                    # dedicated venv. A generic Python process is not evidence.
+                    runtime = app.get("runtime_dir") or "/opt/sabnzbd"
+                    if (
+                        not isinstance(runtime, str)
+                        or not runtime.startswith("/")
+                        or ".." in Path(runtime).parts
+                    ):
+                        continue
+                    expected = {os.path.join(runtime, ".venv/bin/python")}
                 elif kind == "silo":
                     expected = {
                         os.path.join(app.get("runtime_dir") or "/opt/silo", "silo")
@@ -927,6 +938,8 @@ class Inventory:
             owner = owners.get(pid)
             if owner == "infinidysk":
                 row["infinidysk_native"] = True
+            elif owner == "sabnzbd":
+                row["sabnzbd_native"] = True
             if direction == "listener":
                 ports = _ports(settings)
                 api = owner == "traefik" and port == traefik_api_port(settings)
