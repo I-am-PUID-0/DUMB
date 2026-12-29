@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.62">
+    <meta name="dumb-docs-package-version" content="1.27.63">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="81ad3bfd8cfef7b2774ccce19780f931f997f167">
-    <meta name="dumb-docs-release-tag" content="1.27.62">
+    <meta name="dumb-docs-build-commit" content="6733f48295de7a68c33ccc94d5be1d444254eb7a">
+    <meta name="dumb-docs-release-tag" content="1.27.63">
   
 
     
@@ -6775,6 +6775,13 @@
 </table>
 <p>A process with <code>ownership: "healthcheck"</code> and <code>service: "DUMB health check"</code> is the verified packaged probe. On controllers with maintenance attribution, <code>context</code> can distinguish Docker and controller launches. Only the expected read-only controller settings descriptor is exempt from the cross-service warning. Authentication files, other service settings and network activity are not exempt. See <a href="../../features/security/#what-file-checks-cover">integrity and open-file checks</a> for mapping and attribution limits.</p>
 <p>A supervised storage worker can report <code>ownership: "diagnostic"</code> and <code>service: "DUMB storage diagnostic"</code> while its active launch, process generation, identity and interpreter match. This does not exempt its file or network activity. For <code>ownership: "unrecognized"</code>, optional <code>context</code> can explain missing parent or launch evidence. Do not parse this text as a status code.</p>
+<h3 id="compare-controller-files-with-the-installed-package">Compare controller files with the installed package<a class="headerlink" href="#compare-controller-files-with-the-installed-package" title="Permanent link">&para;</a></h3>
+<p>On supporting controllers, the integrity rows for <code>main.py</code>, <code>utils/processes.py</code> and <code>api/api_service.py</code>, and associated findings, can include:</p>
+<ul>
+<li><code>package_state</code>: <code>matched</code> or <code>mismatch</code> compares the observed content with local Docker build evidence. <code>unavailable</code> means no reliable comparison, including native or unsupported layouts, missing hashes or a shadowed target.</li>
+<li><code>baseline_changed</code>: a boolean when both a saved baseline and a current fingerprint are available. Omission is not equivalent to <code>false</code>.</li>
+</ul>
+<p>A changed baseline can still produce a high-severity <code>executable-integrity</code> finding on a local package match. A <code>controller-package-mismatch</code> finding is independent of baseline history and can occur on the first observation. Neither check authenticates the publisher. Keep the original rule, review status and observation state separate.</p>
 <h3 id="read-settings-access-checks">Read settings access checks<a class="headerlink" href="#read-settings-access-checks" title="Permanent link">&para;</a></h3>
 <p>On supporting controllers, <code>inventory.posture</code> reports separate file and parent checks. Read <code>service</code>, <code>summary</code> and <code>result</code> (<code>pass</code>, <code>finding</code> or <code>unknown</code>). A finding can include an <code>access-</code> rule, for example <code>access-sample-application-settings-parent</code>. The existing <code>permission-</code> rules describe world read/write mode bits only.</p>
 <ul>
@@ -6782,6 +6789,7 @@
 <li><code>file</code> checks read and write access. <code>parent</code> checks potential replacement through the containing directory, accounting for sticky permissions. A separate file mount makes the parent check inconclusive.</li>
 <li><code>expanded: true</code> adds selected application settings for the test identity. These checks follow <code>posture_sec</code>, not the file integrity schedule. Unavailable probes or unverified targets are not passes. See <a href="../../features/security/#check-who-can-access-settings">settings access checks</a>.</li>
 </ul>
+<p>With expanded targets, a separate application settings check can report <code>inheritance</code>. A parent-directory check may also carry this field. <code>permissive</code> means a simple POSIX default ACL allows read or write for other accounts and can produce a medium-severity <code>permissive-settings-inheritance</code> finding. <code>restricted</code> means those bits are clear, <code>none</code> means no default ACL was detected and <code>unknown</code> means the check was inconclusive. Missing data is not a pass. These values describe inheritance, not current file access.</p>
 <h3 id="read-the-retention-estimate">Read the retention estimate<a class="headerlink" href="#read-the-retention-estimate" title="Permanent link">&para;</a></h3>
 <p>The optional <code>health.storage</code> object describes one local security database:</p>
 <table>
@@ -6869,6 +6877,9 @@
 </table>
 <p>For <code>current</code> or <code>historical</code> findings, optional <code>observation_at</code> is the Unix timestamp in seconds of the sample used for that assessment. It is not the review time. It can be later than <code>last_seen</code> when the condition is no longer observed.</p>
 <p>Older protocol 1 controllers can omit these fields. Treat missing or unrecognized values as unknown, not as historical or resolved. Keep <code>status</code> for the existing review filter and actions. Read the finding again for a fresh assessment; do not infer current activity from <code>last_seen</code> alone.</p>
+<h3 id="interpret-later-process-attribution">Interpret later process attribution<a class="headerlink" href="#interpret-later-process-attribution" title="Permanent link">&para;</a></h3>
+<p>A retained <code>unknown-process</code>, <code>unexpected-listener</code> or <code>unknown-public-peer</code> finding can gain <code>registration_service</code>, <code>registration_ownership</code> (<code>managed</code>, <code>child</code> or <code>helper</code>) and <code>registration_at</code> (Unix seconds of the later match). The original <code>service</code>, severity, timestamps, count and review status remain intact. Search the later name with <code>q</code>; the service filter still uses the original label.</p>
+<p>This is a bounded comparison of scheduled samples during service startup. It requires matching process generation, executable path identity, account and ancestry, plus a live managed registration. A reused process ID, incomplete evidence or a similar name is not sufficient. A match does not verify the safety of earlier traffic or suppress separate warnings. Missing fields do not prove a process was unrelated.</p>
 <h3 id="interpret-network-context">Interpret network context<a class="headerlink" href="#interpret-network-context" title="Permanent link">&para;</a></h3>
 <p>An observation can include a <code>context</code> string explaining the classification. A network row with <code>infinidysk_native: true</code> identifies the verified InfiniDysk 2 owner; it does <strong>not</strong> establish that every peer or listener is expected.</p>
 <ul>
@@ -7158,11 +7169,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.62</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.62">Release notes</a>
+              <span>Documentation release 1.27.63</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.63">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;81ad3bfd8cfef7b2774ccce19780f931f997f167" title="Documentation source commit 81ad3bfd8cfef7b2774ccce19780f931f997f167">Source 81ad3bfd</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6733f48295de7a68c33ccc94d5be1d444254eb7a" title="Documentation source commit 6733f48295de7a68c33ccc94d5be1d444254eb7a">Source 6733f482</a>
             
             
           </div>

@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.62">
+    <meta name="dumb-docs-package-version" content="1.27.63">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="81ad3bfd8cfef7b2774ccce19780f931f997f167">
-    <meta name="dumb-docs-release-tag" content="1.27.62">
+    <meta name="dumb-docs-build-commit" content="6733f48295de7a68c33ccc94d5be1d444254eb7a">
+    <meta name="dumb-docs-release-tag" content="1.27.63">
   
 
     
@@ -6800,14 +6800,14 @@
 </div>
 <figure class="docs-frontend-demo">
   <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
-         poster="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/dark/configuration.webm"
-         data-light-poster="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
-    <source src="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webm" type="video/webm">
-    <p><a href="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
+         poster="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/dark/configuration.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
+    <source src="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
   </video>
   <figcaption class="docs-visual-caption">
     <span>Find the settings managed by DUMB and the app&#39;s own configuration. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
-    <a href="../../assets/images/guides/frontend/channels/dev/eda979e096e1-af72489533ff-dbeeeca7b10f/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
+    <a href="../../assets/images/guides/frontend/channels/dev/cf524d07ed61-1f46a17399d6-627e445bdff1/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
   </figcaption>
 </figure>
 
@@ -6829,6 +6829,47 @@
 <p class="admonition-title">Mount the directory for editable authentication settings</p>
 <p>DUMB must replace the authentication database atomically. If <code>users.json</code> is bind-mounted as a single file, DUMB refuses the change and leaves the original intact. Mount its private containing directory instead. With these protections, an unreadable or malformed authentication database causes a storage error rather than silently disabling sign-in. Verify access before sharing the dashboard, especially on older versions.</p>
 </div>
+<h3 id="if-you-changed-ownership-or-permissions-on-a-bind-mount">If you changed ownership or permissions on a bind mount<a class="headerlink" href="#if-you-changed-ownership-or-permissions-on-a-bind-mount" title="Permanent link">&para;</a></h3>
+<p>A host-side <code>chown</code> or <code>chmod</code> affects what DUMB sees inside the container. On builds with controller storage isolation, the outcome depends on the path and what the filesystem permits.</p>
+<table>
+<thead>
+<tr>
+<th>What changed</th>
+<th>What to expect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A supported controller file is still readable by its owner, but now grants wider access</td>
+<td>DUMB can tighten its permissions at startup. Opening the authentication store can also tighten an ordinary controller-owned file. Do not rely on continuous repair.</td>
+</tr>
+<tr>
+<td>A direct controller file now belongs to the configured service user and group</td>
+<td>Startup can restore controller ownership on a verified ordinary file. This includes the selected authentication file directly inside <code>/config</code> on builds with direct override repair.</td>
+</tr>
+<tr>
+<td>A different account owns the file, owner read access is missing, or the mount refuses a required repair</td>
+<td>Startup or recovery can stop. A running API can return a storage error rather than treating unreadable authentication data as disabled sign-in. Correct the specific owner or access rule on the host.</td>
+</tr>
+<tr>
+<td>A custom authentication path is nested or outside the managed directory, or the file is an individual bind mount</td>
+<td>DUMB does not take over an arbitrary directory or repair a separately mounted authentication file. Check the complete path on the host. Even a readable single-file bind cannot support atomic authentication updates.</td>
+</tr>
+<tr>
+<td>An application or media directory changed</td>
+<td>Service-specific setup may repair managed paths, but an app can lose access to its settings, downloads or library. Check the affected service account, not just the controller.</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition warning">
+<p class="admonition-title">An empty mount is not a permission error</p>
+<p>If the authentication file is missing at the selected location, DUMB can initialize a new store with sign-in disabled. A wrong or empty mount can look like a new installation. Keep the dashboard private and verify the mount before proceeding. Do not delete the original database or repeat first-time setup to work around an access error.</p>
+</div>
+<p>To recover, stop DUMB before changing files. Preserve a private copy of the original settings and authentication data, including ownership and ACLs. Compare the Compose bind source and destination with the actual mount and any authentication path override. Restore the intended mount and correct only the affected entries. Restart DUMB, verify the existing account can sign in and confirm that protected pages require sign-in in a separate session. Then check the affected services and the next <strong>Security → Posture</strong> scan.</p>
+<h3 id="check-the-settings-directory">Check the settings directory<a class="headerlink" href="#check-the-settings-directory" title="Permanent link">&para;</a></h3>
+<p>Changing only the file may not last. An application can create a replacement with different permissions inherited from its directory. Check both the current directory permissions and the default ACL for new entries. Review higher-level writable directories too.</p>
+<p>On supporting builds, DUMB can remove access for other accounts from selected, verified, service-owned settings directories before launching an app. It preserves owner and group permissions. If a simple default ACL grants other accounts read or write access, DUMB can restrict that entry only when the parent has the same simple default ACL. It does not create an ACL, rewrite named entries or recursively change the mount.</p>
+<p>Shared locations such as the SABnzbd installation root are not automatically tightened. Review custom paths, separate mounts and complex ACLs on the host. If DUMB cannot verify a change, check its warning and inspect the directory again. A stricter directory mode can remain in place even if the ACL change failed. This launch-time protection is separate from read-only Security monitoring.</p>
 <details class="geek-details">
 <summary>Which files and permissions does DUMB manage?</summary>
 <p>New files created by these writers use <code>0600</code> (owner read/write). For an existing ordinary file, DUMB keeps at most the existing owner and group read/write bits. For example, <code>0644</code> becomes <code>0640</code>, while <code>0600</code> and <code>0400</code> stay as restrictive. The authentication database, controller migration backup and private AltMount credential writes allow at most <code>0600</code>.</p>
@@ -7127,11 +7168,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.62</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.62">Release notes</a>
+              <span>Documentation release 1.27.63</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.63">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;81ad3bfd8cfef7b2774ccce19780f931f997f167" title="Documentation source commit 81ad3bfd8cfef7b2774ccce19780f931f997f167">Source 81ad3bfd</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;6733f48295de7a68c33ccc94d5be1d444254eb7a" title="Documentation source commit 6733f48295de7a68c33ccc94d5be1d444254eb7a">Source 6733f482</a>
             
             
           </div>
