@@ -1561,7 +1561,7 @@ class _GraphReferences:
     ports: set[int]
     mounts: set[str]
     wait_ports: list[int]
-    wait_mounts: list[str]
+    wait_mounts: list[str] | None
     wait_dirs: list[str]
     providers: list[tuple[dict, str]]
     conditional: dict[str, set[str]]
@@ -1720,9 +1720,7 @@ class _DependencyGraph:
                 ports=ports[id(entry)],
                 mounts=mounts[id(entry)],
                 wait_ports=_dep_extract_wait_ports(config.get("wait_for_url")),
-                wait_mounts=[
-                    _dep_norm_path(m) for m in config.get("wait_for_mounts") or []
-                ],
+                wait_mounts=_dep_wait_mounts(config.get("wait_for_mounts")),
                 wait_dirs=_dep_extract_wait_dirs(config.get("wait_for_dir")),
                 providers=resolve_rclone_provider_entries(
                     entry, config, core_refs[0] if core_refs else ""
@@ -1738,6 +1736,8 @@ class _DependencyGraph:
         status_by_process = self.status_by_process
         conditional_deps = self.conditional_deps
         links = self.references[id(target)]
+        if compact and links.wait_mounts is None:
+            raise ValueError("Invalid mount dependencies")
         target_proc_name = str(target.get("process_name") or "")
         target_key = _normalize_dep_token(target.get("config_key") or "")
         target_config = (
@@ -1780,7 +1780,7 @@ class _DependencyGraph:
             for candidate in self.port_to_entries.get(port, []):
                 add_outgoing(candidate, "wait_for_url")
 
-        for wait_mount in links.wait_mounts:
+        for wait_mount in links.wait_mounts or ():
             if not wait_mount:
                 continue
             for mount_path, candidates in self.mount_to_entries.items():
@@ -1839,7 +1839,7 @@ class _DependencyGraph:
             if target_ports.intersection(other.wait_ports):
                 add_incoming(candidate, "wait_for_url")
                 continue
-            for wait_mount in other.wait_mounts:
+            for wait_mount in other.wait_mounts or ():
                 if not wait_mount:
                     continue
                 if any(
@@ -5191,6 +5191,19 @@ def _dep_norm_path(path: str) -> str:
     if value == ".":
         return ""
     return value.rstrip("/") or "/"
+
+
+def _dep_wait_mounts(value: Any) -> list[str] | None:
+    """None marks a malformed target; never turn invalid input into links."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)) or not all(
+        isinstance(path, str) for path in value
+    ):
+        return None
+    return [_dep_norm_path(path) for path in value]
 
 
 def _dep_extract_refs_from_config(config: dict) -> list[str]:

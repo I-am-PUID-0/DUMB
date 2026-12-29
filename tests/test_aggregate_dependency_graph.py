@@ -230,6 +230,27 @@ if __name__ == "__main__":
                             ["core_service_fields", "wait_for_url", "wait_for_mounts"],
                         )
 
+        def test_malformed_mounts_do_not_poison_other_targets(self):
+            self.config.update(
+                provider=service("Provider", mount_path="/synthetic/private-marker"),
+                good=service("Good", wait_for_mounts="/synthetic/private-marker/sub"),
+                broken=service("Broken"),
+            )
+            for invalid in (True, 42, {"/synthetic/private-marker": True}, [False, {}]):
+                with self.subTest(invalid=invalid):
+                    self.config["broken"]["wait_for_mounts"] = invalid
+                    graph = self.get()
+                    self.assertEqual(
+                        {r["process_name"]: r["status"] for r in graph["results"]},
+                        {"Provider": "ok", "Good": "ok", "Broken": "failed"},
+                    )
+                    self.assertEqual(
+                        [(e["source"], e["target"]) for e in graph["edges"]],
+                        [("Provider", "Good")],
+                    )
+                    single = self.get(GRAPH, process_name="Provider")
+                    self.assertEqual(single["edges"], graph["edges"])
+
         def test_partial_failure_preserves_success_and_omits_diagnostics(self):
             self.config.update(good=service("Good"), broken=service("Broken"))
             self.state.get_status.return_value = "private-marker"
