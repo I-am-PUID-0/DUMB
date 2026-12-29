@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from utils.runtime_paths import project_path
+from utils.security_access import access_posture
 from utils.security_targets import (
     _excluded_mounts,
     binding,
@@ -522,7 +523,7 @@ def _file_row(
         )
 
 
-def _posture(config, inventory):
+def _posture(config, inventory, problems):
     rows = []
 
     def check(key, title, risky, advice, severity="medium", service="DUMB"):
@@ -571,22 +572,20 @@ def _posture(config, inventory):
         "FUSE and mount services can require this capability. Review enabled services before reducing it.",
         "low",
     )
-    for path, (_, target) in _sensitive(config, False).items():
-        try:
-            info = os.lstat(path)
-            unsafe = (
-                bool(info.st_mode & (stat.S_IROTH | stat.S_IWOTH))
-                if stat.S_ISREG(info.st_mode)
-                else None
-            )
-        except OSError:
-            unsafe = None
-        check(
-            "permission-" + target.replace(" ", "-"),
-            f"{target}: not world-readable or writable",
-            unsafe,
-            "Restrict access while retaining permissions for the configured service account.",
+    try:
+        excluded = _excluded_mounts()
+    except (OSError, IndexError):
+        excluded = None
+        problems.add("local mount scope unknown")
+    rows.extend(
+        access_posture(
+            config,
+            _sensitive(config, config.get("_integrity_expanded", False)),
+            _mappings(config),
+            excluded,
+            problems,
         )
+    )
     for name, (kind, settings) in services(config):
         if not settings.get("enabled"):
             continue
@@ -897,10 +896,9 @@ class Collector:
                     config, inventory, old("integrity")
                 )
             if "posture" in sections:
-                result["posture"] = _posture(config, inventory)
-                coverage["posture"] = _coverage(
-                    {"external reachability and TLS termination unknown"}
-                )
+                problems = {"external reachability and TLS termination unknown"}
+                result["posture"] = _posture(config, inventory, problems)
+                coverage["posture"] = _coverage(problems)
         if guest and not lxc_guest_available():
             self._reject_guest_batch()
         for section in sections:
