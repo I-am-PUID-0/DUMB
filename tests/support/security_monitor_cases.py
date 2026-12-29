@@ -405,6 +405,320 @@ class MonitoringTests(unittest.TestCase):
         restarted.action("purge", "operator")
         self.assertEqual(restarted.history()["total"], 0)
 
+    def startup_samples(self):
+        stamp = int(time.time())
+        config = dict(
+            puid=1001, pgid=1001, app=dict(process_name="Example", enabled=True)
+        )
+        managed = {}
+        self.monitor.inputs = lambda *_: (config, managed.copy())
+        self.collector.collect.side_effect = lambda sections, *_: {
+            **{s: deepcopy(self.data.get(s, [])) for s in sections},
+            "coverage": {s: "Available" for s in sections},
+            "_complete": {s: True for s in sections},
+        }
+        controller = sample(
+            "1000:2:30", pid=2, start_ticks=30, ownership="controller", service="DUMB"
+        )
+        app = sample(
+            "1000:3:40",
+            pid=3,
+            start_ticks=40,
+            started=stamp - 1,
+            ownership="unrecognized",
+            service="Unrecognized",
+            executable="example",
+            image_id="a" * 16,
+            user=1001,
+            group=1001,
+            capabilities="0000",
+            parent=2,
+            rule="unknown-process",
+            severity="low",
+            context="Initial owner unavailable.",
+        )
+        helper = dict(
+            app,
+            key="1000:4:50",
+            pid=4,
+            parent=3,
+            start_ticks=50,
+            executable="helper",
+            image_id="b" * 16,
+        )
+        listener = sample(
+            app["key"] + ":TCP:123",
+            service="Unrecognized",
+            pid=3,
+            start_ticks=40,
+            protocol="TCP",
+            direction="listener",
+            endpoint="0.0.0.0",
+            port=8080,
+            rule="unexpected-listener",
+            severity="medium",
+            user=1001,
+        )
+        peer = dict(
+            listener,
+            key=helper["key"] + ":TCP:789",
+            pid=4,
+            start_ticks=50,
+            endpoint="192.0.2.1",
+            port=443,
+            direction="outbound",
+            rule="unknown-public-peer",
+        )
+        self.data["processes"] = [controller, app, helper]
+        self.data["network"] = [listener, peer]
+
+        def register():
+            managed[3] = dict(
+                managed_service=True,
+                process_obj=Mock(pid=3, returncode=None),
+                start_time=stamp + 1,
+                name="Example",
+            )
+            app.update(ownership="managed", service="Example", rule="", severity="info")
+            helper.update(
+                ownership="helper", service="Example", rule="", severity="info"
+            )
+            self.data["network"] = [
+                dict(
+                    listener,
+                    service="Example",
+                    severity="high",
+                    rule="administrative-bind",
+                )
+            ]
+
+        return stamp, register, managed, config
+
+    def test_registration_annotates_not_rewrites_or_clears_findings(self):
+        self.configure(sensitivity="strict", notify="medium")
+        m = self.monitor
+        stamp, register, _, _ = self.startup_samples()
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            initial = m.history(section="findings", service="Unrecognized")["items"]
+            self.assertEqual(len(initial), 4)
+            m.action("acknowledge", "operator", initial[0]["id"])
+            m.action("resolve", "operator", initial[1]["id"])
+            self.notify.assert_called_once_with("medium")
+            before = m.history(section="findings", service="Unrecognized")["items"]
+            register()
+            clock.return_value = stamp + 2
+            self.scan()
+            after = m.history(section="findings", service="Unrecognized")["items"]
+            self.assertEqual(len(after), 4)
+            for a, b in zip(before, after):
+                for k in (
+                    "id",
+                    "key",
+                    "rule",
+                    "service",
+                    "count",
+                    "first_seen",
+                    "last_seen",
+                    "status",
+                    "severity",
+                    "evidence_key",
+                ):
+                    self.assertEqual(a[k], b[k], k)
+                self.assertEqual(b["registration_service"], "Example")
+                self.assertEqual(b["registration_at"], stamp + 2)
+                self.assertEqual(
+                    b["registration_ownership"],
+                    "managed" if a["pid"] == 3 else "helper",
+                )
+                self.assertIn("Later matched", b["context"])
+                self.assertEqual(b["observation_state"], "historical")
+                if a["rule"] == "unknown-process":
+                    self.assertIn("Initial owner unavailable", b["context"])
+            [exposure] = m.history(section="findings", rule="administrative-bind")[
+                "items"
+            ]
+            self.assertEqual(exposure["observation_state"], "current")
+            self.assertNotIn("registration_service", exposure)
+            self.assertEqual(self.notify.call_count, 2)
+            self.notify.assert_called_with("high")
+            self.assertEqual(
+                m.history(section="findings", q="Later matched")["total"], 4
+            )
+            self.assertFalse(m.history(section="network", q="Later matched")["total"])
+            self.assertFalse(m.history(section="processes", q="Later matched")["total"])
+            self.assertEqual(
+                self.create().history(section="findings", q="Later matched")["total"], 4
+            )
+
+    def test_registration_retains_ended_sockets_across_short_wait_without_activity(
+        self,
+    ):
+        self.configure(history_days=0)
+        stamp, register, _, _ = self.startup_samples()
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            self.data["network"] = []
+            clock.return_value += 1
+            self.scan()
+            register()
+            clock.return_value += 2
+            self.scan()
+            rows = self.monitor.history(section="findings", service="Unrecognized")[
+                "items"
+            ]
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(
+                all(row["registration_service"] == "Example" for row in rows)
+            )
+            self.assertEqual(self.monitor.history(section="network")["total"], 0)
+            self.assertEqual(self.monitor.overview()["counts"]["medium"], 2)
+
+    def test_registration_never_matches_changed_incomplete_or_ambiguous_evidence(self):
+        m = self.monitor
+        for case in (
+            "reused pid",
+            "different boot",
+            "user",
+            "group",
+            "image",
+            "parent",
+            "missing image",
+            "exited",
+            "wrong pid",
+            "helper launch",
+            "old launch",
+            "future launch",
+            "disabled",
+            "ambiguous",
+            "late",
+            "backwards",
+            "partial before",
+            "partial after",
+            "partial network",
+            "masked rule",
+            "unscoped",
+            "reset",
+            "restart",
+        ):
+            with self.subTest(case=case):
+                self.configure(history_days=0)
+                m.action("purge", "operator")
+                stamp, register, managed, config = self.startup_samples()
+                parent, app, helper = self.data["processes"]
+                if case == "missing image":
+                    app.pop("image_id")
+                if case == "unscoped":
+                    app["guest_process"] = app["key"]
+                collect = self.collector.collect.side_effect
+                incomplete = {"processes"} if case == "partial before" else set()
+
+                def inspect(sections, *args):
+                    data = collect(sections, *args)
+                    data["_complete"].update({k: False for k in incomplete})
+                    return data
+
+                self.collector.collect.side_effect = inspect
+                with patch(
+                    "utils.security_monitor.time.time", return_value=stamp
+                ) as clock:
+                    self.scan()
+                    self.assertEqual(m.history(section="findings")["total"], 2)
+                    register()
+                    entry = managed[3]
+                    if case == "reused pid":
+                        app.update(key="1000:3:60", start_ticks=60)
+                    if case == "different boot":
+                        app["key"] = "2000:3:40"
+                    if case == "user":
+                        app["user"] = 0
+                    if case == "group":
+                        app["group"] = 1002
+                    if case == "image":
+                        app["image_id"] = "c" * 16
+                    if case == "parent":
+                        parent.update(key="1000:2:31", start_ticks=31)
+                    if case == "exited":
+                        entry["process_obj"].returncode = 0
+                    if case == "wrong pid":
+                        entry["process_obj"].pid = 99
+                    if case == "helper launch":
+                        entry["managed_service"] = False
+                    if case == "old launch":
+                        entry["start_time"] = stamp - 60
+                    if case == "future launch":
+                        entry["start_time"] = stamp + 60
+                    if case == "disabled":
+                        config["app"]["enabled"] = False
+                    if case == "ambiguous":
+                        config["other"] = config["app"].copy()
+                    if case == "partial after":
+                        incomplete.add("processes")
+                    if case == "partial network":
+                        incomplete.add("network")
+                    if case == "masked rule":
+                        app.update(rule="unexpected-identity", severity="high")
+                    if case == "reset":
+                        m.action("reset_baseline", "operator")
+                    if case == "restart":
+                        m = self.monitor = self.create()
+                        m.inputs = lambda *_: (config, managed)
+                    clock.return_value = stamp + (
+                        {"late": 36, "backwards": -1}.get(case, 2)
+                    )
+                    self.scan()
+                    rows = m.history(section="findings", service="Unrecognized")[
+                        "items"
+                    ]
+                    self.assertEqual(len(rows), 2)
+                    self.assertFalse(any("registration_at" in row for row in rows))
+
+    def test_receipt_limit_preserves_all_findings_without_truncating_live_evidence(
+        self,
+    ):
+        from utils import security_registration
+
+        self.configure(history_days=0)
+        m = self.monitor
+        stamp, register, _, _ = self.startup_samples()
+        with (
+            patch("utils.security_monitor.time.time", return_value=stamp) as clock,
+            patch.object(security_registration, "_LIMIT", 1),
+        ):
+            self.scan()
+            self.assertEqual(len(m.registrations), 1)
+            self.assertEqual(len(m.overview()["inventory"]["network"]), 2)
+            register()
+            clock.return_value += 2
+            self.scan()
+            self.assertEqual(
+                m.history(section="findings", service="Unrecognized")["total"], 2
+            )
+            self.assertEqual(
+                m.history(section="findings", q="Later matched")["total"], 1
+            )
+
+    def test_failed_registration_commit_preserves_originals_and_retries(self):
+        self.configure(history_days=0)
+        m = self.monitor
+        stamp, register, _, _ = self.startup_samples()
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            register()
+            clock.return_value += 2
+            with (
+                patch.object(m, "_expire", side_effect=sqlite3.OperationalError),
+                self.assertRaises(sqlite3.OperationalError),
+            ):
+                self.scan()
+            self.assertEqual(
+                m.history(section="findings", q="Later matched")["total"], 0
+            )
+            self.scan()
+            self.assertEqual(
+                m.history(section="findings", q="Later matched")["total"], 2
+            )
+
     def test_evidence_recency_is_independent_of_operator_review_and_history(self):
         m = self.monitor
         self.configure(history_days=0)

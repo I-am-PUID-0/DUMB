@@ -1,0 +1,189 @@
+"""Explain short service registration races, never suppress their evidence."""
+
+from collections import Counter
+from dataclasses import dataclass
+import json
+
+from utils.security_history import finding_key
+from utils.security_inventory import service_label, services
+
+# The launcher's immediate-exit check normally takes two seconds. Keep a
+# small allowance for startup work and one 30-second minimal-profile interval.
+_LAUNCH_AGE = 10
+_WINDOW = 35
+_LIMIT = 256
+
+
+@dataclass(frozen=True)
+class _Pending:
+    pid: int
+    lineage: tuple
+    stamp: int
+    clock: float
+    section: str
+
+
+def _lineage(row, processes, identity):
+    """Same generation and image path at every hop, not just the leaf PID."""
+    chain = []
+    generation = None
+    for _ in range(8):
+        if not row or "guest_process" in row:
+            return None
+        pid, ticks = row.get("pid"), row.get("start_ticks")
+        key = row["key"]
+        boot = key.partition(":")[0]
+        if (
+            not boot.isdecimal()
+            or not int(boot)
+            or generation not in (None, boot)
+            or type(pid) is not int
+            or pid <= 0
+            or type(ticks) is not int
+            or ticks <= 0
+            or key != f"{boot}:{pid}:{ticks}"
+        ):
+            return None
+        generation = boot
+        if row.get("ownership") == "controller":
+            return tuple(chain), key
+        if (
+            (row.get("user"), row.get("group")) != identity
+            or not row.get("image_id")
+            or not row.get("capabilities")
+            or type(row.get("started")) not in (float, int)
+            or row.get("rule") not in ("", None, "unknown-process")
+            or row.get("ownership")
+            not in ("managed", "child", "helper", "unrecognized")
+        ):
+            return None
+        chain.append((key, row["image_id"], row["started"], row.get("capabilities")))
+        row = processes.get(row.get("parent"))
+    return None
+
+
+def _registered(row, processes, managed, names, stamp, now):
+    """Require a live, newly registered, unambiguous service launch."""
+    label = row["service"]
+    for _ in range(8):
+        if row["service"] != label or row.get("rule"):
+            return False
+        if row.get("ownership") == "managed":
+            entry = managed.get(row["pid"], {})
+            obj = entry.get("process_obj")
+            started = entry.get("start_time")
+            name = entry.get("name")
+            return (
+                processes[row["parent"]].get("ownership") == "controller"
+                and entry.get("managed_service") is True
+                and getattr(obj, "pid", None) == row["pid"]
+                and getattr(obj, "returncode", -1) is None
+                and names[name] == 1
+                and service_label(name) == label
+                and type(started) in (float, int)
+                and stamp - _LAUNCH_AGE <= started <= now + 1
+                and -1 <= started - row["started"] <= _LAUNCH_AGE
+            )
+        if row.get("ownership") not in ("child", "helper"):
+            return False
+        row = processes[row["parent"]]
+    return False
+
+
+def _annotate(db, key, candidate, row, now):
+    # Only revisit the last exact finding from the captured sample. Do not
+    # change original subjects, times, review state, counts or notifications.
+    record = db.execute(
+        """SELECT id,payload FROM records INDEXED BY by_section
+           WHERE section='findings' AND key=? AND last_seen=? AND service='Unrecognized'
+           ORDER BY id DESC LIMIT 1""",
+        (key, candidate.stamp),
+    ).fetchone()
+    if not record:
+        return
+    payload = json.loads(record["payload"])
+    if payload.get("evidence_section") != candidate.section or payload.get(
+        "registration_at"
+    ):
+        return
+    label = row["service"]
+    message = f"Later matched to {label} after service registration. Original observation retained; this does not establish safety."
+    payload.update(
+        registration_service=label,
+        registration_ownership=row["ownership"],
+        registration_at=now,
+        context=" ".join(filter(None, (payload.get("context"), message))),
+    )
+    db.execute(
+        "UPDATE records SET payload=? WHERE id=?", (json.dumps(payload), record["id"])
+    )
+
+
+def reconcile(db, pending, result, complete, config, managed, now, clock):
+    """Run inside the scheduled transaction; publish candidates only on commit."""
+    if not complete.get("processes") or not result.get("processes"):
+        return {}
+    identity = config.get("puid"), config.get("pgid")
+    if any(type(i) is not int or i <= 0 for i in identity):
+        return {}
+    processes = {row.get("pid"): row for row in result["processes"]}
+    if len(processes) != len(result["processes"]):
+        return {}
+    network_ok = complete.get("network", False)
+    waiting = {}
+    names = None
+    for key, candidate in pending.items():
+        if not (
+            0 <= now - candidate.stamp <= _WINDOW
+            and 0 <= clock - candidate.clock <= _WINDOW
+        ):
+            continue
+        if candidate.section == "network" and "network" in result and not network_ok:
+            continue
+        current = processes.get(candidate.pid)
+        if _lineage(current, processes, identity) != candidate.lineage:
+            continue
+        if current["ownership"] == "unrecognized":
+            waiting[key] = candidate
+            continue
+        if names is None:
+            names = Counter(
+                name
+                for name, (_, settings) in services(config)
+                if settings.get("enabled") is True
+            )
+        if _registered(current, processes, managed, names, candidate.stamp, now):
+            _annotate(db, key, candidate, current, now)
+    for section, rules in (
+        ("network", {"unexpected-listener", "unknown-public-peer"}),
+        ("processes", {"unknown-process"}),
+    ):
+        if section == "network" and not network_ok:
+            continue
+        for row in result.get(section, ()):
+            if len(waiting) >= _LIMIT:
+                break
+            if row.get("rule") not in rules or row["service"] != "Unrecognized":
+                continue
+            process = processes.get(row.get("pid"))
+            if (
+                not process
+                or process.get("ownership") != "unrecognized"
+                or process.get("service") != "Unrecognized"
+                or process.get("rule") != "unknown-process"
+                or row.get("user") != process.get("user")
+                or row.get("start_ticks") != process.get("start_ticks")
+                or type(process.get("started")) not in (float, int)
+                or not -1 <= now - process["started"] <= _LAUNCH_AGE
+                or (
+                    section == "network"
+                    and not row["key"].startswith(process["key"] + ":")
+                )
+            ):
+                continue
+            chain = _lineage(process, processes, identity)
+            if chain:
+                waiting[finding_key(row)] = _Pending(
+                    process["pid"], chain, now, clock, section
+                )
+    return waiting
