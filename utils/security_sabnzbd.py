@@ -15,6 +15,21 @@ _MAX_INI = 512 * 1024
 _FIELDS = {"enable", "host", "ssl", "port", "connections"}
 
 
+def _scalar(value):
+    """Accept one ConfigObj scalar. Never cut a quoted value at an embedded hash."""
+    value = value.strip()
+    if value.startswith(('"', "'")):
+        quote = value[0]
+        content, closing, tail = value[1:].partition(quote)
+        if not closing or (tail.strip() and not tail.lstrip().startswith("#")):
+            raise ValueError
+        return content.strip()
+    content = value.partition("#")[0].strip()
+    if any(c in content for c in ('"', "'", ",")):
+        raise ValueError
+    return content
+
+
 def _servers(raw):
     """Project only the native ConfigObj server fields needed for comparison."""
     inside = seen = False
@@ -30,16 +45,23 @@ def _servers(raw):
         if line.startswith("["):
             header = line.partition("#")[0].strip()
             if header.startswith("[["):
-                if not inside:
-                    continue
                 if not re.fullmatch(r"\[\[[^\[\]]+\]\]", header):
                     raise ValueError
+                if not inside:
+                    continue
                 name = header[2:-2].strip()
                 if not name or name in sections or len(sections) >= 64:
                     raise ValueError
                 current = sections[name] = {}
             else:
-                inside = header == "[servers]"
+                if not re.fullmatch(r"\[[^\[\]]+\]", header):
+                    raise ValueError
+                name = header[1:-1].strip()
+                if not name or '"' in name or "'" in name:
+                    raise ValueError
+                if name.lower() == "servers" and name != "servers":
+                    raise ValueError
+                inside = name == "servers"
                 if inside and seen:
                     raise ValueError
                 seen |= inside
@@ -54,7 +76,7 @@ def _servers(raw):
         if key in _FIELDS:
             if key in current:
                 raise ValueError
-            current[key] = value.partition("#")[0].strip()
+            current[key] = _scalar(value)
 
     capacity = {}
     unresolved = []

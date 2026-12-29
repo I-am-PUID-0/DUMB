@@ -178,6 +178,40 @@ class SABnzbdBursts(unittest.TestCase):
             [event] = burst_events(self.config, guest[:2], guest, True)
             self.assertEqual(event["rule"], "connection-burst")
 
+    def test_malformed_headers_do_not_silently_truncate_the_pool(self):
+        for header in (
+            "[broken",
+            "[bad]]",
+            "[[bad]",
+            "[]",
+            "[  ]",
+            "[servers] text",
+            "[Servers]",
+            "[ servers ]",
+        ):
+            with self.subTest(header=header):
+                self.write(server() + header + "\n" + server("second", "news.invalid"))
+                self.warning()
+
+    def test_quoted_settings_and_inline_comments(self):
+        quoted = server(
+            host='"192.0.2.1" # example',
+            limit="'60' # limit",
+            port='"563"',
+            tls="'1'",
+            enabled='"1"',
+        )
+        self.write(quoted)
+        self.assertEqual(self.event()["rule"], "provider-pool")
+        for value in (
+            '"192.0.2.1#x"',
+            '"192.0.2.1" trailing',
+            "'192.0.2.1",
+            "192.0.2.1,192.0.2.2",
+        ):
+            self.write(server(host=value))
+            self.warning()
+
     def test_invalid_ambiguous_and_disabled_pools_retain_warning(self):
         for settings in (
             "",
