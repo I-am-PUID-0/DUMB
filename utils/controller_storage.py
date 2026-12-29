@@ -106,7 +106,13 @@ def prepare_controller_storage(uid, gid, *, staged=None):
         or uid == os.geteuid()
     ):
         raise PermissionError("Use a distinct non-root managed application identity.")
-    auth_path()  # Reject conflicting or ambiguous overrides before changes.
+    auth = auth_path()  # Reject conflicting or ambiguous overrides before changes.
+    # Older versions assigned direct children to the managed service. Only
+    # repair a selected leaf at this level, never an override directory or
+    # external path. In staging use its name relative to the verified copy.
+    leaves = (
+        PRIVATE_FILES | {auth.name} if auth.parent == CONFIG_ROOT else PRIVATE_FILES
+    )
     root = CONFIG_ROOT if staged is None else staged
     with _directory(root, create=staged is None, data_root=False) as parent:
         info = os.fstat(parent)
@@ -121,7 +127,7 @@ def prepare_controller_storage(uid, gid, *, staged=None):
         if (info.st_uid, info.st_gid) != desired or stat.S_IMODE(info.st_mode) != mode:
             _apply(parent, desired, mode)
         _verify_parent(root / "users.json", parent)
-        for name in sorted(PRIVATE_FILES):
+        for name in sorted(leaves):
             _protect_leaf(parent, root / name, uid, gid)
         _verify_parent(root / "users.json", parent)
 
@@ -144,7 +150,7 @@ def secure_restore(roots, stage, config):
         if dest == auth:
             check_auth_storage(copy)
         elif row["kind"] == "directory" and dest in auth.parents:
-            # Custom stores must remain private, not be silently taken over.
+            # Verify the staged leaf even for paths outside managed root repair.
             check_auth_storage(copy / auth.relative_to(dest))
 
 

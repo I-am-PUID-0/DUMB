@@ -53,6 +53,77 @@ class ControllerStorageTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(PermissionError):
                 storage.check_auth_storage(self.root / name, initialize=True)
 
+    def test_only_the_selected_direct_override_joins_private_leaf_repair(self):
+        override = self.root / "accounts.json"
+        other = self.root / "application.json"
+        external = self.base / "external.json"
+        nested = self.root / "isolated" / "auth.json"
+        nested.parent.mkdir()
+        for path in (override, other, external, nested):
+            path.write_bytes(b"unchanged")
+            path.chmod(0o644)
+
+        for path in (external, nested, override):
+            with (
+                self.subTest(path=path.name),
+                patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(path)),
+            ):
+                # Use an already compliant root so this also runs in unprivileged CI.
+                self.root.chmod(0o710)
+                storage.prepare_controller_storage(12345, os.getegid() or 12345)
+                self.assertEqual(
+                    stat.S_IMODE(path.stat().st_mode),
+                    0o600 if path == override else 0o644,
+                )
+                self.assertEqual(path.read_bytes(), b"unchanged")
+                self.assertEqual(stat.S_IMODE(other.stat().st_mode), 0o644)
+                self.assertFalse(self.auth.exists())
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires disposable ownership fixtures")
+    def test_existing_direct_auth_override_survives_boot_and_restore(self):
+        uid = gid = 12345
+        override = self.root / "accounts.json"
+        staged = self.base / "staged"
+        staged.mkdir()
+        with patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(override)):
+            for folder in (self.root, staged):
+                path = folder / override.name
+                path.write_bytes(b'{"enabled":true,"users":[]}')
+                os.chown(path, uid, gid)
+                path.chmod(0o640)
+                os.chown(folder, uid, gid)
+            saved = override.read_bytes()
+            storage.prepare_controller_storage(uid, gid)
+            storage.prepare_controller_storage(uid, gid)
+            storage.secure_restore(
+                [{"path": str(self.root), "kind": "directory", "id": "staged"}],
+                self.base,
+                {"puid": uid, "pgid": gid},
+            )
+            for folder in (self.root, staged):
+                path = folder / override.name
+                self.assertTrue(storage.check_auth_storage(path))
+                self.assertEqual(path.read_bytes(), saved)
+                self.assertEqual(
+                    (path.stat().st_uid, stat.S_IMODE(path.stat().st_mode)), (0, 0o600)
+                )
+                self.assertFalse((folder / self.auth.name).exists())
+
+    def test_direct_override_rejects_links_and_preserves_original(self):
+        override = self.root / "accounts.json"
+        target = self.base / "outside.json"
+        target.write_bytes(b"untouched")
+        target.chmod(0o644)
+        override.symlink_to(target)
+        self.root.chmod(0o710)
+        with (
+            patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(override)),
+            self.assertRaises(PermissionError),
+        ):
+            storage.prepare_controller_storage(12345, os.getegid() or 12345)
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+        self.assertEqual(target.read_bytes(), b"untouched")
+
     def test_nested_override_is_not_generic_service_data(self):
         override = self.root / "private" / "accounts" / "custom.json"
         with patch.dict(os.environ, DUMB_AUTH_CONFIG_PATH=str(override)):
