@@ -46,7 +46,35 @@ def annotate_findings(rows, samples, inventory, *, guest, listeners_only, now):
         if section not in indexes:
             indexes[section] = {(r["service"], r["key"]): r for r in inventory[section]}
         item = indexes[section].get((finding["service"], key))
-        if item and item.get("rule") == rule:
+        # The same measured bytes can disagree with one reference, or both.
+        # A separately reported baseline change must not hide a package match.
+        if rule == "controller-package-mismatch":
+            if (
+                not item
+                or item.get("state") != "present"
+                or not item.get("fingerprint")
+            ):
+                continue
+            if item.get("package_state") == "mismatch":
+                state = "current"
+            elif complete and item.get("package_state") == "matched":
+                state = "historical"
+            else:
+                continue
+        elif (
+            rule == "executable-integrity"
+            and item
+            and item.get("rule") == "controller-package-mismatch"
+            and item.get("fingerprint")
+            and type(item.get("baseline_changed")) is bool
+        ):
+            if item["baseline_changed"]:
+                state = "current"
+            elif complete:
+                state = "historical"
+            else:
+                continue
+        elif item and item.get("rule") == rule:
             state = "current"
         elif item and (
             # A row exposes one rule. A different rule can hide a

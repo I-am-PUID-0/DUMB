@@ -10,6 +10,7 @@ from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
 
+from utils import security_package
 from utils.runtime_paths import project_path
 from utils.security_access import access_posture
 from utils.security_targets import (
@@ -663,7 +664,7 @@ class Collector:
             if not executable and Path(location) not in protected:
                 protected_bindings.append((Path(location), None))
                 protected.add(Path(location))
-        for filename in ("main.py", "utils/processes.py", "api/api_service.py"):
+        for filename in security_package.TARGETS:
             targets.setdefault(str(project_path(filename)), ("DUMB", filename, True))
         # Shared runtimes (e.g. Node) still need independent service baselines,
         # update context and findings. Never promote a sensitive file to code.
@@ -698,6 +699,9 @@ class Collector:
         except (OSError, IndexError):
             return [], "Unavailable: local mount scope unknown"
         rows = []
+        package_root = project_path("main.py").parent
+        package = security_package.snapshot(inventory, package_root, protected)
+        controller_rows = []
         budget = [_HASH_BUDGET_BYTES]
         digests = {}
         for location, (service, target, executable) in candidates:
@@ -708,10 +712,19 @@ class Collector:
             key = f"{service}:{target}"
             row = dict(key=key, service=service, path=target, severity="info")
             prior = old.get(key, {})
+            controller_file = (
+                executable
+                and service == "DUMB"
+                and target in security_package.TARGETS
+                and path == package_root / target
+            )
+            observed = None
             # On coarse filesystems a same-size rewrite can preserve all
             # sampled metadata. An observed write invalidates the digest cache.
             if executable and (
-                self._watch_lost
+                # Never claim an image match using an old cached digest.
+                (controller_file and package is not None)
+                or self._watch_lost
                 or os.fsencode(path.name) in self._dirty_names
                 or self._verified.get(key) != prior.get("fingerprint")
             ):
@@ -776,6 +789,19 @@ class Collector:
                 row["context"] = "service update; verify provenance separately"
             row["summary"] = f"{target}: {row.get('change', row['state'])}"
             rows.append(row)
+            if controller_file:
+                controller_rows.append(
+                    (row, prior, observed.info if observed else None)
+                )
+        security_package.annotate(
+            controller_rows,
+            package,
+            (
+                security_package.snapshot(inventory, package_root, protected)
+                if package
+                else None
+            ),
+        )
         # Keep the expected hash even when an enabled application is stopped
         # or temporarily unreadable. Never consult a previously saved path.
         active = {
