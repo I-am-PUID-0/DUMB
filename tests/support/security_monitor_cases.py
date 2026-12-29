@@ -819,6 +819,32 @@ class MonitoringTests(unittest.TestCase):
                         m.history(section="findings", q="Later matched")["total"], 0
                     )
 
+    def test_unflagged_peer_does_not_reuse_pending_registration(self):
+        self.configure(history_days=0)
+        stamp, register, _, _ = self.startup_samples()
+        peer = self.data["network"][1]
+        peer.update(key="1000:4:50:UDP:789", protocol="UDP", scope="public")
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.scan()
+            peer.update(endpoint="127.0.0.1", scope="host-local", severity="info")
+            peer.pop("rule")
+            clock.return_value += 1
+            self.scan()
+            clock.return_value += 1
+            self.network_tick()
+            self.assertNotIn(
+                peer["key"],
+                {p.evidence_key for p in self.monitor.registrations.values()},
+            )
+            register()
+            clock.return_value += 1
+            self.scan()
+            [original] = self.monitor.history(
+                section="findings", rule="unknown-public-peer"
+            )["items"]
+            self.assertNotIn("registration_service", original)
+            self.assertEqual(original["last_seen"], stamp)
+
     def test_registration_network_renewal_requires_committed_scheduled_sample(self):
         self.configure(history_days=0)
         m = self.monitor

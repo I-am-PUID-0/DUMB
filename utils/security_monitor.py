@@ -571,6 +571,15 @@ class Monitor:
                                     (section, json.dumps(rows)),
                                 )
                 registrations = self.registrations
+                if "network" in due and registrations:
+                    registrations = security_registration.network_tick(
+                        registrations,
+                        self.inventory.get("network", ()),
+                        result.get("network", ()),
+                        complete.get("network", False),
+                        now,
+                        started,
+                    )
                 if "processes" in due:
                     registrations = security_registration.reconcile(
                         db,
@@ -579,15 +588,6 @@ class Monitor:
                         complete,
                         config,
                         managed,
-                        now,
-                        started,
-                    )
-                elif "network" in due and registrations:
-                    registrations = security_registration.network_tick(
-                        registrations,
-                        self.inventory.get("network", ()),
-                        result.get("network", ()),
-                        complete.get("network", False),
                         now,
                         started,
                     )

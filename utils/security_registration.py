@@ -52,7 +52,8 @@ def network_tick(pending, previous, rows, complete, now, clock):
             # process. Never advance it on a different owner or a gap.
             waiting[key] = candidate
         elif (
-            before.get(candidate.evidence_key) == current
+            current.get("rule")
+            and before.get(candidate.evidence_key) == current
             and finding_key(current) == key
         ):
             # The bounded lease still starts at the original process sample.
