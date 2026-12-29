@@ -27,6 +27,7 @@ from utils.install_cache import (
     install_cache_enabled,
 )
 from utils.runtime_install_state import RuntimeInstallStateError
+from utils.runtime_origins import _immutable as _program_immutable
 from utils.runtime_artifacts import (
     artifact_key,
     qualified_artifact_key,
@@ -555,7 +556,7 @@ def _runtime_versions(dotnet: str, env: dict) -> str:
     result = _run([dotnet, "--list-runtimes"], Path("/tmp"), env, timeout=30)
     for name in ("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"):
         if not re.search(rf"^{re.escape(name)} 10\.\d+\.\d+ ", result, re.MULTILINE):
-            raise ChaptarrInstallError("Chaptarr requires the .NET 10 ASP.NET runtime.")
+            raise ChaptarrInstallError("The .NET 10 ASP.NET runtime is required.")
     return result
 
 
@@ -573,6 +574,40 @@ def validate_chaptarr_dotnet_runtime(runtime=None) -> None:
     _runtime_versions(dotnet, env)
 
 
+def _prepare_dotnet_sdk(cache: Path, env: dict) -> tuple[str, str]:
+    """Validate the private SDK and runtimes without requiring JS tooling."""
+    # Local import avoids setup's installer dispatch import cycle.
+    from utils.setup import _ensure_local_dotnet_sdk
+
+    # The provisioner may run an existing SDK to check its version before it
+    # decides to install anything. Do not adopt an unsafe pre-existing SDK.
+    sdk = cache / ".dotnet-sdk"
+    for path in (sdk, sdk / "dotnet"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            break
+        if (
+            not _program_immutable(
+                info, directory=path == sdk, trusted_uid=os.geteuid()
+            )
+            or path.is_mount()
+        ):
+            raise ChaptarrInstallError("The private .NET SDK path is unsafe.")
+    success, error, dotnet = _ensure_local_dotnet_sdk(str(cache), env, 10)
+    if not success or not dotnet:
+        raise ChaptarrInstallError(error or "Cannot provision the private .NET 10 SDK.")
+    sdk_root = Path(dotnet).resolve().parent
+    if sdk_root != sdk.resolve():
+        raise ChaptarrInstallError("The .NET SDK must use its private build cache.")
+    _repair_cache_tree(sdk_root, os.geteuid(), os.getegid())
+    sdk_version = _run([dotnet, "--version"], cache, env, timeout=30).strip()
+    if not re.fullmatch(r"10\.\d+\.\d+", sdk_version):
+        raise ChaptarrInstallError("Source builds require the .NET 10 SDK.")
+    _runtime_versions(dotnet, env)
+    return dotnet, sdk_version
+
+
 def _prepare_build_tools(cache: Path, env: dict) -> tuple[str, list[str]]:
     node = shutil.which("node", path=env["PATH"])
     npm = shutil.which("npm", path=env["PATH"])
@@ -584,20 +619,7 @@ def _prepare_build_tools(cache: Path, env: dict) -> tuple[str, list[str]]:
         )
     ):
         raise ChaptarrInstallError("Chaptarr source builds require Node.js 24 and npm.")
-    # Local import avoids setup's installer dispatch import cycle.
-    from utils.setup import _ensure_local_dotnet_sdk
-
-    success, error, dotnet = _ensure_local_dotnet_sdk(str(cache), env, 10)
-    if not success or not dotnet:
-        raise ChaptarrInstallError(error or "Cannot provision Chaptarr's .NET 10 SDK.")
-    sdk_root = Path(dotnet).resolve().parent
-    if sdk_root != (cache / ".dotnet-sdk").resolve():
-        raise ChaptarrInstallError("Chaptarr SDK must use its private build cache.")
-    _repair_cache_tree(sdk_root, os.geteuid(), os.getegid())
-    sdk_version = _run([dotnet, "--version"], cache, env, timeout=30).strip()
-    if not re.fullmatch(r"10\.\d+\.\d+", sdk_version):
-        raise ChaptarrInstallError("Chaptarr source builds require the .NET 10 SDK.")
-    _runtime_versions(dotnet, env)
+    dotnet, sdk_version = _prepare_dotnet_sdk(cache, env)
     tools = cache / "yarn-1.22.22"
     if tools.is_symlink():
         raise ChaptarrInstallError("Chaptarr Yarn tools cannot be a symbolic link.")

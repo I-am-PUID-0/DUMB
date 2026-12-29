@@ -486,7 +486,22 @@ def _build_python(root, env):
         )
 
 
-def _env(cache, home):
+def _private_env(home):
+    """A disposable home and allowlisted process settings, without build caches."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
+        "HOME": str(home),
+        "TMPDIR": str(home),
+        "LANG": "C.UTF-8",
+        "CI": "true",
+    }
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"):
+        if name in os.environ:
+            env[name] = os.environ[name]
+    return env
+
+
+def _node_build_env(cache, home):
     cache.ensure()
     path = cache.root
     for name in ("dependencies", "node-program"):
@@ -499,20 +514,12 @@ def _env(cache, home):
             raise NodeProgramError("Node dependency-cache ownership is unsafe.")
     memory = available_memory_bytes()
     heap = min(4096, max(512, memory // (2 * 1024**2))) if memory else 2048
-    env = {
-        "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
-        "HOME": str(home),
-        "TMPDIR": str(home),
-        "LANG": "C.UTF-8",
-        "CI": "true",
+    return {
+        **_private_env(home),
         "NODE_ENV": "development",
         "NODE_OPTIONS": f"--max-old-space-size={heap}",
         "npm_config_cache": str(path / "npm"),
     }
-    for name in ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"):
-        if name in os.environ:
-            env[name] = os.environ[name]
-    return env
 
 
 def _entry(service, root):
@@ -1215,7 +1222,7 @@ def _install(
                     "runtime_dir": str(root),
                     "runtime_cache_status": "reused",
                 }
-            _smoke(service, projection, _env(cache, Path(temporary)))
+            _smoke(service, projection, _private_env(temporary))
             key = _cache(
                 service,
                 cache,
@@ -1303,7 +1310,7 @@ def _install(
                     with tempfile.TemporaryDirectory(
                         prefix="dumb-node-check-"
                     ) as temporary:
-                        _smoke(service, candidate, _env(cache, Path(temporary)))
+                        _smoke(service, candidate, _private_env(temporary))
                     restored = True
                 except (OSError, ValueError, NodeProgramError):
                     cache.quarantine_path(
@@ -1350,7 +1357,12 @@ def _install(
                 ):
                     raise NodeProgramError("Node source package version is invalid.")
                 _strip_fresh_state(service, build)
-                _build(service, build, _env(cache, Path(temporary)))
+                environment = (
+                    _private_env(temporary)
+                    if service == "riven_backend"
+                    else _node_build_env(cache, temporary)
+                )
+                _build(service, build, environment)
                 if service == "riven_backend":
                     prepare_python_payload(build, root, venv_name="venv")
                     observed_python = python_compatibility(
@@ -1388,7 +1400,7 @@ def _install(
                 )
                 normalize_candidate(candidate, service_key=service)
                 payload_digest(cache, candidate, service_key=service)
-                _smoke(service, candidate, _env(cache, Path(temporary)))
+                _smoke(service, candidate, _private_env(temporary))
         digest = payload_digest(cache, candidate, service_key=service)
         key = _cache(
             service, cache, candidate, selector, identity, compatibility, digest
