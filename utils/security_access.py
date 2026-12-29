@@ -31,7 +31,12 @@ def _snapshot(path, excluded, mapping):
     if excluded is None:
         return None
     try:
-        with open_target(path, excluded, mapping) as (directory, target, _):
+        ancestry = []
+        with open_target(path, excluded, mapping, ancestry=ancestry) as (
+            directory,
+            target,
+            _,
+        ):
             info = target.info
             if not info or not stat.S_ISREG(info.st_mode):
                 return None
@@ -47,8 +52,15 @@ def _snapshot(path, excluded, mapping):
             folder = os.fstat(directory)
             request = [
                 str(target.physical),
-                [folder.st_dev, folder.st_ino, folder.st_ctime_ns],
-                [info.st_dev, info.st_ino, info.st_ctime_ns],
+                ancestry,
+                [
+                    info.st_dev,
+                    info.st_ino,
+                    info.st_ctime_ns,
+                    info.st_mode,
+                    info.st_uid,
+                    info.st_gid,
+                ],
             ]
             return _Snapshot(
                 target.identity, info.st_mode, request, mounts, folder.st_mode

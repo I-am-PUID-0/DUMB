@@ -172,6 +172,19 @@ class SettingsAccess(unittest.TestCase):
             "unknown",
         )
 
+    def test_ancestor_search_change_cannot_leave_a_stale_pass(self):
+        snapshot = access._snapshot(self.path, set(), None)
+        self.root.chmod(0o711)
+        self.assertIsNone(probe._check(snapshot.request))
+
+        def change_ancestor(*args):
+            self.root.chmod(0o700)
+            return {0: [False, False, False]}
+
+        with patch.object(access, "_probe", side_effect=change_ancestor):
+            rows = self.collect()
+        self.assertTrue(all(r["result"] == "unknown" for r in rows.values()))
+
     def test_parent_changed_after_measurement_invalidates_evidence(self):
         def stale(*args):
             self.folder.chmod(

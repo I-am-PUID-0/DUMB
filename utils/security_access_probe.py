@@ -31,30 +31,38 @@ def _allowed(fd, mode):
 
 def _identity(fd):
     info = os.fstat(fd)
-    return [info.st_dev, info.st_ino, info.st_ctime_ns]
+    return [
+        info.st_dev,
+        info.st_ino,
+        info.st_ctime_ns,
+        info.st_mode,
+        info.st_uid,
+        info.st_gid,
+    ]
 
 
 def _check(request):
-    name, parent_id, file_id = request
+    name, ancestry, file_id = request
     path = Path(name)
     if path.anchor != "/" or ".." in path.parts or not path.name:
         return None
     parent = os.open("/", _FLAGS | os.O_DIRECTORY)
     try:
-        try:
-            for part in path.parts[1:-1]:
-                child = os.open(part, _FLAGS | os.O_DIRECTORY, dir_fd=parent)
-                os.close(parent)
-                parent = child
-            if _identity(parent) != parent_id:
+        if len(ancestry) != len(path.parts) - 1:
+            return None
+        for depth, part in enumerate(path.parts[1:]):
+            if _identity(parent) != ancestry[depth]:
                 return None
-            leaf = os.open(path.name, _FLAGS, dir_fd=parent)
-        except PermissionError as exc:
-            # O_PATH needs no permission on the leaf. The parent independently
-            # rechecks that the same path still exists after the probe.
-            if exc.errno == errno.EACCES:
+            # Denial is evidence only on a verified prefix. A failed open
+            # after a positive search check remains unknown.
+            if not _allowed(parent, os.X_OK):
                 return [False, False, False]
-            raise
+            if depth == len(ancestry) - 1:
+                break
+            child = os.open(part, _FLAGS | os.O_DIRECTORY, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        leaf = os.open(path.name, _FLAGS, dir_fd=parent)
         try:
             if _identity(leaf) != file_id or not stat.S_ISREG(os.fstat(leaf).st_mode):
                 return None
