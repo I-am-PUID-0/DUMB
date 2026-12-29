@@ -2330,6 +2330,10 @@ class InstallationBackupManager:
                         "rollback_journal"
                     ):
                         try:
+                            if "running_before" in current:
+                                # Never restart writers against a retained root
+                                # that changed while the installation stopped.
+                                self._verify_retained(current)
                             if current.get("running_before"):
                                 self._resume(identifier)
                         except Exception:
@@ -2636,7 +2640,9 @@ class InstallationBackupManager:
                         raise InstallationBackupError(
                             "A nested retained archive/control path must be relocated outside this restore root."
                         )
-            report = self._restore_capacity(proof, roots, scratch)
+            report = self._restore_capacity(
+                proof, roots, scratch, retained=aliases.keys() | runtimes.keys()
+            )
             if report["status"] != "sufficient":
                 blockers.append(
                     "There is insufficient space on a restore filesystem for verified staging and retained rollback."
@@ -2692,11 +2698,31 @@ class InstallationBackupManager:
             "capacity": report,
             "blockers": blockers,
             "warnings": [
-                "Restore only archives you trust: application code, authentication and private keys are replaced.",
+                "Restore only archives you trust: application code, authentication and private keys can be replaced.",
                 "All managed writers remain stopped after restore. Restart the container to reload restored settings and authentication.",
                 "Traefik and tunnels may stop too. Use direct frontend/API access before starting.",
                 "External media, external databases and the container image are not restored.",
             ]
+            + (
+                [
+                    "Verified managed links remain in place. Their physical directories are restored separately."
+                ]
+                if plan.get("aliases")
+                else []
+            )
+            + (
+                [
+                    "Matching image program directories remain in place: "
+                    + ", ".join(
+                        root["path"]
+                        for root in plan["roots"]
+                        if root["id"] in plan["runtimes"]
+                    )
+                    + "."
+                ]
+                if plan.get("runtimes")
+                else []
+            )
             + (
                 [
                     "Shared archive permissions were explicitly accepted. The mounted "
@@ -2828,7 +2854,10 @@ class InstallationBackupManager:
                 )
                 if is_service_plan(plan)
                 else self._restore_capacity(
-                    plan["proof"], plan["roots"], self._workspace("restore-preview")
+                    plan["proof"],
+                    plan["roots"],
+                    self._workspace("restore-preview"),
+                    retained=plan["aliases"].keys() | plan["runtimes"].keys(),
                 )
             )
             if report["status"] != "sufficient":
@@ -2837,7 +2866,7 @@ class InstallationBackupManager:
                 )
             return self._admit("restore", record)
 
-    def _restore_capacity(self, proof, roots, scratch):
+    def _restore_capacity(self, proof, roots, scratch, *, retained=()):
         groups = {}
         allocations = [
             (
@@ -2848,6 +2877,9 @@ class InstallationBackupManager:
             )
         ]
         for root in roots:
+            # Scratch still holds the full verified archive, including retained roots.
+            if root["id"] in retained:
+                continue
             target = Path(root["path"])
             atomic_bytes = sum(
                 (target / name).lstat().st_size
@@ -2927,7 +2959,12 @@ class InstallationBackupManager:
         )
         scratch = self._workspace(identifier)
         if (
-            self._restore_capacity(plan["proof"], plan["roots"], scratch)["status"]
+            self._restore_capacity(
+                plan["proof"],
+                plan["roots"],
+                scratch,
+                retained=plan["aliases"].keys() | plan["runtimes"].keys(),
+            )["status"]
             != "sufficient"
         ):
             raise InstallationBackupError(
@@ -2948,7 +2985,6 @@ class InstallationBackupManager:
                 "The archive changed between preview and staged restore."
             )
         self._verify_staged_controller(plan, stage)
-        verify_aliases(self.config, plan, stage=stage)
         from utils.controller_storage import secure_restore
 
         secure_restore(plan["roots"], stage, self.config_manager.config)
@@ -2957,6 +2993,7 @@ class InstallationBackupManager:
                 "Managed configuration changed before restore quiescence."
             )
         verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan, stage=stage)
         self._quiesce(identifier)
         verify_runtimes(plan, scratch)
         verify_aliases(self.config, plan, stage=stage)
@@ -3110,6 +3147,8 @@ class InstallationBackupManager:
                     return self.get_job(identifier)
                 if job.get("mutated"):
                     self._rollback_roots(identifier, job)
+                elif job.get("job_type") == "installation_restore":
+                    self._verify_retained(job)
                 if (
                     job.get("job_type") == "installation_backup"
                     and same_boot
@@ -3177,13 +3216,16 @@ class InstallationBackupManager:
                     self._state("active.json").unlink(missing_ok=True)
         return self.get_job(identifier)
 
-    def _rollback_roots(self, identifier, job):
-        from utils.installation_backup_restore import rollback, validate
-
+    def _verify_retained(self, job):
         plan = job.get("plan") or {}
         if plan.get("runtimes"):
             verify_runtimes(plan, self._workspace("restore-preview"))
         verify_aliases(self.config, plan)
+
+    def _rollback_roots(self, identifier, job):
+        from utils.installation_backup_restore import rollback, validate
+
+        self._verify_retained(job)
         rows = job.get("rollback_journal") or []
         for row in rows:
             validate(row)
@@ -3194,6 +3236,7 @@ class InstallationBackupManager:
                     identifier, index, row
                 ),
             )
+        self._verify_retained(job)
 
     def update_schedule(self, options):
         schedule = _SCHEDULE | (self.config.get("installation_backup") or {}) | options

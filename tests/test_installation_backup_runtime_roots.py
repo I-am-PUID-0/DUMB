@@ -155,6 +155,72 @@ class OverlayProgramRestoreTests(unittest.TestCase):
         self.rollback(job)
         self.assertEqual(source.read_bytes(), b"changed")
 
+    def test_preview_charges_only_full_scratch_for_retained_programs(self):
+        preview = self.manager.restore_preview({"reference": self.reference})
+        self.assertTrue(preview["ready"], preview["blockers"])
+        plan = self.manager._previews[preview["preview_token"]]["plan"]
+        proof = plan["proof"]
+        for program in self.programs:
+            self.assertIn(str(program), " ".join(preview["warnings"]))
+        scratch = self.manager._workspace("restore-preview")
+        whole = self.manager._restore_capacity(proof, plan["roots"], scratch)
+        saved = sum(proof["root_sizes"][key] for key in plan["runtimes"])
+        self.assertGreater(saved, 0)
+
+        def size(report):
+            return sum(fs["base_required_bytes"] for fs in report["filesystems"])
+
+        self.assertEqual(size(whole) - size(preview["capacity"]), saved)
+        self.assertGreaterEqual(size(preview["capacity"]), proof["logical_bytes"])
+        self.assertEqual(whole["source"], preview["capacity"]["source"])
+
+    def test_drift_during_quiescence_never_resumes_or_releases_the_hold(self):
+        request = self.restore_request(self.reference)
+        quiesce = self.manager._quiesce
+        extra = self.cli / "new-setting"
+
+        def change_after_stop(identifier):
+            quiesce(identifier)
+            extra.write_bytes(b"unexpected")
+
+        with patch.object(self.manager, "_quiesce", side_effect=change_after_stop):
+            job = self.restore(request)
+        self.assertFalse(job.get("mutated"))
+        self.assertEqual(job["status"], "recovery_required")
+        self.assertTrue(job["can_rollback"])
+        self.assertEqual(self.handler.events, [("stop", "App")])
+        self.assertEqual(self.marker.read_bytes(), b"current")
+        with self.assertRaises(InstallationBackupError):
+            self.manager.rollback(
+                job["job_id"], {"confirmation": job["rollback_confirmation_text"]}
+            )
+        self.assertEqual(
+            self.manager._job(job["job_id"])["status"], "recovery_required"
+        )
+        self.assertTrue(self.manager.has_blocking_job())
+        self.assertEqual(self.handler.events, [("stop", "App")])
+
+    def test_drift_during_rollback_prevents_success(self):
+        from utils import installation_backup_restore as transactions
+
+        job = self.restore(self.restore_request(self.reference))
+        self.assertEqual(job["status"], "completed")
+        rollback = transactions.rollback
+
+        def change_while_moving(row, persist):
+            rollback(row, persist)
+            (self.cli / "new-setting").write_bytes(b"unexpected")
+
+        with patch.object(transactions, "rollback", side_effect=change_while_moving):
+            with self.assertRaises(InstallationBackupError):
+                self.manager.rollback(
+                    job["job_id"], {"confirmation": job["rollback_confirmation_text"]}
+                )
+        self.assertEqual(
+            self.manager._job(job["job_id"])["status"], "recovery_required"
+        )
+        self.assertTrue(self.manager.has_blocking_job())
+
     def test_overlay_bind_override_is_not_an_image_root(self):
         self.mount["path"] = str(self.root)
         request = self.restore_request(self.reference)
