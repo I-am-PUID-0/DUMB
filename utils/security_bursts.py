@@ -1,4 +1,4 @@
-"""Keep burst detection generic; enrich only verified native InfiniDysk samples."""
+"""Keep burst detection generic; enrich only verified managed samples."""
 
 from collections import Counter, defaultdict
 import json
@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+
+from utils import security_sabnzbd
 
 
 def _pool(config, owner):
@@ -138,9 +140,17 @@ def burst_events(config, previous, rows, complete):
         )
         if guest:
             event["guest_process"] = guest
-        elif any(row.get("infinidysk_native") for row in public):
+        elif any(
+            row.get("infinidysk_native") or row.get("sabnzbd_native") for row in public
+        ):
+            sab = any(row.get("sabnzbd_native") for row in public)
+            provider, explain = (
+                ("SABnzbd", security_sabnzbd.explain)
+                if sab
+                else ("InfiniDysk", _explain)
+            )
             try:
-                matched, context = _explain(config, rows, public, complete)
+                matched, context = explain(config, rows, public, complete)
             except (
                 OSError,
                 ValueError,
@@ -151,14 +161,14 @@ def burst_events(config, previous, rows, complete):
             ):
                 matched, context = (
                     False,
-                    "InfiniDysk provider evidence unavailable; verify destinations.",
+                    f"{provider} provider evidence unavailable; verify destinations.",
                 )
             event["context"] = context
             if matched:
                 event.update(
                     rule="provider-pool",
                     severity="info",
-                    summary=f"InfiniDysk provider pool grew from {before} to {count} public sockets.",
+                    summary=f"{provider} provider pool grew from {before} to {count} public sockets.",
                 )
                 del event["remediation"]
         events.append(event)

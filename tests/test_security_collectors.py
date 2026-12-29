@@ -390,6 +390,34 @@ class Processes(unittest.TestCase):
             pid, inode, status="0A", local=f"{host}:{port:04X}", peer="00000000:0000"
         )
 
+    def test_sabnzbd_native_marker_requires_direct_managed_venv_generation(self):
+        image = "/opt/sabnzbd/.venv/bin/python"
+        path = self.launch(3, image, "Example")
+        self.launch(4, image, parent=3)
+        self.listen(3, 100, 8085)
+        self.endpoint(3, 101, peer="010200C0:0233")
+        self.endpoint(4, 102, peer="010200C0:0233")
+
+        def markers(**changes):
+            inventory = self.sockets("sabnzbd", {"port": 8085, **changes})
+            return sorted(
+                int(r["key"].split(":")[-1])
+                for r in inventory.network()
+                if r.get("sabnzbd_native")
+            )
+
+        self.assertEqual(markers(), [100, 101])
+        self.assertEqual(markers(runtime_dir="/opt/other"), [])
+        self.assertEqual(markers(enabled=False), [])
+        self.managed[3]["managed_service"] = False
+        self.assertEqual(markers(), [])
+        self.managed[3]["managed_service"] = True
+        source = self.sockets("sabnzbd", {"port": 8085})
+        (path / "exe").unlink()
+        (path / "exe").symlink_to("/usr/bin/python")
+        self.assertFalse(any(r.get("sabnzbd_native") for r in source.network()))
+        self.assertEqual(markers(), [])
+
     def test_silo_compatibility_ports_are_bound_to_the_service_and_effective_settings(
         self,
     ):
