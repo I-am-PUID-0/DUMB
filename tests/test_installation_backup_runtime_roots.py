@@ -34,6 +34,16 @@ class OverlayProgramRestoreTests(unittest.TestCase):
         self.config.save_config()
         self.stack.enter_context(patch.object(archive, "IMAGE_PROGRAMS", paths))
         self.stack.enter_context(patch.object(aliases, "_IMAGE_PROGRAMS", paths))
+        self.stack.enter_context(
+            patch.dict(archive.RUNTIME_PATHS, zilean=str(self.zilean))
+        )
+        self.stack.enter_context(
+            patch.object(archive, "ZILEAN_DATA", str(self.application))
+        )
+        self.app = self.zilean / "app"
+        self.app.mkdir()
+        self.data_link = self.app / "data"
+        self.data_link.symlink_to(self.application)
         self.mount = {"path": "/", "filesystem": "overlay"}
         self.stack.enter_context(
             patch.object(aliases, "require_local_path", return_value=self.mount)
@@ -154,6 +164,44 @@ class OverlayProgramRestoreTests(unittest.TestCase):
         self.assertEqual(source.read_bytes(), b"setting")
         self.rollback(job)
         self.assertEqual(source.read_bytes(), b"changed")
+
+    def test_recreated_data_link_boot_times_are_local_but_bound_after_preview(self):
+        self.data_link.unlink()
+        self.data_link.symlink_to(self.application)
+        for path in (self.app, self.data_link):
+            os.utime(path, ns=(1000, 2000), follow_symlinks=False)
+        request = self.restore_request(self.reference)
+        job = self.restore(request)
+        self.assertEqual(job["status"], "completed", job.get("message"))
+        self.assertEqual(self.data_link.lstat().st_mtime_ns, 2000)
+        self.assertEqual(self.app.lstat().st_mtime_ns, 2000)
+        self.rollback(job)
+
+    def test_link_timestamp_drift_after_preview_stops_before_quiescence(self):
+        request = self.restore_request(self.reference)
+        os.utime(self.data_link, ns=(1000, 2000), follow_symlinks=False)
+        job = self.restore(request)
+        self.assertEqual(job["status"], "failed")
+        self.assertFalse(job.get("mutated"))
+        self.assertEqual(self.handler.events, [])
+
+    def test_recreated_link_comparison_does_not_ignore_other_metadata_or_targets(self):
+        for path in (self.cli / ".env", self.zilean / "venv", self.zilean / "data"):
+            with self.subTest(path=path):
+                stamp = path.lstat()
+                os.utime(path, ns=(1000, 2000), follow_symlinks=False)
+                preview = self.manager.restore_preview({"reference": self.reference})
+                self.assertFalse(preview["ready"])
+                os.utime(
+                    path,
+                    ns=(stamp.st_atime_ns, stamp.st_mtime_ns),
+                    follow_symlinks=False,
+                )
+        self.data_link.unlink()
+        self.data_link.symlink_to(self.cli)
+        preview = self.manager.restore_preview({"reference": self.reference})
+        self.assertFalse(preview["ready"])
+        self.assertEqual(self.handler.events, [])
 
     def test_preview_charges_only_full_scratch_for_retained_programs(self):
         preview = self.manager.restore_preview({"reference": self.reference})

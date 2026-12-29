@@ -14,6 +14,7 @@ from utils.installation_backup_archive import IMAGE_PROGRAMS as _IMAGE_PROGRAMS
 from utils.installation_backup_archive import (
     InstallationArchiveError,
     identity,
+    image_program_digest,
     inventory,
 )
 from utils.managed_data_aliases import managed_data_aliases, service_data_alias
@@ -103,6 +104,19 @@ def verify_aliases(config, plan, *, stage=None):
         )
 
 
+def _check_program(root, roots, expected):
+    def check(database, fingerprint):
+        if (
+            fingerprint != expected
+            and image_program_digest(database, root, roots) != expected
+        ):
+            raise InstallationArchiveError(
+                "An image program directory differs from the backup. Restore requires matching local program contents on overlay storage."
+            )
+
+    return check
+
+
 def runtime_bindings(roots, proof, scratch):
     """Never rename lower-layer program directories across overlay layers."""
     retained = {}
@@ -124,19 +138,19 @@ def runtime_bindings(roots, proof, scratch):
                     [{"id": identifier, "path": path, "identity": stamp}],
                     scratch,
                     content=True,
+                    _ledger_complete=_check_program(root, roots, expected),
                 )
-                if (
-                    observed["fingerprint"] != expected
-                    or identity(os.lstat(path)) != stamp
-                ):
+                if identity(os.lstat(path)) != stamp:
                     raise InstallationArchiveError(
-                        "An image program directory differs from the backup. Restore requires matching local program contents on overlay storage."
+                        "The image program directory was replaced during inspection."
                     )
         except (OSError, BackupStorageError) as error:
             raise InstallationArchiveError(
                 "Cannot verify an image program directory."
             ) from error
-        retained[identifier] = stamp
+        # Freeze the complete live tree, including both local boot timestamps,
+        # from preview through replacement, recovery and rollback.
+        retained[identifier] = [stamp, observed["fingerprint"]]
     return retained
 
 

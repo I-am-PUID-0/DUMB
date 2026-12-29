@@ -50,6 +50,7 @@ from utils.installation_backup_limits import (
 FORMAT = "dumb-installation-backup"
 SCHEMA = 1
 IMAGE_PROGRAMS = frozenset(RUNTIME_PATHS[key] for key in ("cli_debrid", "zilean"))
+ZILEAN_DATA = "/data/zilean"
 MAX_METADATA = MAX_INSTALLATION_METADATA_BYTES
 MAX_RECORD = MAX_INSTALLATION_RECORD_BYTES
 FOOTER = "installation-manifest.jsonl"
@@ -492,6 +493,39 @@ def open_leaf(path):
         yield descriptor, path.name
     finally:
         os.close(descriptor)
+
+
+def image_program_digest(database, root, roots):
+    """Compare verified program rows without treating boot time as data."""
+
+    key = ("roots/" + root["id"]).encode()
+    generated = ()
+    if root["path"] == RUNTIME_PATHS["zilean"] and any(
+        item["path"] == ZILEAN_DATA
+        and item["kind"] == "directory"
+        and not item.get("link_only")
+        for item in roots
+    ):
+        link = key + b"/app/data"
+        entry = database.execute(
+            "SELECT payload FROM entries WHERE name=?", (link,)
+        ).fetchone()
+        if entry and json.loads(entry[0]).get("link") == ZILEAN_DATA:
+            # Startup creates this link in a fresh container, changing only
+            # its mtime and its immediate parent's mtime. Keep the target,
+            # owner, permissions, every file timestamp and all bytes bound.
+            generated = (key + b"/app", link)
+    digest = hashlib.sha256()
+    # The byte immediately following '/' is '0'. Bound the prefix to a
+    # single root, even when two root IDs share their leading digits.
+    for name, payload in database.execute(
+        "SELECT name,payload FROM entries WHERE name=? OR (name>=? AND name<?) ORDER BY name",
+        (key, key + b"/", key + b"0"),
+    ):
+        if name in generated:
+            payload = canonical(json.loads(payload) | {"mtime_ns": 0})
+        digest.update(payload + b"\n")
+    return digest.hexdigest()
 
 
 def inventory(
@@ -1286,25 +1320,18 @@ def _inspect_archive(
                     ns=(row["mtime_ns"], row["mtime_ns"]),
                     follow_symlinks=False,
                 )
-        # Derive a comparison proof from the same verified, ordered rows as
-        # inventory(). Include every file, link and metadata field, even for
-        # mutable data which the program-origin check deliberately excludes.
+        # Additional restore proof only. The full manifest digest below still
+        # authenticates every original timestamp and all mutable settings.
         programs = {
-            root["id"]: hashlib.sha256()
+            root["id"]: image_program_digest(database, root, metadata["roots"])
             for root in metadata["roots"]
             if metadata["schema_version"] == SCHEMA
             and root.get("path") in IMAGE_PROGRAMS
             and root["kind"] == "directory"
         }
         digest = hashlib.sha256()
-        for name, payload in database.execute(
-            "SELECT name, payload FROM entries ORDER BY name"
-        ):
+        for (payload,) in database.execute("SELECT payload FROM entries ORDER BY name"):
             digest.update(payload + b"\n")
-            if programs:
-                root_id = name.split(b"/", 2)[1].decode("utf-8", "surrogatepass")
-                if root_id in programs:
-                    programs[root_id].update(payload + b"\n")
             counters.report()
         counters.report(force=True, complete=True)
         return {
@@ -1320,11 +1347,7 @@ def _inspect_archive(
             "logical_bytes": logical,
             "root_sizes": root_sizes,
             **({"root_link_sha256": root_link_sha256} if root_link_sha256 else {}),
-            **(
-                {"runtime_sha256": {k: v.hexdigest() for k, v in programs.items()}}
-                if programs
-                else {}
-            ),
+            **({"runtime_sha256": programs} if programs else {}),
             "ledger_bytes": ledger_footprint(database),
             "controller_sha256": controller_sha256,
             "fingerprint": digest.hexdigest(),
