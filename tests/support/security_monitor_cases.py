@@ -337,13 +337,9 @@ class MonitoringTests(unittest.TestCase):
         self.configure(provider_dns=True)
         self.assertTrue(self.create().policy.provider_dns)
         self.scan()
-        self.assertFalse(
-            self.collector.collect.call_args.args[1]["_security_provider_dns"]
-        )
-        self.scan()
-        self.assertTrue(
-            self.collector.collect.call_args.args[1]["_security_provider_dns"]
-        )
+        with patch("utils.security_monitor.burst_events", return_value=[]) as explain:
+            self.scan()
+        self.assertTrue(explain.call_args.args[0]["_security_provider_dns"])
         with self.monitor.store.transaction() as db:
             saved = json.loads(
                 db.execute("SELECT value FROM metadata WHERE key='policy'").fetchone()[
@@ -355,6 +351,24 @@ class MonitoringTests(unittest.TestCase):
                 "UPDATE metadata SET value=? WHERE key='revision'", (str(uuid4()),)
             )
         self.assertFalse(self.create().policy.provider_dns)
+
+    def test_policy_revocation_during_collection_prevents_provider_lookup(self):
+        self.configure(provider_dns=True)
+        self.scan()
+
+        def revoked(*args):
+            self.configure(provider_dns=False)
+            return {
+                "network": self.data["network"],
+                "coverage": {"network": "Available"},
+                "_complete": {"network": True},
+            }
+
+        self.collector.collect.side_effect = revoked
+        with patch("utils.security_monitor.burst_events") as explain:
+            self.scan()
+        explain.assert_not_called()
+        self.assertFalse(self.monitor.policy.provider_dns)
 
     def test_disabled_and_presets(self):
         self.scan()

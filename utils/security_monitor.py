@@ -504,12 +504,6 @@ class Monitor:
             if due:
                 config, managed = self.inputs(policy, policy.profile == "minimal")
                 config["_lxc_guest"] = guest
-                if "network" in due:
-                    config["_security_provider_dns"] = bool(
-                        policy.provider_dns
-                        and network_sample
-                        and started < network_sample[1]
-                    )
                 result = self.collector.collect(due, config, managed, previous)
                 # A missing socket in a partial baseline is not evidence of
                 # an idle service. Re-establish coverage before measuring growth.
@@ -520,8 +514,25 @@ class Monitor:
                     and network_sample
                     and network_sample[2]
                 ):
+                    # Collection can outlive consent. Admit enrichment against
+                    # the current revision, not the one at the start of the poll.
+                    # No resolver work runs under the monitor or database lock.
+                    with self.lock:
+                        if (
+                            self.stop.is_set()
+                            or generation != self.generation
+                            or not self.auth()
+                        ):
+                            return
+                        if guest and not lxc_guest_available():
+                            self._set_scope(False)
+                            return
+                        resolve = (
+                            self.policy.provider_dns
+                            and time.monotonic() < network_sample[1]
+                        )
                     bursts = burst_events(
-                        config,
+                        {**config, "_security_provider_dns": resolve},
                         previous.get("network", []),
                         result["network"],
                         result.get("_complete", {}).get("network", False),
