@@ -954,6 +954,81 @@ class MonitoringTests(unittest.TestCase):
         m.configure(PRESETS["disabled"], "operator")
         self.assertEqual(state(), "unknown")
 
+    def _controller_mismatch(self, *, baseline_changed):
+        return sample(
+            "DUMB:main.py",
+            service="DUMB",
+            path="main.py",
+            state="present",
+            rule="controller-package-mismatch",
+            severity="high",
+            package_state="mismatch",
+            baseline="a" * 64,
+            fingerprint=("b" if baseline_changed else "a") * 64,
+            baseline_changed=baseline_changed,
+        )
+
+    def test_controller_package_and_baseline_findings_have_separate_decisions(self):
+        self.configure(notify="high")
+        monitor = self.monitor
+        self.data["integrity"] = [self._controller_mismatch(baseline_changed=True)]
+        self.scan()
+        package_rule = "controller-package-mismatch"
+        saved_rule = "executable-integrity"
+
+        def findings():
+            results = monitor.history(section="findings")
+            self.assertEqual(results["total"], 2)
+            return {row["rule"]: row for row in results["items"]}
+
+        both = findings()
+        self.assertEqual(set(both), {package_rule, saved_rule})
+        self.assertNotEqual(both[package_rule]["id"], both[saved_rule]["id"])
+        self.assertEqual(monitor.history(section="integrity")["total"], 1)
+        for row in both.values():
+            self.assertEqual(row["evidence_key"], "DUMB:main.py")
+            self.assertEqual(row["observation_state"], "current")
+            self.assertEqual(row["severity"], "high")
+        self.notify.assert_called_once_with("high")
+        monitor.action("acknowledge", "operator", both[saved_rule]["id"])
+        monitor.action(
+            "suppress", "operator", both[saved_rule]["id"], "Reviewed baseline", 1
+        )
+        self.scan()
+        after = findings()
+        self.assertEqual(
+            (after[saved_rule]["count"], after[saved_rule]["status"]),
+            (1, "acknowledged"),
+        )
+        self.assertEqual(
+            (after[package_rule]["count"], after[package_rule]["status"]), (2, "open")
+        )
+        monitor.action(
+            "suppress", "operator", both[package_rule]["id"], "Reviewed package", 1
+        )
+        exceptions = monitor.history(section="exceptions")
+        self.assertEqual(exceptions["total"], 2)
+        self.assertEqual({row["rule"] for row in exceptions["items"]}, set(both))
+
+    def test_excepted_package_does_not_mask_new_saved_baseline_warning(self):
+        self.configure(history_days=0, notify="high")
+        monitor = self.monitor
+        self.data["integrity"] = [self._controller_mismatch(baseline_changed=False)]
+        self.scan()
+        [package] = monitor.history(section="findings")["items"]
+        monitor.action("suppress", "operator", package["id"], "Reviewed package", 1)
+        self.notify.reset_mock()
+        self.data["integrity"] = [self._controller_mismatch(baseline_changed=True)]
+        self.scan()
+        [saved] = monitor.history(section="findings", rule="executable-integrity")[
+            "items"
+        ]
+        self.assertEqual(saved["status"], "open")
+        self.assertEqual(saved["severity"], "high")
+        self.assertEqual(saved["observation_state"], "current")
+        self.assertEqual(monitor.history(section="integrity")["total"], 0)
+        self.notify.assert_called_once_with("high")
+
     def test_unavailable_target_is_not_a_cleared_condition(self):
         self.configure()
         m = self.monitor

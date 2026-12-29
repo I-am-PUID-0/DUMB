@@ -756,12 +756,27 @@ class Monitor:
                     previous_id = None
                 seen[key] = self.store.observe(db, section, row, now, previous_id)
             if row.get("rule"):
-                self._flag(
-                    db,
-                    {**row, "evidence_section": section, "evidence_key": key},
-                    now,
-                    notices,
-                )
+                evidence = {**row, "evidence_section": section, "evidence_key": key}
+                self._flag(db, evidence, now, notices)
+                if (
+                    section == "integrity"
+                    and row["rule"] == "controller-package-mismatch"
+                    and row.get("baseline_changed") is True
+                ):
+                    # One observation, two comparisons. Neither rule's exception
+                    # or review state may swallow the other rule's warning.
+                    self._flag(
+                        db,
+                        {
+                            **evidence,
+                            "rule": "executable-integrity",
+                            "severity": "high",
+                            "context": "Controller file differs from both the saved baseline and the local Docker image manifest.",
+                            "remediation": "Verify the saved baseline and expected controller release independently.",
+                        },
+                        now,
+                        notices,
+                    )
             if (
                 section == "network"
                 and prior is None

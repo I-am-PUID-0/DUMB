@@ -22,6 +22,8 @@ import uuid
 
 ORIGIN_PATH = Path("/usr/share/dumb/runtime-origins.json")
 ORIGIN_RELATIVE = Path("usr/share/dumb/runtime-origins.json")
+CONTROLLER_MANIFEST = "controller-package.json"
+CONTROLLER_TARGETS = ("main.py", "utils/processes.py", "api/api_service.py")
 TRUSTED_UID = 0
 MAX_MANIFEST_BYTES = 128 * 1024
 MAX_ENTRIES = 300_000
@@ -469,9 +471,8 @@ def _no_duplicates(pairs):
     return result
 
 
-def _read_runtime_origin(service_key):
+def _read_runtime_records():
     """Missing old-image evidence is normal; existing unsafe evidence is not."""
-    service = _service(service_key)
     path = Path(ORIGIN_PATH)
     try:
         parent = _directory(path.parent)
@@ -506,14 +507,16 @@ def _read_runtime_origin(service_key):
             )
         ):
             raise RuntimeOriginError("Existing runtime origin metadata is invalid.")
-        return document["services"][service]
+        return document["services"]
     finally:
         os.close(parent)
 
 
 def read_runtime_origin(service_key):
     try:
-        return _read_runtime_origin(service_key)
+        service = _service(service_key)
+        records = _read_runtime_records()
+        return records[service] if records is not None else None
     except RuntimeOriginError:
         raise
     except (OSError, ValueError, TypeError):
@@ -580,7 +583,7 @@ def origin_compatibility(origin):
     return {"image_origin_sha256": origin["origin_sha256"]}
 
 
-def _source_fingerprint(root):
+def _source_fingerprint(root, *, controller_files=None):
     root = Path(root)
     result = []
     fixed = [
@@ -602,14 +605,17 @@ def _source_fingerprint(root):
     for path in sorted(fixed):
         if not path.exists():
             continue
+        relative = path.relative_to(root).as_posix()
+        selected = controller_files is not None and relative in CONTROLLER_TARGETS
         parent = _directory(path.parent)
         try:
-            data = _read_at(parent, path.name, 16 * 1024 * 1024, immutable=False)
+            data = _read_at(parent, path.name, 16 * 1024 * 1024, immutable=selected)
         finally:
             os.close(parent)
-        result.append(
-            [path.relative_to(root).as_posix(), hashlib.sha256(data).hexdigest()]
-        )
+        digest = hashlib.sha256(data).hexdigest()
+        result.append([relative, digest])
+        if selected:
+            controller_files[relative] = digest
     if not result:
         raise RuntimeOriginError("Controller source fingerprint is unavailable.")
     return _digest(result)
@@ -637,14 +643,35 @@ def _abi_profile():
 
 
 def write_runtime_origins(
-    image_root="/", *, build_id=None, source_root=None, sources=None, abi=None
+    image_root="/",
+    *,
+    build_id=None,
+    source_root=None,
+    sources=None,
+    abi=None,
+    stamp_controller=False,
 ):
     """Build-only entry point: stamp finished fresh-image payloads, never adopt."""
     root = Path(image_root)
     build_id = str(build_id or uuid.uuid4())
     if len(build_id) > 4096 or not build_id.isprintable():
         raise RuntimeOriginError("Image build identity is invalid.")
-    controller = _source_fingerprint(source_root or root)
+    build_digest = hashlib.sha256(build_id.encode()).hexdigest()
+    files = {} if stamp_controller else None
+    controller = _source_fingerprint(source_root or root, controller_files=files)
+    package = None
+    if files is not None:
+        if source_root is not None or set(files) != set(CONTROLLER_TARGETS):
+            raise RuntimeOriginError("Expected the complete packaged controller.")
+        # Bind a small projection of the exact source pass to the image origin.
+        # Keep the runtime-origin schema closed and compatible with older readers.
+        package = dict(
+            schema_version=1,
+            build_id_sha256=build_digest,
+            source_sha256=controller,
+            files=files,
+        )
+        controller = _digest(package)
     recipe_path = Path(source_root or root) / "Dockerfile"
     recipe_parent = _directory(recipe_path.parent)
     try:
@@ -660,7 +687,7 @@ def write_runtime_origins(
         source = sources.get(service) or {}
         identity = {
             "service_key": service,
-            "build_id_sha256": hashlib.sha256(build_id.encode()).hexdigest(),
+            "build_id_sha256": build_digest,
             "controller_sha256": controller,
             "recipe_sha256": recipe,
             "abi_sha256": abi_sha,
@@ -693,6 +720,13 @@ def write_runtime_origins(
             raise RuntimeOriginError("Image runtime source metadata is invalid.")
         records[service] = record
     path = root / ORIGIN_RELATIVE
+    if package is not None:
+        _publish_manifest(path.with_name(CONTROLLER_MANIFEST), package)
+    _publish_manifest(path, {"schema_version": 1, "services": records})
+    return records
+
+
+def _publish_manifest(path, document):
     path.parent.mkdir(parents=True, exist_ok=True)
     parent = _directory(path.parent)
     try:
@@ -719,9 +753,7 @@ def write_runtime_origins(
         try:
             with os.fdopen(descriptor, "wb") as handle:
                 os.fchmod(handle.fileno(), 0o644)
-                handle.write(
-                    _canonical({"schema_version": 1, "services": records}) + b"\n"
-                )
+                handle.write(_canonical(document) + b"\n")
                 handle.flush()
                 os.fsync(handle.fileno())
             named_parent = _directory(path.parent)
@@ -753,7 +785,6 @@ def write_runtime_origins(
                 pass
     finally:
         os.close(parent)
-    return records
 
 
 def main():
@@ -783,6 +814,7 @@ def main():
         arguments.root,
         build_id=arguments.build_id,
         source_root=arguments.source_root,
+        stamp_controller=arguments.source_root is None,
         sources=source,
     )
 
