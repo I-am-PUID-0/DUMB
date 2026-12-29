@@ -19,6 +19,10 @@ def run_reader(config, request):
     elif (os.geteuid(), os.getegid()) != (uid, gid) or os.getgroups():
         # A non-root controller cannot call setgroups(), even to clear it.
         raise PermissionError
+    if "names" in request or request.get("resolve"):
+        permitted = config.get("_dns_permitted")
+        if not callable(permitted) or permitted() is not True:
+            raise PermissionError
     # Do not hold the monitor lock or a DB transaction across native I/O.
     proc = subprocess.run(
         [

@@ -223,7 +223,12 @@ class PoolProjection(unittest.TestCase):
                 return_value=subprocess.CompletedProcess([], 0, b"[]"),
             ) as invoke,
         ):
-            security_pool.run_reader(CONFIG, {"names": ["news.example"]})
+            with self.assertRaises(PermissionError):
+                security_pool.run_reader(CONFIG, {"names": ["news.example"]})
+            invoke.assert_not_called()
+            security_pool.run_reader(
+                {**CONFIG, "_dns_permitted": lambda: True}, {"names": ["news.example"]}
+            )
         self.assertNotIn("news.example", str(invoke.call_args.args))
         self.assertEqual(invoke.call_args.kwargs["env"], {})
         self.assertEqual(invoke.call_args.kwargs["user"], 1000)

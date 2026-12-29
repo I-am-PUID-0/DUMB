@@ -352,6 +352,56 @@ class MonitoringTests(unittest.TestCase):
             )
         self.assertFalse(self.create().policy.provider_dns)
 
+    def test_invalid_revisions_cannot_grant_optional_scope(self):
+        self.configure()
+        store = self.monitor.store
+        for revision in (None, "", "not-a-revision", "initial"):
+            with self.subTest(revision=revision):
+                with store.transaction(loading=True) as db:
+                    db.execute(
+                        "UPDATE metadata SET value=? WHERE key='revision'", (revision,)
+                    )
+                    db.execute(
+                        "DELETE FROM metadata WHERE key IN ('provider_dns_revision','lxc_guest_revision')"
+                    )
+                policy = self.create().policy
+                self.assertFalse(policy.provider_dns or policy.lxc_guest)
+                with store.transaction(loading=True) as db:
+                    db.executemany(
+                        "INSERT INTO metadata VALUES(?,?)",
+                        [
+                            (k, revision)
+                            for k in ("lxc_guest_revision", "provider_dns_revision")
+                        ],
+                    )
+                policy = self.create().policy
+                self.assertFalse(policy.provider_dns or policy.lxc_guest)
+
+    def test_revocation_between_two_readers_prevents_second_lookup(self):
+        from utils import security_pool
+
+        self.configure(provider_dns=True)
+        self.scan()
+
+        def check(config, *_):
+            config = {**config, "puid": 1000, "pgid": 1000}
+            with (
+                patch.object(security_pool, "os", Mock(geteuid=Mock(return_value=0))),
+                patch.object(
+                    security_pool.subprocess, "run", return_value=Mock(stdout=b"[]")
+                ) as reader,
+            ):
+                security_pool.run_reader(config, {"resolve": True})
+                self.configure(provider_dns=False)
+                with self.assertRaises(PermissionError):
+                    security_pool.run_reader(config, {"names": ["news.example"]})
+                reader.assert_called_once()
+            return []
+
+        with patch("utils.security_monitor.burst_events", side_effect=check) as run:
+            self.scan()
+        run.assert_called_once()
+
     def test_policy_revocation_during_collection_prevents_provider_lookup(self):
         self.configure(provider_dns=True)
         self.scan()

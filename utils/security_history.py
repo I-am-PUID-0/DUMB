@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from utils import security_storage
 from utils.security_policy import Policy, RANK
@@ -253,15 +253,24 @@ class History:
             self.identity = meta["installation_id"]
             self.revision = meta.get("revision", "initial")
             policy = Policy.model_validate_json(meta.get("policy", "{}"))
+            # Never let missing or malformed metadata compare equal to a
+            # missing consent record. Revisions are canonical, generated UUIDs.
+            try:
+                valid = (
+                    isinstance(self.revision, str)
+                    and str(UUID(self.revision, version=4)) == self.revision
+                )
+            except ValueError:
+                valid = False
             consent = (
                 policy.enabled
-                and "revision" in meta
+                and valid
                 and meta.get("lxc_guest_revision") == self.revision
             )
             provider_dns = bool(
                 policy.enabled
                 and policy.network_sec
-                and "revision" in meta
+                and valid
                 and meta.get("provider_dns_revision") == self.revision
             )
             return (

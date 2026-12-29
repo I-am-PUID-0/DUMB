@@ -531,8 +531,28 @@ class Monitor:
                             self.policy.provider_dns
                             and time.monotonic() < network_sample[1]
                         )
+
+                    def dns_permitted():
+                        # A previous reader or settings inspection may have
+                        # taken time. Admit each new DNS-capable reader separately.
+                        with self.lock:
+                            return (
+                                generation == self.generation
+                                and self.policy.enabled
+                                and self.policy.provider_dns
+                                and not self.stop.is_set()
+                                and not self.suspended
+                                and self.auth()
+                                and (not guest or lxc_guest_available())
+                                and time.monotonic() < network_sample[1]
+                            )
+
                     bursts = burst_events(
-                        {**config, "_security_provider_dns": resolve},
+                        {
+                            **config,
+                            "_security_provider_dns": resolve,
+                            "_dns_permitted": dns_permitted,
+                        },
                         previous.get("network", []),
                         result["network"],
                         result.get("_complete", {}).get("network", False),
