@@ -321,6 +321,94 @@ class Processes(unittest.TestCase):
         self.assertNotEqual(source.rows[3]["key"], new.rows[3]["key"])
         self.assertEqual(new.rows[3]["ownership"], "unrecognized")
 
+    def test_only_verified_docker_resolver_peers_are_marked(self):
+        self.process(3, 2, "Sonarr", service="TV")
+        self.managed[3]["managed_service"] = True
+        self.process(4, 3, "helper")
+        self.process(5, 1, "other")
+        resolver = "0B00007F:0035"
+        for inode, pid in enumerate((3, 3, 4, 5), 10):
+            self.endpoint(
+                pid, inode, proto="udp", local=f"0100007F:C0{inode}", peer=resolver
+            )
+        self.endpoint(3, 14, proto="udp", peer="0C00007F:0035")
+        self.endpoint(3, 15, proto="udp", peer="0B00007F:0036")
+        self.endpoint(3, 16, proto="udp", peer="010200C0:0035")
+        self.endpoint(3, 17, proto="udp", peer=resolver, status="07")
+        self.endpoint(3, 18, proto="udp", peer=resolver, local="0100007F:0035")
+        self.endpoint(3, 19, proto="udp", peer=resolver, local="0100007F:C019")
+        self.endpoint(4, 20, proto="udp", local=resolver, peer="0100007F:C019")
+        self.endpoint(3, 21, proto="udp", peer=resolver, local="0100007F:C021")
+        (self.proc / "4/fd/22").symlink_to("socket:[21]")
+        source = self.inventory()
+        source.scan(True, {})
+
+        def marked():
+            return [row for row in source.network() if row.get("dns_resolver_socket")]
+
+        with patch("utils.security_dns.configured", return_value=True) as configured:
+            rows = marked()
+            configured.assert_called_once_with()
+            self.assertEqual([r["key"].split(":")[-1] for r in rows], ["10", "11"])
+            self.assertTrue(
+                all(r["direction"] == r["confidence"] == "unknown" for r in rows)
+            )
+            self.assertTrue(all(r["managed_socket"] for r in rows))
+            self.assertEqual(source.network(listeners_only=True), [])
+            source.lxc_guest = True
+            self.assertFalse(marked())
+            source.lxc_guest = False
+            source.partial.clear()
+            source.container = False
+            self.assertFalse(marked())
+            source.container = True
+            self.managed[3]["managed_service"] = False
+            self.assertFalse(marked())
+            self.managed[3]["managed_service"] = True
+            self.assertTrue(marked())
+            source.partial.add("incomplete")
+            self.assertFalse(marked())
+            source.partial.clear()
+        with patch("utils.security_dns.configured", return_value=False):
+            self.assertFalse(marked())
+
+    def test_numeric_docker_resolver_requires_a_trusted_bounded_file(self):
+        from utils import security_dns
+
+        path = self.proc / "resolv.conf"
+        with (
+            patch.object(security_dns, "RESOLV_CONF", path),
+            patch.object(security_dns, "_ROOT_UID", os.geteuid()),
+        ):
+            self.assertFalse(security_dns.configured())
+            path.write_bytes(
+                b"# note\n nameserver\t127.0.0.11 # local\noptions ndots:0\n"
+            )
+            path.chmod(0o644)
+            self.assertTrue(security_dns.configured())
+            with patch.object(security_dns, "_ROOT_UID", os.geteuid() + 1):
+                self.assertFalse(security_dns.configured())
+            path.chmod(0o666)
+            self.assertFalse(security_dns.configured())
+            path.chmod(0o644)
+            for content in (
+                b"# nameserver 127.0.0.11",
+                b"nameserver 127.0.0.110",
+                b"nameserver resolver.example",
+                b"search 127.0.0.11",
+                b"nameserver 127.0.0.11 extra",
+                b"nameserver 127.0.0.11\n" + b"x" * 65536,
+            ):
+                path.write_bytes(content)
+                self.assertFalse(security_dns.configured())
+            path.write_bytes(b"nameserver 127.0.0.11")
+            path.rename(self.proc / "mock")
+            path.symlink_to("mock")
+            self.assertFalse(security_dns.configured())
+            path.unlink()
+            os.mkfifo(path)
+            self.assertFalse(security_dns.configured())
+
     def test_inbound_peer_pairing_and_udp_are_not_invented_sessions(self):
         self.process(3, 2, "postgres", service="DB")
         self.endpoint(3, 50, status="0A", local="00000000:1538", peer="00000000:0000")

@@ -12,7 +12,7 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
-from utils import security_healthcheck
+from utils import security_dns, security_healthcheck
 from utils.security_listeners import (
     probe_listeners,
     silo_compatibility,
@@ -817,6 +817,7 @@ class Inventory:
             if remote[1]
         }
         results = {}
+        resolver_configured = None
         for pid, inode, proto, status, local, remote in sockets:
             process = self.rows[pid]
             service = process["service"]
@@ -878,6 +879,25 @@ class Inventory:
             # managed process evidence. Older rows never gain this marker.
             if process["ownership"] == "managed" and not process.get("rule"):
                 row["managed_socket"] = True
+                if (
+                    status == "01"
+                    and security_dns.resolver_peer(row)
+                    and self.container
+                    and not self.lxc_guest
+                    and self.complete
+                    and len(sockets) <= MAX_ROWS
+                    and len(self.fds[inode]) == 1
+                    and self.boot
+                    and process["parent"] == self.pid
+                    and settings.get("enabled") is True
+                    and self.managed.get(pid, {}).get("managed_service") is True
+                    and self.managed[pid].get("start_time")
+                    and self._service(pid) == (self.service_names.get(pid), "managed")
+                ):
+                    if resolver_configured is None:
+                        resolver_configured = security_dns.configured()
+                    if resolver_configured:
+                        row["dns_resolver_socket"] = True
             owner = owners.get(pid)
             if owner == "infinidysk":
                 row["infinidysk_native"] = True

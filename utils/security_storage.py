@@ -4,6 +4,8 @@ from collections import defaultdict
 import hashlib
 import json
 
+from utils.security_dns import resolver_peer
+
 DAY = 86400
 BUCKET = 300
 DETAIL = 900
@@ -31,7 +33,7 @@ def _save(db, key, value):
 
 
 def _identity(record):
-    """Only unflagged short TCP observations; never infer a direction from ports."""
+    """Only routine TCP or verified local resolver sockets, never old UDP rows."""
     try:
         row = json.loads(record["payload"])
     except (TypeError, ValueError):
@@ -42,9 +44,6 @@ def _identity(record):
         or row.get("rule")
         or row.get("context")
         or row.get("guest_process")
-        or row.get("state") != "ESTABLISHED"
-        or row.get("protocol") not in ("TCP", "TCP6")
-        or row.get("direction") not in ("inbound", "outbound")
         or record["first_seen"] // BUCKET != record["last_seen"] // BUCKET
         or record["first_seen"] > record["last_seen"]
         or not all(
@@ -61,6 +60,16 @@ def _identity(record):
                 "scope",
             )
         )
+    ):
+        return None
+    dns = row.get("dns_resolver_socket") is True
+    if dns:
+        if not resolver_peer(row):
+            return None
+    elif (
+        row.get("state") != "ESTABLISHED"
+        or row.get("protocol") not in ("TCP", "TCP6")
+        or row.get("direction") not in ("inbound", "outbound")
     ):
         return None
     inbound = row["direction"] == "inbound"
@@ -101,14 +110,17 @@ def _identity(record):
     fixed = "local_port" if inbound else "port"
     summary[fixed] = row[fixed]
     summary["service"] = record["service"]
+    if dns:
+        summary["dns_resolver_socket"] = True
     if row.get("infinidysk_native") is True:
         summary["infinidysk_native"] = True
     signature = json.dumps(
         [record["last_seen"] // BUCKET, parts[0], summary], sort_keys=True
     )
     key = "group:" + hashlib.sha256(signature.encode()).hexdigest()
+    description = "local resolver" if dns else row["direction"]
     summary["summary"] = (
-        f"{row['protocol']} {row['direction']} · {row['endpoint']} · {'local' if inbound else 'remote'} port {row[fixed]}"
+        f"{row['protocol']} {description} · {row['endpoint']} · {'local' if inbound else 'remote'} port {row[fixed]}"
     )
     return key, summary
 

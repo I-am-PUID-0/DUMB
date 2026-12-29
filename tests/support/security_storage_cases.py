@@ -40,6 +40,25 @@ def socket_row(inode, **changes):
     )
 
 
+def dns_socket(inode, **changes):
+    return socket_row(
+        inode,
+        **{
+            "key": f"1234:12:345:UDP:{inode}",
+            "dns_resolver_socket": True,
+            "protocol": "UDP",
+            "scope": "host-local",
+            "state": "PEER",
+            "direction": "unknown",
+            "confidence": "unknown",
+            "endpoint": "127.0.0.11",
+            "port": 53,
+            "local_address": "127.0.0.1",
+            **changes,
+        },
+    )
+
+
 class StorageTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -64,6 +83,89 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(m.close)
         m.start()
         return m
+
+    def test_dns_socket_groups_keep_samples_and_do_not_infer_traffic(self):
+        with self.store.transaction() as db:
+            for i in range(1, 604):
+                self.store.add(db, "network", dns_socket(i), self.now, "last observed")
+            for i, status in enumerate(("changed", "first seen", "observed"), 1):
+                self.store.add(db, "network", dns_socket(i), self.now, status)
+            db.execute(
+                "UPDATE records SET count=5,last_seen=last_seen+2 WHERE section='network' AND key=?",
+                (dns_socket(4)["key"],),
+            )
+            for i in (605, 606):
+                self.store.add(
+                    db, "network", dns_socket(i), self.now + 300, "last observed"
+                )
+            storage.compact(db, self.now + 600)
+            self.assertFalse(
+                db.execute("SELECT 1 FROM records WHERE status='grouped'").fetchone()
+            )
+            for i in range(3):
+                storage.compact(db, self.now + 1800 + 30 * i)
+        groups = self.monitor.history(section="network", status="grouped")["items"]
+        self.assertEqual(sorted(r["occurrences"] for r in groups), [2, 600])
+        group = max(groups, key=lambda r: r["occurrences"])
+        self.assertEqual(
+            (group["count"], group["first_seen"], group["last_seen"]),
+            (604, self.now, self.now + 2),
+        )
+        self.assertEqual(
+            (group["protocol"], group["state"], group["port"]), ("UDP", "PEER", 53)
+        )
+        self.assertEqual(
+            (group["direction"], group["confidence"]), ("unknown", "unknown")
+        )
+        self.assertTrue(group["dns_resolver_socket"])
+        self.assertIn("resolver", group["summary"])
+        self.assertNotIn("local_port", group)
+        self.assertEqual(
+            self.monitor.history(section="network", status="last observed")["total"], 3
+        )
+        self.assertEqual(
+            self.create().history(section="network", status="grouped")["items"], groups
+        )
+
+    def test_keep_other_udp_and_uncertain_evidence_individual(self):
+        changes = [
+            {"dns_resolver_socket": False},
+            {"managed_socket": False},
+            {"dns_resolver_socket": 1},
+            {"port": 54},
+            {"endpoint": "192.0.2.1"},
+            {"scope": "public"},
+            {"local_address": "192.0.2.2"},
+            {"local_port": 53},
+            {"state": "BOUND"},
+            {"direction": "outbound"},
+            {"confidence": "inferred"},
+            {"guest_process": "example"},
+            {"context": "review"},
+            {"rule": "incident"},
+            {"severity": "high"},
+            {"user": None},
+            {"protocol": "UDP6"},
+        ]
+        with self.store.transaction() as db:
+            for index, change in enumerate(changes):
+                for i in (2 * index + 1, 2 * index + 2):
+                    self.store.add(
+                        db,
+                        "network",
+                        dns_socket(i, **change),
+                        self.now,
+                        "last observed",
+                    )
+            for index in (101, 102):
+                legacy = dns_socket(index)
+                del legacy["dns_resolver_socket"]
+                self.store.add(db, "network", legacy, self.now, "last observed")
+            storage.compact(db, self.now + 1800)
+        self.assertEqual(
+            self.monitor.history(section="network", status="last observed")["total"],
+            len(changes) * 2 + 2,
+        )
 
     def test_schedule_preserves_current_and_recent_details_across_restart(self):
         m = self.monitor
