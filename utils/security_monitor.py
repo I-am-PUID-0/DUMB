@@ -7,7 +7,7 @@ import os
 from threading import Event, Lock, RLock, Thread
 import time
 
-from utils import security_storage
+from utils import security_registration, security_storage
 from utils.security_audit import audit_row
 from uuid import uuid4
 from utils.security_bursts import burst_events
@@ -146,6 +146,7 @@ class Monitor:
         self.coverage = {}
         self.due = {}
         self.record_ids = {}
+        self.registrations = {}
         self.retirement_pending = False
         self.queue = deque(maxlen=512)
         self.failures = deque(maxlen=5)
@@ -294,6 +295,7 @@ class Monitor:
         self.inventory.clear()
         self.samples.clear()
         self.record_ids.clear()
+        self.registrations.clear()
         self.coverage.clear()
         self.failures.clear()
         self.due.clear()
@@ -568,6 +570,27 @@ class Monitor:
                                     "INSERT OR REPLACE INTO metadata VALUES(?,?)",
                                     (section, json.dumps(rows)),
                                 )
+                registrations = self.registrations
+                if "network" in due and registrations:
+                    registrations = security_registration.network_tick(
+                        registrations,
+                        self.inventory.get("network", ()),
+                        result.get("network", ()),
+                        complete.get("network", False),
+                        now,
+                        started,
+                    )
+                if "processes" in due:
+                    registrations = security_registration.reconcile(
+                        db,
+                        registrations,
+                        result,
+                        complete,
+                        config,
+                        managed,
+                        now,
+                        started,
+                    )
                 for event in bursts:
                     if event["rule"] == "provider-pool":
                         if policy.history_days:
@@ -591,6 +614,7 @@ class Monitor:
                 self.health["skipped"] += 1
             self.reference.update(references)
             self.record_ids = ids
+            self.registrations = registrations
             self.inventory.update(result)
             self.coverage.update(coverage)
             if policy.lxc_guest and not guest:
@@ -941,8 +965,10 @@ class Monitor:
                 self._clear()
                 self.wake.set()
             elif action == "reset_baseline":
+                db.commit()
                 self.inventory.pop("network", None)
                 self.inventory.pop("processes", None)
+                self.registrations.clear()
                 self.due.clear()
                 self.wake.set()
             return {"ok": True}

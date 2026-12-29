@@ -34,6 +34,16 @@ def _require_private(info, directory=False):
         raise PermissionError("Unsafe security storage")
 
 
+def finding_key(row):
+    return json.dumps(
+        [
+            row["service"],
+            row["rule"],
+            row.get("indicator") or row.get("evidence_key", row["key"]),
+        ]
+    )
+
+
 def _exception_key(row):
     # Preserve existing service-wide exceptions for attributed applications.
     subject = [row["service"], row["rule"]]
@@ -412,13 +422,7 @@ class History:
             (exception, now),
         ).fetchone():
             return
-        key = json.dumps(
-            [
-                service,
-                row["rule"],
-                row.get("indicator") or row.get("evidence_key", row["key"]),
-            ]
-        )
+        key = finding_key(row)
         prior = db.execute(
             "SELECT * FROM records WHERE section='findings' AND key=? ORDER BY id DESC LIMIT 1",
             (key,),
