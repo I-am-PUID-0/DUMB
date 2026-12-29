@@ -225,7 +225,7 @@ class DirectoryInheritance(unittest.TestCase):
                 "seerr", {**self.profile, "enabled": False}, self.config, Mock()
             )
 
-    def test_concurrent_replacement_and_host_refusal(self):
+    def test_concurrent_replacement_prevents_permission_change(self):
         real = policy._acl
 
         def changed(fd):
@@ -239,11 +239,15 @@ class DirectoryInheritance(unittest.TestCase):
         ):
             self.assertFalse(self.apply())
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o777)
-        with patch.object(os, "fchmod", side_effect=PermissionError):
+
+    def test_host_refusal_warns_without_disclosing_the_path(self):
+        if os.geteuid() == 0 or os.getegid() == 0:
+            self.skipTest("Run with service identity")
+        with patch.object(os, "fchmod", side_effect=PermissionError) as denied:
             log = Mock()
-            policy.protect_settings_directory(
-                "seerr", self.profile, dict(puid=1001, pgid=1001), log
-            )
+            policy.protect_settings_directory("seerr", self.profile, self.config, log)
+            denied.assert_called_once()
+            self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o777)
             log.warning.assert_called_once()
             self.assertNotIn(str(self.base), repr(log.mock_calls))
 
