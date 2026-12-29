@@ -646,6 +646,9 @@ class NodeProgramRuntimeTests(unittest.TestCase):
 
     def test_riven_python_restoration_is_image_bound_and_excludes_env(self):
         self.service = "riven_backend"
+        unused = self.cache.root / "dependencies/node-program"
+        unused.mkdir()
+        unused.chmod(0o775)
         self.tag = "v0.23.6"
         self.config.update(
             repo_owner="rivenmedia",
@@ -682,6 +685,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
 
         def build(service, root, env):
             self.assertNotIn("PRIVATE_API_KEY", env)
+            self.assertNotIn("npm_config_cache", env)
             self.builds.append((service, (root / "source-id").read_text()))
             (root / "venv/bin").mkdir(parents=True)
             python = root / "venv/bin/python"
@@ -716,6 +720,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         self.assertEqual(first["runtime_cache_status"], "built")
         self.assertEqual(second["runtime_cache_status"], "restored")
         self.assertFalse((self.program / "src/.env").exists())
+        self.assertEqual(unused.stat().st_mode & 0o777, 0o775)
         self.assertEqual(len(self.builds), 1)
 
 

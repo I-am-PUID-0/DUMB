@@ -21,7 +21,12 @@ import tempfile
 from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
-from utils.node_program_runtime import _PrivateBuildHandler, _env, _run
+from utils.node_program_runtime import (
+    _PrivateBuildHandler,
+    _node_build_env,
+    _private_env,
+    _run,
+)
 from utils.prebuilt_runtime import PrebuiltRuntimeError
 from utils.python_runtime_cache import python_compatibility, prepare_python_payload
 from utils.runtime_artifacts import (
@@ -342,7 +347,11 @@ def _build(service, source, runtime, identity, cache):
     )
 
     with tempfile.TemporaryDirectory(prefix="dumb-image-build-home-") as temporary:
-        environment = _env(cache, temporary)
+        environment = (
+            _node_build_env(cache, temporary)
+            if service == "dumb_frontend"
+            else _private_env(temporary)
+        )
         environment.update(PIP_CONFIG_FILE="/dev/null", PYTHONDONTWRITEBYTECODE="1")
         handler = _PrivateHandler(environment)
         if service == "dumb_frontend":
@@ -350,11 +359,21 @@ def _build(service, source, runtime, identity, cache):
         else:
             success, error = setup_python_environment(handler, service, str(source))
             if success and service == "zilean":
-                from utils.chaptarr_installer import _prepare_build_tools
+                from utils.chaptarr_installer import _prepare_dotnet_sdk
 
+                cache.ensure()
                 tools = cache.root / "dependencies/image-runtime-dotnet"
-                tools.mkdir(mode=0o700, parents=True, exist_ok=True)
-                dotnet, _unused = _prepare_build_tools(tools, environment)
+                tools.mkdir(mode=0o700, exist_ok=True)
+                if (
+                    not _program_immutable(
+                        tools.lstat(), directory=True, trusted_uid=os.geteuid()
+                    )
+                    or tools.is_mount()
+                ):
+                    raise ImageRuntimeOverrideError(
+                        "Zilean requires a private .NET build cache."
+                    )
+                dotnet, _version = _prepare_dotnet_sdk(tools, environment)
                 environment["DUMB_DOTNET_BIN"] = dotnet
                 handler.base_env.update(environment)
                 success, error = setup_dotnet_environment(
@@ -370,7 +389,7 @@ def _build(service, source, runtime, identity, cache):
 
 def _probe(service, candidate, identity, cache):
     with tempfile.TemporaryDirectory(prefix="dumb-image-probe-") as temporary:
-        environment = _env(cache, temporary)
+        environment = _private_env(temporary)
         environment.update(NO_UPDATE="true", PYTHONDONTWRITEBYTECODE="1")
         if service == "dumb_frontend":
             entry = candidate / ".output/server/index.mjs"

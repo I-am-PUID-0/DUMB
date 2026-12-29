@@ -2,7 +2,9 @@ import json
 from contextlib import nullcontext
 import os
 from pathlib import Path
+import sys
 import tempfile
+from types import SimpleNamespace
 import tarfile
 import unittest
 from unittest.mock import Mock, patch
@@ -181,6 +183,63 @@ class ChaptarrInstallerTests(unittest.TestCase):
         self.assertEqual(
             status["current_package_version"], status["available_package_version"]
         )
+
+    def test_private_sdk_checks_do_not_require_javascript_tools(self):
+        sdk = self.root / ".dotnet-sdk"
+        sdk.mkdir(mode=0o700)
+        dotnet = str(sdk / "dotnet")
+        runtimes = (
+            "Microsoft.NETCore.App 10.0.1 [sdk]\nMicrosoft.AspNetCore.App 10.0.1 [sdk]"
+        )
+        prepare = Mock(return_value=(True, None, dotnet))
+        setup = SimpleNamespace(_ensure_local_dotnet_sdk=prepare)
+        with (
+            patch.dict(sys.modules, {"utils.setup": setup}),
+            patch.object(installer, "_run", side_effect=["10.0.100", runtimes]) as run,
+        ):
+            self.assertEqual(
+                installer._prepare_dotnet_sdk(self.root, {}),
+                (dotnet, "10.0.100"),
+            )
+            prepare.assert_called_once_with(str(self.root), {}, 10)
+            self.assertEqual(
+                [call.args[0] for call in run.call_args_list],
+                [[dotnet, "--version"], [dotnet, "--list-runtimes"]],
+            )
+        with (
+            patch.object(installer.shutil, "which", return_value=None),
+            self.assertRaisesRegex(installer.ChaptarrInstallError, "Node.js 24"),
+        ):
+            installer._prepare_build_tools(self.root, {"PATH": "/bin"})
+
+    def test_private_sdk_rejects_unsafe_entries_before_probing_tools(self):
+        for entry in ("directory", "launcher"):
+            for problem in ("redirected", "writable"):
+                with self.subTest(entry=entry, problem=problem):
+                    cache = self.root / f"{entry}-{problem}"
+                    cache.mkdir()
+                    target = cache / ".dotnet-sdk"
+                    if entry == "launcher":
+                        target.mkdir(mode=0o700)
+                        target /= "dotnet"
+                    if problem == "redirected":
+                        target.symlink_to(self.root / "other")
+                    else:
+                        if entry == "launcher":
+                            target.touch()
+                        else:
+                            target.mkdir()
+                        target.chmod(0o775)
+                    prepare = Mock()
+                    setup = SimpleNamespace(_ensure_local_dotnet_sdk=prepare)
+                    with (
+                        patch.dict(sys.modules, {"utils.setup": setup}),
+                        self.assertRaisesRegex(
+                            installer.ChaptarrInstallError, "unsafe"
+                        ),
+                    ):
+                        installer._prepare_dotnet_sdk(cache, {})
+                    prepare.assert_not_called()
 
     def test_matching_startup_is_offline_without_build_cache_or_tools(self):
         self._installed("branch", "branch:develop", branch="develop")

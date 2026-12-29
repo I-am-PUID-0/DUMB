@@ -339,6 +339,137 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
         alias.symlink_to(runtime / "app/wwwroot", target_is_directory=True)
         return legacy, secret, inode
 
+    def _build_tools(self):
+        # The runtime imports setup lazily. Supply only its external tool seams
+        # without importing the controller or depending on test discovery order.
+        setup = SimpleNamespace(
+            _validate_cli_debrid_source=Mock(return_value=(True, None)),
+            setup_python_environment=Mock(return_value=(True, None)),
+            setup_dotnet_environment=Mock(return_value=(True, None)),
+            setup_pnpm_environment=Mock(side_effect=AssertionError("unexpected pnpm")),
+        )
+        self.enterContext(patch.dict(sys.modules, {"utils.setup": setup}))
+        return setup
+
+    def test_cli_debrid_build_and_probe_leave_node_cache_absent(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        build = self._build_tools().setup_python_environment
+        with (
+            patch.object(overrides, "prepare_python_payload"),
+            patch.object(overrides, "_run") as run,
+        ):
+            overrides._build(service, runtime, runtime, {}, self.cache)
+            overrides._probe(service, runtime, {}, self.cache)
+
+        self.assertFalse((self.cache.root / "dependencies/node-program").exists())
+        self.assertNotIn("npm_config_cache", build.call_args.args[0].base_env)
+        self.assertTrue(run.called)
+        for call in run.call_args_list:
+            self.assertNotIn("npm_config_cache", call.args[2])
+
+    def _assert_zilean_ignores_node_cache(self, leaf):
+        # Exercise the real build and probe; stub only the toolchain and its output.
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        before = leaf.lstat()
+
+        def payload(source, runtime, *, venv_name):
+            self.build(service, source, runtime, {"commit_sha": "a" * 40}, self.cache)
+
+        setup = self._build_tools()
+        with (
+            patch(
+                "utils.chaptarr_installer._prepare_dotnet_sdk",
+                return_value=("/fixture/dotnet", "10.0.100"),
+            ) as sdk,
+            patch(
+                "utils.chaptarr_installer._prepare_build_tools",
+                side_effect=AssertionError("Zilean must not provision Node or Yarn"),
+            ),
+            patch.object(overrides, "prepare_python_payload", side_effect=payload),
+            patch.object(
+                overrides, "_run", return_value="Microsoft.AspNetCore.App 10.0.1"
+            ) as run,
+        ):
+            built = self.install(service, builder=None, probe=None)
+            self.assertEqual("built", built["runtime_cache_status"])
+            self.recreate(service, "A")
+            with patch.object(
+                self.client,
+                "download_and_extract",
+                side_effect=AssertionError("offline"),
+            ):
+                restored = self.install(service, builder=None, probe=None)
+
+        self.assertEqual("restored", restored["runtime_cache_status"])
+        self.assertEqual(built["identity"], restored["identity"])
+        sdk.assert_called_once()
+        self.assertNotIn("npm_config_cache", sdk.call_args.args[1])
+        self.assertEqual(
+            2,
+            sum(
+                call.args[0] == ["dotnet", "--list-runtimes"]
+                for call in run.call_args_list
+            ),
+        )
+        self.assertTrue(os.path.samestat(before, leaf.lstat()))
+        self.assertEqual(before.st_mode, leaf.lstat().st_mode)
+
+        # The exact same leaf must still fail closed before a real Node build.
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "dependency-cache"
+        ):
+            self.install("dumb_frontend", force=True, builder=None)
+        setup.setup_pnpm_environment.assert_not_called()
+
+    def test_zilean_rejects_redirected_dotnet_cache_before_sdk_setup(self):
+        tools = self.cache.root / "dependencies/image-runtime-dotnet"
+        tools.parent.mkdir(parents=True, exist_ok=True)
+        target = self.root / "unrelated"
+        target.mkdir()
+        tools.symlink_to(target, target_is_directory=True)
+        runtime = Path(self.paths["zilean"])
+        self._build_tools()
+        with (
+            patch("utils.chaptarr_installer._prepare_dotnet_sdk") as prepare,
+            self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "private .NET"),
+        ):
+            overrides._build("zilean", runtime, runtime, {}, self.cache)
+        prepare.assert_not_called()
+        self.assertEqual([], list(target.iterdir()))
+
+    def test_zilean_ignores_writable_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.mkdir(parents=True)
+        leaf.chmod(0o777)
+        self._assert_zilean_ignores_node_cache(leaf)
+
+    def test_zilean_ignores_foreign_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.mkdir(mode=0o700, parents=True)
+        lstat = Path.lstat
+
+        def foreign_owner(path):
+            info = lstat(path)
+            if path != leaf:
+                return info
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+
+        with patch.object(Path, "lstat", foreign_owner):
+            self._assert_zilean_ignores_node_cache(leaf)
+
+    def test_zilean_ignores_redirected_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.parent.mkdir(parents=True)
+        target = self.root / "other"
+        target.mkdir()
+        leaf.symlink_to(target, target_is_directory=True)
+        self._assert_zilean_ignores_node_cache(leaf)
+        self.assertEqual([], list(target.iterdir()))
+
     def test_zilean_fork_configuration_and_warm_restart_keep_the_accepted_manifest(
         self,
     ):
