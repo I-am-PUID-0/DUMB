@@ -27,6 +27,7 @@ from utils.installation_backup_codec import (
 
 from utils.backup_storage import _directory, mount_records, require_local_path
 from utils.security_storage_marker import has_security_marker
+from utils.runtime_origins import RUNTIME_PATHS
 from utils.infinidysk_v2_archive import _BoundedTarInfo, ArchiveError as _TarSafetyError
 from utils.infinidysk_v2_inventory import (
     _open_directory,
@@ -48,6 +49,8 @@ from utils.installation_backup_limits import (
 
 FORMAT = "dumb-installation-backup"
 SCHEMA = 1
+IMAGE_PROGRAMS = frozenset(RUNTIME_PATHS[key] for key in ("cli_debrid", "zilean"))
+ZILEAN_DATA = "/data/zilean"
 MAX_METADATA = MAX_INSTALLATION_METADATA_BYTES
 MAX_RECORD = MAX_INSTALLATION_RECORD_BYTES
 FOOTER = "installation-manifest.jsonl"
@@ -490,6 +493,39 @@ def open_leaf(path):
         yield descriptor, path.name
     finally:
         os.close(descriptor)
+
+
+def image_program_digest(database, root, roots):
+    """Compare verified program rows without treating boot time as data."""
+
+    key = ("roots/" + root["id"]).encode()
+    generated = ()
+    if root["path"] == RUNTIME_PATHS["zilean"] and any(
+        item["path"] == ZILEAN_DATA
+        and item["kind"] == "directory"
+        and not item.get("link_only")
+        for item in roots
+    ):
+        link = key + b"/app/data"
+        entry = database.execute(
+            "SELECT payload FROM entries WHERE name=?", (link,)
+        ).fetchone()
+        if entry and json.loads(entry[0]).get("link") == ZILEAN_DATA:
+            # Startup creates this link in a fresh container, changing only
+            # its mtime and its immediate parent's mtime. Keep the target,
+            # owner, permissions, every file timestamp and all bytes bound.
+            generated = (key + b"/app", link)
+    digest = hashlib.sha256()
+    # The byte immediately following '/' is '0'. Bound the prefix to a
+    # single root, even when two root IDs share their leading digits.
+    for name, payload in database.execute(
+        "SELECT name,payload FROM entries WHERE name=? OR (name>=? AND name<?) ORDER BY name",
+        (key, key + b"/", key + b"0"),
+    ):
+        if name in generated:
+            payload = canonical(json.loads(payload) | {"mtime_ns": 0})
+        digest.update(payload + b"\n")
+    return digest.hexdigest()
 
 
 def inventory(
@@ -971,6 +1007,7 @@ def _inspect_archive(
     footer = False
     count = logical = 0
     root_sizes = {}
+    root_link_sha256 = {}
     controller_sha256 = {}
     root_ids = set()
     # The stored stream's closed size is exact for compressed and plain
@@ -1121,6 +1158,14 @@ def _inspect_archive(
                         if info.isdir()
                         else "symlink" if info.issym() else "file"
                     )
+                    if (
+                        actual_kind == "symlink"
+                        and metadata["schema_version"] == SCHEMA
+                    ):
+                        # Capture the verified literal link without exposing its target.
+                        root_link_sha256[parts[1]] = hashlib.sha256(
+                            os.fsencode(row["link"])
+                        ).hexdigest()
                     if expected_root.get("kind") != actual_kind:
                         raise InstallationArchiveError(
                             "An archive root type differs from its versioned inventory."
@@ -1275,6 +1320,15 @@ def _inspect_archive(
                     ns=(row["mtime_ns"], row["mtime_ns"]),
                     follow_symlinks=False,
                 )
+        # Additional restore proof only. The full manifest digest below still
+        # authenticates every original timestamp and all mutable settings.
+        programs = {
+            root["id"]: image_program_digest(database, root, metadata["roots"])
+            for root in metadata["roots"]
+            if metadata["schema_version"] == SCHEMA
+            and root.get("path") in IMAGE_PROGRAMS
+            and root["kind"] == "directory"
+        }
         digest = hashlib.sha256()
         for (payload,) in database.execute("SELECT payload FROM entries ORDER BY name"):
             digest.update(payload + b"\n")
@@ -1292,6 +1346,8 @@ def _inspect_archive(
             "entries": count,
             "logical_bytes": logical,
             "root_sizes": root_sizes,
+            **({"root_link_sha256": root_link_sha256} if root_link_sha256 else {}),
+            **({"runtime_sha256": programs} if programs else {}),
             "ledger_bytes": ledger_footprint(database),
             "controller_sha256": controller_sha256,
             "fingerprint": digest.hexdigest(),
