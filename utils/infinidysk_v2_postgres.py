@@ -392,6 +392,7 @@ class InfiniDyskV2PostgresManager:
         self.clock = clock
         self._lock = threading.RLock()
         self._previews = {}
+        self._verified_snapshot = None
         self._cutover_protection = None
         self._thread = None
         self._worker_job_id = None
@@ -745,7 +746,14 @@ class InfiniDyskV2PostgresManager:
                     "Native PostgreSQL selection does not match the authorized destination."
                 )
             generation = self._native(path="/api/v1/database/cutover")
-            if generation.get("started_ms") == job.get("native_started_ms"):
+            started = generation.get("started_ms")
+            previous = job.get("native_started_ms")
+            if (
+                generation.get("state") != "none"
+                or type(started) is not int
+                or started <= 0
+                or (type(previous) is int and started <= previous)
+            ):
                 return job
             health = self._native(path="/healthz")
             if health.get("status") not in {"ok", "healthy", "ready"}:
@@ -758,9 +766,14 @@ class InfiniDyskV2PostgresManager:
                 stage="completed",
                 completed_at=int(self.clock()),
                 recovery_required=False,
-                can_rollback=True,
+                can_rollback=type(previous) is int and previous > 0,
                 message="Native PostgreSQL cutover verified. SQLite rollback retains the switch-time snapshot.",
             )
+            if not job["can_rollback"]:
+                job.update(
+                    message="PostgreSQL is active but the cutover acknowledgement was not recorded.",
+                    rollback_unavailable_reason="DUMB could not confirm switch ownership. Keep the saved SQLite copy.",
+                )
         job["native"] = {key: native.get(key) for key in ("backend", "env_managed")}
         self._save(job)
         return job
@@ -1481,13 +1494,25 @@ class InfiniDyskV2PostgresManager:
             if protection and protection.get("token"):
                 job["protection_token_private"] = protection["token"]
             try:
+                # Stopping consumers can take long enough for a native UI
+                # switch. Never claim it as ours on a failed final check.
+                self._binding(job)
+                self._require_syncing(job)
+                job.pop("native_started_ms", None)
                 job.update(
                     status="cutover",
                     stage="cutover",
                     message="Native cutover is draining and restarting the application.",
                 )
                 self._save(job)
-                self._require_syncing(job)
+            except (OSError, ValueError):
+                # No native request was sent. The protection monitor still
+                # requires actual dependency readiness before recovery.
+                self._complete_protection(job, success=False)
+                raise NativePostgresError(
+                    "The final switch checks failed. No switch was requested by DUMB. Refresh status and review the current provider."
+                ) from None
+            try:
                 result = self._native("POST", "/api/v1/database/cutover")
                 job["native_started_ms"] = result.get("started_ms")
                 self._save(job)

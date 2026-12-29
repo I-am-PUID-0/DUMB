@@ -411,3 +411,30 @@ class ExternalSwitchTests(unittest.TestCase):
         self.boot.write_text('[migration]\nstate = "syncing"\n')
         self.assertEqual(set(), self.boot_controller())
         self.assertEqual([], self.launched)
+
+    def test_snapshot_content_and_readback_cache_are_bound_to_original_digest(self):
+        self.legacy()
+        self.f.delivery_ready = False
+        with patch.object(
+            recovery.hashlib, "file_digest", wraps=recovery.hashlib.file_digest
+        ) as digest:
+            self.assertTrue(self.manager.status()["job"]["recovery_required"])
+            self.assertTrue(self.manager.status()["job"]["recovery_required"])
+            self.assertEqual(1, digest.call_count)
+            data = self.snapshot.read_bytes()
+            self.snapshot.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            self.f.delivery_ready = True
+            self.assertTrue(self.manager.status()["job"]["recovery_required"])
+            self.assertEqual(2, digest.call_count)
+            self.assertTrue(self.manager.has_blocking_job())
+            self.snapshot.write_bytes(data)
+            self.assert_verified()
+            self.assertEqual(3, digest.call_count)
+
+    def test_missing_switch_acknowledgement_never_grants_rollback(self):
+        self.receipt.update(status="cutover", stage="cutover")
+        self.manager._save(self.receipt)
+        result = self.manager.status()
+        self.assertFalse(result["actions"]["rollback"])
+        self.assertFalse(result["job"]["can_rollback"])
+        self.assertIn("ownership", result["job"]["rollback_unavailable_reason"])

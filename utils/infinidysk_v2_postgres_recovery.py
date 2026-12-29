@@ -1,5 +1,6 @@
 """Recognize an independently completed native switch without replaying it."""
 
+import hashlib
 import os
 import re
 import stat
@@ -62,6 +63,27 @@ def _regular(path):
     return info
 
 
+def _snapshot_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _verify_snapshot(manager, job, snapshot):
+    # This backup may be many GiB. Reuse a positive readback only under the
+    # operation lock for the same job, digest and unmodified regular file.
+    stamp = _snapshot_stamp(_regular(snapshot))
+    proof = (job["job_id"], job["snapshot_sha256"], stamp)
+    if manager._verified_snapshot == proof:
+        return
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(snapshot, flags), "rb") as stream:
+        if _snapshot_stamp(os.fstat(stream.fileno())) != stamp:
+            raise ValueError(REVIEW)
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if digest != job["snapshot_sha256"] or _snapshot_stamp(_regular(snapshot)) != stamp:
+        raise ValueError(REVIEW)
+    manager._verified_snapshot = proof
+
+
 def saved_selection(manager, job):
     """Require the original source renamed by native cutover, not another copy."""
     service = manager._service()
@@ -97,7 +119,7 @@ def saved_selection(manager, job):
     )
     if str(snapshot) != job["snapshot_private"]:
         raise ValueError(REVIEW)
-    _regular(snapshot)
+    _verify_snapshot(manager, job, snapshot)
     with retired.open("rb") as stream:
         if stream.read(16) != b"SQLite format 3\x00":
             raise ValueError(REVIEW)

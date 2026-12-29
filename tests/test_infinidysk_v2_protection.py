@@ -336,3 +336,39 @@ class CutoverProtectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Review library protection"):
                 self.media.begin_planned("InfiniDysk", "native_postgres", override)
         self.assert_untouched()
+
+    def test_native_ui_switch_while_stopping_never_claims_controller_cutover(self):
+        native, request = self.deferred_cutover()
+
+        def external_switch(_name):
+            if native.view["migration"]:
+                native.native({}, "POST", "/api/v1/database/cutover")
+                native.calls.clear()
+            return True, None
+
+        self.handler.stop_process.side_effect = external_switch
+        with self.assertRaisesRegex(ValueError, "No switch was requested"):
+            native.manager.cutover(request)
+        self.assertEqual([], self.native_switches(native))
+        receipt = native.manager._job()
+        self.assertEqual("syncing", receipt["status"])
+        self.assertNotIn("protection_token_private", receipt)
+        result = native.manager.status()
+        self.assertEqual("recovery_required", result["job"]["status"])
+        self.assertFalse(result["actions"]["rollback"])
+        self.assertFalse(
+            next(iter(self.media.incidents.values()))["awaiting_operation_completion"]
+        )
+
+    def test_target_replaced_during_protection_cannot_be_switched(self):
+        native, request = self.deferred_cutover()
+
+        def replace(_name):
+            native.identity["database_oid"] = "replaced"
+            return True, None
+
+        self.handler.stop_process.side_effect = replace
+        with self.assertRaisesRegex(ValueError, "No switch was requested"):
+            native.manager.cutover(request)
+        self.assertEqual([], self.native_switches(native))
+        self.assertEqual("syncing", native.manager._job()["status"])
