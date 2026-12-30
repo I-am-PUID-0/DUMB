@@ -21,7 +21,7 @@ class NativeOnboardingOwnershipTests(unittest.TestCase):
             config = json.loads(defaults.read_text())
             config['infinidysk'].update(
                 enabled=True, runtime_generation='2', mount_backend='rclone',
-                mount_path='/mnt/debrid/retained',
+                mount_path='/mnt/debrid/retained', frontend_port=3000, backend_port=3000,
             )
             owner = {
                 'enabled': True, 'core_service': 'infinidysk',
@@ -75,6 +75,7 @@ class NativeOnboardingOwnershipTests(unittest.TestCase):
                 started.add(name) or object(), None
             )
             with patch.object(router, 'CONFIG_MANAGER', manager), \
+                 patch.object(router, '_is_port_available', return_value=True), \
                  patch.object(router, '_validate_infinidysk_service_options'), \
                  patch.object(router, '_materialize_onboarding_resources') as materialize, \
                  patch.object(router, 'infinidysk_namespace_migration_active', return_value=False), \
@@ -88,7 +89,27 @@ class NativeOnboardingOwnershipTests(unittest.TestCase):
                 assert [call.args[0] for call in updater.auto_update.call_args_list] == [
                     config['infinidysk']['process_name'], 'Retained delivery owner',
                 ], updater.auto_update.call_args_list
+                assert service['frontend_port'] == service['backend_port'] == 3000
                 materialize.assert_called_once()
+                # Optional startup must publish both aliases in a single write
+                # when a different service already owns the selected TCP port.
+                saved = []
+                manager.save_config.side_effect = lambda: saved.append(
+                    (service['frontend_port'], service['backend_port'])
+                )
+                used = {3000: 'other:port'}
+                with patch.object(router, '_ensure_optional_process_running'):
+                    router._start_optional_service(
+                        'infinidysk', service, {}, used, updater, Mock(), Mock(), {}
+                    )
+                assert saved == [(3001, 3001)], saved
+                assert used == {3000: 'other:port', 3001: 'infinidysk:frontend_port'}
+                # A healthy running listener already owns its socket.
+                with patch.object(router, '_is_port_available', return_value=False) as probe:
+                    router._reserve_infinidysk_ports(used, Mock(), True)
+                    probe.assert_not_called()
+                assert saved == [(3001, 3001)], saved
+                manager.save_config.side_effect = None
                 materialize.reset_mock()
                 manager.save_config.reset_mock()
                 config['rclone']['instances'] = {}
