@@ -1447,8 +1447,8 @@ def main():
         config.save_config()
     if configure_service_postgres_runtime(config, allow_offline_authorization=True):
         config.save_config()
-    # An older controller may have retained "syncing" after an operator
-    # switched in InfiniDysk. Verify that chain before the frontend, ordinary
+    # An operator may have switched in InfiniDysk after the last copy poll.
+    # Verify that chain before the frontend, ordinary
     # preinstall or independent consumer workers encounter the migration fence.
     from utils.infinidysk_v2_postgres_startup import resume_external_cutover
 
@@ -1465,8 +1465,9 @@ def main():
             process_handler,
             config,
             "InfiniDysk database recovery could not be verified. Keep both databases "
-            "and recovery files. Check provider, target and mount. Restart DUMB only after "
-            "the conversion panel confirms a verified switch.",
+            "and recovery files. Do not repeat the transfer or switch. Check the provider, "
+            "database target and mount. After correcting a startup problem, restart DUMB "
+            "once to retry verification. If still blocked, seek help before changing data.",
             label="InfiniDysk database recovery",
         )
         threading.Event().wait()

@@ -25,23 +25,46 @@ REVIEW = (
 )
 
 
-def candidate(job):
+def _observed_transfer(job, *, cold_start):
+    stage = job.get("stage")
+    # The native copy keeps running without an open dashboard. The last
+    # persisted poll may precede synchronization, or even be the initial
+    # POST acknowledgement. Only cold boot may verify this earlier state.
+    early = cold_start and stage in ("copying", "verifying")
+    if not early and stage != "syncing":
+        return False
+    native = job.get("native")
+    if early and (
+        not isinstance(native, dict) or native.get("env_managed") is not False
+    ):
+        return False
+    if job.get("status") == "recovery_required":
+        if job.get("recovery_required") is not True:
+            return False
+        if not early:
+            return job.get("message") in (_DISAPPEARED, REVIEW)
+        return job.get("message") == _DISAPPEARED and native.get("backend") in (
+            "postgres",
+            "postgresql",
+        )
+    return (
+        (not early or native.get("backend") == "sqlite")
+        and job.get("status") == ("copying" if early else "syncing")
+        and job.get("recovery_required") is False
+    )
+
+
+def candidate(job, *, cold_start=False):
     return bool(
         job
-        and job.get("stage") == "syncing"
-        and (
-            (job.get("status") == "syncing" and job.get("recovery_required") is False)
-            or (
-                job.get("status") == "recovery_required"
-                and job.get("recovery_required") is True
-                and job.get("message") in (_DISAPPEARED, REVIEW)
-            )
-        )
+        and _observed_transfer(job, cold_start=cold_start)
         and job.get("operation") == "infinidysk_v2_postgres"
-        and job.get("protocol") == 1
+        and type(job.get("protocol")) is int
+        and job["protocol"] == 1
         and job.get("release_controls_schema") == "standard-v1"
         and job.get("native_admission_confirmed") is True
         and job.get("native_admission_attempted") is True
+        and "native_started_ms" not in job
         and not any(
             job.get(k)
             for k in (
@@ -49,7 +72,6 @@ def candidate(job):
                 "cancel_requested",
                 "rollback_requested",
                 "protection_token_private",
-                "native_started_ms",
                 "cleanup_required",
             )
         )
@@ -84,7 +106,7 @@ def _verify_snapshot(manager, job, snapshot):
     manager._verified_snapshot = proof
 
 
-def saved_selection(manager, job):
+def saved_selection(manager, job, *, cold_start=False):
     """Require the original source renamed by native cutover, not another copy."""
     service = manager._service()
     data = _directory(manager._data())
@@ -94,7 +116,7 @@ def saved_selection(manager, job):
     boot = manager._boot()
     identity = job["target_identity"]
     if (
-        not candidate(job)
+        not candidate(job, cold_start=cold_start)
         or str(service.get("runtime_generation")) != "2"
         or _fingerprint(service) != job["service_fingerprint"]
         or native_database_environment_url(service) is not None
@@ -152,9 +174,9 @@ def _check_provider(job, native, size):
         raise ValueError(REVIEW)
 
 
-def verify_switch(manager, job, native):
+def verify_switch(manager, job, native, *, cold_start=False):
     """Called under the manager lock and the existing PostgreSQL owner lane."""
-    size = saved_selection(manager, job)
+    size = saved_selection(manager, job, cold_start=cold_start)
     _check_provider(job, native, size)
     check_target(manager, job)
     generation = manager._native(path="/api/v1/database/cutover", timeout=2)
@@ -172,7 +194,7 @@ def verify_switch(manager, job, native):
 
     # Do not use the now-stale observation to clear a replacement transfer.
     current = manager._native(timeout=2)
-    _check_provider(job, current, saved_selection(manager, job))
+    _check_provider(job, current, saved_selection(manager, job, cold_start=cold_start))
     if current["rollback"] != native["rollback"] or manager._job() != job:
         raise ValueError(REVIEW)
     completed = {
