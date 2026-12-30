@@ -141,6 +141,11 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
 
     def test_selectors_use_latest_by_default_and_require_published_release_shape(self):
         self.assertEqual("latest", installer.audiobookshelf_install_selector({}))
+        for owner in ("advplyr", "audiobookshelf"):
+            self.assertEqual(
+                "latest",
+                installer.audiobookshelf_install_selector({"repo_owner": owner}),
+            )
         for tag in ("v2.37.1", "2.37.1", "v2.37.1-beta.1"):
             config = {"release_version_enabled": True, "release_version": tag}
             self.assertEqual(tag, installer.audiobookshelf_install_selector(config))
@@ -228,7 +233,7 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
             self.config, downloader=self.downloader
         )
         self.downloader.get_ref_commit_sha.assert_called_once_with(
-            "advplyr", "audiobookshelf", "refs/tags/v2.37.1"
+            "audiobookshelf", "audiobookshelf", "refs/tags/v2.37.1"
         )
         self.assertEqual("release", status["source_kind"])
         self.assertEqual("2.37.1", status["available_version"])
@@ -240,13 +245,13 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
             downloader=self.downloader,
         )
         self.downloader.get_ref_commit_sha.assert_called_once_with(
-            "advplyr", "audiobookshelf", "refs/heads/feature/player"
+            "audiobookshelf", "audiobookshelf", "refs/heads/feature/player"
         )
         self.downloader.get_latest_release.assert_not_called()
         self.downloader.fetch_github_release_info.assert_not_called()
         url, headers = self.downloader.fetch_with_retries.call_args.args
         self.assertEqual(
-            "https://api.github.com/repos/advplyr/audiobookshelf/contents/"
+            "https://api.github.com/repos/audiobookshelf/audiobookshelf/contents/"
             "package.json?ref=" + "a" * 40,
             url,
         )
@@ -344,7 +349,7 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
         self.assertTrue(status["installed"])
         self.assertEqual("commit-" + "a" * 12, status["available_version"])
         self.downloader.get_ref_commit_sha.assert_called_once_with(
-            "advplyr", "audiobookshelf", "a" * 40
+            "audiobookshelf", "audiobookshelf", "a" * 40
         )
         self.downloader.get_ref_commit_sha.return_value = ("b" * 40, None)
         with self.assertRaisesRegex(
@@ -445,7 +450,7 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
                 downloader=self.downloader,
             )
         self.downloader.get_ref_commit_sha.assert_called_once_with(
-            "advplyr", "audiobookshelf", "a" * 40
+            "audiobookshelf", "audiobookshelf", "a" * 40
         )
         self.assertEqual("commit", result["source_kind"])
         self.assertEqual("", result["branch"])
@@ -767,6 +772,27 @@ class AudiobookshelfInstallerTests(unittest.TestCase):
         self.assertIn("require('sqlite3')", commands[5][2])
         self.assertFalse((source / "client/node_modules").exists())
         self.assertFalse((source / "client/.nuxt").exists())
+
+    def test_three_build_never_installs_a_nuxt_client_or_fetches_a_moving_runtime(self):
+        import shutil
+
+        source = self.root / "source"
+        self._compiled(source, version="3.0.1")
+        shutil.rmtree(source / "client")
+        source.chmod(0o700)
+        with patch.object(installer, "_run") as run:
+            installer._build_candidate(source, {}, "3.0.1")
+        commands = [entry.args[0] for entry in run.call_args_list]
+        self.assertEqual(
+            [command[:3] for command in commands if command[0] == "npm"],
+            [
+                ["npm", "ci", "--include=dev"],
+                ["npm", "run", "build:server"],
+                ["npm", "prune", "--omit=dev"],
+            ],
+        )
+        self.assertNotIn("fetch-client", str(commands))
+        self.assertIn("require('sqlite3')", commands[3][2])
 
     def test_build_normalizes_only_after_npm_and_before_native_execution(self):
         source = self.root / "source"

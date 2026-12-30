@@ -9236,6 +9236,8 @@ def setup_audiobookshelf(
                 install_audiobookshelf_runtime(config)
         if install_only:
             return True, None
+        # Either installation or journal recovery can change the active client.
+        launch = audiobookshelf_launch_config(config)
         for field in ("config_dir", "metadata_dir"):
             directory = launch[field]
             os.makedirs(directory, exist_ok=True)
