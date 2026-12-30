@@ -186,6 +186,30 @@ class PreparedRcloneTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify({})
 
+    def test_keep_both_literal_and_normalized_remote_overrides_out_of_prepared_launch(
+        self,
+    ):
+        selected = self.root / "media-one"
+        self.target.rename(selected)
+        self.instance.update(mount_name="media-one")
+        self.service.update(mount_path=str(selected))
+        self.instance["command"][2:4] = ["media-one:", str(selected)]
+        self.remote.write_text(self.contents.replace("[media]", "[media-one]"))
+        command, waits = self.launch()
+        for key in ("RCLONE_CONFIG_MEDIA-ONE_USER", "RCLONE_CONFIG_MEDIA_ONE_PASS"):
+            with (
+                self.subTest(key=key),
+                self.assertRaisesRegex(ValueError, native.REFUSED),
+            ):
+                native.verify_prepared_rclone(
+                    self.config,
+                    "owner",
+                    self.instance,
+                    command,
+                    waits,
+                    {key: "fixture"},
+                )
+
     def test_only_major_owner_can_check_delivery_with_disabled_source(self):
         from utils.infinidysk_migration_admission import v2_migration_owner
 
@@ -220,6 +244,74 @@ class PreparedRcloneTests(unittest.TestCase):
         self.instance["key_type"] = "realdebrid"
         self.assertEqual(self.launch(), (self.instance["command"], self.instance))
 
+    def test_fresh_login_is_obscured_via_stdin_and_only_used_by_prepared_child(self):
+        from utils import infinidysk_v2_runtime as runtime
+
+        self.service["v2_data_dir"] = str(self.root / "fresh")
+        before = copy.deepcopy(self.config)
+        auth = runtime.native_auth(self.service, create=True)
+        with (
+            patch.object(native.shutil, "which", return_value="/usr/bin/rclone"),
+            patch.object(
+                native.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    [], 0, b"fixture-obscured-native\n"
+                ),
+            ) as obscure,
+        ):
+            launch = native.prepared_webdav_environment(self.config)
+        self.assertEqual(
+            launch,
+            {
+                "RCLONE_WEBDAV_USER": auth["webdav_username"],
+                "RCLONE_WEBDAV_PASS": "fixture-obscured-native",
+            },
+        )
+        self.assertEqual(obscure.call_args.args[0], ["/usr/bin/rclone", "obscure", "-"])
+        self.assertEqual(
+            obscure.call_args.kwargs["input"], auth["webdav_password"].encode()
+        )
+        self.assertEqual(obscure.call_args.kwargs["env"], {})
+        self.assertEqual(obscure.call_args.kwargs["timeout"], 5)
+        self.assertEqual(self.config, before)
+        self.assertEqual(self.remote.read_text(), self.contents)
+
+    def test_imported_credentials_stay_in_the_retained_file_and_ambiguous_input_fails_closed(
+        self,
+    ):
+        with (
+            patch(
+                "utils.infinidysk_v2_runtime.read_native_credentials",
+                return_value={"webdav_password": None},
+            ) as read,
+            patch.object(native.shutil, "which", return_value="/usr/bin/rclone"),
+            patch.object(native.subprocess, "run") as obscure,
+        ):
+            self.assertEqual(native.prepared_webdav_environment(self.config), {})
+            for value in (
+                {},
+                {"webdav_password": ""},
+                {"webdav_username": "invalid\n", "webdav_password": "private"},
+            ):
+                read.return_value = value
+                with self.assertRaisesRegex(ValueError, native.REFUSED):
+                    native.prepared_webdav_environment(self.config)
+            obscure.assert_not_called()
+            read.return_value = {
+                "webdav_username": "fixture",
+                "webdav_password": "fixture-private",
+            }
+            for failure in (
+                OSError("fixture-private"),
+                subprocess.TimeoutExpired(["rclone"], 5),
+            ):
+                obscure.side_effect = failure
+                with self.assertRaises(ValueError) as error:
+                    native.prepared_webdav_environment(self.config)
+                self.assertEqual(str(error.exception), native.REFUSED)
+        self.assertEqual(self.remote.read_text(), self.contents)
+
     def test_actual_prepared_process_uses_adapted_argv_and_no_legacy_auth(self):
         # Older discovery suites install permanent setup/process stubs. Load
         # this integration in a clean interpreter rather than reusing them.
@@ -250,6 +342,14 @@ class PreparedRcloneTests(unittest.TestCase):
         before = copy.deepcopy(self.config)
         with (
             patch.object(processes, "CONFIG_MANAGER", manager),
+            patch.object(
+                native,
+                "prepared_webdav_environment",
+                return_value={
+                    "RCLONE_WEBDAV_USER": "fixture-username",
+                    "RCLONE_WEBDAV_PASS": "fixture-hidden-password",
+                },
+            ) as credentials,
             patch(
                 "utils.infinidysk_migration_admission.infinidysk_recovery_blocks_service",
                 return_value=None,
@@ -272,6 +372,16 @@ class PreparedRcloneTests(unittest.TestCase):
         wait.assert_called_once()
         self.assertEqual(wait.call_args.args[0], waits["wait_for_url"])
         spawn.assert_called_once()
+        credentials.assert_called_once_with(manager)
+        self.assertEqual(
+            spawn.call_args.kwargs["env"]["RCLONE_WEBDAV_PASS"],
+            "fixture-hidden-password",
+        )
+        self.assertEqual(
+            spawn.call_args.kwargs["env"]["RCLONE_WEBDAV_USER"], "fixture-username"
+        )
+        self.assertNotIn("fixture-hidden-password", str(logger.mock_calls))
+        self.assertNotIn("fixture-hidden-password", str(os.environ))
         self.assertEqual(spawn.call_args.args[0], expected)
         self.assertEqual(self.config, before)
         manager.save_config.assert_not_called()

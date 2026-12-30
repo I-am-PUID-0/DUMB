@@ -1319,6 +1319,7 @@ class ProcessHandler:
                 from utils.infinidysk_v2_rclone import (
                     REFUSED,
                     prepared_rclone_launch,
+                    prepared_webdav_environment,
                     verify_prepared_rclone,
                 )
 
@@ -1693,6 +1694,7 @@ class ProcessHandler:
                         config_for_wait,
                         process_env,
                     )
+                    process_env.update(prepared_webdav_environment(CONFIG_MANAGER))
                 except (OSError, TypeError, ValueError, KeyError):
                     return False, REFUSED
             if key == "silo":

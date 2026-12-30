@@ -3,7 +3,9 @@
 from configparser import ConfigParser, Error as ConfigError
 import os
 from pathlib import Path
+import shutil
 import stat
+import subprocess
 
 from utils.infinidysk_v2_topology import (
     associated_rclone,
@@ -176,13 +178,18 @@ def verify_prepared_rclone(manager, name, retained, command, waits, env):
     current, current_waits = prepared_rclone_launch(
         manager, name, retained, retained["command"]
     )
-    prefix = "RCLONE_CONFIG_" + retained["mount_name"].upper().replace("-", "_") + "_"
+    remote = retained["mount_name"].upper()
+    prefixes = (
+        f"RCLONE_CONFIG_{remote}_",
+        f"RCLONE_CONFIG_{remote.replace('-', '_')}_",
+        "RCLONE_WEBDAV_",
+    )
     if (
         current_waits is retained
         or current != command
         or current_waits != waits
         or any(
-            key.startswith((prefix, "RCLONE_WEBDAV_"))
+            key.startswith(prefixes)
             or key
             in {
                 "RCLONE_DAEMON",
@@ -194,3 +201,54 @@ def verify_prepared_rclone(manager, name, retained, command, waits, env):
         )
     ):
         raise ValueError(REFUSED)
+
+
+def prepared_webdav_environment(manager):
+    """Use the native login for this child only; never rewrite the rollback remote."""
+    from utils.infinidysk_v2_runtime import read_native_credentials
+
+    try:
+        auth = read_native_credentials(
+            manager.get("infinidysk"), manager.get("data_root") or "/data"
+        )
+        password = auth["webdav_password"]
+        if password is None:
+            # Imported v1 accounts keep the remote's existing obscured password.
+            return {}
+        username = auth["webdav_username"]
+        if not all(
+            isinstance(value, str) and value and not any(c in value for c in "\x00\r\n")
+            for value in (username, password)
+        ):
+            raise ValueError(REFUSED)
+        executable = shutil.which("rclone")
+        if not executable or not os.path.isabs(executable):
+            raise ValueError(REFUSED)
+        # Do not put the plaintext in argv, forward service settings to the
+        # helper, or include captured output in a process failure.
+        result = subprocess.run(
+            [executable, "obscure", "-"],
+            input=password.encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={},
+            check=True,
+            timeout=5,
+        )
+        obscured = result.stdout.decode("ascii").strip()
+        if (
+            not obscured
+            or obscured == password
+            or any(c in obscured for c in "\x00\r\n")
+        ):
+            raise ValueError(REFUSED)
+        return {"RCLONE_WEBDAV_USER": username, "RCLONE_WEBDAV_PASS": obscured}
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+        subprocess.SubprocessError,
+    ):
+        raise ValueError(REFUSED) from None
