@@ -562,6 +562,123 @@ class ChaptarrLibraryTests(unittest.TestCase):
         self.assertEqual(self.connect()["execution"], "waiting_input")
         self.assertEqual(self.client.posts.count("/notification"), 1)
 
+    def _mask_saved_notification(self):
+        self.roots()
+        self.assertEqual(self.connect()["execution"], "applied")
+        row = self.client.notifications[0]
+        next(f for f in row["fields"] if f["name"] == "apiKey")["value"] = "********"
+        self.client.posts.clear()
+        return row
+
+    def test_saved_test_revalidates_both_native_ends_and_does_not_retry_a_write(self):
+        self._mask_saved_notification()
+        post = self.client.post
+        for target in (
+            self.client.roots[0],
+            self.libraries[0],
+            self.libraries[0]["folders"][0],
+            self.client.notifications[0],
+        ):
+            with self.subTest(original_id=target["id"]):
+                original = target["id"]
+
+                def changed(path, **kwargs):
+                    result = post(path, **kwargs)
+                    target["id"] = 73 if isinstance(original, int) else "replaced"
+                    return result
+
+                self.client.posts.clear()
+                with patch.object(self.client, "post", side_effect=changed):
+                    result = self.connect()
+                target["id"] = original
+                self.assertEqual(result["execution"], "waiting_input")
+                self.assertNotEqual(result["verification"], "passed")
+                self.assertEqual(self.client.posts, ["/notification/test"])
+
+    def test_saved_test_rejects_changed_notification_policy(self):
+        row = self._mask_saved_notification()
+        post = self.client.post
+
+        def changed(path, **kwargs):
+            result = post(path, **kwargs)
+            row["onBookDelete"] = True
+            return result
+
+        with patch.object(self.client, "post", side_effect=changed):
+            self.assertEqual(self.connect()["execution"], "waiting_input")
+        self.assertEqual(self.client.posts, ["/notification/test"])
+
+    def test_saved_test_allows_reordered_fields_roots_and_mappings(self):
+        row = self._mask_saved_notification()
+        post = self.client.post
+
+        def reordered(path, **kwargs):
+            result = post(path, **kwargs)
+            self.client.roots.reverse()
+            self.libraries[0]["folders"].reverse()
+            row["fields"].reverse()
+            row["audioBookShelfLibraryMappings"].reverse()
+            field = next(f for f in row["fields"] if f["name"] == "libraryMappingsJson")
+            field["value"] = json.dumps(
+                row["audioBookShelfLibraryMappings"], sort_keys=True
+            )
+            return result
+
+        with patch.object(self.client, "post", side_effect=reordered):
+            self.assertEqual(self.connect()["verification"], "passed")
+        self.assertEqual(self.client.posts, ["/notification/test"])
+
+    def test_create_rechecks_live_folder_before_and_after_notification_save(self):
+        self.roots()
+        post = self.client.post
+        for phase in ("/notification/test", "/notification"):
+            with self.subTest(phase=phase):
+                self.client.posts.clear()
+
+                def changed(path, **kwargs):
+                    result = post(path, **kwargs)
+                    if path == phase:
+                        self.libraries[0]["folders"][0]["id"] = "changed"
+                    return result
+
+                with patch.object(self.client, "post", side_effect=changed):
+                    outcome = self.connect()
+                self.assertNotEqual(outcome["verification"], "passed")
+                self.assertEqual(
+                    len(self.client.notifications), int(phase == "/notification")
+                )
+                self.libraries[0]["folders"][0]["id"] = "audio-id"
+
+    def test_create_does_not_verify_a_replacement_notification(self):
+        self.roots()
+        post = self.client.post
+
+        def replaced(path, **kwargs):
+            result = post(path, **kwargs)
+            if path == "/notification":
+                self.client.notifications[0]["id"] += 1
+            return result
+
+        with patch.object(self.client, "post", side_effect=replaced):
+            self.assertEqual(self.connect()["verification"], "failed")
+        self.assertEqual(self.client.posts.count("/notification"), 1)
+
+    def test_existing_connection_recheck_cannot_pass_with_a_stale_root(self):
+        self.roots()
+        self.assertEqual(self.connect()["execution"], "applied")
+        get = self.client.get
+        self.client.posts.clear()
+
+        def changed(path):
+            result = get(path)
+            if path == "/notification":
+                self.client.roots[0]["id"] = 62
+            return result
+
+        with patch.object(self.client, "get", side_effect=changed):
+            self.assertNotEqual(self.connect(read_only=True)["verification"], "passed")
+        self.assertEqual(self.client.posts, [])
+
     def test_only_duplicate_key_is_cleared_on_apply(self):
         self.roots()
         self.values["chaptarr::audiobookshelf_api_key"] = self.values.pop(

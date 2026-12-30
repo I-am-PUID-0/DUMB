@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tests import test_setup_arr_reconciliation as fixtures
 from utils.arrangement_helpers import schema_fields
-from utils.arrangement_http import ApiResponse
+from utils.arrangement_http import ApiError, ApiResponse
+from utils.arrangement_link_actions import refresh_link_actions
+from utils.integration_ownership import write_ownership
 from utils.arrangement_links import apply_link, inspect_link
 from utils.arrangement_plan import build_plan
 from utils.arrangement_runtime import ArrangementRuntime
@@ -289,6 +291,170 @@ class ChaptarrProwlarrTests(unittest.TestCase):
         self.native.write_text("<Config><ApiKey>private-rotated-key</ApiKey></Config>")
         self.assertEqual(self.dispatch()["execution"], "waiting_input")
         self.assertFalse(any(method == "PUT" for method, _ in self.calls))
+
+    def test_opt_out_revokes_selected_and_pending_retirement_without_writes(self):
+        for retirement in (False, True):
+            with self.subTest(retirement=retirement):
+                self.app.update(core_service="decypharr", use_prowlarr=True)
+                self.values["prowlarr.Books::arr_instances"] = ["chaptarr"]
+                group = {
+                    "id": "prowlarr.Books::arr_connections",
+                    "service_key": "prowlarr",
+                    "source": "prowlarr.Books",
+                    "action": "arr_connections",
+                }
+                plan = {"actions": [group]}
+                refresh_link_actions(plan, self.payload, self.config)
+                edge = plan["actions"][1]
+                edge.update(
+                    execution="applied",
+                    verification="passed",
+                    evidence={"enabled": True},
+                )
+                if retirement:
+                    self.values["prowlarr.Books::arr_instances"] = []
+                    refresh_link_actions(plan, self.payload, self.config)
+                    self.assertTrue(edge["retirement_pending"])
+                    self.app["use_prowlarr"] = False
+                else:
+                    self.app["core_service"] = ""
+                group.update(
+                    verification="passed",
+                    evidence={"level": "aggregated_connection_checks"},
+                )
+                refresh_link_actions(plan, self.payload, self.config)
+                self.assertEqual(group["verification"], "stale")
+                self.assertIsNone(group["evidence"])
+                for key in (
+                    "selected",
+                    "required",
+                    "retirement_pending",
+                    "retirement_required",
+                    "retryable",
+                    "coverage_counted",
+                    "previewable",
+                ):
+                    self.assertFalse(edge[key], key)
+                self.assertIsNone(edge["evidence"])
+                self.assertEqual(edge["execution"], "declined")
+                self.assertNotEqual(edge["verification"], "passed")
+                self.action = edge
+                self.assertIn(
+                    self.dispatch("retry")["execution"], {"declined", "waiting_input"}
+                )
+                self.assertFalse(self.calls)
+                self.app.update(core_service="decypharr", use_prowlarr=True)
+                self.values["prowlarr.Books::arr_instances"] = ["chaptarr"]
+                refresh_link_actions(plan, self.payload, self.config)
+                self.assertEqual(len(plan["actions"]), 2)
+                self.assertTrue(edge["selected"])
+                self.assertEqual(edge["verification"], "stale")
+                self.assertEqual(edge["execution"], "planned")
+
+    def ledger(self):
+        files = list((self.root / "ledgers").glob("*.json"))
+        self.assertEqual(len(files), 1)
+        text = files[0].read_text()
+        self.assertNotIn("private-", text)
+        return json.loads(text)
+
+    def interrupt_write(self, verb):
+        request = self.request
+
+        def interrupt(method, path, **kwargs):
+            response = request(method, path, **kwargs)
+            if method == verb and not path.endswith("/test"):
+                raise ApiError("Lost native response.")
+            return response
+
+        with patch.object(self, "request", side_effect=interrupt):
+            self.assertEqual(self.dispatch()["execution"], "failed")
+        self.assertIn("pending", self.ledger())
+
+    def test_lost_create_response_recovers_only_the_unique_application_on_retry(self):
+        self.interrupt_write("POST")
+        self.assertRegex(self.apps[0]["name"], r"^DUMB Chaptarr [0-9a-f]{10}$")
+        before = self.ledger()
+        self.assertEqual(self.dispatch("recheck")["execution"], "waiting_input")
+        self.assertEqual(self.ledger(), before)
+        self.assertEqual(self.dispatch("retry")["verification"], "passed")
+        self.assertEqual(self.ledger()["id"], 17)
+        self.assertNotIn("pending", self.ledger())
+        self.assertEqual(self.calls.count(("POST", "/api/v1/applications")), 1)
+        self.assertEqual(len(self.apps), 1)
+
+    def test_pending_create_cannot_adopt_an_identical_unmarked_or_changed_application(
+        self,
+    ):
+        self.interrupt_write("POST")
+        intent = self.ledger()
+        saved = copy.deepcopy(self.apps[0])
+        for change in (
+            {"name": "DUMB Chaptarr"},
+            {"syncLevel": "fullSync"},
+            {"tags": [8]},
+        ):
+            self.apps = [{**saved, **change}]
+            self.assertEqual(self.dispatch("retry")["execution"], "waiting_input")
+            self.assertEqual(self.ledger(), intent)
+        self.apps = [saved, {**saved, "id": 52}]
+        self.assertEqual(self.dispatch("retry")["execution"], "waiting_input")
+        self.apps = [saved]
+        self.native.write_text("<Config><ApiKey>private-new-key</ApiKey></Config>")
+        self.assertEqual(self.dispatch("retry")["execution"], "waiting_input")
+        self.assertEqual(self.ledger(), intent)
+        self.assertEqual(self.calls.count(("POST", "/api/v1/applications")), 1)
+        self.assertFalse(any(method == "PUT" for method, _ in self.calls))
+
+    def test_lost_policy_response_requires_original_id_and_recovers_without_rewrite(
+        self,
+    ):
+        self.assertEqual(self.dispatch()["verification"], "passed")
+        self.values["prowlarr.Books::sync_level"] = "fullSync"
+        self.interrupt_write("PUT")
+        self.assertEqual(self.apps[0]["syncLevel"], "fullSync")
+        self.apps[0]["id"] = 18
+        self.assertEqual(self.dispatch("retry")["execution"], "waiting_input")
+        self.apps[0]["id"] = 17
+        self.assertEqual(self.dispatch("retry")["verification"], "passed")
+        self.assertNotIn("pending", self.ledger())
+        self.assertEqual(self.calls.count(("PUT", "/api/v1/applications/17")), 1)
+
+    def test_write_ahead_and_failed_final_ownership_save_are_safe_to_retry(self):
+        def fail_final(path, record):
+            if "pending" not in record:
+                raise OSError("Cannot persist final receipt")
+            write_ownership(path, record)
+
+        with patch(
+            "utils.chaptarr_prowlarr.write_ownership",
+            side_effect=OSError("Cannot persist intent"),
+        ):
+            self.assertEqual(self.dispatch()["execution"], "failed")
+            self.assertFalse(self.apps)
+        with patch("utils.chaptarr_prowlarr.write_ownership", side_effect=fail_final):
+            self.assertEqual(self.dispatch()["execution"], "failed")
+        self.assertIn("pending", self.ledger())
+        self.assertEqual(self.dispatch("retry")["verification"], "passed")
+        self.assertNotIn("pending", self.ledger())
+        self.assertEqual(len(self.apps), 1)
+        self.assertEqual(self.calls.count(("POST", "/api/v1/applications")), 1)
+
+    def test_write_failed_before_server_mutation_reuses_same_intent(self):
+        request = self.request
+        attempted = []
+
+        def interrupt(method, path, **kwargs):
+            if method == "POST" and path == "/api/v1/applications":
+                attempted.append(kwargs["json"]["name"])
+                raise ApiError("Connection failed")
+            return request(method, path, **kwargs)
+
+        with patch.object(self, "request", side_effect=interrupt):
+            self.assertEqual(self.dispatch()["execution"], "failed")
+        self.assertFalse(self.apps)
+        self.assertEqual(self.dispatch("retry")["verification"], "passed")
+        self.assertEqual([row["name"] for row in self.apps], attempted)
 
     def test_legacy_startup_does_not_enroll_the_explicit_setup_edge(self):
         fixture = fixtures.ProwlarrReconciliationTests()

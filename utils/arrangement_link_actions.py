@@ -65,6 +65,32 @@ def refresh_link_actions(record, payload, config):
             allowed = allowed | {"sportarr"}
             if eligible(config):
                 allowed = allowed | {"chaptarr"}
+            elif previous := by_id.get(source + "::arr_connection::chaptarr"):
+                # Losing the opt-in is not a request to disable a native app.
+                # Keep the edge ID, but revoke old verification and retry work,
+                # including a retirement that had not yet finished.
+                reason = "Chaptarr setup is no longer selected. The existing Prowlarr application was preserved."
+                if (
+                    previous.get("required")
+                    or previous.get("selected")
+                    or previous.get("retirement_pending")
+                ):
+                    group.update(verification="stale", evidence=None, reason=reason)
+                previous.update(
+                    selected=False,
+                    required=False,
+                    coverage_counted=False,
+                    retirement_pending=False,
+                    retirement_required=False,
+                    previewable=False,
+                    retryable=False,
+                    next_retry_at=None,
+                    checked_at=None,
+                    evidence=None,
+                    execution="declined",
+                    verification="not_checked",
+                    reason=reason,
+                )
         if family == "cleanuparr":
             allowed = ARR_FAMILIES | {"chaptarr", "readarr", "whisparr-v3"}
         candidates = {

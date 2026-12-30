@@ -133,7 +133,7 @@ def managed_book_root(config, cfg):
 
 
 class ChaptarrNotReady(ValueError):
-    """Generated identity is not yet available on a cold start."""
+    """Transient readiness issue with credential-free guidance for bounded retries."""
 
 
 def chaptarr_endpoint(cfg):
@@ -212,7 +212,9 @@ def _book_admission(config, read_only):
             yield
             return
         if not INFINIDYSK_NATIVE_SETTINGS_LOCK.acquire(blocking=False):
-            raise InputNeeded("Wait for the InfiniDysk settings operation to complete.")
+            raise ChaptarrNotReady(
+                "Wait for the InfiniDysk settings operation to complete."
+            )
         token = None
         try:
             from utils.infinidysk_v2_arr_sync import _admission_recovery_pending
@@ -232,7 +234,7 @@ def _book_admission(config, read_only):
                 )
             yield
         except InfiniDyskMigrationAdmissionError:
-            raise InputNeeded(
+            raise ChaptarrNotReady(
                 "Wait for the InfiniDysk operation to complete."
             ) from None
         finally:
@@ -245,6 +247,7 @@ def reconcile(action, config, proposed, payload, *, read_only):
     import copy
     from utils.arrangement_connections import _failure, InputNeeded, _outcome
     from utils.chaptarr_downloads import reconcile_downloads
+    from utils.infinidysk_v2_arr_clients import ArrClientReconciliationError
     from utils.chaptarr_library import reconcile_roots, reconcile_audiobookshelf
 
     kind = action.get("action", "")
@@ -341,11 +344,17 @@ def reconcile(action, config, proposed, payload, *, read_only):
             return reconcile_downloads(
                 client, config, payload, endpoint, read_only=read_only, check=check
             )
-    except ChaptarrNotReady:
+    except ChaptarrNotReady as exc:
+        return _outcome("waiting_dependency", str(exc), retryable=True)
+    except ArrClientReconciliationError as exc:
+        from utils.infinidysk_v2_arr_sync import _review_result
+
+        # Use the same transient/permanent classification as native Arr sync.
+        retry = _review_result({"process_name": "Chaptarr"}, exc)["retryable"]
         return _outcome(
-            "waiting_dependency",
-            "Waiting for Chaptarr to generate its native API identity.",
-            retryable=True,
+            "waiting_dependency" if retry else "waiting_input",
+            str(exc),
+            retryable=retry,
         )
     except (InputNeeded, ApiError) as exc:
         return _failure(exc)

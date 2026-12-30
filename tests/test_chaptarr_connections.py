@@ -85,6 +85,16 @@ class BookSetupTests(unittest.TestCase):
         }
         self.fail_test = False
         self.native = ["movies"]
+        # Do not inspect a controller's recovery journal in isolated API tests.
+        self.enterContext(
+            patch(
+                "utils.infinidysk_v2_arr_sync._admission_recovery_pending",
+                return_value=False,
+            )
+        )
+        self.enterContext(
+            patch("utils.infinidysk_v2_update.native_update_state", return_value=None)
+        )
         self.status = {
             "appData": str(self.root),
             "startupPath": self.book["runtime_dir"],
@@ -135,7 +145,7 @@ class BookSetupTests(unittest.TestCase):
         if path == "/api/config":
             if method == "POST":
                 self.assertLessEqual(set(payload), {"categories", "arrs"})
-                self.decy.update(payload)
+                self.decy.update(copy.deepcopy(payload))
                 return response({"success": True})
             return response(
                 self.alt if self.book["core_service"] == "altmount" else self.decy
@@ -384,6 +394,84 @@ class BookSetupTests(unittest.TestCase):
             self.assertFalse(body["removeCompletedDownloads"])
         self.assertEqual(self.calls.count(("POST", "/api/config")), 1)
 
+    def test_dual_callbacks_are_stable_across_reordering_and_block_conflicting_ebook(
+        self,
+    ):
+        from utils.chaptarr_downloads import _read_config
+
+        self.decy["arrs"].append(
+            {"name": "books-other", "host": "other", "token": "other-fixture"}
+        )
+
+        reads = 0
+
+        def reordered(*args):
+            nonlocal reads
+            reads += 1
+            data, accounts = _read_config(*args)
+            if reads % 2 == 0:
+                data["arrs"].reverse()
+            return data, accounts
+
+        with patch("utils.chaptarr_downloads._read_config", side_effect=reordered):
+            self.assertEqual(self.connect("decypharr")["verification"], "passed")
+        rows = self.decy["arrs"]
+        self.assertCountEqual(
+            [row["name"] for row in rows],
+            ["books-other", "movies", "chaptarr", "chaptarr-ebooks"],
+        )
+        self.assertEqual(self.connect("decypharr")["execution"], "already_present")
+        self.assertEqual(self.calls.count(("POST", "/api/config")), 1)
+        ebook = next(row for row in rows if row["name"] == "chaptarr-ebooks")
+        ebook["token"] = "stale-fixture"
+        self.calls.clear()
+        self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        ebook["token"] = "book-fixture"
+        rows.append(dict(ebook))
+        self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+
+    def test_decypharr_callback_drift_before_save_does_not_replay_the_list(self):
+        from utils.chaptarr_downloads import _read_config
+
+        def concurrent(*args):
+            data, accounts = _read_config(*args)
+            self.decy["arrs"][0]["host"] = "changed"
+            return data, accounts
+
+        with patch("utils.chaptarr_downloads._read_config", side_effect=concurrent):
+            self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        self.assertNotIn(("POST", "/api/config"), self.calls)
+
+    def test_disabled_or_changed_callback_after_write_does_not_create_clients(self):
+        self.decy["arrs"].append(
+            {
+                "name": "chaptarr",
+                "host": "http://127.0.0.1:8789/chaptarr",
+                "token": "book-fixture",
+            }
+        )
+        original = self.request
+        for endpoint, change in (
+            ("/api/config", {"enabled": False}),
+            ("/api/v2/auth/login", {"token": "other-fixture"}),
+        ):
+
+            def altered(client, method, path, **kwargs):
+                result = original(client, method, path, **kwargs)
+                if method == "POST" and path == endpoint:
+                    self.decy["arrs"][-1].update(change)
+                return result
+
+            self.decy["arrs"] = self.decy["arrs"][:2]
+            with self.subTest(endpoint=endpoint):
+                # Bind the test transport as a real instance method, including changes during login.
+                with patch.object(ApiClient, "request", new=altered):
+                    self.assertEqual(
+                        self.connect("decypharr")["execution"], "waiting_input"
+                    )
+                self.assertFalse(self.saved)
+
     def test_decypharr_without_usenet_adds_only_torrent(self):
         self.decy["usenet"]["providers"] = []
         self.assertEqual(self.connect("decypharr")["verification"], "passed")
@@ -433,6 +521,73 @@ class BookSetupTests(unittest.TestCase):
         self.assertEqual(self.connect("altmount")["verification"], "passed")
         self.assertEqual(self.calls.count(("PATCH", "/api/config/sabnzbd")), 1)
 
+    def test_native_settings_contention_and_key_readiness_defer_without_writes(self):
+        from utils.infinidysk_migration_admission import INFINIDYSK_NATIVE_SETTINGS_LOCK
+        from utils.infinidysk_v2_arr_clients import ArrClientReconciliationError
+
+        self.cfg["infinidysk"]["runtime_generation"] = "2"
+        with INFINIDYSK_NATIVE_SETTINGS_LOCK:
+            for kind in ("book_roots", "provider.infinidysk"):
+                self.book.update(core_service="infinidysk")
+                actions, payload = self.plan(core_service="infinidysk")
+                outcome = self.runtime.apply(actions[kind], payload)
+                self.assertEqual(outcome["execution"], "waiting_dependency")
+                self.assertTrue(outcome["retryable"])
+        self.assertFalse(self.calls)
+        for code, retry in (
+            ("native_key_unavailable", True),
+            ("category_unverified", True),
+            ("category_locked", False),
+        ):
+            with (
+                self.subTest(code=code),
+                patch(
+                    "utils.infinidysk_v2_arr_clients._effective_native_key",
+                    side_effect=ArrClientReconciliationError(code),
+                ),
+            ):
+                outcome = self.connect("infinidysk")
+                self.assertEqual(outcome["retryable"], retry)
+                self.assertEqual(
+                    outcome["execution"],
+                    "waiting_dependency" if retry else "waiting_input",
+                )
+        self.assertFalse(self.saved)
+
+    def test_native_key_transport_not_ready_does_not_expose_private_details(self):
+        self.cfg["infinidysk"]["runtime_generation"] = "2"
+        with patch(
+            "utils.infinidysk_v2_runtime.native_api_request",
+            side_effect=ValueError("transport-fixture"),
+        ):
+            outcome = self.connect("infinidysk")
+        self.assertEqual(outcome["execution"], "waiting_dependency")
+        self.assertTrue(outcome["retryable"])
+        self.assertFalse(self.saved)
+
+    def test_file_backed_sab_uses_running_key_without_adopting_or_opening_a_file(self):
+        cfg = self.cfg["infinidysk"]
+        cfg.update(
+            runtime_generation="2",
+            env={"INFINIDYSK__SAB__API_KEY_FILE": "/run/secrets/download"},
+        )
+        before = copy.deepcopy(cfg)
+        with (
+            patch(
+                "utils.infinidysk_v2_arr_clients._effective_native_key",
+                return_value="effective-fixture",
+            ),
+            patch("utils.infinidysk_v2_arr_sync._ensure_sab_category"),
+        ):
+            self.assertEqual(self.connect("infinidysk")["verification"], "passed")
+            self.assertEqual(before, cfg)
+            fields = {
+                field["name"]: field.get("value") for field in self.saved[0]["fields"]
+            }
+            self.assertEqual(fields["apiKey"], "effective-fixture")
+            cfg["env"]["INFINIDYSK__SAB__API_KEY"] = "effective-fixture"
+            self.assertEqual(self.connect("infinidysk")["execution"], "waiting_input")
+
     def test_native_infinidysk_uses_effective_key_and_revision_not_legacy(self):
         def native(_cfg, method, path, payload=None, **kwargs):
             if path.endswith("/keys/sab.api_key"):
@@ -454,10 +609,6 @@ class BookSetupTests(unittest.TestCase):
         cfg["env"]["INFINIDYSK__SAB__API_KEY"] = "native-fixture"
         with (
             patch("utils.infinidysk_v2_runtime.native_api_request", side_effect=native),
-            patch(
-                "utils.infinidysk_v2_arr_sync._admission_recovery_pending",
-                return_value=False,
-            ),
         ):
             self.assertEqual(self.connect("infinidysk")["verification"], "passed")
             self.assertEqual(self.native, ["movies", "chaptarr", "chaptarr-ebooks"])

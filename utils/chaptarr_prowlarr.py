@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import copy
+import os
+import re
+import secrets
 import threading
 from urllib.parse import urlsplit
 
@@ -67,7 +70,35 @@ def _snapshot(row, api_key):
     }
 
 
+def _persist(path, record):
+    # The private writer fsyncs the file and renames atomically. Flush the
+    # directory entry too: a lost response must still have a durable intent.
+    write_ownership(path, record)
+    fd = os.open(path.parent, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    if read_ownership(path) != record:
+        raise OSError("Could not verify Prowlarr ownership storage.")
+
+
 def _existing(client, url, key, record):
+    pending = record.get("pending") or {}
+    saved_id = record.get("id")
+    if record and (
+        not isinstance(pending, dict)
+        or (saved_id is not None and (type(saved_id) is not int or saved_id <= 0))
+        or (
+            saved_id is None
+            and not re.fullmatch(
+                re.escape(_NAME) + r" [0-9a-f]{10}", str(pending.get("name", ""))
+            )
+        )
+    ):
+        raise InputNeeded(
+            "Review the incomplete Chaptarr ownership record before retrying."
+        )
     matches = []
     for row in _list(_request(client, "GET", _ROUTE)):
         # Detect a manually named application even when its URL uses localhost
@@ -78,8 +109,9 @@ def _existing(client, url, key, record):
             if str(field.get("name") or "").lower() == "baseurl"
         ]
         if (
-            (record and row.get("id") == record["id"])
+            (saved_id is not None and row.get("id") == saved_id)
             or str(row.get("name") or "").lower() in {_NAME.lower(), "chaptarr"}
+            or str(row.get("name") or "").lower().startswith(_NAME.lower() + " ")
             or any(
                 endpoint.hostname in {"127.0.0.1", "localhost", "::1"}
                 and endpoint.port == urlsplit(url).port
@@ -87,19 +119,27 @@ def _existing(client, url, key, record):
             )
         ):
             matches.append(row)
-    if not matches and not record:
+    if not matches and (not record or (pending and saved_id is None)):
         return None
-    if (
-        len(matches) != 1
-        or not record
-        or type(matches[0].get("id")) is not int
-        or matches[0]["id"] != record["id"]
-        or fingerprint(_snapshot(matches[0], key)) != record["signature"]
-    ):
-        raise InputNeeded(
-            "The Chaptarr application in Prowlarr is user-managed, missing, ambiguous or changed. Review it in Prowlarr; no existing link was adopted."
-        )
-    return matches[0]
+    if len(matches) == 1 and record:
+        row = matches[0]
+        if type(row.get("id")) is int and row["id"] > 0:
+            signature = fingerprint(_snapshot(row, key))
+            if saved_id == row["id"] and signature == record.get("signature"):
+                return row
+            # An interrupted PUT must retain the exact saved ID. A POST
+            # whose response was lost can only match our per-attempt label
+            # *and* the complete expected projection, never the URL alone.
+            if (
+                pending
+                and saved_id in (None, row["id"])
+                and row.get("name") == pending["name"]
+                and signature == pending["signature"]
+            ):
+                return row
+    raise InputNeeded(
+        "The Chaptarr application in Prowlarr is user-managed, missing, ambiguous or changed. Review it in Prowlarr; no existing link was adopted."
+    )
 
 
 def _test(client, row):
@@ -214,7 +254,10 @@ def _apply_selected(
             )
         desired = copy.deepcopy(schemas[0])
         desired.pop("id", None)
-        desired.update(name=_NAME, tags=[], syncLevel="addOnly")
+        name = (record.get("pending") or {}).get("name") or _NAME
+        if name == _NAME and operation in {"apply", "retry"}:
+            name += " " + secrets.token_hex(5)
+        desired.update(name=name, tags=[], syncLevel="addOnly")
         fields = _fields(desired)
         fields["baseUrl"]["value"] = target_url
         fields["prowlarrUrl"]["value"] = source_url
@@ -245,7 +288,7 @@ def _apply_selected(
         )
         return _outcome(
             "waiting_input" if changed else "already_present",
-            "The Chaptarr link was inspected without changing Prowlarr.",
+            "The Chaptarr link was inspected without changing Prowlarr. New application names include a short unique suffix.",
             evidence=proposal,
         )
     if changed:
@@ -265,6 +308,14 @@ def _apply_selected(
             )
         check()
         ledger = _ledger_path(ownership_directory, identity, write=True)
+        intent = {
+            "scope": scope,
+            "id": existing["id"] if existing else None,
+            "signature": fingerprint(before) if existing else None,
+            "pending": {"signature": fingerprint(after), "name": desired["name"]},
+        }
+        _persist(ledger, intent)
+        check()
         if existing:
             saved_id = existing["id"]
             _request(client, "PUT", f"{_ROUTE}/{saved_id}", body=desired)
@@ -275,14 +326,25 @@ def _apply_selected(
                 raise InputNeeded(
                     "Prowlarr did not return an application identity. Review the saved connection."
                 )
-        record = {"scope": scope, "id": saved_id, "signature": fingerprint(after)}
-        write_ownership(ledger, record)
-        existing = _existing(client, target_url, key, record)
+        expected = {"scope": scope, "id": saved_id, "signature": fingerprint(after)}
+        existing = _existing(client, target_url, key, expected)
     active = policy != "disabled"
     check()
     if active:
         _test(client, existing)
         check()
+    if record.get("pending") and operation not in {"apply", "retry"}:
+        return _outcome(
+            "waiting_input",
+            "The last Prowlarr write was interrupted. Retry to confirm the saved connection and finish recording ownership.",
+        )
+    if operation in {"apply", "retry"} and (changed or record.get("pending")):
+        # Finalization is retriable even when the prior API response or the
+        # final ledger write failed. Inspection never promotes a pending link.
+        _persist(
+            ledger,
+            {"scope": scope, "id": existing["id"], "signature": fingerprint(after)},
+        )
     return _outcome(
         "applied" if changed else "already_present",
         (

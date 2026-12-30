@@ -478,12 +478,29 @@ def _matches(rows, endpoint, mappings, token):
         and all(
             any(
                 isinstance(item, dict)
-                and all(item.get(k) == v for k, v in mapping.items())
+                and all(
+                    type(item.get(k)) is type(v) and item[k] == v
+                    for k, v in mapping.items()
+                )
                 for item in saved
             )
             for mapping in mappings
         )
     )
+
+
+def _saved_binding(row):
+    # Keep all native policy and credential fields, but compare the effective
+    # mappings, not their redundant serialized display or API ordering.
+    fields = _fields(row)
+    fields.pop("libraryMappingsJson")
+    return {
+        **row,
+        "fields": fields,
+        "audioBookShelfLibraryMappings": sorted(
+            row["audioBookShelfLibraryMappings"], key=lambda item: item["mediaType"]
+        ),
+    }
 
 
 def _connector(client, endpoint, token, mappings):
@@ -566,6 +583,23 @@ def reconcile_audiobookshelf(
             "useSsl": False,
             "urlBase": "/audiobookshelf",
         }
+
+        def revalidate():
+            # A native test or save can outlive a concurrent root or library
+            # edit. Read both endpoints again before accepting its result.
+            check()
+            latest = _notifications(client)
+            if (
+                _roots(client, requested) != roots
+                or _library_mappings(abs_client, requested, roots) != mappings
+                or not all(_storage(path, managed, config) for path in requested)
+            ):
+                raise InputNeeded(
+                    "Book roots or Audiobookshelf folders changed. Recheck the selected mappings."
+                )
+            check()
+            return latest
+
         rows = _notifications(client)
         if rows:
             if not _matches(rows, endpoint, mappings, token):
@@ -573,13 +607,8 @@ def reconcile_audiobookshelf(
                     "An existing or ambiguous Audiobookshelf notification was preserved. "
                     "Review its endpoint, import trigger and mappings in Chaptarr."
                 )
-            if _fields(rows[0])["apiKey"].get("value") == "********":
-                if read_only:
-                    return _state(
-                        "already_present",
-                        "Mappings match. Apply to test the saved Audiobookshelf credential.",
-                        verification="not_checked",
-                    )
+            masked = _fields(rows[0])["apiKey"].get("value") == "********"
+            if masked and not read_only:
                 check()
                 if not native_test_passed(
                     _post(client, "/notification/test", rows[0]), rows[0]
@@ -587,11 +616,19 @@ def reconcile_audiobookshelf(
                     raise InputNeeded(
                         "The saved Audiobookshelf notification did not pass its native test."
                     )
-                check()
-                if _notifications(client) != rows:
-                    raise InputNeeded(
-                        "The saved notification changed during its connection test."
-                    )
+            latest = revalidate()
+            if not _matches(latest, endpoint, mappings, token) or _saved_binding(
+                latest[0]
+            ) != _saved_binding(rows[0]):
+                raise InputNeeded(
+                    "The saved notification changed. Recheck its settings."
+                )
+            if masked and read_only:
+                return _state(
+                    "already_present",
+                    "Mappings match. Apply to test the saved Audiobookshelf credential.",
+                    verification="not_checked",
+                )
         else:
             body = _connector(client, endpoint, token, mappings)
             if read_only:
@@ -605,17 +642,17 @@ def reconcile_audiobookshelf(
                 raise InputNeeded(
                     "The native Audiobookshelf notification test did not pass."
                 )
-            if (
-                _notifications(client)
-                or _roots(client, requested) != roots
-                or _library_mappings(abs_client, requested, roots) != mappings
-            ):
+            if revalidate():
                 raise InputNeeded(
                     "The native configuration changed. Recheck before applying."
                 )
-            check()
-            _post(client, "/notification", body)
-            if not _matches(_notifications(client), endpoint, mappings, token):
+            saved = _post(client, "/notification", body)
+            latest = revalidate()
+            if not _matches(latest, endpoint, mappings, token) or (
+                isinstance(saved, dict)
+                and "id" in saved
+                and (not _positive(saved["id"]) or latest[0]["id"] != saved["id"])
+            ):
                 return _state(
                     "failed",
                     "Chaptarr did not retain the expected Audiobookshelf mappings. Review Connect settings.",

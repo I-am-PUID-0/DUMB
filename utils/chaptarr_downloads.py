@@ -21,7 +21,12 @@ from utils.arrangement_external_provider import (
 )
 from utils.arrangement_http import ApiClient
 from utils.arrangement_providers import _client, _read_config, _request as _settings
-from utils.chaptarr_connections import categories, native_test_passed, selected_core
+from utils.chaptarr_connections import (
+    ChaptarrNotReady,
+    categories,
+    native_test_passed,
+    selected_core,
+)
 
 _ROUTE = "/downloadclient"
 _QBIT = "QBittorrent"
@@ -141,8 +146,22 @@ def _append_categories(current, names):
     return result
 
 
+def _callbacks(document):
+    # Decypharr serializes a name-keyed map. Its GET order is not stable.
+    indexed = {}
+    for row in _list(document.get("arrs", [])):
+        name = row.get("name")
+        if not isinstance(name, str) or not name.strip() or name.casefold() in indexed:
+            raise InputNeeded(
+                "Review missing or duplicate Decypharr callback names before setup."
+            )
+        indexed[name.casefold()] = row
+    return indexed
+
+
 def _register_decypharr(client, cfg, document, names, url, key, base, check):
-    rows = _list(document.get("arrs", []))
+    callbacks = _callbacks(document)
+    rows = list(callbacks.values())
     current = document.get("categories", [])
     updated = _append_categories(current, names)
 
@@ -155,20 +174,47 @@ def _register_decypharr(client, cfg, document, names, url, key, base, check):
             and host.port == urlsplit(url).port
         )
 
-    matches = [row for row in rows if overlaps(row)]
-    desired = {"name": names[0], "host": url, "token": key}
-    if matches and (
-        len(matches) != 1
-        or matches[0].get("enabled") is False
-        or any(matches[0].get(k) != v for k, v in desired.items())
-    ):
-        raise InputNeeded(
-            "An existing Decypharr book registration needs review. It was not changed."
-        )
+    # qBittorrent login can persist another callback for the ebook category.
+    # Accept either or both only when each is the exact intended binding.
+    desired = {
+        name.casefold(): {"name": name, "host": url, "token": key} for name in names
+    }
+
+    def verify_routes(indexed):
+        if any(
+            label not in desired
+            or row.get("enabled") is False
+            or any(row.get(k) != v for k, v in desired[label].items())
+            for label, row in indexed.items()
+            if overlaps(row)
+        ):
+            raise InputNeeded(
+                "An existing Decypharr book registration needs review. It was not replaced."
+            )
+
+    def read_back():
+        saved, _ = _read_config(client, "decypharr", cfg)
+        persisted = _callbacks(saved)
+        verify_routes(persisted)
+        if (
+            saved.get("categories", []) != updated
+            or not desired.keys() <= persisted.keys()
+            or any(
+                persisted.get(label, {}).get(k) != v
+                for label, row in callbacks.items()
+                for k, v in row.items()
+            )
+        ):
+            raise InputNeeded(
+                "Verify Decypharr's book callbacks and categories before retrying."
+            )
+
+    verify_routes(callbacks)
     changes = {}
     if updated != current:
         changes["categories"] = updated
-    if not matches:
+    missing = [row for label, row in desired.items() if label not in callbacks]
+    if missing:
         if any(
             not row.get("token") or re.fullmatch(r"[*•]+", str(row["token"]))
             for row in rows
@@ -176,26 +222,17 @@ def _register_decypharr(client, cfg, document, names, url, key, base, check):
             raise InputNeeded(
                 "Decypharr returned hidden callback credentials. Preserve its registrations and add the Chaptarr callback manually."
             )
-        changes["arrs"] = [*rows, desired]
+        changes["arrs"] = [*rows, *missing]
     if changes:
         check()
         latest, _ = _read_config(client, "decypharr", cfg)
-        if any(
-            latest.get(k, []) != document.get(k, []) for k in ("categories", "arrs")
-        ):
+        if latest.get("categories", []) != current or _callbacks(latest) != callbacks:
             raise InputNeeded(
                 "Decypharr routing changed. Recheck before adding book categories."
             )
         check()
         _settings(client, "POST", "/api/config", json=changes)
-        saved, _ = _read_config(client, "decypharr", cfg)
-        if saved.get("categories", []) != updated or not any(
-            all(row.get(k) == v for k, v in desired.items())
-            for row in _list(saved.get("arrs"))
-        ):
-            raise InputNeeded(
-                "Verify Decypharr's book callback and categories before retrying."
-            )
+        read_back()
     protocol = ApiClient(f"http://127.0.0.1:{cfg['port']}{base}", managed=True)
     route = "/api/v2/torrents/categories"
     for name in names:
@@ -214,6 +251,8 @@ def _register_decypharr(client, cfg, document, names, url, key, base, check):
             ).raise_for_status()
             if name not in _settings(protocol, "GET", route):
                 raise InputNeeded("Check the active Decypharr torrent categories.")
+    # Login can refresh the native registrations. Recheck both bindings.
+    read_back()
 
 
 def _altmount(client, cfg, document, names, check):
@@ -268,17 +307,31 @@ def _legacy_categories(client, names, check):
 
 
 def _native_key(config, cfg):
-    from utils.infinidysk_v2_arr_clients import _effective_native_key
+    from utils.infinidysk_v2_arr_clients import (
+        _effective_native_key,
+        ArrClientReconciliationError,
+    )
     from utils.infinidysk_v2_arr_sync import _admission_recovery_pending
-    from utils.infinidysk_v2_sab import configured_sab_key
+    from utils.infinidysk_v2_sab import _managed_environment
 
     if _admission_recovery_pending():
         raise InputNeeded("Complete InfiniDysk recovery before connecting Chaptarr.")
-    token = _effective_native_key(cfg, config.get("data_root") or "/data")
-    if not token or token != configured_sab_key(cfg):
-        raise InputNeeded(
-            "Verify the running InfiniDysk 2 SAB key in the native setup wizard first."
-        )
+    try:
+        token = _effective_native_key(cfg, config.get("data_root") or "/data")
+    except ArrClientReconciliationError:
+        raise
+    except (OSError, ValueError):
+        # The native transport wraps an unavailable listener in ValueError.
+        # A conflicting configured credential below is not a transient error.
+        raise ChaptarrNotReady(
+            "Waiting for the native InfiniDysk settings API."
+        ) from None
+    if not token:
+        raise ChaptarrNotReady("Waiting for the native InfiniDysk SAB key.")
+    # The authenticated running endpoint is authoritative for a file-backed
+    # key. Validate the same alias/inline conflicts as native key adoption,
+    # without reading the file or writing the generated environment.
+    _managed_environment(cfg, token)
     return token
 
 
