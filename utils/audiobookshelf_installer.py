@@ -31,6 +31,7 @@ from utils.install_cache import (
     _repair_cache_tree,
     install_cache_root,
     install_cache_enabled,
+    sha256_file,
 )
 from utils.runtime_install_state import RuntimeInstallStateError
 from utils.runtime_artifacts import (
@@ -612,12 +613,6 @@ def _safe_runtime_path(config: dict) -> Path:
                 "An existing Audiobookshelf runtime directory must be owned and "
                 "writable only by the DUMB controller."
             )
-        if any(runtime.iterdir()) and not _recognized_runtime(runtime):
-            raise AudiobookshelfInstallError(
-                "Audiobookshelf runtime_dir contains unrelated or unrecognized "
-                "data. Choose an empty controller-owned directory; existing "
-                "contents will not be replaced."
-            )
     runtime.parent.mkdir(parents=True, exist_ok=True)
     current = runtime.parent
     while True:
@@ -843,6 +838,40 @@ def _accepted_source(receipt):
         )
 
 
+def _overlay_remnant(target, previous):
+    """After interrupted overlay removal, every surviving entry must be original."""
+
+    def unreadable(error):
+        raise error
+
+    for current, dirs, files in os.walk(target, onerror=unreadable, followlinks=False):
+        for name in dirs + files:
+            path = Path(current) / name
+            original = previous / path.relative_to(target)
+            info, before = path.lstat(), original.lstat()
+            if info.st_uid != os.geteuid() or info.st_mode != before.st_mode:
+                return False
+            if stat.S_ISDIR(info.st_mode):
+                continue
+            if stat.S_ISLNK(info.st_mode):
+                if path.readlink() != original.readlink():
+                    return False
+            elif (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or info.st_size != before.st_size
+                or sha256_file(path) != sha256_file(original)
+            ):
+                return False
+    return True
+
+
+def _unknown_program(runtime):
+    return (
+        runtime.exists() and any(runtime.iterdir()) and not _recognized_runtime(runtime)
+    )
+
+
 def _recover_program_swap(runtime, receipt, cache):
     """Reconcile both sides of the rename/receipt boundary under the install lock."""
 
@@ -857,10 +886,62 @@ def _recover_program_swap(runtime, receipt, cache):
             and payload_digest(cache, root) == receipt["artifact_manifest_sha256"]
         )
 
+    def keep_active(phase, target, previous, candidate):
+        # Overlay replacement first copies the original tree, then deletes
+        # the live files individually. The marker may be one of the first
+        # to go. A verified backup alone must never authorize deleting an
+        # unrelated directory that has since appeared at the same path.
+        if _unknown_program(target) or (
+            phase == "replacing_overlay_target"
+            and candidate.exists()
+            and target.exists()
+        ):
+            if (
+                phase == "replacing_overlay_target"
+                and previous.exists()
+                and accepted(previous)
+                and _overlay_remnant(target, previous)
+            ):
+                return False
+            raise AudiobookshelfInstallError(
+                "Cannot verify the interrupted Audiobookshelf program. Preserve the install journal and both program directories."
+            )
+        if phase == "copying_previous":
+            return False
+        activated = phase == "activated" or (
+            phase == "activating" and not candidate.exists()
+        )
+        if not previous.exists() and not (activated and target.exists()):
+            return False
+        if target.exists() and accepted(target):
+            return True
+        # Once commit cleanup begins the previous tree may be incomplete.
+        if (
+            phase
+            in {
+                "activating",
+                "activated",
+                "rolling_back",
+                "rollback_failed",
+                "replacing_overlay_target",
+            }
+            and previous.exists()
+            and accepted(previous)
+        ):
+            return False
+        raise AudiobookshelfInstallError(
+            "No safe match for the accepted program. Preserve the install journal and both program directories for review."
+        )
+
     DirectoryReleaseTransaction.recover_incomplete(
-        str(runtime), accepted_program=accepted
+        str(runtime), keep_active=keep_active
     )
-    return accepted
+    if _unknown_program(runtime):
+        raise AudiobookshelfInstallError(
+            "Audiobookshelf runtime_dir contains unrelated or unrecognized "
+            "data. Choose an empty controller-owned directory; existing contents will not be replaced."
+        )
+    return keep_active
 
 
 def _runtime_result(metadata, runtime, selector, status):
@@ -1079,7 +1160,6 @@ def install_audiobookshelf_runtime(
             "ROUTER_BASE_PATH": AUDIOBOOKSHELF_ROUTER_BASE,
         }
     )
-    _check_node(env)
     if platform.system() != "Linux" or platform.machine().lower() not in {
         "x86_64",
         "amd64",
@@ -1101,7 +1181,8 @@ def install_audiobookshelf_runtime(
         receipt = state.read(_SERVICE, runtime)
         _accepted_source(receipt)
         cache = cache or InstallCache(root=install_cache_root())
-        accepted_program = _recover_program_swap(runtime, receipt, cache)
+        keep_active = _recover_program_swap(runtime, receipt, cache)
+        _check_node(env)
         current_major = _installed_major(config, runtime, receipt, selector)
         compatibility = compatibility or audiobookshelf_compatibility()
         if not force:
@@ -1139,7 +1220,7 @@ def install_audiobookshelf_runtime(
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Audiobookshelf"
     )
-    candidate = Path(transaction.prepare(accepted_program=accepted_program))
+    candidate = Path(transaction.prepare(keep_active=keep_active))
     restored = False
     try:
         candidate.chmod(0o700)

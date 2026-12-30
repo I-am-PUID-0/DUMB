@@ -296,6 +296,116 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
         self.client.download_and_extract.assert_not_called()
         self.fixture.probe.assert_not_called()
 
+    def interrupt_overlay_removal(self):
+        accepted = self.accepted_two()
+        transaction = installer.DirectoryReleaseTransaction(
+            str(self.runtime), "Audiobookshelf"
+        )
+        transaction.prepare()
+        (transaction.candidate / "candidate.txt").write_text("not yet activated")
+
+        def partial_removal(target):
+            self.assertEqual(self.runtime, target)
+            (target / ".dumb-audiobookshelf.json").unlink()
+            shutil.rmtree(target / "client")
+            raise InterruptedSwap
+
+        # Exercise the real rollback copy and journal transition, without
+        # depending on whether the test filesystem itself raises EXDEV.
+        with patch(
+            "utils.transactional_install._guarded_rmtree", side_effect=partial_removal
+        ):
+            with self.assertRaises(InterruptedSwap):
+                transaction._activate_overlay_fallback()
+        self.assertEqual(
+            "replacing_overlay_target",
+            json.loads(transaction.journal.read_bytes())["state"],
+        )
+        self.assertFalse(installer.audiobookshelf_runtime_owned(self.runtime))
+        self.assertEqual(
+            accepted["artifact_manifest_sha256"],
+            installer.payload_digest(self.fixture.cache, transaction.previous),
+        )
+        self.fixture.offline()
+        self.client.download_and_extract.reset_mock()
+        self.fixture.probe.reset_mock()
+        return transaction, accepted
+
+    def assert_overlay_restored(self, operation):
+        transaction, accepted = self.interrupt_overlay_removal()
+        self.assertEqual("2.37.1", operation()["version"])
+        self.assert_recovered(accepted, transaction.journal, transaction.previous)
+        self.assertFalse(transaction.candidate.exists())
+        self.client.download_and_extract.assert_not_called()
+        self.fixture.probe.assert_not_called()
+
+    def test_markerless_overlay_subset_restores_before_remember(self):
+        self.assert_overlay_restored(self.fixture.remember)
+
+    def test_markerless_overlay_subset_restores_before_install(self):
+        self.assert_overlay_restored(self.fixture.install)
+
+    def assert_overlay_held(self, transaction):
+        def evidence():
+            return {
+                path: self.fixture.file_snapshot(path)
+                for root in (
+                    self.runtime,
+                    transaction.previous,
+                    transaction.candidate,
+                    transaction.journal.parent,
+                )
+                for path in root.rglob("*")
+                if path.is_file()
+            }
+
+        before, receipt = evidence(), self.fixture.receipt()
+        for operation in (self.fixture.remember, self.fixture.install):
+            with self.assertRaises(installer.AudiobookshelfInstallError):
+                operation()
+            self.assertEqual(before, evidence())
+            self.assertEqual(receipt, self.fixture.receipt())
+            self.fixture.assert_application_data_unchanged()
+        self.client.download_and_extract.assert_not_called()
+        self.fixture.probe.assert_not_called()
+
+    def test_markerless_overlay_must_not_discard_a_changed_file(self):
+        transaction, _ = self.interrupt_overlay_removal()
+        (self.runtime / "dist-server/index.js").write_text("operator change")
+        self.assert_overlay_held(transaction)
+
+    def test_markerless_overlay_must_not_discard_an_unrelated_file(self):
+        transaction, _ = self.interrupt_overlay_removal()
+        (self.runtime / "dist-server/unrelated.txt").write_text("preserve me")
+        self.assert_overlay_held(transaction)
+
+    def test_markerless_overlay_requires_a_matching_journal(self):
+        transaction, _ = self.interrupt_overlay_removal()
+        transaction.journal.unlink()
+        self.assert_overlay_held(transaction)
+
+    def test_markerless_overlay_refuses_an_ordinary_activation_journal(self):
+        transaction, _ = self.interrupt_overlay_removal()
+        transaction._write_journal("activating")
+        self.assert_overlay_held(transaction)
+
+    def test_markerless_overlay_requires_an_accepted_receipt(self):
+        transaction, _ = self.interrupt_overlay_removal()
+        self.fixture.forget_authority()
+        self.assert_overlay_held(transaction)
+
+    def test_markerless_overlay_requires_the_exact_accepted_payload(self):
+        transaction, accepted = self.interrupt_overlay_removal()
+        self.fixture.state.write(
+            "audiobookshelf",
+            self.runtime,
+            selector=accepted["selector"],
+            identity=accepted["identity"],
+            compatibility=accepted["compatibility"],
+            artifact_manifest_sha256="0" * 64,
+        )
+        self.assert_overlay_held(transaction)
+
     def test_unmatched_previous_payload_blocks_both_paths_without_discarding_evidence(
         self,
     ):
