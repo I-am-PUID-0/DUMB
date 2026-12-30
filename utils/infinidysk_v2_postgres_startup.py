@@ -1,6 +1,5 @@
 """Bring up only the recorded provider and delivery chain before consumers."""
 
-from configparser import ConfigParser
 from contextlib import closing
 import os
 from pathlib import Path
@@ -20,6 +19,7 @@ from utils.infinidysk_v2_postgres_recovery import (
     saved_selection,
     verify_switch,
 )
+from utils.infinidysk_v2_rclone import prepared_rclone_launch
 from utils.infinidysk_v2_runtime import (
     _directory,
     ensure_active_v2_runtime,
@@ -140,28 +140,11 @@ def _delivery_owner(manager, service, job):
         }
         if _fingerprint(restored) == expected:
             instance.update(restored)
-    if (
-        _fingerprint(instance) != expected
-        or not instance.get("command")
-        or not validate_native_mount_target(owner["path"])[0]
-    ):
+    if _fingerprint(instance) != expected or not instance.get("command"):
         raise ValueError(REVIEW)
-    # A saved command and a correctly named mount do not prove that the
-    # referenced remote still points at the selected native WebDAV endpoint.
-    remote = ConfigParser(interpolation=None)
-    path = Path(instance["config_file"])
-    if not path.is_file() or path.is_symlink():
-        raise ValueError(REVIEW)
-    with path.open(encoding="utf-8") as source:
-        remote.read_file(source)
-    section = remote[instance["mount_name"]]
-    port = int(service.get("frontend_port") or 3000)
-    if (
-        section.get("type") != "webdav"
-        or section.get("url") != f"http://127.0.0.1:{port}/"
-        or f"--config={path}" not in instance["command"]
-    ):
-        raise ValueError(REVIEW)
+    # Use the launcher's exact checks for owner, mount, command, credentials
+    # and both supported WebDAV ports. Its overrides are child-only.
+    prepared_rclone_launch(manager._config(), name, instance, instance["command"])
     return name, instance, Path(owner["path"])
 
 
@@ -190,7 +173,7 @@ def _recover(manager, job):
         derived = {**service, "command": [str(runtime_dir(service) / "infinidysk")]}
         if _fingerprint(derived) == job["service_fingerprint"]:
             service.update(derived)
-    saved_selection(manager, job)
+    saved_selection(manager, job, cold_start=True)
     owner = _delivery_owner(manager, service, job)
     started = set()
     if job.get("managed_postgres_fingerprint"):
@@ -211,7 +194,7 @@ def _recover(manager, job):
         _wait(handler, lambda: _managed_ready(manager, job, postgres))
     check_target(manager, job)
     _restore_runtime(handler, config, service)
-    saved_selection(manager, job)
+    saved_selection(manager, job, cold_start=True)
     _launch(handler, config, "infinidysk", service, started)
     _wait(
         handler,
@@ -237,7 +220,7 @@ def _recover(manager, job):
         for name in started
     ):
         raise ValueError(REVIEW)
-    verify_switch(manager, job, manager._native(timeout=2))
+    verify_switch(manager, job, manager._native(timeout=2), cold_start=True)
     return frozenset(started)
 
 
@@ -248,13 +231,13 @@ def resume_external_cutover(handler, config, *, manager=INFINIDYSK_V2_POSTGRES_M
         job = manager._job()
         if (
             not job
-            or job.get("status") not in ("syncing", "recovery_required")
-            or job.get("stage") != "syncing"
+            or job.get("status") not in ("copying", "syncing", "recovery_required")
+            or job.get("stage") not in ("copying", "verifying", "syncing")
         ):
             return frozenset()
-        if job["status"] == "syncing" and manager._boot().get("migration"):
+        if job["status"] in ("copying", "syncing") and manager._boot().get("migration"):
             return frozenset()  # Ordinary online transfer is still in progress.
-        if not candidate(job):
+        if not candidate(job, cold_start=True):
             raise ValueError(REVIEW)
         with admit_v2_job("postgres", existing=True):
             return _recover(manager, job)

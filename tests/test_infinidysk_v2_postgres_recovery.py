@@ -44,6 +44,7 @@ class ExternalSwitchTests(unittest.TestCase):
         self.retired = f.data / "infinidysk.sqlite.pre-postgres"
         self.boot = f.data / "database.toml"
         f.begin()
+        self.admitted = self.manager._job()
         f.view["migration"]["state"] = "syncing"
         self.assertTrue(self.manager.status()["actions"]["cutover"])
         self.receipt = self.manager._job()
@@ -223,19 +224,129 @@ class ExternalSwitchTests(unittest.TestCase):
         self.assertEqual(set(), self.boot_controller())
         self.assertEqual(2, len(self.launched))
 
+    def test_cold_boot_recovers_a_switch_before_the_next_status_poll(self):
+        for stage in ("copying", "verifying"):
+            for previous_read in (False, True):
+                with self.subTest(stage=stage, previous_read=previous_read):
+                    self.prepare_boot()
+                    job = copy.deepcopy(self.admitted)
+                    self.assertEqual(
+                        ("copying", "copying"), (job["status"], job["stage"])
+                    )
+                    if stage == "verifying":
+                        job["stage"] = stage
+                    self.manager.configure(
+                        process_handler=self.handler, config_manager=self.config
+                    )
+                    self.manager._save(job)
+                    if previous_read:
+                        # Earlier versions persist the disappeared-transfer
+                        # recovery reason but retain the last observed stage.
+                        self.assertEqual(
+                            "recovery_required", self.manager.status()["job"]["status"]
+                        )
+                        self.assertEqual(
+                            recovery._DISAPPEARED, self.manager._job()["message"]
+                        )
+                    self.assertEqual(
+                        {"PostgreSQL", "InfiniDysk"}, self.boot_controller()
+                    )
+                    self.assertEqual(["PostgreSQL", "InfiniDysk"], self.launched)
+                    self.assert_verified()
+                    self.assertFalse(self.boot_controller())
+                    self.assertEqual(2, len(self.launched))
+
+    def test_stale_copy_does_not_authorize_unconfirmed_or_unrelated_switches(self):
+        self.prepare_boot()
+        for changes in (
+            {"native_admission_attempted": False},
+            {"native_admission_confirmed": False},
+            {"native_transfer_mismatch": True},
+            {"cancel_requested": True},
+            {"rollback_requested": True},
+            {"native_started_ms": 1},
+            {"native_started_ms": 0},
+            {"protocol": True},
+            {"native": {"backend": "sqlite", "env_managed": None}},
+            {"native": {"backend": "sqlite", "env_managed": True}},
+            {"native": {}},
+            {"cleanup_required": True},
+            {"protection_token_private": "retained"},
+            {"status": "syncing"},
+            {"recovery_required": True},
+            {"source_sqlite_identity_private": {}},
+            {"target_url_private": "different"},
+            {
+                "status": "recovery_required",
+                "recovery_required": True,
+                "message": "other",
+            },
+            {
+                "status": "recovery_required",
+                "recovery_required": True,
+                "message": recovery._DISAPPEARED,
+                "native": {"backend": "sqlite"},
+            },
+        ):
+            with self.subTest(fields=list(changes)):
+                job = {
+                    **self.receipt,
+                    "status": "copying",
+                    "stage": "copying",
+                    "native": {"backend": "sqlite", "env_managed": False},
+                    "recovery_required": False,
+                    **changes,
+                }
+                self.manager._save(job)
+                with self.assertRaises(ValueError):
+                    self.boot_controller()
+                self.assertEqual(job, self.manager._job())
+                self.assertFalse(self.launched)
+        self.assert_preserved()
+
+    def test_active_copy_stays_on_the_native_resume_path(self):
+        self.prepare_boot()
+        self.receipt = {**self.admitted, "stage": "verifying"}
+        self.manager._save(self.receipt)
+        self.boot.write_text('[migration]\nstate = "copying"\n')
+        self.assertFalse(self.boot_controller())
+        self.assertEqual(self.receipt, self.manager._job())
+        self.assertEqual([], self.launched)
+        self.assertTrue(self.manager.has_blocking_job())
+
+    def test_missing_copy_journal_is_not_completion_proof(self):
+        self.prepare_boot()
+        self.receipt.update(
+            status="copying",
+            stage="copying",
+            recovery_required=False,
+            native={"backend": "sqlite", "env_managed": False},
+        )
+        self.manager._save(self.receipt)
+        self.retired.rename(self.source)
+        self.boot.unlink()
+        with self.assertRaises((OSError, ValueError)):
+            self.boot_controller()
+        self.assertFalse(self.launched)
+        self.assertTrue(self.manager.has_blocking_job())
+        self.assertEqual(self.receipt, self.manager._job())
+        self.assertTrue(self.source.exists())
+
     def test_rclone_boot_excludes_unrelated_instances(self):
         self.prepare_boot()
         mount = self.f.root / "mount"
         self.service.update(mount_backend="rclone", mount_path=str(mount))
         remote = self.f.root / "rclone.conf"
-        remote.write_text("[mount]\ntype = webdav\nurl = http://127.0.0.1:9999/\n")
+        remote.write_text(
+            "[mount]\ntype = webdav\nurl = http://127.0.0.1:9999/\nuser = fixture\npass = fixture-obscured\n"
+        )
         instance = dict(
             enabled=True,
             key_type="infinidysk",
             process_name="selected",
             mount_dir=str(self.f.root),
             mount_name="mount",
-            command=["rclone", "mount", f"--config={remote}"],
+            command=["rclone", "mount", "mount:", str(mount), "--config", str(remote)],
             config_file=str(remote),
         )
         self.config.config["rclone"] = {
@@ -261,8 +372,16 @@ class ExternalSwitchTests(unittest.TestCase):
             self.boot_controller()
         self.assertEqual([], self.launched)
         remote.write_text("[mount]\ntype = webdav\nurl = http://127.0.0.1:3000/\n")
+        with self.assertRaises(ValueError):
+            self.boot_controller()
+        self.assertFalse(self.launched)
+        remote.write_text(
+            "[mount]\ntype = webdav\nurl = http://127.0.0.1:8080/\nuser = fixture\npass = fixture-obscured\n"
+        )
+        saved_remote = remote.read_bytes()
         self.boot_controller()
         self.assertEqual(["PostgreSQL", "InfiniDysk", "selected"], self.launched)
+        self.assertEqual(remote.read_bytes(), saved_remote)
         self.assert_verified()
 
     def test_wrong_cluster_blocks_native_launch_and_leaves_evidence(self):
