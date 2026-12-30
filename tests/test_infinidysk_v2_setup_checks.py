@@ -268,6 +268,58 @@ class SetupChecksTests(unittest.TestCase):
         self.assertEqual(self.check()["fuse_tuning"], "restart_required")
         self.assertFalse(self.writes)
 
+    def test_setup_admission_and_lock_are_released_on_error_and_contention(self):
+        from contextlib import nullcontext
+        from utils import infinidysk_migration_admission as admission
+        import threading
+
+        lock = threading.Lock()
+        with (
+            patch.object(
+                admission, "admit_v2_job", side_effect=lambda kind: nullcontext()
+            ) as admit,
+            patch.object(admission, "INFINIDYSK_NATIVE_SETTINGS_LOCK", lock),
+        ):
+            with lock, self.assertRaises(checks.SetupCheckError):
+                checks.setup_checks(self.handler, self.manager)
+            self.api.assert_not_called()
+            self.api.side_effect = OSError("private fixture")
+            with self.assertRaises(checks.SetupCheckError) as error:
+                checks.setup_checks(self.handler, self.manager)
+            self.assertNotIn("private fixture", str(error.exception))
+            self.assertFalse(lock.locked())
+            self.api.side_effect = self.respond
+            self.assertEqual(
+                checks.setup_checks(self.handler, self.manager)["rclone_refresh"],
+                "available",
+            )
+            self.assertFalse(lock.locked())
+            self.assertEqual(admit.call_count, 3)
+            admit.assert_called_with("major")
+
+    def test_file_logger_only_removes_exact_log_flags_for_normal_and_prepared_argv(
+        self,
+    ):
+        saved = self.instance["command"]
+        self.instance["log_file"] = "fixture.log"
+        for option in (["--log-file", "mount.log"], ["--log-file=mount.log"]):
+            with self.subTest(option=option):
+                self.instance["command"] = [*saved, *option]
+                self.owner.args = saved
+                self.assertEqual(self.check()["rclone_refresh"], "available")
+                with patch(
+                    "utils.infinidysk_v2_rclone.prepared_rclone_command",
+                    return_value=[*saved, *option, "--links"],
+                ):
+                    self.owner.args = [*saved, "--links"]
+                    self.assertEqual(self.check()["rclone_refresh"], "available")
+                    self.owner.args = [*saved, "--links", "--unexpected"]
+                    self.assertEqual(self.check()["rclone_refresh"], "unverified")
+                with patch.dict(self.instance, log_file=""):
+                    self.owner.args = saved
+                    self.assertEqual(self.check()["rclone_refresh"], "unverified")
+        self.assertFalse(self.writes)
+
     def test_readback_rejects_owner_replacement_without_repeating_write(self):
         preview = self.check()
 

@@ -98,10 +98,17 @@ def _managed_endpoint(handler, service, instances):
         return None
     port = int(args[index].split(":")[1])
     process, started = _listener(handler, owner["process_name"], port, loopback=True)
-    if process.args != args:
+    from utils.rclone_command import without_log_file
+
+    def matches(command):
+        return process.args == command or (
+            bool(instance.get("log_file")) and process.args == without_log_file(command)
+        )
+
+    if not matches(args):
         from utils.infinidysk_v2_rclone import prepared_rclone_command
 
-        if process.args != prepared_rclone_command(service, instance):
+        if not matches(prepared_rclone_command(service, instance)):
             return None
     return "http://" + args[index], (
         owner["instance"],

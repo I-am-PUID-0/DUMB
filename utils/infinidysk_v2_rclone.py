@@ -136,9 +136,16 @@ def prepared_rclone_launch(manager, instance_name, instance, command):
     service = manager.get("infinidysk") or {}
     if not is_v2(service) or not associated_rclone(instance):
         return command, instance
+    from utils.infinidysk_migration_admission import owns_major_migration
+
     instances = (manager.get("rclone") or {}).get("instances", {})
+    # A guarded conversion preserves the v1 enabled flag but still starts
+    # the reviewed provider and mount to verify delivery before consumers.
     if (
-        service.get("enabled") is not True
+        not (
+            service.get("enabled") is True
+            or (service.get("enabled") is False and owns_major_migration())
+        )
         or instances.get(instance_name) != instance
         or command != instance.get("command")
         or not validate_rclone_topology(service, instances)[0]

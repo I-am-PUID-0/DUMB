@@ -1842,19 +1842,9 @@ class ProcessHandler:
                     and key == "rclone"
                     and isinstance(command, list)
                 ):
-                    filtered_command = []
-                    skip_next = False
-                    for part in command:
-                        if skip_next:
-                            skip_next = False
-                            continue
-                        if part == "--log-file":
-                            skip_next = True
-                            continue
-                        if part.startswith("--log-file="):
-                            continue
-                        filtered_command.append(part)
-                    command = filtered_command
+                    from utils.rclone_command import without_log_file
+
+                    command = without_log_file(command)
             if not enable_subprocess_logging:
                 stdout_target = subprocess.DEVNULL
                 stderr_target = subprocess.DEVNULL

@@ -183,6 +183,33 @@ class PreparedRcloneTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify({})
 
+    def test_only_major_owner_can_check_delivery_with_disabled_source(self):
+        from utils.infinidysk_migration_admission import v2_migration_owner
+
+        self.service["enabled"] = False
+        before = copy.deepcopy(self.config)
+        with self.assertRaises(ValueError):
+            self.launch()
+        with v2_migration_owner("postgres"), self.assertRaises(ValueError):
+            self.launch()
+        with v2_migration_owner("major"):
+            command, waits = self.launch()
+            self.assertIn("--dir-cache-time=20s", command)
+            self.assertEqual(
+                waits["wait_for_url"], [{"url": "http://127.0.0.1:3333/healthz"}]
+            )
+            native.verify_prepared_rclone(
+                self.config, "owner", self.instance, command, waits, {}
+            )
+            with (
+                patch.dict(self.instance, enabled=False),
+                self.assertRaises(ValueError),
+            ):
+                self.launch()
+        self.assertEqual(before, self.config)
+        with self.assertRaises(ValueError):
+            self.launch()
+
     def test_legacy_and_unrelated_mounts_are_untouched(self):
         self.service["runtime_generation"] = "1"
         self.assertEqual(self.launch(), (self.instance["command"], self.instance))
