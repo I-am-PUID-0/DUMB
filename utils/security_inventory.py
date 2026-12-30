@@ -12,7 +12,7 @@ from collections import defaultdict
 from itertools import islice
 from pathlib import Path
 
-from utils import security_dns, security_healthcheck
+from utils import security_dns, security_healthcheck, security_local
 from utils.security_listeners import (
     probe_listeners,
     silo_compatibility,
@@ -335,6 +335,29 @@ class Inventory:
             return "LXC guest", "guest"
         return "Unrecognized", "unrecognized"
 
+    def _launch_origin(self, pid):
+        """Describe visible ancestry, not the actor, authorization or command."""
+        cursor = pid
+        for _ in range(8):
+            parent, ticks = self.stats[cursor]
+            if parent == 0:
+                if self.container and not self.lxc_guest and self.boot and ticks > 0:
+                    return "external_candidate"
+                break
+            if (
+                parent not in self.stats
+                or self.stats[parent][1] > ticks
+                or not self._current(parent)
+            ):
+                break
+            if parent == self.pid:
+                return "controller_child" if cursor == pid else "controller_descendant"
+            # Reparenting to init is not evidence of an external launch.
+            if parent in self.init_pids or parent in self.managed:
+                break
+            cursor = parent
+        return "unknown"
+
     def _process(self, pid):
         directory = self.proc / str(pid)
         parent, ticks = self.stats[pid]
@@ -405,11 +428,16 @@ class Inventory:
                 "Controller storage diagnostic: active worker, identity and process generation matched."
             )
         elif ownership == "unrecognized":
-            if parent == self.pid:
+            origin = row["launch_origin"] = self._launch_origin(pid)
+            if origin == "controller_child":
                 if uid is None or gid is None or not path or deleted:
                     reason = "Controller child: identity or executable unavailable; diagnostic attribution could not be verified."
                 else:
                     reason = "Controller child: no verified service or active diagnostic match."
+            elif origin == "controller_descendant":
+                reason = "Controller descendant: no verified service or task match."
+            elif origin == "external_candidate":
+                reason = "Parent not visible at the Docker PID boundary. Possible external launch; no operator or task verified."
             elif not parent or parent not in self.stats:
                 reason = "Parent not visible. An external launch or maintenance task cannot be verified."
             else:
@@ -838,10 +866,12 @@ class Inventory:
         owners, children = self._listener_owners(sockets, verified)
         # A competing client or listener may be among the lost sockets.
         # Preserve the finding if attribution cannot exclude that ambiguity.
-        probes = (
+        probes, unpaired = (
             probe_listeners(sockets, children)
-            if self.complete and len(sockets) <= MAX_ROWS
-            else {}
+            if "infinidysk" in owners.values()
+            and self.complete
+            and len(sockets) <= MAX_ROWS
+            else ({}, set())
         )
         listeners = {
             (pid, proto, local)
@@ -912,6 +942,8 @@ class Inventory:
             )
             if "guest_process" in process:
                 row["guest_process"] = process["guest_process"]
+            if "launch_origin" in process:
+                row["launch_origin"] = process["launch_origin"]
             # Retention may only group routine records with affirmative
             # managed process evidence. Older rows never gain this marker.
             if process["ownership"] == "managed" and not process.get("rule"):
@@ -948,8 +980,13 @@ class Inventory:
                 elif owner == "silo":
                     if context := silo_compatibility(settings).get(port):
                         row["context"] = context
-                elif (pid, inode) in probes and port not in ports:
-                    row["context"] = probes[pid, inode]
+                elif owner == "infinidysk" and port not in ports:
+                    row.update(image_id=process["image_id"], group=process["group"])
+                    if (pid, inode) in probes:
+                        row["context"] = probes[pid, inode]
+                        row["ffprobe_match"] = "same_sample"
+                    elif (pid, inode) in unpaired:
+                        row["listener_unpaired"] = True
                 if process["ownership"] in {
                     "unrecognized",
                     "guest",
@@ -991,4 +1028,13 @@ class Inventory:
                     "Verify why an unrecognized process has this public peer.",
                 )
             results[key] = row
+        if (
+            not listeners_only
+            and self.complete
+            and self.container
+            and not self.lxc_guest
+            and self.boot
+            and len(sockets) <= MAX_ROWS
+        ):
+            security_local.mark_local_peers(self, results.values(), _ports)
         return list(results.values())

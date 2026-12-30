@@ -1,13 +1,12 @@
 """Keep burst detection generic; enrich only verified managed samples."""
 
 from collections import Counter, defaultdict
-import json
-import os
+import ipaddress
 from pathlib import Path
 import subprocess
-import sys
 
 from utils import security_sabnzbd
+from utils.security_pool import compare_answers, run_reader
 
 
 def _pool(config, owner):
@@ -30,30 +29,8 @@ def _pool(config, owner):
         data=service.get("v2_data_dir")
         or str(Path(config.get("data_root") or "/data") / "infinidysk-v2"),
     )
-    identity = {}
-    if os.geteuid() == 0:
-        identity = dict(user=uid, group=gid, extra_groups=[])
-    elif (os.geteuid(), os.getegid()) != (uid, gid) or os.getgroups():
-        # A non-root controller cannot call setgroups(), even to clear it.
-        raise PermissionError
-    # Do not hold the monitor lock or a DB transaction across native I/O.
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-I",
-            "-B",
-            "-S",
-            str(Path(__file__).with_name("security_provider_probe.py")),
-        ],
-        input=json.dumps(request).encode(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        env={},
-        **identity,
-        timeout=1.5,
-        check=True,
-    )
-    return json.loads(proc.stdout)
+    request["resolve"] = config.get("_security_provider_dns") is True
+    return run_reader(config, request)
 
 
 def _explain(config, rows, public, complete):
@@ -87,20 +64,23 @@ def _explain(config, rows, public, complete):
         or listener["endpoint"] not in {"0.0.0.0", "127.0.0.1"}
     ):
         raise ValueError
+    if not complete:
+        return False, "Incomplete socket sample; InfiniDysk pool not verified."
     pools = _pool(config, listener)
-    actual = Counter((r["endpoint"], r["port"]) for r in public)
-    expected = Counter()
-    capacity = 0
-    for ip, remote_port, limit, count in pools:
-        capacity += limit
-        if count:
-            expected[ip, remote_port] += count
-    reported = sum(expected.values())
+    actual = Counter(
+        (str(ipaddress.ip_address(r["endpoint"])), r["port"]) for r in public
+    )
+    capacity = sum(pool[2] for pool in pools)
+    reported = sum(pool[3] for pool in pools)
     context = f"InfiniDysk reports {reported} live provider connections, {capacity} configured limit."
     if len(public) > capacity:
         return False, context + " Observed socket count exceeds capacity."
-    if not complete:
-        return False, context + " Incomplete socket sample."
+    if any(isinstance(ip, list) for ip, _, _, _ in pools):
+        return False, context + " " + compare_answers(pools, actual, exact=True)
+    expected = Counter()
+    for ip, remote_port, _, count in pools:
+        if count:
+            expected[ip, remote_port] += count
     if any(ip is None for ip, _ in expected):
         return (
             False,

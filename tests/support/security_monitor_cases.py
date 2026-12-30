@@ -322,6 +322,104 @@ class MonitoringTests(unittest.TestCase):
             )
         self.assertFalse(self.create().policy.lxc_guest)
 
+    def test_provider_dns_only_by_current_explicit_network_consent(self):
+        for name in PRESETS:
+            self.assertFalse(parse_policy({"profile": name}).provider_dns)
+        for name in ("enhanced", "standard"):
+            self.assertTrue(
+                parse_policy({"profile": name, "provider_dns": True}).provider_dns
+            )
+        for name in ("disabled", "minimal", "custom"):
+            with self.assertRaises(ValueError):
+                parse_policy({"profile": name, "provider_dns": True})
+        with self.assertRaises(ValueError):
+            parse_policy({"profile": "standard", "provider_dns": 1})
+        self.configure(provider_dns=True)
+        self.assertTrue(self.create().policy.provider_dns)
+        self.scan()
+        with patch("utils.security_monitor.burst_events", return_value=[]) as explain:
+            self.scan()
+        self.assertTrue(explain.call_args.args[0]["_security_provider_dns"])
+        with self.monitor.store.transaction() as db:
+            saved = json.loads(
+                db.execute("SELECT value FROM metadata WHERE key='policy'").fetchone()[
+                    0
+                ]
+            )
+            self.assertNotIn("provider_dns", saved)
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='revision'", (str(uuid4()),)
+            )
+        self.assertFalse(self.create().policy.provider_dns)
+
+    def test_invalid_revisions_cannot_grant_optional_scope(self):
+        self.configure()
+        store = self.monitor.store
+        for revision in (None, "", "not-a-revision", "initial"):
+            with self.subTest(revision=revision):
+                with store.transaction(loading=True) as db:
+                    db.execute(
+                        "UPDATE metadata SET value=? WHERE key='revision'", (revision,)
+                    )
+                    db.execute(
+                        "DELETE FROM metadata WHERE key IN ('provider_dns_revision','lxc_guest_revision')"
+                    )
+                policy = self.create().policy
+                self.assertFalse(policy.provider_dns or policy.lxc_guest)
+                with store.transaction(loading=True) as db:
+                    db.executemany(
+                        "INSERT INTO metadata VALUES(?,?)",
+                        [
+                            (k, revision)
+                            for k in ("lxc_guest_revision", "provider_dns_revision")
+                        ],
+                    )
+                policy = self.create().policy
+                self.assertFalse(policy.provider_dns or policy.lxc_guest)
+
+    def test_revocation_between_two_readers_prevents_second_lookup(self):
+        from utils import security_pool
+
+        self.configure(provider_dns=True)
+        self.scan()
+
+        def check(config, *_):
+            config = {**config, "puid": 1000, "pgid": 1000}
+            with (
+                patch.object(security_pool, "os", Mock(geteuid=Mock(return_value=0))),
+                patch.object(
+                    security_pool.subprocess, "run", return_value=Mock(stdout=b"[]")
+                ) as reader,
+            ):
+                security_pool.run_reader(config, {"resolve": True})
+                self.configure(provider_dns=False)
+                with self.assertRaises(PermissionError):
+                    security_pool.run_reader(config, {"names": ["news.example"]})
+                reader.assert_called_once()
+            return []
+
+        with patch("utils.security_monitor.burst_events", side_effect=check) as run:
+            self.scan()
+        run.assert_called_once()
+
+    def test_policy_revocation_during_collection_prevents_provider_lookup(self):
+        self.configure(provider_dns=True)
+        self.scan()
+
+        def revoked(*args):
+            self.configure(provider_dns=False)
+            return {
+                "network": self.data["network"],
+                "coverage": {"network": "Available"},
+                "_complete": {"network": True},
+            }
+
+        self.collector.collect.side_effect = revoked
+        with patch("utils.security_monitor.burst_events") as explain:
+            self.scan()
+        explain.assert_not_called()
+        self.assertFalse(self.monitor.policy.provider_dns)
+
     def test_disabled_and_presets(self):
         self.scan()
         self.assertFalse(self.root.exists())
@@ -493,6 +591,140 @@ class MonitoringTests(unittest.TestCase):
             ]
 
         return stamp, register, managed, config
+
+    def probe_sample(self, paired, *, complete=True, duplicate=False, **changes):
+        listener = sample(
+            key="100:30:50:TCP:701",
+            direction="listener",
+            protocol="TCP",
+            state="LISTEN",
+            endpoint="127.0.0.1",
+            port=41000,
+            local_address="127.0.0.1",
+            local_port=41000,
+            pid=30,
+            start_ticks=50,
+            user=1001,
+            group=1001,
+            image_id="native",
+            managed_socket=True,
+            infinidysk_native=True,
+        )
+        if paired:
+            listener.update(ffprobe_match="same_sample", context="Direct probe")
+        else:
+            listener.update(
+                rule="unexpected-listener", severity="medium", listener_unpaired=True
+            )
+        listener.update(changes)
+        self.collector.collect.side_effect = lambda *_: {
+            "network": [listener, listener] if duplicate else [listener],
+            "_complete": {"network": complete},
+        }
+        self.scan()
+
+    def test_adjacent_probe_context_never_suppresses_or_changes_review(self):
+        self.configure(notify="medium", history_days=0)
+        m = self.monitor
+        stamp = int(time.time())
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.probe_sample(False)
+            [original] = m.overview()["findings"]
+            m.action("acknowledge", "operator", original["id"])
+            clock.return_value += 2
+            self.probe_sample(True)
+            [linked] = m.history(section="findings")["items"]
+            self.assertEqual(linked["ffprobe_match"], "next_sample")
+            self.assertEqual(linked["ffprobe_at"], stamp + 2)
+            self.assertEqual(linked["status"], "acknowledged")
+            for field in (
+                "id",
+                "key",
+                "rule",
+                "severity",
+                "count",
+                "first_seen",
+                "last_seen",
+            ):
+                self.assertEqual(linked[field], original[field])
+            m.action("resolve", "operator", linked["id"])
+            clock.return_value += 2
+            self.probe_sample(False)
+            [new] = m.overview()["findings"]
+            self.assertNotEqual(new["id"], original["id"])
+            self.assertEqual(new["ffprobe_match"], "previous_sample")
+            self.assertEqual(new["ffprobe_at"], stamp + 2)
+            self.assertEqual(new["rule"], "unexpected-listener")
+            self.assertEqual(new["status"], "open")
+            self.assertEqual(self.notify.call_count, 2)
+            self.assertNotIn("ffprobe_match", m.inventory["network"][0])
+
+    def test_probe_correlation_rejects_ambiguous_or_stale_identity(self):
+        self.configure()
+        stamp = int(time.time())
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            for variant in (
+                dict(key="100:30:50:TCP:702"),
+                dict(start_ticks=51),
+                dict(pid=31),
+                dict(port=41001, local_port=41001),
+                dict(user=1010),
+                dict(group=1030),
+                dict(image_id="other"),
+                dict(service="Other"),
+                dict(managed_socket=False),
+                dict(infinidysk_native=False),
+                dict(duplicate=True),
+                dict(complete=False),
+                dict(local_address="0.0.0.0", endpoint="0.0.0.0"),
+            ):
+                with self.subTest(variant=variant):
+                    self.probe_sample(False)
+                    clock.return_value += 2
+                    self.probe_sample(True, **variant)
+                    [item] = self.monitor.overview()["findings"]
+                    self.assertNotIn("ffprobe_match", item)
+                    clock.return_value += 2
+            self.probe_sample(False)
+            clock.return_value += 13
+            self.probe_sample(True)
+            self.assertNotIn("ffprobe_match", self.monitor.overview()["findings"][0])
+            self.monitor.samples["network"] = (
+                clock.return_value,
+                time.monotonic() - 1,
+                True,
+            )
+            clock.return_value += 2
+            self.probe_sample(False)
+            self.assertNotIn("ffprobe_match", self.monitor.overview()["findings"][0])
+
+    def test_probe_correlation_uses_only_committed_consecutive_samples(self):
+        self.configure()
+        m = self.monitor
+        stamp = int(time.time())
+        with patch("utils.security_monitor.time.time", return_value=stamp) as clock:
+            self.probe_sample(False)
+            clock.return_value += 2
+            with (
+                patch.object(m, "_expire", side_effect=sqlite3.OperationalError),
+                self.assertRaises(sqlite3.OperationalError),
+            ):
+                self.probe_sample(True)
+            self.assertNotIn("ffprobe_match", m.overview()["findings"][0])
+            self.assertTrue(m.inventory["network"][0]["listener_unpaired"])
+            self.probe_sample(True, complete=False)
+            clock.return_value += 2
+            self.probe_sample(False)
+            clock.return_value += 2
+            self.probe_sample(True, complete=False)
+            self.assertNotIn("ffprobe_match", m.overview()["findings"][0])
+            clock.return_value += 2
+            self.probe_sample(True)
+            m.configure(PRESETS["disabled"], "operator")
+            self.configure()
+            clock.return_value += 2
+            self.probe_sample(False)
+            self.assertNotIn("ffprobe_match", m.overview()["findings"][0])
 
     def test_registration_annotates_not_rewrites_or_clears_findings(self):
         self.configure(sensitivity="strict", notify="medium")
@@ -1076,6 +1308,67 @@ class MonitoringTests(unittest.TestCase):
             self.assertEqual(
                 m.overview()["findings"][0]["observation_state"], "unknown"
             )
+
+    def test_operational_conditions_follow_committed_network_samples_only(self):
+        from utils.security_socket_health import CLOSE_WAIT_SECONDS
+
+        self.configure(network_sec=10, notify="medium")
+        m = self.monitor
+        self.collector.collect.side_effect = None
+
+        def tick(at, complete=True):
+            self.collector.collect.return_value = {
+                "network": [
+                    sample(
+                        "1:20:30:TCP:40",
+                        start_ticks=30,
+                        pid=20,
+                        protocol="TCP",
+                        user=1000,
+                        local_address="127.0.0.1",
+                        local_port=21000,
+                        endpoint="192.0.2.10",
+                        port=443,
+                        state="CLOSE_WAIT",
+                    )
+                ],
+                "coverage": {"network": "Available"},
+                "_complete": {"network": complete},
+            }
+            with patch("time.monotonic", return_value=at):
+                self.scan()
+                return m.overview()["operational"]
+
+        self.assertEqual(tick(0)["state"], "warming_up")
+        for i in range(10, CLOSE_WAIT_SECONDS, 10):
+            self.assertEqual(tick(i)["items"], [])
+        with (
+            patch.object(m.store, "prune", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            tick(600)
+        self.assertFalse(m.socket_health.signals)
+        self.assertEqual(m.history(rule="socket-health")["total"], 0)
+        [hint] = tick(600)["items"]
+        self.assertEqual(
+            (hint["kind"], hint["seconds"], hint["count"]), ("close_wait", 600, 1)
+        )
+        self.assertNotIn("192.0.2.", repr(hint))
+        self.assertEqual(tick(610)["items"][0]["seconds"], 610)
+        history = m.history(section="network", rule="socket-health")
+        self.assertEqual(history["total"], 1)
+        self.assertEqual(history["items"][0]["severity"], "info")
+        self.assertFalse(m.overview()["findings"])
+        self.notify.assert_not_called()
+        with patch("time.monotonic", return_value=630):
+            self.assertEqual(m.overview()["operational"]["state"], "unavailable")
+        self.assertEqual(tick(630)["state"], "warming_up")
+        self.assertEqual(tick(640, False)["state"], "unavailable")
+        self.assertEqual(tick(650)["state"], "warming_up")
+        m.configure(PRESETS["disabled"], "operator")
+        self.assertEqual(
+            m.overview()["operational"], {"state": "unavailable", "items": []}
+        )
 
     def test_recovery_from_partial_network_is_not_a_burst_from_zero(self):
         self.configure(notify="medium")

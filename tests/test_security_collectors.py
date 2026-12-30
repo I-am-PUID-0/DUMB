@@ -313,7 +313,37 @@ class Processes(unittest.TestCase):
         inv.scan(False, {})
         self.assertEqual(inv.rows[3]["rule"], "unknown-process")
         self.assertIn("Parent not visible", inv.rows[3]["context"])
+        self.assertEqual(inv.rows[3]["launch_origin"], "external_candidate")
         self.assertNotIn("do-not-read-this", json.dumps(inv.rows))
+
+    def test_launch_origin_requires_visible_generation_and_preserves_warnings(self):
+        self.process(3, 2, "node")
+        self.process(4, 3, "psql")
+        self.process(5, 0, "node")
+        self.process(6, 5, "psql")
+        self.process(7, 1, "node")
+        self.endpoint(6, 100, peer="01010101:01BB")
+        inv = self.inventory()
+        inv.scan(True, {})
+        for pid, expected in (
+            (3, "controller_child"),
+            (4, "controller_descendant"),
+            (5, "external_candidate"),
+            (6, "external_candidate"),
+            (7, "unknown"),
+        ):
+            row = inv.rows[pid]
+            self.assertEqual(row["launch_origin"], expected)
+            self.assertEqual(row["rule"], "unknown-process")
+            self.assertEqual(row["ownership"], "unrecognized")
+        [peer] = inv.network()
+        self.assertEqual(peer["launch_origin"], "external_candidate")
+        self.assertEqual(peer["rule"], "unknown-public-peer")
+        self.assertNotIn("do-not-read-this", json.dumps(inv.rows))
+        (self.proc / "5/stat").write_text("5 (changed) S 0 " + "0 " * 17 + "999")
+        self.assertEqual(inv._process(6)["launch_origin"], "unknown")
+        inv.container = False
+        self.assertEqual(inv._process(5)["launch_origin"], "unknown")
 
     def test_healthcheck_read_does_not_mask_a_second_writable_descriptor(self):
         path, _ = self.health_probe()
@@ -424,6 +454,55 @@ class Processes(unittest.TestCase):
         new.scan(False, {})
         self.assertNotEqual(source.rows[3]["key"], new.rows[3]["key"])
         self.assertEqual(new.rows[3]["ownership"], "unrecognized")
+
+    def test_local_pair_requires_unique_managed_peer_and_listener(self):
+        self.process(3, 2, "Sonarr", service="TV")
+        self.process(4, 2, "postgres", service="DB")
+        for pid in (3, 4):
+            self.managed[pid]["managed_service"] = True
+        fixed, client = "0100007F:231D", "0100007F:C001"
+        self.endpoint(3, 10, local="00000000:231D", peer="00000000:0000", status="0A")
+        self.endpoint(4, 11, local=client, peer=fixed)
+
+        def scan():
+            inventory = self.inventory()
+            inventory.scan(True, {})
+            return inventory
+
+        def marked(source):
+            return [r for r in source.network() if "local_peer" in r]
+
+        self.assertFalse(marked(scan()))
+        self.endpoint(3, 12, local=fixed, peer=client)
+        source = scan()
+        [row] = marked(source)
+        self.assertEqual(
+            row["local_peer"], dict(service="TV", pid=3, start_ticks=3, user=1234)
+        )
+        self.assertEqual((row["direction"], row["confidence"]), ("unknown", "unknown"))
+        self.assertEqual((row["port"], row["local_port"]), (8989, 49153))
+        self.assertFalse(
+            any("local_peer" in r for r in source.network(listeners_only=True))
+        )
+        source.partial.add("incomplete")
+        self.assertFalse(marked(source))
+        source.partial.clear()
+        for pid in (3, 4):
+            self.managed[pid]["managed_service"] = False
+            self.assertFalse(marked(source))
+            self.managed[pid]["managed_service"] = True
+        self.assertTrue(marked(source))
+        source.lxc_guest = True
+        self.assertFalse(marked(source))
+        source = scan()
+        source.fds["11"].append((3, None))
+        self.assertFalse(marked(source))
+        source.fds["11"].pop()
+        with patch.dict(source.profiles["TV"][1], port=9000):
+            self.assertFalse(marked(source))
+        self.assertTrue(marked(source))
+        self.endpoint(3, 14, local=fixed, peer="00000000:0000", status="0A")
+        self.assertFalse(marked(scan()))
 
     def test_only_verified_docker_resolver_peers_are_marked(self):
         self.process(3, 2, "Sonarr", service="TV")
@@ -700,6 +779,9 @@ class Processes(unittest.TestCase):
         self.assertEqual(len(rows), 4)
         self.assertNotIn("rule", rows[100])
         self.assertIn("FFprobe", rows[100]["context"])
+        self.assertEqual(rows[100]["ffprobe_match"], "same_sample")
+        self.assertNotIn("listener_unpaired", rows[100])
+        self.assertTrue(rows[102]["listener_unpaired"])
         self.assertIn("not sampled", rows[100]["context"])
         self.assertNotIn("infinidysk_native", rows[101])
         self.assertEqual(rows[102]["rule"], "unexpected-listener")
@@ -786,6 +868,8 @@ class Processes(unittest.TestCase):
         def unexpected():
             for row in self.native().network(listeners_only=True):
                 self.assertEqual(row["rule"], "unexpected-listener")
+                self.assertNotIn("listener_unpaired", row)
+                self.assertNotIn("ffprobe_match", row)
 
         unexpected()
         (self.proc / "5/fd/102").unlink()

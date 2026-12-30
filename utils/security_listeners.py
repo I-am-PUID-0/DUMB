@@ -59,8 +59,9 @@ def probe_listeners(sockets, children):
     A connected child may be visible before the server accepts its socket.
     An observed reverse socket, however, must agree with the attributed pair.
     """
-    if not children:
-        return {}
+    # Unpaired sockets can carry *adjacent* context only if this sample
+    # shows no other client, accepted peer or competing listener at all.
+    connected = set()
     listeners = defaultdict(set)
     clients = defaultdict(set)
     accepted = defaultdict(set)
@@ -74,7 +75,10 @@ def probe_listeners(sockets, children):
                 wildcards.add(local[1])
             elif _loopback(local[0]) and local[1]:
                 listeners[proto, local].add((pid, inode))
-        elif status == "01" and remote[1] and local[1]:
+        elif remote[1] and local[1]:
+            connected.update(((proto, local), (proto, remote)))
+            if status != "01":
+                continue
             if _loopback(remote[0]):
                 if pid in children and _loopback(local[0]):
                     clients[proto, remote].add((children[pid], local))
@@ -84,13 +88,14 @@ def probe_listeners(sockets, children):
                 accepted[proto, local].add((pid, remote))
 
     contexts = {}
+    unpaired = set()
     for key, owners in listeners.items():
-        if (
-            len(owners) != 1
-            or key[1][1] in wildcards
-            or key in unrelated_clients
-            or not clients[key]
-        ):
+        if len(owners) != 1 or key[1][1] in wildcards:
+            continue
+        if key not in connected:
+            unpaired.update(owners)
+            continue
+        if key in unrelated_clients or not clients[key]:
             continue
         owner, inode = next(iter(owners))
         if any(parent != owner for parent, _ in clients[key]):
@@ -101,4 +106,4 @@ def probe_listeners(sockets, children):
         contexts[owner, inode] = (
             f"InfiniDysk 2: direct FFprobe child connected to this loopback listener ({evidence})"
         )
-    return contexts
+    return contexts, unpaired

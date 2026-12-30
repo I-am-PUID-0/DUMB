@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from utils import security_storage
 from utils.security_policy import Policy, RANK
@@ -240,6 +240,19 @@ class History:
                             (identity,),
                         )
                     yield db
+                    # The process counter is not durable. A temporary tally follows
+                    # SQLite savepoints; publish it only after the outer commit.
+                    evicted = 0
+                    if (
+                        db.total_changes
+                        and db.execute(
+                            "SELECT 1 FROM temp.sqlite_master WHERE name='evictions'"
+                        ).fetchone()
+                    ):
+                        evicted = db.execute(
+                            "SELECT coalesce(sum(amount),0) FROM temp.evictions"
+                        ).fetchone()[0]
+                self.evicted += evicted
 
     def load(self):
         if relocated():
@@ -253,23 +266,50 @@ class History:
             self.identity = meta["installation_id"]
             self.revision = meta.get("revision", "initial")
             policy = Policy.model_validate_json(meta.get("policy", "{}"))
+            # Never let missing or malformed metadata compare equal to a
+            # missing consent record. Revisions are canonical, generated UUIDs.
+            try:
+                valid = (
+                    isinstance(self.revision, str)
+                    and str(UUID(self.revision, version=4)) == self.revision
+                )
+            except ValueError:
+                valid = False
             consent = (
                 policy.enabled
-                and "revision" in meta
+                and valid
                 and meta.get("lxc_guest_revision") == self.revision
             )
-            return policy.model_copy(update={"lxc_guest": consent}), self.identity
+            provider_dns = bool(
+                policy.enabled
+                and policy.network_sec
+                and valid
+                and meta.get("provider_dns_revision") == self.revision
+            )
+            return (
+                policy.model_copy(
+                    update={"lxc_guest": consent, "provider_dns": provider_dns}
+                ),
+                self.identity,
+            )
 
     @staticmethod
     def save_policy(db, policy, revision):
         security_storage.reset(db)
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
-        # controller cannot silently re-enable guest scope on the next upgrade.
+        # controller cannot silently opt back into guest scope or DNS lookups.
         db.execute(
             "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-            (policy.model_dump_json(exclude={"lxc_guest"}),),
+            (policy.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
         )
+        if policy.provider_dns:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('provider_dns_revision',?)",
+                (revision,),
+            )
+        else:
+            db.execute("DELETE FROM metadata WHERE key='provider_dns_revision'")
         if policy.lxc_guest:
             db.execute(
                 "INSERT OR REPLACE INTO metadata VALUES('lxc_guest_revision',?)",
@@ -307,13 +347,15 @@ class History:
         ).rowcount
         # Anonymous clients must not be able to evict administrator evidence.
         # Store at most 256 time buckets across all unverified refusals.
-        self.evicted += db.execute("""DELETE FROM records WHERE id IN (
+        excess = db.execute("""DELETE FROM records WHERE id IN (
             SELECT id FROM records WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
-        over_limit = self.size(db) > limit
+        before = self.size(db)
+        over_limit = before > limit
         if policy.enabled and policy.history_days and (expired or over_limit):
             security_storage.note_limit(db, now)
+        evicted = 0
         if over_limit:
             # Evict old observations before findings/audit. Keep active operator
             # exceptions; their count and length are separately limited.
@@ -329,9 +371,13 @@ class History:
                         f"""DELETE FROM records WHERE id IN
                          (SELECT id FROM records WHERE {condition} ORDER BY last_seen,id LIMIT 512)"""
                     ).rowcount
-                    self.evicted += deleted
+                    evicted += deleted
                     if not deleted:
                         break
+            security_storage.note_pressure(db, now, before, self.size(db), evicted)
+        if excess or evicted:
+            db.execute("CREATE TEMP TABLE IF NOT EXISTS evictions(amount INTEGER)")
+            db.execute("INSERT INTO temp.evictions VALUES(?)", (excess + evicted,))
 
     @staticmethod
     def row(record):

@@ -211,7 +211,11 @@ MANUAL_TASKS = {
         (
             "account",
             "Configure Chaptarr authentication",
-            "Open Chaptarr and configure its native authentication. DUMB does not reset an existing account.",
+            "Set up Chaptarr sign-in and keep Authentication Required set to Enabled. "
+            "For remote access, check Settings > General > Host. If you restrict Allowed Hosts, "
+            "include the hostnames or IPs you use for DUMB and Chaptarr, including the reverse-proxy "
+            "hostname and any custom non-loopback Traefik host. Separate entries with commas; omit "
+            "schemes, ports and paths. Keep existing trusted entries. DUMB does not change your account or host list.",
             True,
         ),
         (

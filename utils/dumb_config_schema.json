@@ -6185,6 +6185,44 @@
     "chaptarr": {
       "type": "object",
       "properties": {
+        "core_service": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "",
+            "decypharr",
+            "infinidysk",
+            "altmount",
+            null
+          ],
+          "description": "Select one download service for guided setup. Leave empty for manual Chaptarr configuration."
+        },
+        "audiobook_category": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "ebook_category": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "audiobook_root": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "ebook_root": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "use_audiobookshelf": {
+          "type": "boolean"
+        },
+        "use_prowlarr": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },
