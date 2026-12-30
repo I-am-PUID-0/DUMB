@@ -147,15 +147,16 @@ def _append_categories(current, names):
 
 
 def _callbacks(document):
-    # Decypharr serializes a name-keyed map. Its GET order is not stable.
+    # Decypharr serializes a case-sensitive name-keyed map in arbitrary order.
+    # Only check case aliases against the two requested book categories.
     indexed = {}
     for row in _list(document.get("arrs", [])):
         name = row.get("name")
-        if not isinstance(name, str) or not name.strip() or name.casefold() in indexed:
+        if not isinstance(name, str) or not name.strip() or name in indexed:
             raise InputNeeded(
                 "Review missing or duplicate Decypharr callback names before setup."
             )
-        indexed[name.casefold()] = row
+        indexed[name] = row
     return indexed
 
 
@@ -176,9 +177,7 @@ def _register_decypharr(client, cfg, document, names, url, key, base, check):
 
     # qBittorrent login can persist another callback for the ebook category.
     # Accept either or both only when each is the exact intended binding.
-    desired = {
-        name.casefold(): {"name": name, "host": url, "token": key} for name in names
-    }
+    desired = {name: {"name": name, "host": url, "token": key} for name in names}
 
     def verify_routes(indexed):
         if any(

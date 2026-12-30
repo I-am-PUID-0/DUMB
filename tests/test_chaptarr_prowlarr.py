@@ -172,6 +172,24 @@ class ChaptarrProwlarrTests(unittest.TestCase):
         self.assertIn("prowlarr.Books::sync_level", edges[0]["input_fields"])
         self.assertNotIn("prowlarr.Books::adopt_existing", edges[0]["input_fields"])
 
+    def test_fresh_plan_only_retires_a_saved_assignment_on_explicit_removal(self):
+        defaults = json.loads(
+            (Path(__file__).resolve().parents[1] / "utils/dumb_config.json").read_text()
+        )
+        self.helper["arr_instances"] = ["chaptarr"]
+        request = {"core_services": [{"name": "prowlarr", "instance_name": "Books"}]}
+        self.values["prowlarr.Books::arr_instances"] = []
+
+        def retirement(payload):
+            plan = build_plan(payload, self.config, defaults, plan_id="a" * 32)
+            return [a["target"] for a in plan["actions"] if a.get("retirement_pending")]
+
+        self.assertEqual(retirement(request), [])
+        self.assertEqual(retirement({**request, **self.payload}), ["chaptarr"])
+        self.app["core_service"] = ""
+        self.assertEqual(retirement({**request, **self.payload}), [])
+        self.assertEqual(self.helper["arr_instances"], ["chaptarr"])
+
     def test_preview_apply_retry_and_masked_readback_use_one_owned_connection(self):
         proposal = self.dispatch("preview")
         self.assertTrue(proposal["evidence"]["preview_id"])
@@ -348,6 +366,7 @@ class ChaptarrProwlarrTests(unittest.TestCase):
                 refresh_link_actions(plan, self.payload, self.config)
                 self.assertEqual(len(plan["actions"]), 2)
                 self.assertTrue(edge["selected"])
+                self.assertTrue(edge["retryable"])
                 self.assertEqual(edge["verification"], "stale")
                 self.assertEqual(edge["execution"], "planned")
 

@@ -30,7 +30,7 @@ def selected_targets(source, config, payload):
     )
 
 
-def refresh_link_actions(record, payload, config):
+def refresh_link_actions(record, payload, config, *, previous_config=None):
     """Refresh membership within an explicitly accepted revision, retaining IDs.
 
     Assignment actions do not count as connection units. Each exact source and
@@ -56,6 +56,7 @@ def refresh_link_actions(record, payload, config):
         group["declared_automation"] = "after_input"
         group.pop("capability_reason", None)
         selected = selected_targets(source, config, payload)
+        removed_book = False
         allowed = (
             ARR_FAMILIES if family in {"prowlarr", "neutarr"} else {"radarr", "sonarr"}
         )
@@ -65,6 +66,18 @@ def refresh_link_actions(record, payload, config):
             allowed = allowed | {"sportarr"}
             if eligible(config):
                 allowed = allowed | {"chaptarr"}
+                # A fresh plan has no prior action object. Only a deliberate
+                # assignment edit on an opted-in route may retire a saved edge.
+                edits = (payload.get("arrangement") or {}).get("values") or {}
+                removed_book = (
+                    previous_config is not None
+                    and eligible(previous_config)
+                    and source + "::arr_instances" in edits
+                    and selected is not None
+                    and "chaptarr" not in selected
+                    and "chaptarr"
+                    in (selected_targets(source, previous_config, {}) or [])
+                )
             elif previous := by_id.get(source + "::arr_connection::chaptarr"):
                 # Losing the opt-in is not a request to disable a native app.
                 # Keep the edge ID, but revoke old verification and retry work,
@@ -105,6 +118,8 @@ def refresh_link_actions(record, payload, config):
                     for option in field.get("options") or []
                     if isinstance(option.get("value"), str)
                 )
+        if removed_book:
+            candidates.add("chaptarr")
         candidates.update(selected or [])
         candidates.update(
             action.get("target")
@@ -120,7 +135,7 @@ def refresh_link_actions(record, payload, config):
             active = selected is not None and target in selected
             was_active = bool(
                 existing and existing.get("selected", existing.get("required"))
-            )
+            ) or (existing is None and removed_book and target == "chaptarr")
             if existing is None:
                 target_resource = resources.get(target) or {}
                 existing = {
@@ -181,6 +196,8 @@ def refresh_link_actions(record, payload, config):
                         next_retry_at=None,
                         retry_exhausted=False,
                     )
+                    if family == "prowlarr" and target == "chaptarr":
+                        existing["retryable"] = True
                 existing.update(retirement_pending=False, retirement_required=False)
                 existing["retryable"] = existing.get("retryable", True)
             else:

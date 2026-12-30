@@ -1871,7 +1871,7 @@ def build_plan(
     }
     from utils.arrangement_link_actions import refresh_link_actions
 
-    refresh_link_actions(record, payload, proposed)
+    refresh_link_actions(record, payload, proposed, previous_config=current)
     from utils.arrangement_infinidysk import adapt_plan
 
     adapt_plan(record, current, proposed, payload)

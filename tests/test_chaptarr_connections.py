@@ -431,6 +431,22 @@ class BookSetupTests(unittest.TestCase):
         self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
         self.assertTrue(all(method == "GET" for method, _ in self.calls))
 
+    def test_unrelated_case_variant_callbacks_survive_but_book_aliases_block(self):
+        self.decy["arrs"].append(
+            {"name": "Movies", "host": "another", "token": "separate-fixture"}
+        )
+        originals = copy.deepcopy(self.decy["arrs"])
+        self.assertEqual(self.connect("decypharr")["verification"], "passed")
+        self.assertEqual(self.decy["arrs"][:2], originals)
+        self.decy["arrs"].reverse()
+        self.assertEqual(self.connect("decypharr")["execution"], "already_present")
+        self.decy["arrs"].append(
+            {"name": "CHAPTARR-ebooks", "host": "elsewhere", "token": "alias-fixture"}
+        )
+        self.calls.clear()
+        self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        self.assertTrue(all(method == "GET" for method, _ in self.calls))
+
     def test_decypharr_callback_drift_before_save_does_not_replay_the_list(self):
         from utils.chaptarr_downloads import _read_config
 
