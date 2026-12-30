@@ -887,6 +887,19 @@ def _recover_program_swap(runtime, receipt, cache):
         )
 
     def keep_active(phase, target, previous, candidate):
+        # Recovery itself may have crashed just after the previous program
+        # was renamed back. Its old path is gone, but the journal and even
+        # the candidate can remain. Only the accepted payload may finish.
+        if (
+            phase == "replacing_overlay_target"
+            and target.exists()
+            and not previous.exists()
+        ):
+            if accepted(target):
+                return True
+            raise AudiobookshelfInstallError(
+                "The restored Audiobookshelf program could not be verified. Preserve the install journal for review."
+            )
         # Overlay replacement first copies the original tree, then deletes
         # the live files individually. The marker may be one of the first
         # to go. A verified backup alone must never authorize deleting an

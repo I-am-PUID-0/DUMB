@@ -339,6 +339,34 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
         self.client.download_and_extract.assert_not_called()
         self.fixture.probe.assert_not_called()
 
+    def restored_overlay(self):
+        transaction, receipt = self.interrupt_overlay_removal()
+        # A second crash after the restore rename but before journal cleanup.
+        shutil.rmtree(self.runtime)
+        transaction.previous.rename(self.runtime)
+        return transaction, receipt
+
+    def test_restored_overlay_can_finish_cleanup_during_remember(self):
+        transaction, receipt = self.restored_overlay()
+        self.assertEqual("2.37.1", self.fixture.remember()["version"])
+        self.assert_recovered(receipt, transaction.journal, transaction.previous)
+        self.assertFalse(transaction.candidate.exists())
+        self.client.download_and_extract.assert_not_called()
+
+    def test_restored_overlay_can_finish_cleanup_during_install(self):
+        transaction, receipt = self.restored_overlay()
+        self.assertEqual("2.37.1", self.fixture.install()["version"])
+        self.assert_recovered(receipt, transaction.journal, transaction.previous)
+        self.assertFalse(transaction.candidate.exists())
+        self.client.download_and_extract.assert_not_called()
+
+    def test_restored_overlay_must_match_even_after_candidate_cleanup(self):
+        transaction, _ = self.restored_overlay()
+        (self.runtime / "dist-server/index.js").write_text("changed")
+        self.assert_overlay_held(transaction)
+        shutil.rmtree(transaction.candidate)
+        self.assert_overlay_held(transaction)
+
     def test_markerless_overlay_subset_restores_before_remember(self):
         self.assert_overlay_restored(self.fixture.remember)
 
