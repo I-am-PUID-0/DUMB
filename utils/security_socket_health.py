@@ -16,7 +16,15 @@ class Sample:
     waiting: dict
     changes: dict
     signals: dict
-    ready: bool
+    recent: tuple
+
+
+def _process(owner):
+    service, guest, user, _, pid, ticks = owner
+    fields = dict(service=service, pid=int(pid), start_ticks=int(ticks), user=user)
+    if guest is not None:
+        fields["guest_process"] = guest
+    return fields
 
 
 def sample(previous, rows, stamp):
@@ -74,7 +82,7 @@ def sample(previous, rows, stamp):
 
     for owner, durations in stalled.items():
         signals[owner, "close_wait"] = dict(
-            service=owner[0],
+            **_process(owner),
             kind="close_wait",
             count=len(durations),
             seconds=max(durations),
@@ -94,13 +102,16 @@ def sample(previous, rows, stamp):
         turnover = min(sum(d[i] for d in changes[owner]) for i in (1, 2))
         if turnover >= MIN_CHANGES and sum(d[1] > 0 for d in changes[owner]) >= 3:
             signals[owner, "connection_churn"] = dict(
-                service=owner[0],
+                **_process(owner),
                 kind="connection_churn",
                 count=turnover,
                 seconds=int(stamp - changes[owner][0][0]),
                 summary="Repeated TCP socket turnover. Compare with downloads, retries and service restarts.",
             )
-    return Sample(stamp, dict(sockets), waiting, changes, signals, previous is not None)
+    # The configured interval alone cannot establish actual coverage: backoff
+    # or a slow poll can make three intervals within a minute impossible.
+    recent = (*previous.recent[-3:], stamp) if previous else (stamp,)
+    return Sample(stamp, dict(sockets), waiting, changes, signals, recent)
 
 
 def report(current):
@@ -108,7 +119,9 @@ def report(current):
         return {"state": "unavailable", "items": []}
     items = sorted(current.signals.values(), key=lambda item: -item["count"])
     return {
-        "state": "monitoring" if current.ready else "warming_up",
+        "state": "monitoring" if len(current.recent) > 1 else "warming_up",
+        "churn_available": len(current.recent) == 4
+        and current.stamp - current.recent[0] <= WINDOW,
         "items": items[:MAX_ITEMS],
         "total": len(items),
     }

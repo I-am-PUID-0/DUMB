@@ -66,6 +66,40 @@ class SocketConditions(unittest.TestCase):
         self.assertFalse(sample(old, [pending], 0).signals)
         self.assertFalse(sample(sample(None, [row(10)], 1), [row(10)], 901).signals)
 
+    def test_slow_polling_and_backoff_do_not_imply_turnover_coverage(self):
+        current = None
+        for stamp in (0, 30, 60, 90):
+            current = sample(current, [row(1)], stamp)
+            self.assertFalse(report(current)["churn_available"])
+        for stamp in (110, 130, 150):
+            current = sample(current, [row(1)], stamp)
+        self.assertTrue(report(current)["churn_available"])
+        current = sample(current, [row(1)], 181)
+        self.assertFalse(report(current)["churn_available"])
+        self.assertFalse(report(sample(None, [row(1)], 200))["churn_available"])
+
+    def test_same_service_generations_are_distinguishable_live_and_in_history(self):
+        rows = [
+            dict(row(12, pid=pid, state="CLOSE_WAIT"), guest_process=f"guest-{pid}")
+            for pid in (5, 6)
+        ]
+        previous = sample(None, rows, 0)
+        current = sample(previous, rows, 600)
+        for signals in (report(current)["items"], list(onsets(current, previous))):
+            self.assertEqual(
+                {
+                    (
+                        item["pid"],
+                        item["start_ticks"],
+                        item["user"],
+                        item["guest_process"],
+                    )
+                    for item in signals
+                },
+                {(5, 3, 1000, "guest-5"), (6, 3, 1000, "guest-6")},
+            )
+            self.assertNotIn("192.0.2.", repr(signals))
+
     def test_many_processes_keep_the_preview_and_history_bounded(self):
         rows = [row(10, pid=pid, state="CLOSE_WAIT") for pid in range(1, 33)]
         previous = sample(None, rows, 0)
