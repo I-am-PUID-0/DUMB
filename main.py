@@ -925,7 +925,12 @@ def _collect_preinstall_targets(config_manager) -> list[tuple[str, str]]:
 
 
 def _preinstall_enabled_services(process_handler, config_manager) -> dict[str, str]:
-    targets = _collect_preinstall_targets(config_manager)
+    recovered = vars(process_handler).get("recovered_provider_processes", ())
+    targets = [
+        (key, name)
+        for key, name in _collect_preinstall_targets(config_manager)
+        if name not in recovered
+    ]
     if not targets:
         process_handler.preinstall_failures = {}
         process_handler.preinstall_complete = True
@@ -980,13 +985,36 @@ def _start_control_plane_and_preinstall(
         updater.start_api_update_monitor(api_name)
 
     frontend_config = dumb_config.get("frontend", {})
+
+    def _start_frontend():
+        from utils.infinidysk_v2_postgres import INFINIDYSK_V2_POSTGRES_MANAGER
+
+        if not INFINIDYSK_V2_POSTGRES_MANAGER.has_blocking_job():
+            return start_configured_process(frontend_config, updater, "frontend")
+        # The active provider job blocks ordinary install/update admission,
+        # but the installed dashboard is needed to review a pending switch.
+        if (
+            not frontend_config.get("enabled")
+            or not frontend_entrypoint_exists(frontend_config)
+            or any(
+                frontend_config.get(key)
+                for key in (
+                    "wait_for_dir",
+                    "wait_for_mounts",
+                    "wait_for_tcp",
+                    "wait_for_url",
+                )
+            )
+        ):
+            return False
+        name = frontend_config["process_name"]
+        return process_handler.start_prepared_process(name)[0]
+
     start_control_plane_before_preinstall(
         api_enabled=bool(api_config.get("enabled")),
         start_api=_start_api,
         frontend_config=frontend_config,
-        start_frontend=lambda: start_configured_process(
-            frontend_config, updater, "frontend"
-        ),
+        start_frontend=_start_frontend,
         preinstall_services=lambda: _preinstall_enabled_services(
             process_handler, config_manager
         ),
@@ -1017,6 +1045,24 @@ def _start_processes_with_dependencies(
 
     def _start_key(key: str) -> bool:
         cfg = config_manager.get(key, {})
+        recovered = vars(process_handler).get("recovered_provider_processes", ())
+        if recovered:
+            if key == "rclone":
+                cfg = {
+                    **cfg,
+                    "instances": {
+                        name: item
+                        for name, item in cfg["instances"].items()
+                        if item.get("process_name") not in recovered
+                    },
+                }
+            elif (
+                key in {"postgres", "infinidysk"}
+                and cfg.get("process_name") in recovered
+            ):
+                if key == "infinidysk" and cfg.get("auto_update"):
+                    updater.reschedule_auto_update(cfg["process_name"])
+                return True
         if key == "aiostreams":
             if "postgres" in deps.get(key, set()) and "postgres" in failures:
                 success, error = False, (
@@ -1304,9 +1350,9 @@ def _start_recovery_control_plane(
     else:
         process_handler.set_recovery_required(failures)
     logger.warning(
-        "%s requires attention. Only the configured API and installed frontend "
-        "are started. Complete recovery, then restart DUMB; normal services and "
-        "background workers remain paused.",
+        "%s requires attention. The recovery API and installed frontend "
+        "were requested. Complete recovery, then restart DUMB; normal "
+        "service startup remains paused.",
         label,
     )
 
@@ -1370,8 +1416,6 @@ def main():
         logger.error(f"An error occurred while creating system user: {e}")
         process_handler.shutdown(exit_code=1)
 
-    installation_backups.start_scheduler()
-
     if ensure_metrics_postgres_config(config):
         config.save_config()
         logger.info("Enabled PostgreSQL and registered the metrics history database.")
@@ -1405,6 +1449,32 @@ def main():
         config.save_config()
     if configure_service_postgres_runtime(config, allow_offline_authorization=True):
         config.save_config()
+    # An older controller may have retained "syncing" after an operator
+    # switched in InfiniDysk. Verify that chain before the frontend, ordinary
+    # preinstall or independent consumer workers encounter the migration fence.
+    from utils.infinidysk_v2_postgres_startup import resume_external_cutover
+
+    try:
+        process_handler.recovered_provider_processes = resume_external_cutover(
+            process_handler, config
+        )
+    except Exception as error:
+        logger.error(
+            "Native PostgreSQL startup verification failed (error_type=%s).",
+            type(error).__name__,
+        )
+        _start_recovery_control_plane(
+            process_handler,
+            config,
+            "InfiniDysk database recovery could not be verified. Keep both databases "
+            "and recovery files. Check provider, target and mount. Restart DUMB only after "
+            "the conversion panel confirms a verified switch.",
+            label="InfiniDysk database recovery",
+        )
+        threading.Event().wait()
+        return
+
+    installation_backups.start_scheduler()
     try:
         process_handler.set_startup_phase("preinstalling")
         _start_control_plane_and_preinstall(process_handler, updater, config)
