@@ -360,6 +360,40 @@ class SetupChecksTests(unittest.TestCase):
 
 
 class ListenerPermissionTests(unittest.TestCase):
+    def test_direct_listener_requires_one_matching_socket_and_exact_bind_scope(self):
+        from utils import infinidysk_v2_listener as listener
+
+        def connection(address, port=5572, state=listener.psutil.CONN_LISTEN):
+            return SimpleNamespace(
+                status=state, laddr=SimpleNamespace(ip=address, port=port)
+            )
+
+        child = Mock()
+        local = connection("127.0.0.1")
+        wildcard = connection("0.0.0.0")
+        for rows, local_only, expected in (
+            ([], False, False),
+            ([connection("127.0.0.1", 5573)], True, False),
+            (
+                [connection("127.0.0.1", state=listener.psutil.CONN_ESTABLISHED)],
+                True,
+                False,
+            ),
+            ([connection("192.0.2.1")], False, False),
+            ([local, wildcard], False, False),
+            ([local, local], True, False),
+            ([wildcard], True, False),
+            ([wildcard], False, True),
+            ([local, connection("0.0.0.0", 5573)], True, True),
+        ):
+            with self.subTest(rows=rows, local_only=local_only):
+                child.net_connections.return_value = rows
+                self.assertEqual(
+                    listener.owns_listener(child, 5572, local_only), expected
+                )
+                child.net_connections.assert_called_with(kind="tcp")
+        child.uids.assert_not_called()
+
     def test_denied_proc_access_runs_only_as_child_and_proves_success(self):
         import subprocess
         from utils import infinidysk_v2_listener as listener
