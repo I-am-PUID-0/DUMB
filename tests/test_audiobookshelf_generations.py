@@ -21,7 +21,9 @@ class InterruptedSwap(BaseException):
 class AudiobookshelfGenerationsTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixture = fixtures.AudiobookshelfRuntimeCacheTests()
-        self.addCleanup(fixture.doCleanups)
+        # A nested TestCase has no result object. Register its assertions and
+        # cleanup on this test so failures are reported with their tracebacks.
+        fixture.addCleanup = self.addCleanup
         fixture.setUp()
         self.runtime = fixture.runtime
         self.config = fixture.config
