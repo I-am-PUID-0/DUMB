@@ -941,7 +941,7 @@ OPTIONAL_SERVICES_DESCRIPTIONS = {
 Chaptarr
 - Optional audiobook and ebook library automation, complementing Audiobookshelf playback.
 - Builds official release, branch or commit sources into a managed runtime.
-- Configure authentication, library roots, indexers, download clients and Audiobookshelf connections in Chaptarr. Existing streaming connections are unchanged.
+- Leave the core service blank for manual setup, or select one for guided download, library, Prowlarr and Audiobookshelf connections. Configure authentication in Chaptarr.
 
 Documentation: https://dumbarr.com/dev/services/optional/chaptarr""",
     "sabnzbd": """\
@@ -1203,12 +1203,34 @@ def _basic_service_fields(
             )
             or (service_key == "kavita" and key in {"runtime_dir", "data_dir"})
             or (service_key in {"silo", "sabnzbd", "chaptarr"} and key == "config_dir")
+            or (
+                service_key == "chaptarr"
+                and key
+                in {
+                    "core_service",
+                    "audiobook_category",
+                    "ebook_category",
+                    "audiobook_root",
+                    "ebook_root",
+                    "use_audiobookshelf",
+                    "use_prowlarr",
+                }
+            )
         )
         and key not in hidden_fields
     }
 
 
 def _service_option_choices(service_key, config):
+    if service_key == "chaptarr":
+        return {
+            "core_service": [
+                {"value": "", "label": "Manual configuration"},
+                {"value": "decypharr", "label": "Decypharr"},
+                {"value": "infinidysk", "label": "InfiniDysk"},
+                {"value": "altmount", "label": "AltMount"},
+            ]
+        }
     if service_key != "cli_debrid":
         return {}
     mode = cli_source_capability(config)["battery_mode"]
@@ -4720,6 +4742,13 @@ def apply_service_options(
         live_config = find_service_config(CONFIG_MANAGER.config, process_name)
         if isinstance(live_config, dict):
             config_block = live_config
+    if service_key == "chaptarr":
+        from utils.chaptarr_connections import validate_options
+
+        try:
+            options = validate_options(config_block, options)
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
     if service_key == "whisparr":
         from utils.whisparr_profiles import plan_whisparr_profile
         from utils.whisparr_settings import (
@@ -6846,7 +6875,8 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                     oc = config[opt]
                     merged_options = {}
                     if (
-                        core_service.service_options
+                        opt != "chaptarr"
+                        and core_service.service_options
                         and opt in core_service.service_options
                     ):
                         merged_options.update(core_service.service_options[opt])
@@ -7232,6 +7262,13 @@ async def get_optional_services(
             )
         if key == "chaptarr":
             option_descriptions.update(
+                core_service="Choose one managed download service. Leave blank to keep Chaptarr manual, even when other services are enabled.",
+                audiobook_category="Separate category for audiobooks. Use letters, numbers, hyphens or underscores.",
+                ebook_category="Distinct download category for ebooks.",
+                audiobook_root="Optional existing audiobook directory. Use the same path for both formats for a mixed library.",
+                ebook_root="Optional existing ebook directory. Leave both roots blank with a core selected to create a shared book directory.",
+                use_audiobookshelf="Offer a verified connection to matching Audiobookshelf book folders during setup.",
+                use_prowlarr="Allow selecting Chaptarr in an exact Prowlarr assignment during setup.",
                 postgres_enabled="Use DUMB-managed local PostgreSQL for Chaptarr main, log and cache stores. Existing SQLite libraries require guided migration. Native staging remains local SQLite; external PostgreSQL settings are preserved, not adopted.",
                 postgres_main_db="Distinct managed Chaptarr main database; empty uses native/default chaptarr-main.",
                 postgres_log_db="Distinct managed Chaptarr log database; empty uses native/default chaptarr-log.",

@@ -1590,6 +1590,9 @@ def main():
                 startup_errors,
             )
         startup_status = process_handler.complete_startup(startup_failures)
+        from utils.chaptarr_connections import schedule_book_setup
+
+        schedule_book_setup(config, process_handler, logger)
         if startup_failures:
             failed_services = sorted(startup_failures)
             logger.warning(

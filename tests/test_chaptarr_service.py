@@ -125,6 +125,16 @@ class ChaptarrServiceTests(unittest.TestCase):
             item for item in response["optional_services"] if item["key"] == "chaptarr"
         )
         self.assertEqual(service["service_options"]["port"], 8789)
+        self.assertEqual(service["service_options"]["core_service"], "")
+        self.assertEqual(
+            [
+                choice["value"]
+                for choice in service["service_option_choices"]["core_service"]
+            ],
+            ["", "decypharr", "infinidysk", "altmount"],
+        )
+        self.assertFalse(service["service_options"]["use_audiobookshelf"])
+        self.assertFalse(service["service_options"]["use_prowlarr"])
         self.assertEqual(service["service_options"]["config_dir"], "/chaptarr/config")
         self.assertIn("local", service["service_option_descriptions"]["config_dir"])
         self.assertFalse(service["service_options"]["branch_enabled"])
@@ -558,7 +568,7 @@ class ChaptarrServiceTests(unittest.TestCase):
         matches.assert_called_once_with(self.config["runtime_dir"], "branch:develop")
         online.assert_not_called()
 
-    def test_library_automation_tasks_stay_manual_and_no_hidden_dependencies(self):
+    def test_no_core_keeps_manual_book_tasks_and_no_hidden_dependencies(self):
         from utils.arrangement_catalog import (
             ARR_KEYS,
             MANUAL_TASKS,

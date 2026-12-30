@@ -185,6 +185,9 @@ def uses_legacy_adapter(action, config, payload):
     if action.get("service_key") == "infinidysk":
         return name not in {"runtime", "consumer_paths", "native_transition"}
     target = str(action.get("target") or "")
+    if action.get("service_key") == "chaptarr" and name == "provider.infinidysk":
+        # The book adapter uses only the native, revision-checked v2 SAB API.
+        return False
     if target == "infinidysk" or target.startswith("infinidysk."):
         return True
     values = (payload.get("arrangement") or {}).get("values") or {}

@@ -20,6 +20,7 @@ from utils.arrangement_connections import (
     _ledger_path,
     _failure,
     InputNeeded,
+    DependencyNeeded,
     ApiError,
 )
 from utils.arrangement_http import ApiClient
@@ -51,6 +52,17 @@ def apply_external_link(
     }:
         return None
     try:
+        if family == "prowlarr" and target_id == "chaptarr":
+            from utils.chaptarr_prowlarr import apply_selected
+
+            return apply_selected(
+                action,
+                config,
+                payload,
+                operation,
+                client_factory=client_factory,
+                ownership_directory=ownership_directory,
+            )
         external = target_id.startswith("external_arr.")
         if external:
             target = resolve_target(payload, target_id, client_factory=client_factory)
@@ -429,5 +441,13 @@ def apply_external_link(
                 "enabled": active,
             },
         }
-    except (InputNeeded, ApiError, ValueError, OSError, TypeError, KeyError) as exc:
+    except (
+        InputNeeded,
+        DependencyNeeded,
+        ApiError,
+        ValueError,
+        OSError,
+        TypeError,
+        KeyError,
+    ) as exc:
         return _failure(exc)
