@@ -129,6 +129,9 @@ class PreparedRcloneTests(unittest.TestCase):
             {"command": [*saved["command"], "--", "extra"]},
             {"command": [*saved["command"], "--copy-links"]},
             {"command": [*saved["command"], "--devname=foreign:"]},
+            {"command": [*saved["command"], "--log-file"]},
+            {"command": [*saved["command"], "--log-file="]},
+            {"command": [*saved["command"], "--log-file", "--no-traverse"]},
             {"wait_for_url": [{"url": "https://example.invalid/"}]},
         ):
             with self.subTest(fields=list(changes)):

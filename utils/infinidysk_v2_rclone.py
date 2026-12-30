@@ -97,6 +97,10 @@ def prepared_rclone_command(service, instance):
         ):
             value = command[index]
             index += 1
+        # A bare value-taking flag could otherwise consume the generated
+        # device name during file-logger filtering or rclone parsing.
+        if flag == "--log-file" and not value.strip():
+            raise ValueError(REFUSED)
         if flag == "--config":
             if config_seen or value != path:
                 raise ValueError(REFUSED)
