@@ -28,6 +28,7 @@ class Policy(BaseModel):
     files_sec: int = Field(default=0, ge=0, le=604800)
     integrity_hour: int = Field(default=-1, ge=-1, le=23)
     lxc_guest: bool = False
+    provider_dns: bool = False
     expanded: bool = False
     audit: bool = False
     baseline: bool = False
@@ -44,6 +45,11 @@ class Policy(BaseModel):
     def intervals(self):
         if self.lxc_guest and not self.enabled:
             raise ValueError("Disabled monitoring cannot include the guest")
+        if self.provider_dns and (
+            self.profile in {"disabled", "minimal"}
+            or (self.profile == "custom" and not self.network_sec)
+        ):
+            raise ValueError("Provider checks need scheduled network monitoring")
         if self.sensors and not self.processes_sec:
             raise ValueError("Sensor scope requires process monitoring")
         for section, minimum in zip(SECTIONS, (2, 2, 60, 60, 300, 15)):
@@ -107,8 +113,9 @@ def parse_policy(data):
     policy = Policy.model_validate(data)
     if policy.profile == "custom":
         return policy
-    preset = PRESETS[policy.profile].model_copy(update={"lxc_guest": policy.lxc_guest})
-    if set(data) - {"profile", "lxc_guest"} and policy != preset:
+    options = {"lxc_guest": policy.lxc_guest, "provider_dns": policy.provider_dns}
+    preset = PRESETS[policy.profile].model_copy(update=options)
+    if set(data) - {"profile", *options} and policy != preset:
         raise ValueError("Use custom for overrides")
     return preset
 

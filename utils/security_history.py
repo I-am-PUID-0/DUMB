@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 import stat
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from utils import security_storage
 from utils.security_policy import Policy, RANK
@@ -266,23 +266,50 @@ class History:
             self.identity = meta["installation_id"]
             self.revision = meta.get("revision", "initial")
             policy = Policy.model_validate_json(meta.get("policy", "{}"))
+            # Never let missing or malformed metadata compare equal to a
+            # missing consent record. Revisions are canonical, generated UUIDs.
+            try:
+                valid = (
+                    isinstance(self.revision, str)
+                    and str(UUID(self.revision, version=4)) == self.revision
+                )
+            except ValueError:
+                valid = False
             consent = (
                 policy.enabled
-                and "revision" in meta
+                and valid
                 and meta.get("lxc_guest_revision") == self.revision
             )
-            return policy.model_copy(update={"lxc_guest": consent}), self.identity
+            provider_dns = bool(
+                policy.enabled
+                and policy.network_sec
+                and valid
+                and meta.get("provider_dns_revision") == self.revision
+            )
+            return (
+                policy.model_copy(
+                    update={"lxc_guest": consent, "provider_dns": provider_dns}
+                ),
+                self.identity,
+            )
 
     @staticmethod
     def save_policy(db, policy, revision):
         security_storage.reset(db)
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
-        # controller cannot silently re-enable guest scope on the next upgrade.
+        # controller cannot silently opt back into guest scope or DNS lookups.
         db.execute(
             "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-            (policy.model_dump_json(exclude={"lxc_guest"}),),
+            (policy.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
         )
+        if policy.provider_dns:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('provider_dns_revision',?)",
+                (revision,),
+            )
+        else:
+            db.execute("DELETE FROM metadata WHERE key='provider_dns_revision'")
         if policy.lxc_guest:
             db.execute(
                 "INSERT OR REPLACE INTO metadata VALUES('lxc_guest_revision',?)",

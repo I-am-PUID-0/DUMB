@@ -9,6 +9,8 @@ import http.client
 import ipaddress
 import json
 import os
+import re
+import socket
 from pathlib import Path
 import stat
 import sys
@@ -114,7 +116,43 @@ def _get(request, path):
         connection.close()
 
 
-def _project(config, live, now):
+def _resolve(names):
+    """Use only absolute DNS names from verified settings, never observed peers."""
+    if not isinstance(names, list) or not 1 <= len(names) <= 8:
+        raise ValueError
+    canonical = []
+    for name in names:
+        if not isinstance(name, str) or not name.isascii():
+            raise ValueError
+        host = name.removesuffix(".").lower()
+        labels = host.split(".")
+        if (
+            len(host) > 253
+            or len(labels) < 2
+            or not labels[-1].isalpha()
+            or labels[-1] in {"local", "localhost", "onion", "arpa"}
+            or any(
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                for part in labels
+            )
+        ):
+            raise ValueError
+        canonical.append(host + ".")
+    answers = {}
+    for host in dict.fromkeys(canonical):
+        addresses = sorted(
+            {
+                str(ipaddress.ip_address(item[4][0]))
+                for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+            }
+        )
+        if not 1 <= len(addresses) <= 32:
+            raise ValueError
+        answers[host] = addresses
+    return [answers[name] for name in canonical]
+
+
+def _project(config, live, now, *, resolve=False):
     # An optional enrichment is never evidence if the native service
     # cannot positively identify a fresh, coherent set of provider pools.
     settings = config["settings"]
@@ -138,6 +176,7 @@ def _project(config, live, now):
     if len(by_id) != len(pools):
         raise ValueError
     result = []
+    names = {}
     for provider in providers:
         if provider["enabled"] is False:
             continue
@@ -168,22 +207,31 @@ def _project(config, live, now):
         try:
             address = str(ipaddress.ip_address(host))
         except ValueError:
-            address = None  # No forward or reverse DNS from monitoring.
+            address = None
+            if resolve:
+                names[len(result)] = host
         result.append([address, port, limit, count])
     if by_id or not result:
         raise ValueError
+    if names:
+        for index, addresses in zip(names, _resolve(list(names.values())), strict=True):
+            result[index][0] = addresses
     return result
 
 
 def project(request):
     if not os.geteuid() or not os.getegid() or os.getgroups():
         raise PermissionError
+    if set(request) == {"names"}:
+        return _resolve(request["names"])
     first = _get(request, "/api/v1/settings")
     live = _get(request, "/api/v1/live")
     last = _get(request, "/api/v1/settings")
     if not first["revision"] or first["revision"] != last["revision"]:
         raise ValueError
-    return _project(last, live, int(time.time() * 1000))
+    return _project(
+        last, live, int(time.time() * 1000), resolve=request.get("resolve") is True
+    )
 
 
 if __name__ == "__main__":

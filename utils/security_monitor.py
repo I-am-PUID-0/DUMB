@@ -7,7 +7,7 @@ import os
 from threading import Event, Lock, RLock, Thread
 import time
 
-from utils import security_registration, security_storage
+from utils import security_probe_context, security_registration, security_storage
 from utils.security_audit import audit_row
 from utils import security_socket_health
 from uuid import uuid4
@@ -517,8 +517,45 @@ class Monitor:
                     and network_sample
                     and network_sample[2]
                 ):
+                    # Collection can outlive consent. Admit enrichment against
+                    # the current revision, not the one at the start of the poll.
+                    # No resolver work runs under the monitor or database lock.
+                    with self.lock:
+                        if (
+                            self.stop.is_set()
+                            or generation != self.generation
+                            or not self.auth()
+                        ):
+                            return
+                        if guest and not lxc_guest_available():
+                            self._set_scope(False)
+                            return
+                        resolve = (
+                            self.policy.provider_dns
+                            and time.monotonic() < network_sample[1]
+                        )
+
+                    def dns_permitted():
+                        # A previous reader or settings inspection may have
+                        # taken time. Admit each new DNS-capable reader separately.
+                        with self.lock:
+                            return (
+                                generation == self.generation
+                                and self.policy.enabled
+                                and self.policy.provider_dns
+                                and not self.stop.is_set()
+                                and not self.suspended
+                                and self.auth()
+                                and (not guest or lxc_guest_available())
+                                and time.monotonic() < network_sample[1]
+                            )
+
                     bursts = burst_events(
-                        config,
+                        {
+                            **config,
+                            "_security_provider_dns": resolve,
+                            "_dns_permitted": dns_permitted,
+                        },
                         previous.get("network", []),
                         result["network"],
                         result.get("_complete", {}).get("network", False),
@@ -590,6 +627,20 @@ class Monitor:
                                     "INSERT OR REPLACE INTO metadata VALUES(?,?)",
                                     (section, json.dumps(rows)),
                                 )
+                if (
+                    "network" in due
+                    and policy.network_sec
+                    and complete.get("network")
+                    and network_sample
+                ):
+                    security_probe_context.reconcile(
+                        db,
+                        self.inventory.get("network", ()),
+                        result.get("network", ()),
+                        network_sample,
+                        now,
+                        time.monotonic(),
+                    )
                 registrations = self.registrations
                 if "network" in due and registrations:
                     registrations = security_registration.network_tick(

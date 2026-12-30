@@ -139,6 +139,33 @@ class SABnzbdBursts(unittest.TestCase):
         self.actual.chmod(0o777)
         self.assertIn("permissions", self.warning()["context"])
 
+    def test_dns_requires_consent_and_trusted_settings_and_keeps_warning(self):
+        self.write(
+            server(host="news.invalid", limit=50)
+            + server("other", "192.0.2.9", limit=10)
+        )
+        with patch(
+            "utils.security_sabnzbd.run_reader",
+            return_value=[["192.0.2.1", "192.0.2.2"]],
+        ) as check:
+            self.warning()
+            check.assert_not_called()
+            self.config["_security_provider_dns"] = True
+            rows = sample()
+            rows[-1]["endpoint"] = "192.0.2.2"
+            self.assertIn("fit current", self.warning(rows)["context"])
+            self.assertEqual(check.call_args.args[1], {"names": ["news.invalid"]})
+            self.assertIn("limits differ", self.warning(sample(51))["context"])
+            rows[-1]["port"] = 443
+            self.assertIn("differs", self.warning(rows)["context"])
+            check.side_effect = OSError("private details")
+            self.assertNotIn("private details", self.warning()["context"])
+            check.reset_mock()
+            self.warning(complete=False)
+            self.actual.chmod(0o777)
+            self.assertIn("permissions", self.warning()["context"])
+            check.assert_not_called()
+
     def test_preserves_detection_without_complete_ownership_evidence(self):
         self.warning(complete=False)
         self.warning(sample()[1:])
