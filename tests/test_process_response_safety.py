@@ -1295,7 +1295,11 @@ class MediaStormCredentialResponseTests(unittest.IsolatedAsyncioTestCase):
             },
         )
 
-        capabilities = await process_router.get_capabilities(None)
+        request = types.SimpleNamespace(
+            app=types.SimpleNamespace(state=types.SimpleNamespace())
+        )
+        capabilities = await process_router.get_capabilities(request, None)
+        self.assertFalse(capabilities["external_arr_status_snapshot"])
         self.assertTrue(capabilities["mediastorm_initial_admin_password"])
         self.assertTrue(capabilities["transactional_service_installs"])
         self.assertTrue(capabilities["install_cache_management"])

@@ -25,6 +25,7 @@ from utils.dependencies import (
 from api.routers.process import process_router
 from api.routers.security import security_router, start_monitor
 from api.routers.external_connections import external_connections_router
+from api.routers.external_arr_status import external_arr_status_router
 from api.routers.external_mappings import external_mappings_router
 from api.routers.external_admin import external_admin_router
 from utils.security_audit import audit_request
@@ -307,6 +308,11 @@ def create_app() -> FastAPI:
         external_connections_router,
         prefix="/process/external-connections",
         tags=["External connections"],
+    )
+    app.include_router(
+        external_arr_status_router,
+        prefix="/process",
+        tags=["External Arr status"],
     )
     app.include_router(
         external_mappings_router,
