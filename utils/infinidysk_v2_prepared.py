@@ -10,6 +10,8 @@ import threading
 import time
 
 from utils.infinidysk_migration_admission import INFINIDYSK_MIGRATION_ADMISSION_LOCK
+from utils.infinidysk_v2_importer import importer_version, verified_importer
+from utils.infinidysk_v2_support import LEGACY_IMPORTER, V2_RELEASE
 from utils.infinidysk_v2_runtime import (
     installed_active_v2_version,
     installed_v2_version,
@@ -21,7 +23,12 @@ def verified_activation_runtime(plan, service):
     """Fresh installs use their verified release; only v1 imports use the fixed pin."""
     if plan.get("mode") == "fresh":
         return installed_active_v2_version(service)
-    return installed_v2_version(service)
+    pin = importer_version(plan)
+    if pin == V2_RELEASE:
+        return verified_importer(service)
+    if pin == LEGACY_IMPORTER:
+        return installed_v2_version(service)
+    return None
 
 
 class PreparedMigration:
@@ -61,9 +68,8 @@ class PreparedMigration:
                 f"The prepared database directory was replaced. Keep the recovery archive and {restoration}."
             )
         service = plan["target"]["service"]
-        # Fresh preparation installs its selected official release. Only the
-        # v1 importer is pinned to beta.6; the fingerprint below still freezes
-        # the exact installed artifact through review and later activation.
+        # Both the plan's converter pin and the exact installed bytes must
+        # survive review and activation. Fresh setup uses its selected release.
         if not verified_activation_runtime(plan, service):
             self._refuse(
                 "The pinned native runtime changed. Keep the recovery archive and restore v1."

@@ -67,7 +67,14 @@ from utils.infinidysk_v2_proxy import (
     compatibility_auth_policy,
 )
 from utils.infinidysk_v2_subprocess import migration_process_cleanup_complete
-from utils.infinidysk_v2_support import generation, v1_data_root
+from utils.infinidysk_v2_importer import has_history_links, importer_version
+from utils.infinidysk_v2_support import (
+    LEGACY_IMPORTER,
+    V2_RELEASE,
+    generation,
+    has_v1_data,
+    v1_data_root,
+)
 from utils.infinidysk_v2_topology import associated_rclone, rclone_mount_path
 
 PROTOCOL = 1
@@ -585,6 +592,7 @@ class InfiniDyskV2MigrationManager:
             ),
             "status": state,
             "state": state,
+            "importer_version": importer_version(job.get("plan") or {}),
             "can_rollback": rollback,
             "rollback_unavailable_reason": (
                 LEGACY_RELEASE_RECOVERY
@@ -1338,7 +1346,7 @@ class InfiniDyskV2MigrationManager:
             "postgres",
             "postgresql",
         }
-        if mode == "fresh" and has_data:
+        if mode == "fresh" and (has_data or has_v1_data(service)):
             blockers.append(
                 "Existing v1 data must use the guided migration; a fresh installation cannot bypass it."
             )
@@ -1509,6 +1517,7 @@ class InfiniDyskV2MigrationManager:
             else None
         )
         plan["source_queue"] = public_queue(plan["options"], observed_queue)
+        history_links = (observed_queue or {}).get("history_links")
         queue_blocked = bool(
             observed_queue and observed_queue["count"] and not omit_queue
         )
@@ -1705,7 +1714,20 @@ class InfiniDyskV2MigrationManager:
                         retained_binding
                     )
                     binding["source"]["schema"] = retained_binding["terminal_migration"]
-                    plan["plan_fingerprint"] = _digest(binding)
+                    columns = (
+                        source_binding.get("tables", {})
+                        .get("public.DavItems", {})
+                        .get("columns", ())
+                    )
+                    history_links = any(row[0] == "HistoryItemId" for row in columns)
+        if mode == "migrate":
+            # No caller-controlled selector. Older sources without the history
+            # link column retain their original converter. Never retry a failed
+            # import with another binary, or silently change a reviewed job.
+            pin = LEGACY_IMPORTER if history_links is False else V2_RELEASE
+            plan["target"]["importer_version"] = pin
+            binding["target"]["importer_version"] = pin
+        plan["plan_fingerprint"] = _digest(binding)
         plan["capacity"] = _unavailable_capacity()
         try:
             if queue_blocked:
@@ -1767,12 +1789,10 @@ class InfiniDyskV2MigrationManager:
                 "protocol": PROTOCOL,
                 "job_type": JOB_TYPE,
                 "runtime_generation": generation(service),
-                "mode": (
-                    "migrate"
-                    if (v1_data_root(service) / "db.sqlite").exists()
-                    or service.get("postgres_enabled")
-                    else "fresh"
+                "importer_version": (
+                    latest["importer_version"] if blocking else V2_RELEASE
                 ),
+                "mode": "migrate" if has_v1_data(service) else "fresh",
                 "current": {
                     "mount_backend": service.get("mount_backend") or "rclone",
                     "mount_path": current_mount,
@@ -1853,6 +1873,7 @@ class InfiniDyskV2MigrationManager:
                 "protocol": PROTOCOL,
                 "job_type": JOB_TYPE,
                 "ready": not plan["blockers"],
+                "importer_version": importer_version(plan),
                 "preview_token": token,
                 "expires_at": expires,
                 "preview_fingerprint": plan["plan_fingerprint"],
@@ -1865,6 +1886,7 @@ class InfiniDyskV2MigrationManager:
                 "current": current,
                 "target": {
                     "runtime_generation": "2",
+                    "importer_version": importer_version(plan),
                     "enabled": bool(plan["target"]["service"].get("enabled")),
                     "database_provider": "sqlite",
                     "mount_backend": plan["target"]["mount_backend"],
@@ -1950,7 +1972,7 @@ class InfiniDyskV2MigrationManager:
                         else []
                     ),
                     (
-                        "The v1 migration importer uses v2.0.0-beta.6, can read NNTP, and requires a real contained rehearsal."
+                        f"The v1 migration importer uses {importer_version(plan)}, can read NNTP, and requires a real contained rehearsal."
                         if plan["mode"] == "migrate"
                         else "Fresh setup installs the selected official InfiniDysk 2 release directly; it does not install v1 or use the v1 migration importer. Review the selected release's features and stability."
                     ),
@@ -2036,6 +2058,10 @@ class InfiniDyskV2MigrationManager:
 
     def _revalidate_reviewed_plan(self, plan, *, progress=None):
         current = self._plan(plan["options"], progress=progress)
+        # A capacity failure can also prevent the private schema observation.
+        # Report the actionable blocker before its secondary identity mismatch.
+        if current["blockers"]:
+            raise InfiniDyskV2MigrationError("; ".join(current["blockers"]))
         if (
             current["plan_fingerprint"]
             != plan.get("restored_plan_fingerprint", plan["plan_fingerprint"])
@@ -2045,8 +2071,6 @@ class InfiniDyskV2MigrationManager:
             raise InfiniDyskV2MigrationError(
                 "Configuration, runtime, source, mount or consumer identity changed; preview again."
             )
-        if current["blockers"]:
-            raise InfiniDyskV2MigrationError("; ".join(current["blockers"]))
 
     def rehearse(self, request):
         return self._start(dict(request), "rehearsal")
@@ -2440,6 +2464,7 @@ class InfiniDyskV2MigrationManager:
                 raise InfiniDyskV2MigrationError(
                     "The captured source schema is older than the v1.3 import floor."
                 )
+            history_links = has_history_links(connection)
             queue = sqlite_queue(
                 connection, identities=expected_queue is not None, check=check
             )
@@ -2488,6 +2513,7 @@ class InfiniDyskV2MigrationManager:
                 ).fetchone()[0]
         return {
             "terminal_migration": terminal,
+            "history_links": history_links,
             "queue_count": queued,
             "oidc_configured": oidc,
             "tables": counts,
@@ -3077,6 +3103,12 @@ class InfiniDyskV2MigrationManager:
             raise InfiniDyskV2MigrationError(
                 "The native import did not verify download-client credential preservation. Run a fresh rehearsal before cutover."
             )
+        if job["plan"].get("mode") == "migrate":
+            pin = importer_version(job["plan"])
+            if pin is None or receipt.get("importer_version", LEGACY_IMPORTER) != pin:
+                raise InfiniDyskV2MigrationError(
+                    "Native execution did not verify the reviewed importer version."
+                )
         protection = (
             "archive_recovery_verified"
             if job["plan"]["options"].get("reclaim_source_space")

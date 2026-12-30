@@ -974,6 +974,18 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         self.rehearsal()
         self.assertEqual(0o755, parent.stat().st_mode & 0o777)
 
+    def test_incomplete_and_postgres_sources_never_appear_fresh(self):
+        shutil.rmtree(self.source)
+        self.source.mkdir()
+        for filename in ("db.sqlite-wal", "db-contract.json"):
+            marker = self.source / filename
+            marker.write_text("{}")
+            self.assertEqual(self.manager.status()["mode"], "migrate")
+            self.assertFalse(self.manager.preview({"mode": "fresh"})["ready"])
+            marker.unlink()
+        self.config.config["infinidysk"]["env"]["DATABASE_PROVIDER"] = "postgresql"
+        self.assertEqual(self.manager.status()["mode"], "migrate")
+
     def test_fresh_target_is_explicitly_enabled_without_bypassing_existing_data(self):
         shutil.rmtree(self.source)
         self.source.mkdir()

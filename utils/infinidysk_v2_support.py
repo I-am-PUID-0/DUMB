@@ -9,7 +9,8 @@ import re
 
 API_MINIMUM = "2.24.0"
 MIGRATION_PROTOCOL = 1
-V2_RELEASE = "v2.0.0-beta.6"
+V2_RELEASE = "v2.4.0"
+LEGACY_IMPORTER = "v2.0.0-beta.6"
 _STABLE_VERSION = re.compile(
     r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
