@@ -54,14 +54,18 @@ def _exists(parent, name):
         return False
 
 
-def _ensure_access(fd, uid, *, served):
+def _ensure_access(fd, uid, *, groups=None):
     """Add only owner bits. Do not change the ACL mask, group or other bits."""
     info = os.fstat(fd)
     needed = 0o500 if stat.S_ISDIR(info.st_mode) else 0o400
     if info.st_uid not in (os.geteuid(), uid):
         raise PermissionError("Unexpected TPA asset owner.")
-    # Leave controller-owned, already searchable build parents alone.
-    if served and info.st_uid != uid and (info.st_mode & (needed >> 6)) != needed >> 6:
+    # A matching group takes precedence over "other" even when more restrictive.
+    # Don't grant ownership (and possibly write access) to an existing reader.
+    if groups is not None and info.st_uid != uid:
+        required = needed >> (3 if info.st_gid in groups else 6)
+        if info.st_mode & required == required:
+            return
         os.chown(_anchor(fd), uid, -1)
         if os.fstat(fd).st_uid != uid:
             raise PermissionError("TPA asset ownership was not retained.")
@@ -71,12 +75,12 @@ def _ensure_access(fd, uid, *, served):
             raise PermissionError("TPA asset mode was not retained.")
 
 
-def _tree(fd, uid, *, served=False, copy_to=None, depth=0):
+def _tree(fd, uid, *, groups=None, copy_to=None, depth=0):
     """Walk pinned objects. Only the static tree needs source mode repair."""
     if depth > 32:
         raise PermissionError("Unexpected TPA asset depth.")
     if uid is not None:
-        _ensure_access(fd, uid, served=served)
+        _ensure_access(fd, uid, groups=groups)
     source = _anchor(fd)
     if not stat.S_ISDIR(os.fstat(fd).st_mode):
         if copy_to is not None:
@@ -91,7 +95,7 @@ def _tree(fd, uid, *, served=False, copy_to=None, depth=0):
                 count += _tree(
                     child,
                     uid,
-                    served=served,
+                    groups=groups,
                     depth=depth + 1,
                     copy_to=copy_to / entry.name if copy_to is not None else None,
                 )
@@ -153,11 +157,9 @@ def _sync(source, target, name, uid):
             shutil.rmtree(scratch, dir_fd=target)
 
 
-def _verify(paths, uid, gid):
+def _verify(paths, identity):
     # Run the kernel checks with the same credentials as the Node process.
     # Next indexes every directory on boot, so readable leaves alone aren't enough.
-    from utils.processes import _process_identity
-
     result = subprocess.run(
         [
             "/usr/bin/find",
@@ -179,7 +181,7 @@ def _verify(paths, uid, gid):
             "denied",
             "-quit",
         ],
-        **_process_identity(uid, gid),
+        **identity,
         cwd="/",
         env={},
         stdout=subprocess.PIPE,
@@ -190,37 +192,47 @@ def _verify(paths, uid, gid):
         raise PermissionError("TPA cannot read its generated static assets.")
 
 
-def _serve_existing(parent, uid):
+def _serve_existing(parent, uid, groups):
     with _entry(parent, "static") as assets:
-        if not _tree(assets, uid, served=True):
+        if not _tree(assets, uid, groups=groups):
             raise PermissionError("Empty TPA static build.")
 
 
-def _prepare_standalone(app, build, uid):
+def _prepare_standalone(app, build, uid, groups, root):
     if not _exists(build, "standalone"):
-        return False
+        return []
     with _entry(build, "standalone") as server:
         if not _exists(server, "server.js"):
-            return False
+            return []
         with _entry(server, "server.js", directory=False) as launcher:
             if not stat.S_ISREG(os.fstat(launcher).st_mode):
                 raise PermissionError("Invalid TPA standalone entry point.")
-        _ensure_access(server, uid, served=True)
+        _ensure_access(server, uid, groups=groups)
         with _entry(server, ".next") as output:
-            _ensure_access(output, uid, served=True)
+            _ensure_access(output, uid, groups=groups)
             if _exists(build, "static"):
                 _sync(build, output, "static", uid)
             else:
-                _serve_existing(output, uid)
+                _serve_existing(output, uid, groups)
+        paths = [root / "standalone" / ".next" / "static"]
         if _exists(app, "public"):
             _sync(app, server, "public", uid)
-    return True
+        elif _exists(server, "public"):
+            with _entry(server, "public") as public:
+                _tree(public, uid, groups=groups)
+        if _exists(server, "public"):
+            paths.append(root / "standalone" / "public")
+        return paths
 
 
 def sync_assets(config_dir, uid, gid, data_root, own_standalone):
     """Prepare every managed build, including existing installs and restored updates."""
     if any(type(value) is not int or not 0 < value < 2**32 - 1 for value in (uid, gid)):
         raise PermissionError("Invalid TPA service identity.")
+    from utils.processes import _process_identity
+
+    identity = _process_identity(uid, gid)
+    groups = {gid, *identity.get("extra_groups", os.getgroups())}
     path = Path(config_dir) / ".next"
     mapping = mapping_for(
         {"data_root": data_root, "puid": uid}, "traefik_proxy_admin", {}
@@ -239,9 +251,9 @@ def sync_assets(config_dir, uid, gid, data_root, own_standalone):
             )
         ):
             raise PermissionError("Reserved TPA configuration path.")
-        _ensure_access(build, uid, served=True)
-        paths = [root / "static"]
-        standalone = _prepare_standalone(app, build, uid)
+        _ensure_access(build, uid, groups=groups)
+        paths = _prepare_standalone(app, build, uid, groups, root)
+        standalone = bool(paths)
         if standalone:
             current = binding(path, set(), mapping)
             if (
@@ -252,13 +264,11 @@ def sync_assets(config_dir, uid, gid, data_root, own_standalone):
                 raise PermissionError("TPA build changed during setup.")
             # Keep the established ownership pass for bundled server dependencies.
             own_standalone(str(root / "standalone"), uid, gid)
-            paths = [root / "standalone" / ".next" / "static"]
-            if _exists(app, "public"):
-                paths.append(root / "standalone" / "public")
         else:
             # The configured fallback uses next start against the original tree.
-            _serve_existing(build, uid)
-        _verify(paths, uid, gid)
+            _serve_existing(build, uid, groups)
+            paths = [root / "static"]
+        _verify(paths, identity)
         if binding(path, set(), mapping).holder_identity != target.holder_identity:
             raise PermissionError("TPA installation changed during setup.")
         return standalone

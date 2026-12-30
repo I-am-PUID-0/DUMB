@@ -216,3 +216,25 @@ class TpaAssetPermissionsTests(unittest.TestCase):
         generated = self.standalone / "public" / "logo.svg"
         self.assertEqual(0o400, stat.S_IMODE(generated.stat().st_mode))
         self.assertEqual(self.uid, generated.stat().st_uid)
+
+    @unittest.skipUnless(
+        os.geteuid() == 0, "requires distinct build and runtime owners"
+    )
+    def test_group_access_and_standalone_only_public_assets(self):
+        shutil.copytree(self.root / "public", self.standalone / "public")
+        shutil.rmtree(self.root / "public")
+        logo = self.standalone / "public" / "logo.svg"
+        logo.chmod(0)
+        os.chown(self.build, 0, self.gid)
+        self.build.chmod(0o750)
+        self.assertTrue(self.sync())
+        self.assertEqual(0, self.build.stat().st_uid)
+        self.assertEqual(0o750, stat.S_IMODE(self.build.stat().st_mode))
+        self.assertEqual(0o400, stat.S_IMODE(logo.stat().st_mode))
+        self.assertEqual(self.uid, logo.stat().st_uid)
+
+        # Membership in a denied group overrides permissions granted to others.
+        self.build.chmod(0o705)
+        self.assertTrue(self.sync())
+        self.assertEqual(self.uid, self.build.stat().st_uid)
+        self.assertEqual(0o705, stat.S_IMODE(self.build.stat().st_mode))
