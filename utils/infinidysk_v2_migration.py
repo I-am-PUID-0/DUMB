@@ -1352,13 +1352,11 @@ class InfiniDyskV2MigrationManager:
             )
         if mode == "migrate" and not has_data:
             blockers.append("No managed v1 application database was found.")
-        if (
-            mount_backend == "rclone"
-            and mode == "migrate"
-            and len(inventory["mounts"]) != 1
-        ):
+        if mount_backend == "rclone" and len(inventory["mounts"]) != 1:
             blockers.append(
                 "Preserving rclone requires exactly one associated enabled managed mount."
+                if mode == "migrate"
+                else "Fresh rclone setup requires one enabled InfiniDysk rclone mount at the selected path. Configure it first or choose native FUSE."
             )
         if inventory["mounts"] and any(
             item["path"] != mount_path for item in inventory["mounts"]
@@ -2000,7 +1998,7 @@ class InfiniDyskV2MigrationManager:
                     ),
                     *(
                         [
-                            "The retained rclone owner will use --links and --dir-cache-time=20s because generation 2 does not send the old directory-refresh notifications."
+                            "DUMB keeps rclone links and a 20-second directory cache. After activation, check the running release for optional directory refresh notifications."
                         ]
                         if plan["target"]["mount_backend"] == "rclone"
                         else []

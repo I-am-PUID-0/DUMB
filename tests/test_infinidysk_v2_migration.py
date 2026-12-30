@@ -1012,6 +1012,19 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         self.assertNotIn("and the v1 source", warnings)
         self.assertIn("beta", preview["required_acknowledgements"])
 
+    def test_fresh_rclone_without_an_owner_is_blocked_before_activation(self):
+        shutil.rmtree(self.source)
+        self.source.mkdir()
+        self.config.config["rclone"]["instances"].clear()
+        original = copy.deepcopy(self.config.config)
+        preview = self.manager.preview({"mode": "fresh", "mount_backend": "rclone"})
+        self.assertFalse(preview["ready"])
+        self.assertIn(
+            "one enabled InfiniDysk rclone mount", " ".join(preview["blockers"])
+        )
+        self.assertEqual(self.config.config, original)
+        self.assertFalse((self.root / "data-v2").exists())
+
     def test_fresh_plan_preserves_selected_v2_release_without_changing_source(self):
         shutil.rmtree(self.source)
         self.source.mkdir()

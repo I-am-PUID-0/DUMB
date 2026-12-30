@@ -1,5 +1,6 @@
 """Versioned, independent major-upgrade and native PostgreSQL workflows."""
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Response
@@ -86,6 +87,56 @@ def _private_preview_response(response):
     if response is not None:
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Pragma"] = "no-cache"
+
+
+def _setup_checks(handler, review=None):
+    from utils.infinidysk_v2_setup_checks import SetupCheckError, setup_checks
+
+    if not api_version_supported(get_project_version(pyproject_file())):
+        raise HTTPException(
+            status_code=426, detail="InfiniDysk setup checks are not supported."
+        )
+    try:
+        return setup_checks(handler, CONFIG_MANAGER, review=review)
+    except InfiniDyskMigrationAdmissionError as error:
+        raise HTTPException(
+            status_code=409,
+            detail=error.public_message,
+            headers={"X-DUMB-Admission-Reason": error.reason_code},
+        ) from None
+    except SetupCheckError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
+
+
+@infinidysk_v2_router.get("/setup-checks")
+async def check_native_setup(
+    response: Response,
+    handler=Depends(get_process_handler),
+    current_user=Depends(get_optional_current_user),
+):
+    _private_preview_response(response)
+    return await run_in_threadpool(_setup_checks, handler)
+
+
+@infinidysk_v2_router.post("/rclone-refresh")
+async def enable_rclone_refresh(
+    response: Response,
+    request: dict[str, Any] = Body(...),
+    handler=Depends(get_process_handler),
+    current_user=Depends(get_optional_current_user),
+):
+    _private_preview_response(response)
+    if (
+        set(request) != {"enable", "review"}
+        or request["enable"] is not True
+        or not isinstance(request["review"], str)
+        or not re.fullmatch("[0-9a-f]{64}", request["review"])
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Confirm the current setup check to enable rclone refresh.",
+        )
+    return await run_in_threadpool(_setup_checks, handler, request["review"])
 
 
 @infinidysk_v2_router.get("/status")

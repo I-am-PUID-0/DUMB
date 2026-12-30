@@ -175,6 +175,11 @@ def v2_migration_owner(kind):
         _V2_CONTEXT.owners = previous
 
 
+def owns_major_migration():
+    """Only an admitted migration worker may launch a retained disabled target."""
+    return "major" in getattr(_V2_CONTEXT, "owners", frozenset())
+
+
 def infinidysk_v2_jobs_active():
     from utils.infinidysk_v2_migration import INFINIDYSK_V2_MIGRATION_MANAGER
     from utils.infinidysk_v2_postgres import INFINIDYSK_V2_POSTGRES_MANAGER
