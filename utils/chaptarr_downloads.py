@@ -121,6 +121,18 @@ def _matching(rows, desired):
     return matches[0] if matches else None
 
 
+def _binding(row):
+    if row is None:
+        return None
+    return (
+        row["id"],
+        row.get("name"),
+        row.get("implementation"),
+        row.get("configContract"),
+        _fields(row),
+    )
+
+
 def _test(client, body):
     outcome = _request(client, "POST", _ROUTE + "/test", body=body)
     if not native_test_passed(outcome, body):
@@ -250,8 +262,10 @@ def _register_decypharr(client, cfg, document, names, url, key, base, check):
             ).raise_for_status()
             if name not in _settings(protocol, "GET", route):
                 raise InputNeeded("Check the active Decypharr torrent categories.")
-    # Login can refresh the native registrations. Recheck both bindings.
+    # Login can refresh the native registrations. Recheck both bindings
+    # now and once more after Chaptarr itself logs in to test its clients.
     read_back()
+    return read_back
 
 
 def _altmount(client, cfg, document, names, check):
@@ -403,7 +417,9 @@ def reconcile_downloads(client, config, payload, endpoint, *, read_only, check):
         )
     check()
     if core == "decypharr":
-        _register_decypharr(settings, cfg, document, names, url, key, base, check)
+        verify_callbacks = _register_decypharr(
+            settings, cfg, document, names, url, key, base, check
+        )
         if sab and not all(
             _sab_category_ready(ApiClient, cfg, sab, name) for name in names
         ):
@@ -437,24 +453,52 @@ def reconcile_downloads(client, config, payload, endpoint, *, read_only, check):
         )
         _legacy_categories(settings, names, check)
     created = False
-    for body in desired:
+    tested = []
+    for body, initial in zip(desired, existing, strict=True):
         check()
         saved = _matching(read_clients(), body)
+        if _binding(saved) != _binding(initial):
+            raise InputNeeded(
+                "Chaptarr clients changed during provider setup. Recheck before applying."
+            )
+        check()
         if not saved:
             _test(client, body)
             check()
             if _matching(read_clients(), body):
                 raise InputNeeded("Chaptarr clients changed. Recheck before applying.")
             check()
-            _request(client, "POST", _ROUTE, body=body)
+            result = _request(client, "POST", _ROUTE, body=body)
             created = True
             saved = _matching(read_clients(), body)
-            if not saved:
+            if not saved or (
+                isinstance(result, dict)
+                and "id" in result
+                and result["id"] != saved["id"]
+            ):
                 raise InputNeeded(
                     "The new book download client could not be verified. Review Chaptarr before retrying."
                 )
         check()
+        tested.append(_binding(saved))
         _test(client, saved)
+        check()
+    # A slow final Test can outlive a credential change or an edit to the
+    # first client. Accept evidence only for the complete, still-selected set.
+    if core == "infinidysk":
+        active_key = _native_key(config, cfg) if native else _infinidysk_api_key(cfg)
+        if active_key != token:
+            raise InputNeeded("The InfiniDysk key changed during book setup. Recheck.")
+    if core == "decypharr":
+        if _decypharr_protocol_fields(cfg) != (base, token):
+            raise InputNeeded("Decypharr settings changed during book setup. Recheck.")
+        verify_callbacks()
+    latest = read_clients()
+    if [_binding(_matching(latest, body)) for body in desired] != tested:
+        raise InputNeeded(
+            "Book download clients changed during testing. Recheck the saved connections."
+        )
+    check()
     return _outcome(
         "applied" if created else "already_present",
         "Verified Chaptarr's saved download endpoints and both format categories. No download or import was started.",

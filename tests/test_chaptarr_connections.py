@@ -570,6 +570,68 @@ class BookSetupTests(unittest.TestCase):
                 )
         self.assertFalse(self.saved)
 
+    def test_final_saved_test_cannot_verify_a_revoked_route_or_rotated_app_key(self):
+        from utils.chaptarr_downloads import _test
+
+        for change in ("opt_out", "rotate"):
+            self.xml.write_text("<Config><ApiKey>book-fixture</ApiKey></Config>")
+
+            def revoke(client, row):
+                _test(client, row)
+                if row.get("id"):
+                    if change == "opt_out":
+                        self.book["core_service"] = ""
+                    else:
+                        self.xml.write_text(
+                            "<Config><ApiKey>different-fixture</ApiKey></Config>"
+                        )
+
+            with (
+                self.subTest(change=change),
+                patch("utils.chaptarr_downloads._test", side_effect=revoke),
+            ):
+                result = self.connect("altmount")
+                self.assertEqual(result["execution"], "waiting_input")
+                self.assertNotEqual(result["verification"], "passed")
+        self.assertEqual(len(self.saved), 1)
+
+    def test_last_test_revalidates_both_saved_download_client_identities(self):
+        from utils.chaptarr_downloads import _test
+
+        def replace_first(client, row):
+            _test(client, row)
+            if row.get("id") and row["implementation"] == "Sabnzbd":
+                self.saved[0]["id"] += 10
+
+        with patch("utils.chaptarr_downloads._test", side_effect=replace_first):
+            self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        self.assertEqual(len(self.saved), 2)
+
+    def test_legacy_database_key_rotation_invalidates_native_test(self):
+        self.cfg["infinidysk"]["env"].pop("FRONTEND_BACKEND_API_KEY", None)
+        with patch(
+            "utils.nzbdav_settings._infinidysk_database_api_key",
+            side_effect=["before-fixture", "after-fixture"],
+        ):
+            result = self.connect("infinidysk")
+        self.assertEqual(result["execution"], "waiting_input")
+        self.assertNotEqual(result["verification"], "passed")
+        self.assertEqual(len(self.saved), 1)
+
+    def test_ebook_callback_drift_during_last_native_test_is_not_verified(self):
+        from utils.chaptarr_downloads import _test
+
+        def drift(client, row):
+            _test(client, row)
+            if row.get("id") and row["implementation"] == "Sabnzbd":
+                next(r for r in self.decy["arrs"] if r["name"] == "chaptarr-ebooks")[
+                    "token"
+                ] = "changed-fixture"
+
+        with patch("utils.chaptarr_downloads._test", side_effect=drift):
+            self.assertEqual(self.connect("decypharr")["execution"], "waiting_input")
+        self.assertEqual(len(self.saved), 2)
+
     def test_native_key_transport_not_ready_does_not_expose_private_details(self):
         self.cfg["infinidysk"]["runtime_generation"] = "2"
         with patch(
