@@ -1,6 +1,7 @@
 """Read-only, verified PostgreSQL input snapshots for the native v1 importer.
 
-The seven-table SQLite codec follows InfiniDysk beta.6's import/postgres.rs.
+The seven-table SQLite codec preserves every source column for both qualified
+importers, including DavItems.HistoryItemId for stable conversion.
 A full pg_dump from the SAME exported snapshot is independently restored and
 verified before this module returns an acceptance receipt. This module has no
 configuration-singleton imports and is safe for the isolated restore helper.
@@ -23,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+from utils.infinidysk_v2_importer import IMPORTER_COMMIT, importer_version
+from utils.infinidysk_v2_support import V2_RELEASE
 from utils.infinidysk_v2_subprocess import (
     MigrationProcessCleanupError,
     run_migration_process,
@@ -1075,7 +1078,11 @@ def create_postgres_snapshot(
             "dump_sha256": _file_digest(dump, check_cancel=check),
             "staged_sha256": _file_digest(staged, check_cancel=check),
             "staged_table_counts": staged_counts,
-            "native_source_commit": NATIVE_SOURCE_COMMIT,
+            "native_source_commit": (
+                IMPORTER_COMMIT
+                if importer_version(plan) == V2_RELEASE
+                else NATIVE_SOURCE_COMMIT
+            ),
             "restore_proof": proof,
         }
         metadata = root / "v1-postgres-snapshot.json"
