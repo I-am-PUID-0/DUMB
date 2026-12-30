@@ -369,6 +369,12 @@ class LowSpacePipelineTests(unittest.TestCase):
         self.assertEqual(result["status"], "cancelled", result)
         self.assertTrue(result["result"]["source_restored"])
         rollback.assert_not_called()
+        for view in (result, self.manager._read(self.manager._job_path(job["job_id"]))):
+            self.assertTrue(view["cancel_requested"])
+            stages = {row["id"]: row for row in view["stage_progress"]["steps"]}
+            for step in ("restore_v1", "cleanup_test"):
+                self.assertEqual(stages[step]["state"], "completed", stages)
+                self.assertIsInstance(stages[step]["completed_at"], int)
         self.assertEqual(
             self.handler.calls,
             [

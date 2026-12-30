@@ -2277,9 +2277,12 @@ class InfiniDyskV2MigrationManager:
                 raise
             return {"job": self._public_job(job)}
 
-    def _progress(self, job, stage, message=None, **detail):
+    def _progress(
+        self, job, stage, message=None, *, finishing_rehearsal=False, **detail
+    ):
         with self._lock:
-            self._check_cancel(job)
+            if not finishing_rehearsal:
+                self._check_cancel(job)
             checkpoint(
                 job,
                 stage,
@@ -3743,16 +3746,18 @@ class InfiniDyskV2MigrationManager:
                     and job.get("accepted_import")
                 ):
                     rehearsal_restored = True
-                try:
-                    self._progress(job, stage, message, **detail)
-                except InfiniDyskV2Cancelled:
-                    # Finish the already accepted, disposable candidate cleanup.
-                    # Observe cancellation before refreshing the preview.
-                    if not rehearsal_restored or stage not in {
-                        "source_restored",
-                        "discarding_rehearsal",
-                    }:
-                        raise
+                # Keep cancellation latched while recording the actual restore
+                # and cleanup milestones. Only rehearsal_cleaned can complete
+                # cleanup_test. The receipt check below still stops promotion.
+                self._progress(
+                    job,
+                    stage,
+                    message,
+                    finishing_rehearsal=rehearsal_restored
+                    and stage
+                    in {"source_restored", "discarding_rehearsal", "rehearsal_cleaned"},
+                    **detail,
+                )
 
             job["execution_started"] = True
             self._write(self._job_path(job["job_id"]), job)
