@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.72">
+    <meta name="dumb-docs-package-version" content="1.27.73">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="fad07c2bd578bc7b4a2e88eb00ab692db3a39622">
-    <meta name="dumb-docs-release-tag" content="1.27.72">
+    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
+    <meta name="dumb-docs-release-tag" content="1.27.73">
   
 
     
@@ -7179,7 +7179,7 @@ must still identify the same media.</p>
 <tbody>
 <tr>
 <td>rclone over WebDAV</td>
-<td>Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps <code>--links</code>, and uses a shorter directory-cache policy because 1.x RC refresh notifications are absent. Rclone settings remain rclone-owned.</td>
+<td>Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps <code>--links</code>, and uses a short directory cache. DUMB 2.26.0 does not configure native rclone refresh notifications. Rclone settings remain rclone-owned.</td>
 </tr>
 <tr>
 <td>Native FUSE</td>
@@ -7537,10 +7537,10 @@ DUMB-enforced authentication lock. Explicit conflicting <code>INFINIDYSK__AUTH__
 overrides are rejected before installation or migration. DUMB does not rewrite
 the saved native authentication setting; the runtime override keeps it inactive
 while compatibility forwarding is enabled, including after native UI/API changes.</p>
-<p>To use native authentication policy without this relay, configure matching
-backend and frontend ports. Review and update existing client and stream origins
-before removing the old port. Authentication requirements on the native listener
-then follow its own configuration.</p>
+<p>Matching frontend and backend ports request native authentication without
+the relay. <strong>DUMB 2.26.0 can separate these ports during setup or restart.</strong>
+Check the effective ports and authentication policy before reconnecting clients.
+Keep the existing client and stream origins until you have verified the change.</p>
 <h2 id="validate-and-recover">Validate and recover<a class="headerlink" href="#validate-and-recover" title="Permanent link">&para;</a></h2>
 <p>Before resuming normal work, verify queue/history/provider settings, timezone,
 login and OIDC policy, virtual categories, existing symlinks, representative
@@ -7588,10 +7588,11 @@ finished, DUMB releases that internal migration pin. The active service uses
 the same <code>release_version</code> and <code>release_version_enabled</code> controls as other DUMB
 services; <code>runtime_generation</code> selects the appropriate installer.</p>
 <p>Use the service's normal update controls to check for and install newer
-official 2.x releases. While upstream 2.x is in beta, <strong>latest includes v2 beta
-releases</strong>. It never selects a 1.x or 3.x release. Leave
+official 2.x releases. Stable releases are available. The 2.26.0 wizard's
+beta warning still applies to its pinned importer. Review the actual tag:
+<strong>latest</strong> can include prereleases, but never selects a 1.x or 3.x release. Leave
 <code>release_version_enabled: false</code> to follow latest. To pin an exact tag, enable
-that setting and set <code>release_version</code>, for example to <code>v2.0.0-beta.10</code>.
+that setting and set <code>release_version</code> to the exact 2.x tag you reviewed.
 An enabled value of <code>latest</code> or a blank value also follows latest. Disabled
 release selection ignores any retained value. Native v2 does not use branch or
 commit selection.</p>
@@ -7758,11 +7759,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.72</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.72">Release notes</a>
+              <span>Documentation release 1.27.73</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fad07c2bd578bc7b4a2e88eb00ab692db3a39622" title="Documentation source commit fad07c2bd578bc7b4a2e88eb00ab692db3a39622">Source fad07c2b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
             
             
           </div>

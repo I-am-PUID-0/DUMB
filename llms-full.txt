@@ -4,7 +4,7 @@
 
 Guide snapshot: DUMB 2.26.0. Application source: 191b3bddc87cd291deff954c7b42470f26e91fa3.
 
-Documentation artifact: release 1.27.72. Source commit: fad07c2bd578bc7b4a2e88eb00ab692db3a39622. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.72.
+Documentation artifact: release 1.27.73. Source commit: be1114fcc0390978ea8cc3aa54fcead940887242. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.73.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 
@@ -10183,7 +10183,7 @@ advertises `infinidysk` in `postgres_migration_service_keys`. Upstream
 InfiniDysk itself still documents PostgreSQL as new-install-only and tracks
 native migration tooling separately in
 [issue #1012](https://github.com/infinidysk/infinidysk/issues/1012). See the
-[official InfiniDysk PostgreSQL guide](https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md).
+[official InfiniDysk PostgreSQL guide](https://www.infinidysk.com/v1/operations/postgresql/).
 
 DUMB requires a successful rehearsal before cutover, migrates and validates
 only `db.sqlite`, preserves the SQLite/configuration rollback data, and leaves
@@ -11091,7 +11091,7 @@ Services that use PostgreSQL only, such as mediastorm, Riven Backend, Zilean, an
     `usenet-migration.db` remain local SQLite files.
 
     Since InfiniDysk v1.2.6, the application writes
-    [`db-contract.json`](https://www.infinidysk.com/operations/postgresql/#database-contract-file-since-126)
+    [`db-contract.json`](https://www.infinidysk.com/v1/operations/postgresql/#database-contract-file-since-126)
     after each successful database migration pass. DUMB validates the
     `infinidysk-db-v1` shape, provider, exact transient-object declaration,
     top-level/main-entry agreement, and the migration count, terminal ID, and
@@ -11338,7 +11338,7 @@ and other local state are protected alongside the PostgreSQL logical backup.
 - [Bazarr PostgreSQL database](https://wiki.bazarr.media/Additional-Configuration/PostgreSQL-Database/)
 - [Pulsarr SQLite-to-PostgreSQL migration](https://jamcalli.github.io/Pulsarr/docs/installation/postgres-migration)
 - [Seerr database configuration and migration](https://docs.seerr.dev/extending-seerr/database-config/)
-- [InfiniDysk PostgreSQL guide](https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md)
+- [InfiniDysk PostgreSQL guide](https://www.infinidysk.com/v1/operations/postgresql/)
 - [InfiniDysk native migration tracking issue #1012](https://github.com/infinidysk/infinidysk/issues/1012)
 
 ---
@@ -14158,7 +14158,7 @@ must still identify the same media.
 
 | Mount | Consequences |
 |-------|--------------|
-| rclone over WebDAV | Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps `--links`, and uses a shorter directory-cache policy because 1.x RC refresh notifications are absent. Rclone settings remain rclone-owned. |
+| rclone over WebDAV | Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps `--links`, and uses a short directory cache. DUMB 2.26.0 does not configure native rclone refresh notifications. Rclone settings remain rclone-owned. |
 | Native FUSE | Requires working FUSE access, permissions and mount visibility in every consumer namespace. The old associated rclone owner must stop and detach before the native mount takes its exact path. Rclone flags and optimizer recommendations do not apply. |
 
 A foreign, ambiguous, busy or stale mount blocks a transition. DUMB does not
@@ -14538,10 +14538,10 @@ overrides are rejected before installation or migration. DUMB does not rewrite
 the saved native authentication setting; the runtime override keeps it inactive
 while compatibility forwarding is enabled, including after native UI/API changes.
 
-To use native authentication policy without this relay, configure matching
-backend and frontend ports. Review and update existing client and stream origins
-before removing the old port. Authentication requirements on the native listener
-then follow its own configuration.
+Matching frontend and backend ports request native authentication without
+the relay. **DUMB 2.26.0 can separate these ports during setup or restart.**
+Check the effective ports and authentication policy before reconnecting clients.
+Keep the existing client and stream origins until you have verified the change.
 
 ## Validate and recover
 
@@ -14600,10 +14600,11 @@ the same `release_version` and `release_version_enabled` controls as other DUMB
 services; `runtime_generation` selects the appropriate installer.
 
 Use the service's normal update controls to check for and install newer
-official 2.x releases. While upstream 2.x is in beta, **latest includes v2 beta
-releases**. It never selects a 1.x or 3.x release. Leave
+official 2.x releases. Stable releases are available. The 2.26.0 wizard's
+beta warning still applies to its pinned importer. Review the actual tag:
+**latest** can include prereleases, but never selects a 1.x or 3.x release. Leave
 `release_version_enabled: false` to follow latest. To pin an exact tag, enable
-that setting and set `release_version`, for example to `v2.0.0-beta.10`.
+that setting and set `release_version` to the exact 2.x tag you reviewed.
 An enabled value of `latest` or a blank value also follows latest. Disabled
 release selection ignores any retained value. Native v2 does not use branch or
 commit selection.
@@ -25081,7 +25082,7 @@ for the complete rehearsal, cutover, validation, backup, and rollback flow.
 See [PostgreSQL](../dependent/postgres.md) for DUMB-managed database details and
 the [pgAdmin/pgAgent backup example](../../faq/pgadmin.md#example-scheduled-backups-with-pgagent)
 for scheduled logical backups. Upstream references include the
-[official PostgreSQL guide](https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md),
+[official PostgreSQL guide](https://www.infinidysk.com/v1/operations/postgresql/),
 [InfiniDysk v1.2.0](https://github.com/infinidysk/infinidysk/releases/tag/v1.2.0),
 [native migration issue #1012](https://github.com/infinidysk/infinidysk/issues/1012),
 and [InfiniDysk PR #1013](https://github.com/infinidysk/infinidysk/pull/1013).
@@ -25122,7 +25123,7 @@ and changes the provider only after validation succeeds. A failed cutover
 restores the saved SQLite configuration automatically.
 
 InfiniDysk v1.2.6 and newer write a machine-readable
-[`db-contract.json`](https://www.infinidysk.com/operations/postgresql/#database-contract-file-since-126)
+[`db-contract.json`](https://www.infinidysk.com/v1/operations/postgresql/#database-contract-file-since-126)
 after every successful migration pass. DUMB verifies that the source file
 describes the live SQLite provider and exact applied migration history, then
 requires the isolated staging run to write a matching PostgreSQL contract.
@@ -25852,7 +25853,7 @@ also retained when they remain valid.
 
 For generation 2, the WebDAV transport uses its consolidated HTTP listener and
 native Basic login. Its mount can remain rclone or explicitly use native FUSE.
-Generation 2 does not send the 1.x rclone RC directory-refresh notifications, so
+DUMB 2.26.0 does not configure native rclone directory refresh, so
 its rclone setup uses a shorter directory-cache policy and retains `--links` for
 `.rclonelink` handling. Native FUSE does not use rclone flags or the optimizer.
 The optimizer described below currently supports generation 1; generation 2
@@ -29638,7 +29639,7 @@ Upstream PostgreSQL setup and migration references:
 - [Bazarr PostgreSQL database](https://wiki.bazarr.media/Additional-Configuration/PostgreSQL-Database/)
 - [Pulsarr PostgreSQL migration](https://jamcalli.github.io/Pulsarr/docs/installation/postgres-migration)
 - [Seerr database configuration](https://docs.seerr.dev/extending-seerr/database-config/)
-- [InfiniDysk PostgreSQL guide](https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md)
+- [InfiniDysk PostgreSQL guide](https://www.infinidysk.com/v1/operations/postgresql/)
 - [InfiniDysk native migration tracking issue #1012](https://github.com/infinidysk/infinidysk/issues/1012)
 
 !!! note " Override any of the above using `POSTGRES_USER`, `POSTGRES_PASSWORD`, or `POSTGRES_DB` environment variables."
