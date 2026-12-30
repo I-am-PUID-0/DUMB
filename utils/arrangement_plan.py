@@ -268,6 +268,10 @@ def project_configuration(
             if instance:
                 raise ValueError("This service does not support named instances.")
             target = block
+        if key == "chaptarr":
+            from utils.chaptarr_connections import validate_options
+
+            options = validate_options(target, options)
         target.update(
             {k: copy.deepcopy(v) for k, v in options.items() if v is not None}
         )
@@ -1223,7 +1227,71 @@ def build_plan(
             )
             == "local_only"
         )
+        replaced = set()
+        provider = ""
+        if key == "chaptarr":
+            from utils.chaptarr_connections import selected_core
+            from utils.chaptarr_library import schema_fields as book_fields
+
+            provider = selected_core(cfg)
+            if provider:
+                fields.extend(book_fields(resource, cfg))
+                actions.append(
+                    action(
+                        resource,
+                        f"provider.{provider}",
+                        f"Connect Chaptarr to {SERVICE_NAMES[provider]}",
+                        automation="automatic",
+                        target=provider,
+                        reason="Test and add the selected book download client and its separate audio and ebook categories. Preserve existing clients and import policies.",
+                        prerequisites=[install["id"]],
+                    )
+                )
+                from utils.chaptarr_connections import managed_book_root
+
+                replaced.add("library")
+                roots = [
+                    cfg.get(key)
+                    for key in ("audiobook_root", "ebook_root")
+                    if cfg.get(key)
+                ]
+                destination = (
+                    ", ".join(dict.fromkeys(roots))
+                    if roots
+                    else managed_book_root(proposed, cfg)
+                )
+                actions.append(
+                    action(
+                        resource,
+                        "book_roots",
+                        "Set up Chaptarr book folders",
+                        automation="after_input",
+                        prerequisites=[install["id"]],
+                        reason=f"Use {destination} with native profiles. New roots do not monitor existing books. Existing roots and policies are preserved.",
+                    )
+                )
+                if cfg.get("use_audiobookshelf"):
+                    replaced.add("audiobookshelf")
+                    actions.append(
+                        action(
+                            resource,
+                            "book_notifications",
+                            "Connect Chaptarr to Audiobookshelf",
+                            automation="after_input",
+                            prerequisites=[f"{rid}::book_roots"],
+                            reason="Match the selected roots to existing book library folders and verify the native import notification. No scan or import is requested.",
+                        )
+                    )
         for task, label, instructions, required in MANUAL_TASKS.get(key, ()):
+            if task in replaced:
+                continue
+            if key == "chaptarr" and task == "indexers" and provider:
+                label = "Verify book indexers"
+                instructions = (
+                    "Select Chaptarr in the intended Prowlarr instance's Arr assignments and check its synced book indexers."
+                    if cfg.get("use_prowlarr")
+                    else "Choose and verify your book indexers in Chaptarr."
+                )
             if aiostreams_local_only and task == "addons":
                 continue
             automation = (
@@ -1591,6 +1659,11 @@ def build_plan(
                 or key == "prowlarr"
                 or r["service_key"] in {"radarr", "sonarr"}
             ]
+            if key == "prowlarr":
+                from utils.chaptarr_prowlarr import eligible
+
+                if eligible(proposed):
+                    options.append({"value": "chaptarr", "label": "Chaptarr"})
             fields.append(
                 _field(
                     resource,
@@ -1709,8 +1782,14 @@ def build_plan(
             "postgres_connection",
         }:
             item["previewable"] = True
+        if item["service_key"] == "chaptarr" and (
+            item["action"].startswith("provider.")
+            or item["action"] in {"book_roots", "book_notifications"}
+        ):
+            item["previewable"] = True
         versioned = (
             item["action"].startswith("provider.")
+            or item["action"] in {"book_roots", "book_notifications"}
             or item["action"]
             in {
                 "nntp",

@@ -60,7 +60,11 @@ def refresh_link_actions(record, payload, config):
             ARR_FAMILIES if family in {"prowlarr", "neutarr"} else {"radarr", "sonarr"}
         )
         if family == "prowlarr":
+            from utils.chaptarr_prowlarr import eligible
+
             allowed = allowed | {"sportarr"}
+            if eligible(config):
+                allowed = allowed | {"chaptarr"}
         if family == "cleanuparr":
             allowed = ARR_FAMILIES | {"chaptarr", "readarr", "whisparr-v3"}
         candidates = {

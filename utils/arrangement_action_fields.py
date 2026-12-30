@@ -63,6 +63,10 @@ def action_fields(action, fields):
         suffix = field["key"].removeprefix(source + "::")
         if action.get("service_key") == "silo" and name in SILO_ACTION_FIELDS:
             keep = suffix in SILO_ACTION_FIELDS[name]
+        elif action.get("service_key") == "chaptarr" and name != "consumer_paths":
+            keep = (name == "book_roots" and suffix.endswith("_profile")) or (
+                name == "book_notifications" and suffix == "audiobookshelf_api_key"
+            )
         elif name == "workflow_test":
             keep = suffix in {
                 "workflow_probe",
@@ -119,6 +123,12 @@ def action_fields(action, fields):
                 "sync_level",
                 "enable_integrations",
             } or suffix.startswith(str(action.get("target")) + "::")
+            if (
+                action.get("service_key") == "prowlarr"
+                and action.get("target") == "chaptarr"
+                and suffix in ADOPTION
+            ):
+                keep = False
             if action.get("service_key") == "bazarr" and suffix in {
                 "language_profile",
                 "languages",

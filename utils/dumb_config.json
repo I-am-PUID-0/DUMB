@@ -1631,6 +1631,13 @@
   "chaptarr": {
     "enabled": false,
     "process_name": "Chaptarr",
+    "core_service": "",
+    "audiobook_category": "chaptarr",
+    "ebook_category": "chaptarr-ebooks",
+    "audiobook_root": "",
+    "ebook_root": "",
+    "use_audiobookshelf": false,
+    "use_prowlarr": false,
     "repo_owner": "Chaptarr",
     "repo_name": "chaptarr",
     "release_version_enabled": false,
