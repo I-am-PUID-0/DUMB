@@ -1077,6 +1077,67 @@ class MonitoringTests(unittest.TestCase):
                 m.overview()["findings"][0]["observation_state"], "unknown"
             )
 
+    def test_operational_conditions_follow_committed_network_samples_only(self):
+        from utils.security_socket_health import CLOSE_WAIT_SECONDS
+
+        self.configure(network_sec=10, notify="medium")
+        m = self.monitor
+        self.collector.collect.side_effect = None
+
+        def tick(at, complete=True):
+            self.collector.collect.return_value = {
+                "network": [
+                    sample(
+                        "1:20:30:TCP:40",
+                        start_ticks=30,
+                        pid=20,
+                        protocol="TCP",
+                        user=1000,
+                        local_address="127.0.0.1",
+                        local_port=21000,
+                        endpoint="192.0.2.10",
+                        port=443,
+                        state="CLOSE_WAIT",
+                    )
+                ],
+                "coverage": {"network": "Available"},
+                "_complete": {"network": complete},
+            }
+            with patch("time.monotonic", return_value=at):
+                self.scan()
+                return m.overview()["operational"]
+
+        self.assertEqual(tick(0)["state"], "warming_up")
+        for i in range(10, CLOSE_WAIT_SECONDS, 10):
+            self.assertEqual(tick(i)["items"], [])
+        with (
+            patch.object(m.store, "prune", side_effect=OSError),
+            self.assertRaises(OSError),
+        ):
+            tick(600)
+        self.assertFalse(m.socket_health.signals)
+        self.assertEqual(m.history(rule="socket-health")["total"], 0)
+        [hint] = tick(600)["items"]
+        self.assertEqual(
+            (hint["kind"], hint["seconds"], hint["count"]), ("close_wait", 600, 1)
+        )
+        self.assertNotIn("192.0.2.", repr(hint))
+        self.assertEqual(tick(610)["items"][0]["seconds"], 610)
+        history = m.history(section="network", rule="socket-health")
+        self.assertEqual(history["total"], 1)
+        self.assertEqual(history["items"][0]["severity"], "info")
+        self.assertFalse(m.overview()["findings"])
+        self.notify.assert_not_called()
+        with patch("time.monotonic", return_value=630):
+            self.assertEqual(m.overview()["operational"]["state"], "unavailable")
+        self.assertEqual(tick(630)["state"], "warming_up")
+        self.assertEqual(tick(640, False)["state"], "unavailable")
+        self.assertEqual(tick(650)["state"], "warming_up")
+        m.configure(PRESETS["disabled"], "operator")
+        self.assertEqual(
+            m.overview()["operational"], {"state": "unavailable", "items": []}
+        )
+
     def test_recovery_from_partial_network_is_not_a_burst_from_zero(self):
         self.configure(notify="medium")
         m = self.monitor

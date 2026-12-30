@@ -9,6 +9,7 @@ import time
 
 from utils import security_registration, security_storage
 from utils.security_audit import audit_row
+from utils import security_socket_health
 from uuid import uuid4
 from utils.security_bursts import burst_events
 from utils.security_evidence import annotate_findings
@@ -142,6 +143,7 @@ class Monitor:
         self.reference = {}
         self.inventory = {}
         self.samples = {}
+        self.socket_health = None
         self.guest_active = False
         self.coverage = {}
         self.due = {}
@@ -294,6 +296,7 @@ class Monitor:
         self.guest_active = False
         self.inventory.clear()
         self.samples.clear()
+        self.socket_health = None
         self.record_ids.clear()
         self.registrations.clear()
         self.coverage.clear()
@@ -535,6 +538,23 @@ class Monitor:
                 coverage = result.pop("coverage", {})
                 complete = result.pop("_complete", {})
                 references = {}
+                operational = self.socket_health
+                if "network" in due:
+                    prior = self._current_socket_health(started)
+                    operational = None
+                    if (
+                        policy.network_sec
+                        and complete.get("network")
+                        and "network" in result
+                    ):
+                        operational = security_socket_health.sample(
+                            prior, result["network"], started
+                        )
+                        if policy.history_days:
+                            for event in security_socket_health.onsets(
+                                operational, prior
+                            ):
+                                self.store.add(db, "network", event, now)
                 for section, rows in result.items():
                     if section in due:
                         if section == "integrity" and not rows:
@@ -604,6 +624,7 @@ class Monitor:
                     security_storage.sample_usage(db, self.store.size(db), now)
                 self._expire(db, now, bool(result) or bool(self.queue))
             self._committed(failures)
+            self.socket_health = operational
             if result.get("integrity"):
                 self.collector.committed()
                 self.watch_pending = False
@@ -821,6 +842,20 @@ class Monitor:
             now=time.monotonic(),
         )
 
+    def _current_socket_health(self, now):
+        network = self.samples.get("network")
+        if (
+            self.policy.enabled
+            and self.policy.network_sec
+            and not self.suspended
+            and not self.stop.is_set()
+            and network
+            and network[2]
+            and now < network[1]
+        ):
+            return self.socket_health
+        return None
+
     def overview(self):
         with self.lock:
             available = lxc_guest_available()
@@ -874,6 +909,11 @@ class Monitor:
                 lxc_guest_available=available,
                 presets={k: v.model_dump() for k, v in PRESETS.items()},
                 health=health,
+                operational=security_socket_health.report(
+                    self._current_socket_health(time.monotonic())
+                    if health["state"] in {"monitoring", "backoff", "degraded"}
+                    else None
+                ),
                 counts=counts,
                 coverage=(
                     {"scope": "Guest boundary unavailable; refreshing controller scope"}
@@ -981,6 +1021,7 @@ class Monitor:
                 self.wake.set()
             elif action == "reset_baseline":
                 db.commit()
+                self.socket_health = None
                 self.inventory.pop("network", None)
                 self.inventory.pop("processes", None)
                 self.registrations.clear()
