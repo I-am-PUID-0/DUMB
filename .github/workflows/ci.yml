@@ -153,7 +153,7 @@ jobs:
             "$root_test_python" -c 'import os; assert os.geteuid() == 0, "Ownership regressions must execute as root"'
           sudo env PYTHONDONTWRITEBYTECODE=1 \
             DUMB_AUTH_CONFIG_PATH=/tmp/dumb-ci-root/users.json \
-            "$root_test_python" -m unittest -v tests.test_audiobookshelf_build_ownership
+            "$root_test_python" -m unittest -v tests.test_audiobookshelf_build_ownership tests.test_tpa_asset_permissions
 
       - name: Security checks
         run: make security
