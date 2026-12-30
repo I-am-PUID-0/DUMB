@@ -500,8 +500,20 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         original = self.source / "db.sqlite"
         linked = self.source / "linked.sqlite"
         linked.hardlink_to(original)
+        blocked = self.manager.preview({"mode": "migrate"})
+        self.assertFalse(blocked["ready"])
+        self.assertIn("source schema", " ".join(blocked["blockers"]))
+        linked.unlink()
         _, request = self.preview_request()
-        job = self.wait(self.manager.rehearse(request))
+        # The stopped-source check remains mandatory even after a good preview.
+        self.executor.gate = threading.Event()
+        response = self.manager.rehearse(request)
+        try:
+            self.assertTrue(self.executor.started.wait(5))
+            linked.hardlink_to(original)
+        finally:
+            self.executor.gate.set()
+        job = self.wait(response)
         self.assertEqual("failed_restored", job["status"])
         self.assertIn("linked", job["error"])
 
@@ -1431,6 +1443,7 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
             "session_timezone": "UTC",
             "sequence_state": {"live": 1},
             "database_size_bytes": 1024,
+            "tables": {"public.DavItems": {"columns": [["Id", "uuid"]]}},
         }
         self.executor.preflight = lambda plan: {
             "blockers": [],
@@ -1674,6 +1687,7 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
             "terminal_migration": "20260824160000_Add-Health-Repair-Pending",
             "session_timezone": "UTC",
             "database_size_bytes": 1024,
+            "tables": {"public.DavItems": {"columns": [["Id", "uuid"]]}},
         }
         self.executor.preflight = lambda plan: {
             "blockers": [],

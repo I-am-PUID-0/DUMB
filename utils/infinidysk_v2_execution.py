@@ -1118,13 +1118,18 @@ class InfiniDyskV2Executor:
             validate_target_sab_override(source_key, service.get("env") or {})
         installer = install_selected_v2_runtime
         install_options = {}
+        if (
+            pin is not None
+            and "importer_version" in plan["target"]
+            and (snapshot.get("source_schema") or {}).get("history_links")
+            is not (pin == V2_RELEASE)
+        ):
+            raise ContainedImportError(
+                "The captured source no longer supports the reviewed native importer. Recheck the source and preview again."
+            )
         if pin == LEGACY_IMPORTER:
             installer = install_v2_runtime
         elif pin == V2_RELEASE:
-            if (snapshot.get("source_schema") or {}).get("history_links") is not True:
-                raise ContainedImportError(
-                    "The captured source no longer supports the reviewed native importer. Recheck the source and preview again."
-                )
             install_options["qualified_import"] = True
         else:
             install_options["replace_verified"] = True

@@ -169,7 +169,20 @@ class PreparedMigrationTests(unittest.TestCase):
 
     def test_import_preparation_refuses_a_different_verified_release(self):
         original = (self.source / "db.sqlite").read_bytes()
-        job = self.prepare(release="v2.1.0", expected_status="failed_restored")
+        # A conflict present at preview must not stop the source. Simulate
+        # a different artifact appearing *after* that new check as well.
+        self.install_runtime("v2.1.0")
+        preview = self.manager.preview({"mode": "migrate"})
+        self.assertFalse(preview["ready"])
+        self.assertIn("native program directory", " ".join(preview["blockers"]))
+        original_prepare = PreparedExecutor.prepare
+
+        def replace_after_review(executor, *args):
+            self.install_runtime("v2.1.0")
+            return original_prepare(executor, *args)
+
+        with patch.object(PreparedExecutor, "prepare", replace_after_review):
+            job = self.prepare(expected_status="failed_restored")
         self.assertIn("The pinned native runtime changed", job["error"])
         self.assertEqual(["native_conversion", "rollback"], self.executor.calls)
         self.assertEqual(original, (self.source / "db.sqlite").read_bytes())
@@ -256,9 +269,7 @@ class PreparedMigrationTests(unittest.TestCase):
     def test_old_prepare_worker_cannot_overwrite_its_same_job_activation(self):
         self.executor = PreparedExecutor()
         self.manager.executor = self.executor
-        runtime = Path(self.config.config["infinidysk"]["v2_runtime_dir"])
-        runtime.mkdir()
-        (runtime / "infinidysk").write_bytes(b"pinned native executable")
+        self.install_runtime()
         _, request = self.preview_request()
         published, finish_prepare, activating, finish_activation = (
             threading.Event() for _ in range(4)

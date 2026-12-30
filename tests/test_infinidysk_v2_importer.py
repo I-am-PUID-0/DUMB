@@ -50,6 +50,34 @@ class ImporterPlanTests(unittest.TestCase):
             self.manager._request_plan(request)
         self.assertEqual(self.executor.calls, [])
 
+    def test_inconclusive_live_read_blocks_before_quiescing(self):
+        _, request = self.preview_request()
+        with patch("utils.infinidysk_v2_migration.observe_queue", return_value=None):
+            preview = self.manager.preview({"mode": "migrate"})
+            self.assertFalse(preview["ready"])
+            self.assertIsNone(preview["importer_version"])
+            self.assertNotIn("uses None", str(preview["warnings"]))
+            with self.assertRaisesRegex(
+                migration.InfiniDyskV2MigrationError, "source schema"
+            ):
+                self.manager._request_plan(request)
+        self.assertEqual(self.executor.calls, [])
+
+    def test_retained_legacy_program_blocks_new_pin_before_downtime(self):
+        self.add_history_links()
+        _, request = self.preview_request()
+        program = self.install_runtime(legacy_marker=True)
+        original = (program / "infinidysk").read_bytes()
+        preview = self.manager.preview({"mode": "migrate"})
+        self.assertFalse(preview["ready"])
+        self.assertIn("native program directory", " ".join(preview["blockers"]))
+        with self.assertRaisesRegex(
+            migration.InfiniDyskV2MigrationError, "native program directory"
+        ):
+            self.manager._request_plan(request)
+        self.assertEqual(original, (program / "infinidysk").read_bytes())
+        self.assertEqual(self.executor.calls, [])
+
     def test_postgres_preview_uses_the_verified_catalog(self):
         self.config.config["infinidysk"]["postgres_enabled"] = True
         self.executor.supported_source_providers = ("sqlite", "postgres")
@@ -64,6 +92,8 @@ class ImporterPlanTests(unittest.TestCase):
             "tables": {"public.DavItems": {"columns": columns}},
         }
         self.executor.preflight = lambda plan: {"source_binding": binding}
+        with patch.dict(binding, tables={}):
+            self.assertFalse(self.manager.preview({"mode": "migrate"})["ready"])
         first, _ = self.preview_request()
         columns.append(["HistoryItemId", "uuid"])
         second, _ = self.preview_request()
@@ -182,6 +212,20 @@ class ImporterExecutionTests(unittest.TestCase):
 
     def test_cold_source_must_still_support_reviewed_pin(self):
         self.plan["target"]["importer_version"] = V2_RELEASE
+        with self.assertRaisesRegex(ContainedImportError, "captured source"):
+            self.executor.prepare(self.plan, self.workspace, self.progress)
+        self.native.assert_not_called()
+
+    def test_new_legacy_pin_refuses_newer_cold_projection(self):
+        self.plan["target"]["importer_version"] = LEGACY_IMPORTER
+        capture = self.workspace["capture_source"]
+
+        def capture_linked(**kwargs):
+            snapshot = capture(**kwargs)
+            snapshot["source_schema"]["history_links"] = True
+            return snapshot
+
+        self.workspace["capture_source"] = capture_linked
         with self.assertRaisesRegex(ContainedImportError, "captured source"):
             self.executor.prepare(self.plan, self.workspace, self.progress)
         self.native.assert_not_called()

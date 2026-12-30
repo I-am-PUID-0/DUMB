@@ -1717,16 +1717,43 @@ class InfiniDyskV2MigrationManager:
                     columns = (
                         source_binding.get("tables", {})
                         .get("public.DavItems", {})
-                        .get("columns", ())
+                        .get("columns")
                     )
-                    history_links = any(row[0] == "HistoryItemId" for row in columns)
+                    if columns and all(
+                        isinstance(row, (list, tuple))
+                        and row
+                        and isinstance(row[0], str)
+                        for row in columns
+                    ):
+                        history_links = any(
+                            row[0] == "HistoryItemId" for row in columns
+                        )
         if mode == "migrate":
-            # No caller-controlled selector. Older sources without the history
-            # link column retain their original converter. Never retry a failed
-            # import with another binary, or silently change a reviewed job.
-            pin = LEGACY_IMPORTER if history_links is False else V2_RELEASE
+            # A failed live observation is not a legacy schema. Repeat this
+            # preflight on submission, before any service stops.
+            pin = None
+            if type(history_links) is bool:
+                pin = V2_RELEASE if history_links else LEGACY_IMPORTER
+            else:
+                plan["blockers"].append(
+                    "Could not verify the source schema for importer selection. Let database writes settle and preview again."
+                )
             plan["target"]["importer_version"] = pin
             binding["target"]["importer_version"] = pin
+            if pin and target_runtime.exists():
+                from utils.infinidysk_v2_prepared import verified_activation_runtime
+
+                if (
+                    not target_runtime.is_dir()
+                    or os.path.ismount(target_runtime)
+                    or (
+                        any(target_runtime.iterdir())
+                        and verified_activation_runtime(plan, target_service) != pin
+                    )
+                ):
+                    plan["blockers"].append(
+                        "The native program directory cannot be reused for this importer. Keep the retained program and recovery data. Review any previous job or choose an empty dedicated v2 runtime directory before previewing again."
+                    )
         plan["plan_fingerprint"] = _digest(binding)
         plan["capacity"] = _unavailable_capacity()
         try:
@@ -1972,7 +1999,11 @@ class InfiniDyskV2MigrationManager:
                         else []
                     ),
                     (
-                        f"The v1 migration importer uses {importer_version(plan)}, can read NNTP, and requires a real contained rehearsal."
+                        (
+                            f"The v1 migration importer uses {importer_version(plan)}, can read NNTP, and requires a real contained rehearsal."
+                            if importer_version(plan)
+                            else "Run a new preview to verify the v1 importer before migration."
+                        )
                         if plan["mode"] == "migrate"
                         else "Fresh setup installs the selected official InfiniDysk 2 release directly; it does not install v1 or use the v1 migration importer. Review the selected release's features and stability."
                     ),
