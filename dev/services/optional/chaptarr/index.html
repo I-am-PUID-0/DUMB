@@ -8,7 +8,7 @@
   
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Find and organize audiobooks and ebooks with optional Chaptarr in DUMB, persistent storage, manual download connections, and Audiobookshelf playback.">
+  <meta name="description" content="Set up Chaptarr for audiobooks and ebooks in DUMB. Keep manual connections or select a download service, book folders, Prowlarr and Audiobookshelf.">
   
     <meta name="author" content="DUMB Team">
   
@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.71">
+    <meta name="dumb-docs-package-version" content="1.27.72">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="06b1f57e27a915698357a068da4e1c62e9f679b2">
-    <meta name="dumb-docs-release-tag" content="1.27.71">
+    <meta name="dumb-docs-build-commit" content="fad07c2bd578bc7b4a2e88eb00ab692db3a39622">
+    <meta name="dumb-docs-release-tag" content="1.27.72">
   
 
     
@@ -87,7 +87,7 @@
     <meta property="og:locale" content="en_US">
     <meta property="og:site_name" content="DUMB — Distributed Unlimited Media Bridge">
     <meta property="og:title" content="Chaptarr">
-    <meta property="og:description" content="Find and organize audiobooks and ebooks with optional Chaptarr in DUMB, persistent storage, manual download connections, and Audiobookshelf playback.">
+    <meta property="og:description" content="Set up Chaptarr for audiobooks and ebooks in DUMB. Keep manual connections or select a download service, book folders, Prowlarr and Audiobookshelf.">
     <meta property="og:url" content="https://dumbarr.com/dev/services/optional/chaptarr/">
     <meta property="og:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta property="og:image:secure_url" content="https://dumbarr.com/assets/images/DUMB.png">
@@ -97,7 +97,7 @@
     <meta property="og:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Chaptarr">
-    <meta name="twitter:description" content="Find and organize audiobooks and ebooks with optional Chaptarr in DUMB, persistent storage, manual download connections, and Audiobookshelf playback.">
+    <meta name="twitter:description" content="Set up Chaptarr for audiobooks and ebooks in DUMB. Keep manual connections or select a download service, book folders, Prowlarr and Audiobookshelf.">
     <meta name="twitter:image" content="https://dumbarr.com/assets/images/DUMB.png">
     <meta name="twitter:image:alt" content="Distributed Unlimited Media Bridge ecosystem and architecture overview">
     
@@ -6753,12 +6753,16 @@
 <p>Chaptarr is beta software. Choose its search, import, rename, upgrade, and recycling settings deliberately before using an existing library. Keep a separate backup of media and application data.</p>
 <h2 id="at-a-glance">At a glance<a class="headerlink" href="#at-a-glance" title="Permanent link">&para;</a></h2>
 <pre class="mermaid"><code>flowchart TD
-    A["Enable and start Chaptarr"] --&gt; B["Configure account, indexers, client, roots and profiles"]
+    A["Enable Chaptarr and secure its account"] --&gt; S{"Choose a download service?"}
+    S --&gt;|No| M["Keep or configure your own connections"]
+    S --&gt;|Yes| G["Review the selected client, categories and book folders"]
+    G --&gt; B["Check indexers, profiles and import policy"]
+    M --&gt; B
     B --&gt; C["Acquire or import a deliberately chosen book"]
     C --&gt; D["Verify imported files and metadata"]
     D --&gt; E["Scan the matching Audiobookshelf library"]
     E --&gt; F["Open the actual item and verify playback or reading"]</code></pre>
-<p>DUMB manages installation, updates, process control, and embedded web access. Indexer credentials, download-client connections and categories, root folders, quality/metadata profiles, and Audiobookshelf credentials remain under your control. Enabling Chaptarr does not rewrite existing streaming clients, move libraries, or add a Keep Locally workflow.</p>
+<p>DUMB manages installation, updates, process control and embedded web access in either mode. <strong>Leave the core service blank to keep your current setup.</strong> Choosing a core service opts Chaptarr into download-client and book-folder setup. Prowlarr and Audiobookshelf each require a separate choice.</p>
 <h2 id="enable-and-open-chaptarr">Enable and open Chaptarr<a class="headerlink" href="#enable-and-open-chaptarr" title="Permanent link">&para;</a></h2>
 <p>Select <strong>Chaptarr</strong> under <strong>Companion services → Library automation</strong> in onboarding. On an existing installation, enable <code>chaptarr.enabled</code> in DUMB configuration, save, and start the service. Older backends that do not advertise Chaptarr cannot install it through a newer dashboard.</p>
 <p>The default port is <strong>8789</strong>, with the native path <strong><code>/chaptarr/</code></strong>. DUMB may assign another port if a conflict exists; use the saved port.</p>
@@ -6769,14 +6773,56 @@
 <li>Complete Chaptarr's own account/authentication setup. DUMB dashboard authentication does not protect a directly published application port.</li>
 </ul>
 <h2 id="first-setup">First setup<a class="headerlink" href="#first-setup" title="Permanent link">&para;</a></h2>
+<p>In <strong>Book downloads → Chaptarr core service</strong>, choose <strong>Manual configuration</strong> or one supported download service. If Chaptarr is already enabled, select <strong>Review Chaptarr connections</strong> in the companion services step to revisit these choices, or leave it unchecked to make no changes. If your backend does not offer these options, continue with manual setup.</p>
+<h3 id="keep-manual-configuration">Keep manual configuration<a class="headerlink" href="#keep-manual-configuration" title="Permanent link">&para;</a></h3>
+<p>Leave <code>chaptarr.core_service</code> empty (the default). DUMB does not infer a connection from other running services, create book folders, or configure Chaptarr's clients, Prowlarr or Audiobookshelf. Existing native connections keep working independently. Clearing the selection later stops future automatic book setup; it does <strong>not</strong> undo saved changes or delete files.</p>
+<p>In Chaptarr, choose the library folders and profiles, configure your own indexers and download client, and check the completed-download paths and categories. Use this mode for a separately configured <a href="../sabnzbd/">SABnzbd</a> client. A standalone SABnzbd service is not the same as a core service's SABnzbd-compatible interface.</p>
+<h3 id="connect-one-download-service">Connect one download service<a class="headerlink" href="#connect-one-download-service" title="Permanent link">&para;</a></h3>
 <ol>
-<li>Open Chaptarr and configure its access protection.</li>
-<li>Choose persistent, writable audiobook and ebook root folders. Use paths visible inside DUMB, not host-only paths or the managed runtime directory.</li>
-<li>Configure metadata and quality profiles, monitored titles, rename behavior, and the recycling bin before allowing automated imports or upgrades.</li>
-<li>Add only the intended indexers and download client. Set a dedicated category and compare completed-download paths with the paths Chaptarr sees.</li>
-<li>Test a deliberately chosen import or authorized small download. Verify the resulting files and metadata before broadening automation.</li>
+<li>Enable and configure the intended download service. Select <strong>one</strong> of the following values for <code>chaptarr.core_service</code>. Chaptarr accepts one core service, not a list or comma-separated combination.</li>
+<li>Review <code>audiobook_category</code> (default <code>chaptarr</code>) and <code>ebook_category</code> (default <code>chaptarr-ebooks</code>). Use 1–64 ASCII letters, digits, hyphens or underscores. Start each name with a letter or digit. DUMB ignores case when comparing the two names, so <code>Books</code> and <code>books</code> conflict. Keep them separate from other apps' categories.</li>
+<li>Choose the <a href="#choose-book-folders">book folders</a> or accept the shared default. Review the <a href="../../../features/setup-checklist/">setup checklist</a> and apply the connection tasks. With a core saved, DUMB also attempts to configure missing clients, categories and roots at DUMB startup. Configure optional links in the checklist, not by relying on a restart.</li>
 </ol>
-<p>A successful download-client <strong>Test</strong> confirms a connection, not a complete search/download/import workflow. Prowlarr synchronization is not configured automatically; only use upstream connection methods that support the installed Chaptarr version.</p>
+<table>
+<thead>
+<tr>
+<th>Core service</th>
+<th>Chaptarr download client</th>
+<th>Shared default book folder</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../core/decypharr/">Decypharr</a> (<code>decypharr</code>)</td>
+<td>qBittorrent-compatible client, plus a SABnzbd-compatible client when Usenet accounts are configured</td>
+<td><code>/mnt/debrid/decypharr_symlinks/chaptarr</code></td>
+</tr>
+<tr>
+<td><a href="../../core/infinidysk/">InfiniDysk</a> (<code>infinidysk</code>)</td>
+<td>SABnzbd-compatible client; finish native setup first for generation 2</td>
+<td><code>/mnt/debrid/infinidysk-symlinks/chaptarr</code></td>
+</tr>
+<tr>
+<td><a href="../../core/altmount/">AltMount</a> (<code>altmount</code>)</td>
+<td>SABnzbd-compatible client; enable AltMount's SAB API and choose its import layout first</td>
+<td><code>/mnt/debrid/altmount_symlinks/chaptarr</code></td>
+</tr>
+</tbody>
+</table>
+<p>An existing InfiniDysk installation using the legacy namespace keeps <code>/mnt/debrid/nzbdav-symlinks/chaptarr</code>. The folder names alone do not guarantee symlink imports, hardlinks or working mounts.</p>
+<p>If setup reports a conflicting client, inspect its address, categories and credentials in Chaptarr. DUMB does not overwrite it. If Decypharr saved the categories but has not refreshed its SAB cache, restart Decypharr when idle and retry the connection task.</p>
+<h3 id="choose-book-folders">Choose book folders<a class="headerlink" href="#choose-book-folders" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Both fields empty with a core selected:</strong> DUMB creates the shared folder above and registers one mixed audiobook and ebook root. The underlying <code>/mnt/debrid</code> directory must already be present. Verify your intended storage is mounted before applying.</li>
+<li><strong>One format:</strong> Set only <code>audiobook_root</code> or <code>ebook_root</code>. DUMB sets up only that format's root.</li>
+<li><strong>Both formats:</strong> Set both fields to the same path for a mixed root or use two separate, non-overlapping paths. DUMB can create missing directories inside its selected Chaptarr folder. Other paths must be existing directories visible inside DUMB. Use real paths, not directory symlinks.</li>
+</ul>
+<p>DUMB sets ownership only on directories it creates. Existing roots, ownership and profile settings are preserved. For a new root, DUMB uses each format's matching quality and metadata profiles. If a choice is ambiguous, enter a native profile ID or exact name in the checklist. New roots start without automatic monitoring. Review monitored titles, rename and upgrade behavior, sidecar metadata and recycling in Chaptarr before importing.</p>
+<h3 id="add-prowlarr-indexers">Add Prowlarr indexers<a class="headerlink" href="#add-prowlarr-indexers" title="Permanent link">&para;</a></h3>
+<p>Enable <strong>Set up Prowlarr</strong> (<code>use_prowlarr</code>) in Chaptarr's options, then select <strong>Chaptarr</strong> under <strong>Connect these Arr instances</strong> for the intended <a href="../../core/prowlarr/">Prowlarr</a> instance. Review the synchronization policy and apply that connection. A new link defaults to <strong>Add indexers only</strong> unless you choose another policy. The switch alone does not select a Prowlarr instance.</p>
+<p>DUMB uses Prowlarr's <strong>Readarr</strong> application adapter with Chaptarr's saved port, <code>/chaptarr</code> URL base and book categories. It tests compatibility before adding the connection. If the adapter is unavailable, the test fails or an existing application needs review, check the entry in Prowlarr instead of creating a duplicate. Confirm the intended indexers actually appear in Chaptarr.</p>
+<h3 id="verify-one-book">Verify one book<a class="headerlink" href="#verify-one-book" title="Permanent link">&para;</a></h3>
+<p>Run the client's <strong>Test</strong>, then try one small, authorized download or import. Check the category, final file path and book metadata. If you use Audiobookshelf, open the imported item and test listening or reading before enabling broader monitoring. A successful connection test does not verify a download or import.</p>
 <h2 id="storage-and-persistence">Storage and persistence<a class="headerlink" href="#storage-and-persistence" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -6813,7 +6859,14 @@
 <p>Use the same imported book folder in Audiobookshelf, or make any intentional mapping explicit. Do not place media in <code>/opt/chaptarr</code>, and do not point acquisition at Audiobookshelf's configuration or metadata directories.</p>
 <p>Disabling or resetting Chaptarr keeps files. For removal, review the exact preview before authorizing deletion; application removal is not a request to delete your book library or downloader data.</p>
 <h2 id="connect-audiobookshelf-deliberately">Connect Audiobookshelf deliberately<a class="headerlink" href="#connect-audiobookshelf-deliberately" title="Permanent link">&para;</a></h2>
-<p>Either use Audiobookshelf's own library watcher or configure Chaptarr's <strong>Audiobookshelf</strong> connection to request a scan after relevant import events. The applications remain independently configured.</p>
+<p>Use Audiobookshelf's library watcher, set up an import notification, or configure the connection yourself. Enabling the two services alone does not link them.</p>
+<h3 id="guided-import-notification">Guided import notification<a class="headerlink" href="#guided-import-notification" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Configure the Chaptarr roots and create or reuse a <strong>book</strong> library in <a href="../audiobookshelf/">Audiobookshelf</a>. Each root must match exactly one library folder. For ebooks, the library must not be restricted to audiobooks.</li>
+<li>With a core selected, enable <strong>Set up Audiobookshelf</strong> (<code>use_audiobookshelf</code>). In the checklist, use the managed Audiobookshelf server's protected setup key or provide a dedicated API key linked to an active administrator. Chaptarr stores the key for future notifications.</li>
+<li>Apply the connection task. DUMB tests the native connector, saves the import notification and checks the saved mappings. A mixed root needs two mappings, one per format, even when both use the same folder. Setup does not start a scan or replace an existing notification. You can enable other events, such as upgrades, in Chaptarr yourself.</li>
+</ol>
+<h3 id="manual-connection">Manual connection<a class="headerlink" href="#manual-connection" title="Permanent link">&para;</a></h3>
 <p>For Audiobookshelf in the same DUMB installation:</p>
 <table>
 <thead>
@@ -6846,7 +6899,7 @@
 </tbody>
 </table>
 <p>Keep the key private; it is not a DUMB dashboard token. Current upstream Chaptarr requires administrator access for its Audiobookshelf connection. In <strong>Library mappings</strong>, select the intended <strong>Chaptarr root folder</strong>, <strong>audiobook or ebook media type</strong>, and destination <strong>Audiobookshelf library and folder</strong>. Save and re-open the connection to confirm those mappings persisted. Select only the import/upgrade events you intend to trigger scans, and retain the native application access settings.</p>
-<p>Create the Audiobookshelf library yourself and include the exact imported folder with suitable read permissions. After an import, locate the actual item in Audiobookshelf and verify playback or reading. A connection <strong>Test</strong> can succeed with empty library mappings; it does not validate the complete mapping or event handoff. A watcher notification or scan HTTP 200 likewise does not prove that the item was scanned, matched correctly, or playable.</p>
+<p>Include the exact imported folder in the Audiobookshelf library and grant the server read access. After an import, locate the actual item in Audiobookshelf and verify playback or reading. A connection <strong>Test</strong> can succeed with empty library mappings; it does not validate the complete mapping or event handoff. A watcher notification or scan HTTP 200 likewise does not prove that the item was scanned, matched correctly, or playable.</p>
 <h2 id="optional-mp3-to-m4b-conversion">Optional MP3-to-M4B conversion<a class="headerlink" href="#optional-mp3-to-m4b-conversion" title="Permanent link">&para;</a></h2>
 <p>DUMB includes Chaptarr's conversion helpers: <code>m4b-tool</code>, PHP with the required extensions, the MP4v2 tools, and FFmpeg/ffprobe. Installing the helpers does <strong>not</strong> enable conversion or change existing native quality profiles. An audiobook profile without a conversion target continues to import its allowed source formats normally. Previously selected conversion targets remain selected; review them before restarting an existing acquisition workflow with the new tools available.</p>
 <p>The managed conversion bundle lives separately from the Chaptarr application in <code>/opt/chaptarr-tools</code>. DUMB exposes its <code>bin</code> directory to the managed Chaptarr process:</p>
@@ -6996,7 +7049,8 @@ for accepted-target records and cache maintenance.</p>
 <h2 id="backups-and-troubleshooting">Backups and troubleshooting<a class="headerlink" href="#backups-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <p>Stop Chaptarr before copying its native SQLite directory, or use a SQLite-consistent backup method. Back up native configuration/state, DUMB configuration, and media separately. Native backups and settings contain credentials; keep them private. Restore matching native data when reverting an application version that cannot read a newer database schema.</p>
 <ul>
-<li><strong>UI unavailable:</strong> check assigned port, <code>/chaptarr/</code>, service logs, and native access settings.</li>
+<li><strong>UI unavailable:</strong> check the assigned port, <code>/chaptarr/</code>, service logs and native access settings.</li>
+<li><strong>Remote access reports an invalid or restricted host:</strong> Open Chaptarr locally and check <strong>Settings → General → Host → Allowed Hosts</strong>. If you restrict the list, preserve trusted entries and add the hostnames or IPs used for DUMB, Chaptarr and your reverse proxy, including any custom non-loopback Traefik host. Separate entries with commas; omit schemes, ports and paths. Keep <strong>Authentication Required</strong> set to <strong>Enabled</strong> under <strong>Security</strong>. Do not publish the native port to work around a proxy error. DUMB does not change your account or host list.</li>
 <li><strong>Build fails:</strong> retain the existing runtime and check the selected source and image/native prerequisites. Do not replace a working installation with an incomplete build.</li>
 <li><strong>Imports cannot see files:</strong> compare downloader/category paths, roots, permissions, and deliberate remote path mappings.</li>
 <li><strong>Converter or PHP dependency missing:</strong> apply the image/devcontainer rebuild or matching native helper update, then recheck tool discovery as the service account. Do not enable additional conversion profiles to work around a missing dependency.</li>
@@ -7099,11 +7153,11 @@ for accepted-target records and cache maintenance.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.71</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.71">Release notes</a>
+              <span>Documentation release 1.27.72</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.72">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;06b1f57e27a915698357a068da4e1c62e9f679b2" title="Documentation source commit 06b1f57e27a915698357a068da4e1c62e9f679b2">Source 06b1f57e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fad07c2bd578bc7b4a2e88eb00ab692db3a39622" title="Documentation source commit fad07c2bd578bc7b4a2e88eb00ab692db3a39622">Source fad07c2b</a>
             
             
           </div>

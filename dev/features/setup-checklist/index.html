@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.71">
+    <meta name="dumb-docs-package-version" content="1.27.72">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="06b1f57e27a915698357a068da4e1c62e9f679b2">
-    <meta name="dumb-docs-release-tag" content="1.27.71">
+    <meta name="dumb-docs-build-commit" content="fad07c2bd578bc7b4a2e88eb00ab692db3a39622">
+    <meta name="dumb-docs-release-tag" content="1.27.72">
   
 
     
@@ -7162,6 +7162,7 @@ it still needs FUSE access and consumer namespace checks. Generation 2 native
 provider/account, Arr connection and import-strategy tasks remain manual where
 no audited adapter exists. DUMB does not run generation 1 settings automation
 against the native runtime or count those tasks as verified.</p>
+<p><a href="../../services/optional/chaptarr/#connect-one-download-service">Chaptarr book setup</a> can use an already configured InfiniDysk 2 SAB endpoint after DUMB verifies its active key and checks that no recovery is pending. This does not configure your Usenet provider accounts or change the mount or import strategy.</p>
 <p>Keep existing media paths, symlinks and STRM origins under review. The mount
 choice alone does not rewrite them or prove external playback. See the
 <a href="../infinidysk-v2-migration/">InfiniDysk 2 guide</a>.</p>
@@ -7196,13 +7197,18 @@ choice alone does not rewrite them or prove external playback. See the
 </tr>
 <tr>
 <td>InfiniDysk 2</td>
-<td>Guarded native installation/migration handoff, detected runtime/mount topology and path prerequisites</td>
-<td>Native provider/account, Arr-link and import-strategy configuration until an audited generation 2 adapter is advertised; external playback and real imports</td>
+<td>Guarded native installation/migration handoff, detected runtime/mount topology and path prerequisites; selected Chaptarr SAB connection and book categories</td>
+<td>Native provider accounts, other unsupported Arr links, import strategy, external playback and real imports</td>
 </tr>
 <tr>
 <td>Radarr, Sonarr, Lidarr, Whisparr</td>
 <td>Selected workflow links and discovered connection choices; supported Lidarr existing-root quality/metadata defaults</td>
 <td>Content and quality/language/upgrade policy; a tier in a name does not configure it</td>
+</tr>
+<tr>
+<td><a href="../../services/optional/chaptarr/#first-setup">Chaptarr</a></td>
+<td>One explicitly selected download service, audiobook and ebook categories, shared or separate roots, optional Prowlarr assignment and Audiobookshelf import notification</td>
+<td>Leave the core blank for manual setup. Review native authentication, profiles, indexers, monitoring, library mappings and a real book import</td>
 </tr>
 <tr>
 <td>Prowlarr and supported native Arr indexers</td>
@@ -7409,11 +7415,11 @@ has separate checks that can still hold startup.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.71</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.71">Release notes</a>
+              <span>Documentation release 1.27.72</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.72">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;06b1f57e27a915698357a068da4e1c62e9f679b2" title="Documentation source commit 06b1f57e27a915698357a068da4e1c62e9f679b2">Source 06b1f57e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;fad07c2bd578bc7b4a2e88eb00ab692db3a39622" title="Documentation source commit fad07c2bd578bc7b4a2e88eb00ab692db3a39622">Source fad07c2b</a>
             
             
           </div>
