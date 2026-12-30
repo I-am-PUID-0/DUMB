@@ -240,6 +240,19 @@ class History:
                             (identity,),
                         )
                     yield db
+                    # The process counter is not durable. A temporary tally follows
+                    # SQLite savepoints; publish it only after the outer commit.
+                    evicted = 0
+                    if (
+                        db.total_changes
+                        and db.execute(
+                            "SELECT 1 FROM temp.sqlite_master WHERE name='evictions'"
+                        ).fetchone()
+                    ):
+                        evicted = db.execute(
+                            "SELECT coalesce(sum(amount),0) FROM temp.evictions"
+                        ).fetchone()[0]
+                self.evicted += evicted
 
     def load(self):
         if relocated():
@@ -307,13 +320,15 @@ class History:
         ).rowcount
         # Anonymous clients must not be able to evict administrator evidence.
         # Store at most 256 time buckets across all unverified refusals.
-        self.evicted += db.execute("""DELETE FROM records WHERE id IN (
+        excess = db.execute("""DELETE FROM records WHERE id IN (
             SELECT id FROM records WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
-        over_limit = self.size(db) > limit
+        before = self.size(db)
+        over_limit = before > limit
         if policy.enabled and policy.history_days and (expired or over_limit):
             security_storage.note_limit(db, now)
+        evicted = 0
         if over_limit:
             # Evict old observations before findings/audit. Keep active operator
             # exceptions; their count and length are separately limited.
@@ -329,9 +344,13 @@ class History:
                         f"""DELETE FROM records WHERE id IN
                          (SELECT id FROM records WHERE {condition} ORDER BY last_seen,id LIMIT 512)"""
                     ).rowcount
-                    self.evicted += deleted
+                    evicted += deleted
                     if not deleted:
                         break
+            security_storage.note_pressure(db, now, before, self.size(db), evicted)
+        if excess or evicted:
+            db.execute("CREATE TEMP TABLE IF NOT EXISTS evictions(amount INTEGER)")
+            db.execute("INSERT INTO temp.evictions VALUES(?)", (excess + evicted,))
 
     @staticmethod
     def row(record):
