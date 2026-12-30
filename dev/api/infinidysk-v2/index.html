@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.73">
+    <meta name="dumb-docs-package-version" content="1.27.74">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
-    <meta name="dumb-docs-release-tag" content="1.27.73">
+    <meta name="dumb-docs-build-commit" content="56a7e53f5a458c11669e96c6a55642562afc6a25">
+    <meta name="dumb-docs-release-tag" content="1.27.74">
   
 
     
@@ -6653,8 +6653,11 @@ provider/callback configuration and may use the separate native UI instead.</p>
 <code>infinidysk_v2_runtime_updates: true</code> and
 <code>infinidysk_v2_runtime_updates_protocol: 1</code>. They use the existing
 <code>POST /process/update-check</code> and <code>POST /process/update-install</code> routes.
-Existing-source migration preparation and recovery remain fixed to the verified
-<code>v2.0.0-beta.6</code> importer. Fresh installation uses the saved official v2 release
+Existing-source migration preparation and recovery use the importer bound to
+the reviewed plan. Status advertises <code>importer_version</code>; the preview target
+and retained job identify the selected version. The v2.4.0 converter requires
+a source with history links. Earlier layouts and jobs prepared with the older
+pin retain v2.0.0-beta.6. Fresh previews have no importer. Fresh installation uses the saved official v2 release
 selection, defaulting to latest. Completed migration activation releases its
 internal pin once required recovery and restart work are finished. The active
 service uses standard <code>release_version</code> and
@@ -6692,6 +6695,22 @@ rollback requests are also refused. After a post-launch failure, update status
 uses <code>reason: "native_runtime_recovery"</code>; <code>can_retry_update: true</code> authorizes
 an explicit retry through the existing install route for the same retained
 replacement. Interrupted prelaunch work or changed evidence remains blocked.</p>
+<h3 id="active-installation-checks">Active installation checks<a class="headerlink" href="#active-installation-checks" title="Permanent link">&para;</a></h3>
+<p>Require the normal migration capabilities plus <code>infinidysk_v2_setup_checks: true</code>
+and <code>infinidysk_v2_setup_checks_protocol: 1</code>. These requests require a running
+generation 2 service. Neither endpoint installs an update or restarts a service.</p>
+<ul>
+<li><code>GET /process/infinidysk-v2/setup-checks</code> reports <code>category_status</code>,
+  <code>missing_categories</code>, <code>fuse_tuning</code>, <code>rclone_refresh</code> and <code>restart_required</code>.
+  Only an <code>available</code> refresh result includes a non-null <code>review</code> value.</li>
+<li><code>POST /process/infinidysk-v2/rclone-refresh</code> requires <code>enable: true</code> and
+  the last <code>review</code> value, with no other fields. The endpoint comes from
+  the verified, running managed rclone mount, never from the caller.
+  The response uses the same checks and reports whether a restart is pending.</li>
+</ul>
+<p>A stale review, unavailable service or conflicting operation returns 409.
+After a conflict or lost response, check again instead of replaying the write.
+See <a href="../../features/infinidysk-v2-migration/#check-the-active-installation">Check the active installation</a>.</p>
 <h3 id="major-installation-and-upgrade">Major installation and upgrade<a class="headerlink" href="#major-installation-and-upgrade" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -6810,7 +6829,7 @@ replacement. Interrupted prelaunch work or changed evidence remains blocked.</p>
 <code>mount_backend</code> is <code>rclone</code> or explicit <code>fuse</code>. The initial major workflow accepts
 only <code>import_strategy: "preserve"</code>; it does not regenerate existing outputs.
 The exact consumer-visible mount path is retained. Generation 2 uses separate
-runtime/data directories. <code>mode: "migrate"</code> uses the fixed verified beta.6
+runtime/data directories. <code>mode: "migrate"</code> uses the reviewed, source-compatible
 importer; <code>mode: "fresh"</code> uses the saved <code>release_version</code> and
 <code>release_version_enabled</code> controls. These release controls belong to the service
 configuration, not the preview body. Disabled selection, or enabled blank or
@@ -7868,11 +7887,11 @@ cannot be confirmed, and disable actions until a valid current response returns.
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.73</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
+              <span>Documentation release 1.27.74</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.74">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;56a7e53f5a458c11669e96c6a55642562afc6a25" title="Documentation source commit 56a7e53f5a458c11669e96c6a55642562afc6a25">Source 56a7e53f</a>
             
             
           </div>

@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.73">
+    <meta name="dumb-docs-package-version" content="1.27.74">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
-    <meta name="dumb-docs-release-tag" content="1.27.73">
+    <meta name="dumb-docs-build-commit" content="56a7e53f5a458c11669e96c6a55642562afc6a25">
+    <meta name="dumb-docs-release-tag" content="1.27.74">
   
 
     
@@ -7001,7 +7001,7 @@ the 1.x release, branch or commit fields is refused. Named 1.x refs must
 belong to the upstream <code>v1</code> maintenance line before installation.</p>
 <p>Generation 2 is an explicit opt-in through the separate wizard and requires
 DUMB API 2.24.0 or newer plus the advertised protocol 1 capabilities.
-Existing 1.x data uses the verified <code>v2.0.0-beta.6</code> importer. An eligible
+Existing 1.x data uses the pinned importer shown in the migration preview. An eligible
 fresh v2 installation uses the saved official 2.x release selection,
 defaulting to latest, without a 1.x prerequisite. Stable 2.x is not full v1
 parity; an explicitly selected prerelease remains a prerelease. Neither path falls back
@@ -7336,9 +7336,9 @@ also retained when they remain valid.</p>
 <p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <p>For generation 2, the WebDAV transport uses its consolidated HTTP listener and
 native Basic login. Its mount can remain rclone or explicitly use native FUSE.
-Generation 2 does not send the 1.x rclone RC directory-refresh notifications, so
-its rclone setup uses a shorter directory-cache policy and retains <code>--links</code> for
-<code>.rclonelink</code> handling. Native FUSE does not use rclone flags or the optimizer.
+DUMB keeps a 20-second directory cache and <code>--links</code> for <code>.rclonelink</code>
+handling. On supported releases, <a href="../../../features/infinidysk-v2-migration/#check-the-active-installation">check the active installation</a>
+to enable immediate directory refresh for a verified managed rclone mount. Native FUSE does not use rclone flags or the optimizer.
 The optimizer described below currently supports generation 1; generation 2
 needs a separately advertised and validated native adapter, even when it keeps rclone.</p>
 </div>
@@ -7581,11 +7581,11 @@ conflicts manually before restarting a single service.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.73</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
+              <span>Documentation release 1.27.74</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.74">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;56a7e53f5a458c11669e96c6a55642562afc6a25" title="Documentation source commit 56a7e53f5a458c11669e96c6a55642562afc6a25">Source 56a7e53f</a>
             
             
           </div>

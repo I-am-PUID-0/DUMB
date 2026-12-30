@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.73">
+    <meta name="dumb-docs-package-version" content="1.27.74">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
-    <meta name="dumb-docs-release-tag" content="1.27.73">
+    <meta name="dumb-docs-build-commit" content="56a7e53f5a458c11669e96c6a55642562afc6a25">
+    <meta name="dumb-docs-release-tag" content="1.27.74">
   
 
     
@@ -2098,6 +2098,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Authentication with the retained backend port
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#check-the-active-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Check the active installation
       </span>
     </span>
   </a>
@@ -6609,6 +6620,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#check-the-active-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Check the active installation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#validate-and-recover" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6852,8 +6874,12 @@ controls.</p>
 <p>The wizard requires DUMB API <strong>2.24.0 or newer</strong>, explicit InfiniDysk 2 capabilities
 and migration protocol <strong>1</strong>. An older, unknown or temporarily unavailable
 backend cannot start a migration. Previously discovered job identities and
-recovery information remain visible. Migration of existing 1.x data uses the
-verified <strong><code>v2.0.0-beta.6</code></strong> importer. An eligible fresh installation uses the
+recovery information remain visible. For a 1.x migration, review the <strong>importer
+version on the preview</strong>. DUMB uses the verified <strong>v2.4.0</strong> importer for a
+compatible source with history links. Older layouts without that column and
+retained jobs prepared with <strong>v2.0.0-beta.6</strong> keep the earlier converter.
+DUMB does not switch converters to retry a failed import.</p>
+<p>An eligible fresh installation uses the
 saved official <strong>2.x</strong> release selection, which defaults to <strong>latest</strong>.
 Review the exact selected tag: a selected prerelease is still a prerelease,
 even though stable 2.x releases are available. The pinned importer is not a
@@ -7279,7 +7305,10 @@ source locations and available space, and resolve the blocker before retrying.</
    Review the detected fresh/migration mode, any source, target directories,
    database and exact mount path.</li>
 <li>Keep <strong>historical rclone over WebDAV</strong>, or explicitly choose <strong>native FUSE</strong>.
-   The backend must verify ownership, prerequisites and consumer visibility.</li>
+   For a fresh rclone installation, first enable one managed InfiniDysk
+   rclone mount at the exact library path. The wizard does not create an owner
+   or take over a different mount. If you do not have one, choose native FUSE
+   after checking the requirements below. Review the path in every consumer.</li>
 <li>Generate a preview. Review its checks, blockers, warnings and recorded scope,
    including the queued-download policy and any observed count.
    Existing migrations preserve the exact mount path; they do not rename the
@@ -7289,9 +7318,9 @@ source locations and available space, and resolve the blocker before retrying.</
    paths, then type the displayed confirmation. Existing-data migration also
    requires the independent source backup; fresh mode has no v1 source to restore.
    Review the selected 2.x release and its differences from v1; this is not a
-   blanket acknowledgement that stable 2.x is beta. <strong>Existing-source migration
-   still uses the beta.6-pinned importer</strong> and retains its importer-specific risk
-   warning. Fresh mode does not use that importer.
+   blanket acknowledgement that stable 2.x is beta. Review the exact importer
+   in the preview, especially if an older source needs the beta converter.
+   Fresh mode does not run an importer.
    The downstream review confirms existing Arr/media mount paths, remote path
    mappings, symlinks and STRM origins, and that external writers/scanners are
    stopped. It is an operator review, not an automatic audit of external players.</li>
@@ -7358,7 +7387,7 @@ its retained recovery path. This differs from a fully prepared installation
 waiting for activation, which has its own restart-safe verification record.</p>
 <h3 id="fresh-preparation-reports-a-changed-runtime">Fresh preparation reports a changed runtime<a class="headerlink" href="#fresh-preparation-reports-a-changed-runtime" title="Permanent link">&para;</a></h3>
 <p>An eligible empty installation uses the selected official 2.x release; the
-fixed <code>v2.0.0-beta.6</code> importer is for converting existing 1.x data. Supporting
+pinned importer is only for converting existing 1.x data. Supporting
 builds verify a fresh candidate against its selected runtime and retain the
 exact prepared runtime and database fingerprints for activation.</p>
 <p>If fresh preparation reports <strong>The pinned native runtime changed</strong>, first
@@ -7740,7 +7769,7 @@ must still identify the same media.</p>
 <tbody>
 <tr>
 <td>rclone over WebDAV</td>
-<td>Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps <code>--links</code>, and uses a shorter directory-cache policy because 1.x RC refresh notifications are absent. Rclone settings remain rclone-owned.</td>
+<td>Native FUSE stays off. DUMB uses the generation 2 HTTP endpoint and Basic login, keeps <code>--links</code>, and keeps a 20-second directory cache even with optional refresh notifications. The first start uses the new endpoint without rewriting the saved command or credentials needed for rollback.</td>
 </tr>
 <tr>
 <td>Native FUSE</td>
@@ -8101,7 +8130,34 @@ while compatibility forwarding is enabled, including after native UI/API changes
 <p>To use native authentication policy without this relay, configure matching
 backend and frontend ports. Review and update existing client and stream origins
 before removing the old port. Authentication requirements on the native listener
-then follow its own configuration.</p>
+then follow its own configuration. Setup and restart preserve an explicit
+shared port for generation 2. If another service owns the port, both values
+move together. Check any host mapping after a change. Generation 1 still
+requires two separate ports.</p>
+<h2 id="check-the-active-installation">Check the active installation<a class="headerlink" href="#check-the-active-installation" title="Permanent link">&para;</a></h2>
+<p>After activation or a service update, open <strong>Tools → InfiniDysk 2 migration</strong>
+and select <strong>Check setup</strong>. This checks the running service, not a release
+preference. It does not install an update, restart a service or change settings.
+If the control is missing, check that both DUMB and the dashboard support it
+and finish any pending recovery first.</p>
+<ul>
+<li><strong>Arr categories:</strong> InfiniDysk advertises the manual category as well as
+  the saved list. A wildcard does not stand in for a named Arr category.
+  For a missing category, check the linked Arr client and native SAB settings.
+  If the list is locked, change it at its source. Older releases may require
+  a service update or a manual addition before you retry setup.</li>
+<li><strong>FUSE tuning:</strong> Support means the running release provides the required
+  settings. It does not prove that the kernel accepted them. Check the
+  <a href="../../services/core/infinidysk-troubleshooting/#native-infinidysk-2-reports-fuse-tuning-warnings">tuning result</a>
+  and read a file from the consuming application.</li>
+<li><strong>rclone refresh:</strong> If offered, select <strong>Enable rclone refresh</strong> to notify
+  the local managed mount when directories change. Restart InfiniDysk when
+  idle, then check again. DUMB preserves custom endpoints, credentials and
+  locked settings. If the RC port changes, review the old address in
+  InfiniDysk before using it again. The short directory cache remains in place.</li>
+</ul>
+<p>If a check requires a newer runtime, finish recovery before using the
+service's normal update controls. Do not repeat the migration.</p>
 <h2 id="validate-and-recover">Validate and recover<a class="headerlink" href="#validate-and-recover" title="Permanent link">&para;</a></h2>
 <p>Before resuming normal work, verify queue/history/provider settings, timezone,
 login and OIDC policy, virtual categories, existing symlinks, representative
@@ -8163,7 +8219,7 @@ release selection ignores any retained value. Native v2 does not use branch or
 commit selection.</p>
 <p>Existing <code>v2_release_version</code> settings are converted automatically when DUMB
 loads the configuration; do not rename or delete the field yourself. Conversion
-preserves the selected version. A completed migration's initial beta.6 pin is
+preserves the selected version. A completed migration's internal pin is
 released once, while a later deliberate pin is preserved.</p>
 <p>Historical rollback actions created with the older release-setting format are
 unavailable after this change. DUMB retains their archives and source plans; it
@@ -8326,11 +8382,11 @@ separate existing workflows.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.73</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
+              <span>Documentation release 1.27.74</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.74">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;56a7e53f5a458c11669e96c6a55642562afc6a25" title="Documentation source commit 56a7e53f5a458c11669e96c6a55642562afc6a25">Source 56a7e53f</a>
             
             
           </div>

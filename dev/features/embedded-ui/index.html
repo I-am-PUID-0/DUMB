@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.73">
+    <meta name="dumb-docs-package-version" content="1.27.74">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
-    <meta name="dumb-docs-release-tag" content="1.27.73">
+    <meta name="dumb-docs-build-commit" content="56a7e53f5a458c11669e96c6a55642562afc6a25">
+    <meta name="dumb-docs-release-tag" content="1.27.74">
   
 
     
@@ -6733,10 +6733,10 @@
   </div>
   <p>Choose whether supported apps open inside DUMB.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/light/settings-embedded-uis.webp" aria-label="Open full-size image: Embedded UI settings">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/light/settings-embedded-uis.webp" aria-label="Open full-size image: Embedded UI settings">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/dark/settings-embedded-uis.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/light/settings-embedded-uis.webp" alt="Embedded UI settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/dark/settings-embedded-uis.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/light/settings-embedded-uis.webp" alt="Embedded UI settings in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6751,10 +6751,10 @@
   </div>
   <p>Use Sonarr inside DUMB without changing browser tabs.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/light/embedded-sonarr.webp" aria-label="Open full-size image: Sonarr inside DUMB">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/dark/embedded-sonarr.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/cae0c423c460-3702c20f7aa1-71194dc28e38/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/dark/embedded-sonarr.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/5a34248eafb2-3702c20f7aa1-25fd1a700f53/light/embedded-sonarr.webp" alt="Sonarr inside DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6929,7 +6929,10 @@
 </table>
 <p>These are default ports and example route keys. Enabled instances, current ports, and API-discovered UI paths are authoritative; startup may move a conflicting port. Authelia is a top-level portal launcher rather than an embedded login form.</p>
 <p>Silo's embedded UI uses the native Silo port and API. Its separate Jellyfin and Audiobookshelf compatibility listeners serve compatible clients directly; they do not change the native UI's API or add Jellyfin's <code>/web</code> path. See <a href="../../services/core/silo/">Silo Server</a> for first setup, separate ports and library protection prerequisites.</p>
-<p>InfiniDysk 2 currently requires its own root URL. Use its direct local address or configured public origin; embedded subpath login/playback remain unavailable until the backend advertises a validated adapter. Preserve existing stream URL origins and signed paths. See <a href="../infinidysk-v2-migration/#authentication-with-the-retained-backend-port">InfiniDysk 2 authentication</a>.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>InfiniDysk 2 supports embedded sign-in when the backend advertises the native UI adapter and the dashboard supports it. Otherwise, use its direct local address or configured public origin. Preserve existing stream URL origins and signed paths. See <a href="../infinidysk-v2-migration/#authentication-with-the-retained-backend-port">InfiniDysk 2 authentication</a>.</p>
+</div>
 <details class="geek-details">
 <summary>Technical details: generated Traefik configuration and route ownership</summary>
 <h2 id="traefik-configuration">Traefik configuration<a class="headerlink" href="#traefik-configuration" title="Permanent link">&para;</a></h2>
@@ -7087,11 +7090,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.73</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
+              <span>Documentation release 1.27.74</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.74">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;56a7e53f5a458c11669e96c6a55642562afc6a25" title="Documentation source commit 56a7e53f5a458c11669e96c6a55642562afc6a25">Source 56a7e53f</a>
             
             
           </div>

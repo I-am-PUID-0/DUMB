@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.73">
+    <meta name="dumb-docs-package-version" content="1.27.74">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="be1114fcc0390978ea8cc3aa54fcead940887242">
-    <meta name="dumb-docs-release-tag" content="1.27.73">
+    <meta name="dumb-docs-build-commit" content="56a7e53f5a458c11669e96c6a55642562afc6a25">
+    <meta name="dumb-docs-release-tag" content="1.27.74">
   
 
     
@@ -6712,7 +6712,7 @@ for the complete rehearsal, cutover, validation, backup, and rollback flow.</p>
 <p>See <a href="../../dependent/postgres/">PostgreSQL</a> for DUMB-managed database details and
 the <a href="../../../faq/pgadmin/#example-scheduled-backups-with-pgagent">pgAdmin/pgAgent backup example</a>
 for scheduled logical backups. Upstream references include the
-<a href="https://github.com/infinidysk/infinidysk/blob/main/docs/operations/postgresql.md">official PostgreSQL guide</a>,
+<a href="https://www.infinidysk.com/v1/operations/postgresql/">official PostgreSQL guide</a>,
 <a href="https://github.com/infinidysk/infinidysk/releases/tag/v1.2.0">InfiniDysk v1.2.0</a>,
 <a href="https://github.com/infinidysk/infinidysk/issues/1012">native migration issue #1012</a>,
 and <a href="https://github.com/infinidysk/infinidysk/pull/1013">InfiniDysk PR #1013</a>.</p>
@@ -6741,20 +6741,24 @@ and a successful rehearsal is required. Official v1.2.0 commit
 is the audited schema baseline rather than a runtime pin. Official stable
 v1.2.0-or-newer runtimes are allowed only if both the source SQLite database
 and migration-only staged PostgreSQL database exactly match DUMB's supported
-contract. The newest audited database contract is InfiniDysk v1.2.5.
+contract. DUMB recognizes the v1.2.0, v1.2.3, v1.2.5 and v1.7.3 layouts.
+The v1.7.3 layout adds <code>SetupWizardStates</code>: DUMB checks all 24 application
+tables, 58 SQLite migrations and 13 PostgreSQL migrations. Earlier contracts
+still require their own 23 tables. A version number or table count alone
+never qualifies a database.
 Missing, extra, or changed schema objects or migration-history
 entries block the operation until DUMB is updated. Cutover takes a fresh
 cold backup, resets the named target, imports and validates the main store,
 and changes the provider only after validation succeeds. A failed cutover
 restores the saved SQLite configuration automatically.</p>
 <p>InfiniDysk v1.2.6 and newer write a machine-readable
-<a href="https://www.infinidysk.com/operations/postgresql/#database-contract-file-since-126"><code>db-contract.json</code></a>
+<a href="https://www.infinidysk.com/v1/operations/postgresql/#database-contract-file-since-126"><code>db-contract.json</code></a>
 after every successful migration pass. DUMB verifies that the source file
 describes the live SQLite provider and exact applied migration history, then
 requires the isolated staging run to write a matching PostgreSQL contract.
 A present but malformed, stale, unsafe, or mismatched contract blocks the
 operation. A missing file warns and falls back to DUMB's exact audited checks
-so v1.2.0-v1.2.5 remain supported. The file does not make an unknown schema
+so older installations without the file can still be checked. The file does not make an unknown schema
 automatically safe; DUMB must still carry an audited schema/catalog contract
 for that history.</p>
 <p>After a guarded cutover, DUMB blocks directly toggling PostgreSQL off. Use
@@ -6877,11 +6881,11 @@ for a verified independent backup stored outside the paths DUMB manages.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.73</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.73">Release notes</a>
+              <span>Documentation release 1.27.74</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.74">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;be1114fcc0390978ea8cc3aa54fcead940887242" title="Documentation source commit be1114fcc0390978ea8cc3aa54fcead940887242">Source be1114fc</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;56a7e53f5a458c11669e96c6a55642562afc6a25" title="Documentation source commit 56a7e53f5a458c11669e96c6a55642562afc6a25">Source 56a7e53f</a>
             
             
           </div>
