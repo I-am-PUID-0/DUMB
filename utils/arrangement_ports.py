@@ -5,6 +5,7 @@ from __future__ import annotations
 import socket
 
 from utils.arrangement_plan import project_configuration, resource_config
+from utils.infinidysk_v2_ports import listener_fields
 
 PORT_FIELDS = (
     "port",
@@ -37,6 +38,12 @@ def port_checks(
     for resource in plan["services"]:
         cfg = resource_config(proposed, resource["id"])
         for field in PORT_FIELDS:
+            if (
+                field == "backend_port"
+                and resource.get("service_key") == "infinidysk"
+                and field not in listener_fields(cfg)
+            ):
+                continue
             port = cfg.get(field)
             if port is None:
                 continue

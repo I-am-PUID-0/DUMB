@@ -36,6 +36,7 @@ from utils.cli_debrid_runtime import (
 from utils.security_audit import annotate
 from utils.cli_source_capabilities import cli_mount_backend, cli_source_capability
 from utils.infinidysk_v2_support import versioned_capabilities, validate_candidate
+from utils.infinidysk_v2_ports import listener_fields, reserve_listener_ports
 from utils.project_metadata import get_project_version
 from utils.notice_identity import update_notice_preference_key
 from utils.cleanuparr_native_signin_preferences import native_signin_notice_subject
@@ -5146,7 +5147,7 @@ def _find_free_port(start_port: int, used_ports: set[int], service_key: str) -> 
     if service_key in SERVICE_PORT_RANGES:
         low, high = SERVICE_PORT_RANGES[service_key]
     port = max(start_port, low) if low is not None else start_port
-    while True:
+    while port <= 65535:
         if (
             port not in used_ports
             and _is_port_available(port)
@@ -5156,6 +5157,7 @@ def _find_free_port(start_port: int, used_ports: set[int], service_key: str) -> 
         if high is not None and port > high:
             high = None
         port += 1
+    raise HTTPException(409, "No higher TCP port is available. Choose a lower port.")
 
 
 def _normalize_dep_token(value: Any) -> str:
@@ -5518,6 +5520,26 @@ def _reserve_config_port(
         CONFIG_MANAGER.save_config()
 
 
+@_configuration_write
+def _reserve_infinidysk_ports(used_ports, logger, is_running):
+    # Resolve the live singleton under the same lock used for publication.
+    service = CONFIG_MANAGER.config["infinidysk"]
+    changed = reserve_listener_ports(
+        service,
+        lambda field, desired: _reserve_port(
+            used_ports,
+            desired,
+            "infinidysk",
+            f"infinidysk:{field}",
+            logger,
+            label=field.removesuffix("_port"),
+            allow_in_use_for_owner=is_running,
+        ),
+    )
+    if changed:
+        CONFIG_MANAGER.save_config()
+
+
 def _seed_used_ports(config: dict, used_ports: dict[int, str], logger=None) -> None:
     """
     Seed port ownership from enabled configs to avoid global collisions.
@@ -5558,8 +5580,8 @@ def _seed_used_ports(config: dict, used_ports: dict[int, str], logger=None) -> N
 
         if cfg.get("enabled"):
             if key == "infinidysk":
-                _add(cfg.get("frontend_port"), "infinidysk:frontend_port")
-                _add(cfg.get("backend_port"), "infinidysk:backend_port")
+                for field in listener_fields(cfg):
+                    _add(cfg.get(field), f"infinidysk:{field}")
             if key == "silo":
                 for field in ("jellyfin_port", "audiobookshelf_port"):
                     _add(cfg.get(field), f"silo:{field}")
@@ -5706,24 +5728,7 @@ def _start_optional_service(
         opt_key, opt_cfg, "port", used_ports, logger, allow_in_use_for_owner=is_running
     )
     if opt_key == "infinidysk":
-        _reserve_config_port(
-            "infinidysk",
-            opt_cfg,
-            "frontend_port",
-            used_ports,
-            logger,
-            label="frontend",
-            allow_in_use_for_owner=is_running,
-        )
-        _reserve_config_port(
-            "infinidysk",
-            opt_cfg,
-            "backend_port",
-            used_ports,
-            logger,
-            label="backend",
-            allow_in_use_for_owner=is_running,
-        )
+        _reserve_infinidysk_ports(used_ports, logger, is_running)
 
     logger.info(f"Starting optional service: {proc}")
     _ensure_optional_process_running(
@@ -6812,24 +6817,7 @@ def _run_startup_admitted(request: UnifiedStartRequest, updater, api_state, logg
                             allow_in_use_for_owner=is_running,
                         )
                 if config_key == "infinidysk":
-                    _reserve_config_port(
-                        "infinidysk",
-                        core_cfg,
-                        "frontend_port",
-                        used_ports,
-                        logger,
-                        label="frontend",
-                        allow_in_use_for_owner=is_running,
-                    )
-                    _reserve_config_port(
-                        "infinidysk",
-                        core_cfg,
-                        "backend_port",
-                        used_ports,
-                        logger,
-                        label="backend",
-                        allow_in_use_for_owner=is_running,
-                    )
+                    _reserve_infinidysk_ports(used_ports, logger, is_running)
                 auto_up = core_cfg.get("auto_update", False)
                 if not wait_for_process_running(api_state, proc_name):
                     p, err = updater.auto_update(proc_name, enable_update=auto_up)

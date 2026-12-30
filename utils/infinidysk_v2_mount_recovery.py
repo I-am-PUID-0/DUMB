@@ -5,12 +5,12 @@ startup operation; neither migration previews nor generic topology checks detach
 """
 
 from contextlib import contextmanager
-import errno
 import fcntl
 import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 
 from utils.infinidysk_v2_topology import mount_records, validate_native_mount_target
 
@@ -51,13 +51,44 @@ def _identity(row, uid, gid):
     )
 
 
-def _require_disconnected(target):
+def _require_disconnected(fd):
+    # Even a read-only probe can hang on a live but unresponsive filesystem.
+    # Only this descriptor crosses into the disposable, time-limited child.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(Path(__file__).with_name("infinidysk_v2_mount_probe.py")),
+            str(fd),
+        ],
+        pass_fds=(fd,),
+        env={},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=2,
+        check=False,
+    )
+    if result.returncode != 0 or result.stdout != b"disconnected\n":
+        raise ValueError(RECOVERY_REFUSED)
+
+
+def _require_direct_parents(target):
+    for parent in target.parents:
+        if parent.is_symlink():
+            raise ValueError(RECOVERY_REFUSED)
+
+
+@contextmanager
+def _pinned_mount(target, mount_id):
+    fd = os.open(target, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
-        os.stat(target, follow_symlinks=False)
-    except OSError as error:
-        if error.errno == errno.ENOTCONN:
-            return
-    raise ValueError(RECOVERY_REFUSED)
+        if _fd_mount_id(fd) != mount_id:
+            raise ValueError(RECOVERY_REFUSED)
+        yield fd
+    finally:
+        os.close(fd)
 
 
 def _fd_mount_id(fd):
@@ -155,7 +186,6 @@ def _unmount_native(target, uid, gid):
 
 def recover_disconnected_native_mount(path, data, uid, gid, *, logger=None):
     """Detach an exact dead native mount and verify the directory is reusable."""
-    fd = None
     attempted = False
     try:
         target = Path(path)
@@ -176,24 +206,25 @@ def recover_disconnected_native_mount(path, data, uid, gid, *, logger=None):
             return True, None
         row = _same_mount(records, target)
         identity = _identity(row, uid, gid)
-        for parent in target.parents:
-            if parent.is_symlink():
-                raise ValueError(RECOVERY_REFUSED)
+        _require_direct_parents(target)
         with _exclusive_native_data(data, uid, gid) as still_owned:
-            _require_disconnected(target)
-            fd = os.open(
-                target, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-            )
-            if _fd_mount_id(fd) != identity[0]:
-                raise ValueError(RECOVERY_REFUSED)
-            if _identity(_same_mount(mount_records(), target), uid, gid) != identity:
-                raise ValueError(RECOVERY_REFUSED)
-            _require_disconnected(target)
-            still_owned()
-            # The inspection descriptor pins the old mount and would itself
-            # make a normal unmount busy. Release it after the final checks.
-            os.close(fd)
-            fd = None
+            with _pinned_mount(target, identity[0]) as fd:
+                _require_disconnected(fd)
+                if (
+                    _identity(_same_mount(mount_records(), target), uid, gid)
+                    != identity
+                ):
+                    raise ValueError(RECOVERY_REFUSED)
+                _require_disconnected(fd)
+                # Reopen by name under the original pin: a replacement mount
+                # must not inherit either of the old endpoint's observations.
+                _require_direct_parents(target)
+                with _pinned_mount(target, identity[0]):
+                    current = _same_mount(mount_records(), target)
+                    if _identity(current, uid, gid) != identity:
+                        raise ValueError(RECOVERY_REFUSED)
+                    still_owned()
+            # Both descriptors would keep the normal owner unmount busy.
             attempted = True
             _unmount_native(target, uid, gid)
             valid, reason = validate_native_mount_target(target)
@@ -206,6 +237,3 @@ def recover_disconnected_native_mount(path, data, uid, gid, *, logger=None):
         return True, None
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         return False, RECOVERY_FAILED if attempted else RECOVERY_REFUSED
-    finally:
-        if fd is not None:
-            os.close(fd)

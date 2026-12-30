@@ -3,6 +3,7 @@ from utils.global_logger import logger, websocket_manager
 from utils import user_management
 from api.api_service import start_fastapi_process
 from api.connection_manager import ConnectionManager
+from utils.infinidysk_v2_ports import listener_fields, reserve_listener_ports
 from utils.project_metadata import get_project_version
 from utils.processes import ProcessHandler
 from utils.auto_update import Update
@@ -71,9 +72,11 @@ DDDDDDDDDDDDD             UUUUUUUUU      MMMMMMMM               MMMMMMMMBBBBBBBB
 
 def _find_free_port(start_port: int, used_ports: set[int]) -> int:
     port = start_port
-    while port in used_ports or not _is_port_available(port):
+    while port <= 65535:
+        if port not in used_ports and _is_port_available(port):
+            return port
         port += 1
-    return port
+    raise RuntimeError("No higher TCP port is available. Choose a lower port.")
 
 
 def _reserve_port(
@@ -207,8 +210,8 @@ def _seed_used_ports(config_obj: dict, used_ports: dict[int, str]) -> None:
 
         if cfg.get("enabled"):
             if key == "infinidysk":
-                _add(cfg.get("frontend_port"), "infinidysk:frontend_port")
-                _add(cfg.get("backend_port"), "infinidysk:backend_port")
+                for field in listener_fields(cfg):
+                    _add(cfg.get(field), f"infinidysk:{field}")
             if key == "silo":
                 for field in ("jellyfin_port", "audiobookshelf_port"):
                     _add(cfg.get(field), f"silo:{field}")
@@ -253,19 +256,14 @@ def _apply_global_port_reservations(config_manager) -> None:
                 changed |= _reserve_traefik_ports(cfg, used_ports)
                 continue
             if key == "infinidysk":
-                changed |= _reserve_config_port(
+                changed |= reserve_listener_ports(
                     cfg,
-                    "frontend_port",
-                    used_ports,
-                    "infinidysk:frontend_port",
-                    "InfiniDysk frontend port",
-                )
-                changed |= _reserve_config_port(
-                    cfg,
-                    "backend_port",
-                    used_ports,
-                    "infinidysk:backend_port",
-                    "InfiniDysk backend port",
+                    lambda field, desired: _reserve_port(
+                        used_ports,
+                        desired,
+                        f"infinidysk:{field}",
+                        f"InfiniDysk {field.replace('_', ' ')}",
+                    )[0],
                 )
             if key == "silo":
                 for field in ("jellyfin_port", "audiobookshelf_port"):
