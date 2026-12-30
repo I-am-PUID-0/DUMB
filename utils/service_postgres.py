@@ -22,6 +22,7 @@ from utils.global_logger import logger
 from utils.infinidysk_postgres_contracts import (
     INFINIDYSK_DATABASE_CONTRACTS as _INFINIDYSK_DATABASE_CONTRACTS,
     INFINIDYSK_TRANSIENT_SCHEMA_OBJECTS,
+    infinidysk_import_matches_contract,
 )
 from utils.private_files import atomic_write_private_text
 from utils.managed_config_files import read_config, restrict_config, write_config
@@ -34,9 +35,6 @@ _INFINIDYSK_AUTHORIZATION_FORMAT = "dumb.infinidysk-postgres-cutover"
 _INFINIDYSK_AUTHORIZATION_VERSION = 1
 _INFINIDYSK_POSTGRES_MIN_VERSION = (1, 2, 0)
 _INFINIDYSK_POSTGRES_BASELINE_COMMIT = "8c960ffc39fc85fdf9166aafd6cb2846878ec3c2"
-_INFINIDYSK_TABLE_COUNT = 23
-_INFINIDYSK_FOREIGN_KEY_COUNT = 4
-_INFINIDYSK_IDENTITY_COUNT = 2
 _MAX_MIGRATION_RECORD_BYTES = 2 * 1024 * 1024
 _MAX_AUTHORIZATION_BYTES = 16 * 1024
 _MIGRATION_JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -724,14 +722,7 @@ def _authorization_from_completed_job(payload: dict) -> dict | None:
             not binding.get("database_contract")
             or binding.get("database_contract") == database_contract["id"]
         )
-        and main_import.get("postgres_schema_fingerprint")
-        == database_contract["postgres_schema_fingerprint"]
-        and main_import.get("validated") is True
-        and main_import.get("tables") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("primary_key_digests_validated") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("full_row_digests_validated") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("foreign_keys_validated") == _INFINIDYSK_FOREIGN_KEY_COUNT
-        and main_import.get("sequences_validated") == _INFINIDYSK_IDENTITY_COUNT
+        and infinidysk_import_matches_contract(main_import, database_contract)
         and binding.get("service_key") == "infinidysk"
         and binding.get("source_schema_fingerprint")
         and binding.get("source_path_fingerprint")
