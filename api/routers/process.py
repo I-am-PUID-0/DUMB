@@ -5147,7 +5147,7 @@ def _find_free_port(start_port: int, used_ports: set[int], service_key: str) -> 
     if service_key in SERVICE_PORT_RANGES:
         low, high = SERVICE_PORT_RANGES[service_key]
     port = max(start_port, low) if low is not None else start_port
-    while True:
+    while port <= 65535:
         if (
             port not in used_ports
             and _is_port_available(port)
@@ -5157,6 +5157,7 @@ def _find_free_port(start_port: int, used_ports: set[int], service_key: str) -> 
         if high is not None and port > high:
             high = None
         port += 1
+    raise HTTPException(409, "No higher TCP port is available. Choose a lower port.")
 
 
 def _normalize_dep_token(value: Any) -> str:

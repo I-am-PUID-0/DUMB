@@ -72,9 +72,11 @@ DDDDDDDDDDDDD             UUUUUUUUU      MMMMMMMM               MMMMMMMMBBBBBBBB
 
 def _find_free_port(start_port: int, used_ports: set[int]) -> int:
     port = start_port
-    while port in used_ports or not _is_port_available(port):
+    while port <= 65535:
+        if port not in used_ports and _is_port_available(port):
+            return port
         port += 1
-    return port
+    raise RuntimeError("No higher TCP port is available. Choose a lower port.")
 
 
 def _reserve_port(

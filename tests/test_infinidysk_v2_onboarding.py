@@ -109,6 +109,16 @@ class NativeOnboardingOwnershipTests(unittest.TestCase):
                     router._reserve_infinidysk_ports(used, Mock(), True)
                     probe.assert_not_called()
                 assert saved == [(3001, 3001)], saved
+                service.update(frontend_port=65535, backend_port=65535)
+                try:
+                    router._reserve_infinidysk_ports({65535: 'other:port'}, Mock(), False)
+                except router.HTTPException as error:
+                    assert error.status_code == 409
+                else:
+                    raise AssertionError('No TCP port exists above 65535')
+                assert saved == [(3001, 3001)], saved
+                assert service['frontend_port'] == service['backend_port'] == 65535
+                service.update(frontend_port=3001, backend_port=3001)
                 manager.save_config.side_effect = None
                 materialize.reset_mock()
                 manager.save_config.reset_mock()

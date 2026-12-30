@@ -77,6 +77,13 @@ class NativeListenerTests(unittest.TestCase):
                 save, _, _ = reserve_startup(config)
                 save.assert_not_called()
 
+    def test_exhausted_listener_range_does_not_split_or_loop(self):
+        for port in (65534, 65535):
+            native = service("2", port, port)
+            with self.assertRaisesRegex(RuntimeError, "No higher TCP port"):
+                reserve_startup({"infinidysk": native}, occupied={65534, 65535})
+            self.assertEqual(native, service("2", port, port))
+
     def test_startup_preserves_distinct_native_and_legacy_listener_semantics(self):
         for original, expected in (
             (service("1"), service("1", 3000, 3001)),
