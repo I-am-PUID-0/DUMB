@@ -483,6 +483,31 @@ class InfiniDyskPostgresGuardTests(unittest.TestCase):
         self.assertEqual(authorization["database_contract"], "v1.2.3")
         self.assertEqual(authorization["adapter_schema"], "infinidysk-postgres-v1.2.3")
 
+    def test_cutover_requires_every_table_digest_from_its_own_contract(self):
+        for version, count, wrong in (("v1.2.5", 23, 24), ("v1.7.3", 24, 23)):
+            with self.subTest(version=version):
+                payload = self._completed_payload(contract_id=version)
+                main = payload["result"]["imports"]["main"]
+                main.update(
+                    tables=count,
+                    primary_key_digests_validated=count,
+                    full_row_digests_validated=count,
+                )
+                receipt = service_postgres._authorization_from_completed_job(payload)
+                self.assertIsNotNone(receipt)
+                self.assertEqual(version, receipt["database_contract"])
+                for key in (
+                    "tables",
+                    "primary_key_digests_validated",
+                    "full_row_digests_validated",
+                ):
+                    with self.subTest(field=key):
+                        main[key] = wrong
+                        self.assertIsNone(
+                            service_postgres._authorization_from_completed_job(payload)
+                        )
+                        main[key] = count
+
     def test_legacy_v120_completion_without_contract_id_remains_valid(self):
         payload = self._completed_payload(contract_id="v1.2.0")
         payload["binding"].pop("database_contract")
