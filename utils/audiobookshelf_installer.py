@@ -843,6 +843,26 @@ def _accepted_source(receipt):
         )
 
 
+def _recover_program_swap(runtime, receipt, cache):
+    """Reconcile both sides of the rename/receipt boundary under the install lock."""
+
+    def accepted(root):
+        if not receipt or not receipt.get("artifact_manifest_sha256"):
+            return False
+        if not audiobookshelf_runtime_matches_selection(root, receipt["selector"]):
+            return False
+        metadata = _metadata(root)
+        return (
+            _source_identity(metadata) == receipt["identity"]
+            and payload_digest(cache, root) == receipt["artifact_manifest_sha256"]
+        )
+
+    DirectoryReleaseTransaction.recover_incomplete(
+        str(runtime), accepted_program=accepted
+    )
+    return accepted
+
+
 def _runtime_result(metadata, runtime, selector, status):
     return {
         **metadata,
@@ -1017,6 +1037,7 @@ def remember_audiobookshelf_runtime(
         receipt = state.read(_SERVICE, runtime)
         _accepted_source(receipt)
         cache = cache or InstallCache(root=install_cache_root())
+        _recover_program_swap(runtime, receipt, cache)
         compatibility = compatibility or audiobookshelf_compatibility()
         return _reuse_runtime(
             config,
@@ -1079,8 +1100,9 @@ def install_audiobookshelf_runtime(
         state = install_state or runtime_install_state()
         receipt = state.read(_SERVICE, runtime)
         _accepted_source(receipt)
-        current_major = _installed_major(config, runtime, receipt, selector)
         cache = cache or InstallCache(root=install_cache_root())
+        accepted_program = _recover_program_swap(runtime, receipt, cache)
+        current_major = _installed_major(config, runtime, receipt, selector)
         compatibility = compatibility or audiobookshelf_compatibility()
         if not force:
             reused = _reuse_runtime(
@@ -1117,7 +1139,7 @@ def install_audiobookshelf_runtime(
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Audiobookshelf"
     )
-    candidate = Path(transaction.prepare())
+    candidate = Path(transaction.prepare(accepted_program=accepted_program))
     restored = False
     try:
         candidate.chmod(0o700)
@@ -1248,6 +1270,18 @@ def install_audiobookshelf_runtime(
         )
     except Exception as error:
         if transaction.activated:
+            # The receipt can already have been replaced when fsync or a
+            # final binding check fails. Preserve both programs and the journal
+            # for verified recovery unless the old receipt is still current.
+            try:
+                unchanged = state.read(_SERVICE, runtime) == receipt
+            except (OSError, ValueError):
+                unchanged = False
+            if not unchanged:
+                raise AudiobookshelfInstallError(
+                    "Audiobookshelf activation could not confirm its receipt. "
+                    "Keep both programs and the install journal; retry setup to verify the accepted runtime."
+                ) from None
             transaction.rollback()
         if isinstance(error, RuntimeInstallStateError):
             raise AudiobookshelfInstallError(str(error)) from None

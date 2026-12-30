@@ -9245,11 +9245,10 @@ def setup_audiobookshelf(
                 )
             with _get_install_lock("audiobookshelf"):
                 install_audiobookshelf_runtime(config)
-            if not install_only:
-                # The client type follows the newly activated generation.
-                launch = audiobookshelf_launch_config(config)
         if install_only:
             return True, None
+        # Either installation or journal recovery can change the active client.
+        launch = audiobookshelf_launch_config(config)
         for field in ("config_dir", "metadata_dir"):
             directory = launch[field]
             os.makedirs(directory, exist_ok=True)

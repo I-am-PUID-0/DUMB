@@ -113,6 +113,37 @@ def _journal_program_path(target, raw, kind):
     return path
 
 
+def _accepted_recovery_state(state, target, previous, candidate, accepted_program):
+    """Use an opt-in durable receipt to distinguish both sides of a swap."""
+    if state == "copying_previous":
+        return state  # The original target was not replaced.
+    activated = state == "activated" or (
+        state == "activating" and not candidate.exists()
+    )
+    if not previous.exists() and not (activated and target.exists()):
+        return state
+    if target.exists() and accepted_program(target):
+        return "committing"
+    # Never restore a backup once its cleanup may have started.
+    if (
+        state
+        in {
+            "activating",
+            "activated",
+            "rolling_back",
+            "rollback_failed",
+            "replacing_overlay_target",
+        }
+        and previous.exists()
+        and accepted_program(previous)
+    ):
+        return state
+    raise TransactionBoundaryError(
+        errno.EBUSY,
+        "No safe match for the accepted program. Preserve the install journal and both program directories for review.",
+    )
+
+
 class DirectoryReleaseTransaction:
     """Prepare a replacement directory and swap it into place safely.
 
@@ -162,7 +193,7 @@ class DirectoryReleaseTransaction:
         os.replace(temporary, self.journal)
 
     @staticmethod
-    def recover_incomplete(target_dir: str) -> list[str]:
+    def recover_incomplete(target_dir: str, *, accepted_program=None) -> list[str]:
         target = Path(target_dir).resolve()
         transaction_root = install_cache_root() / "transactions"
         recovered = []
@@ -189,6 +220,10 @@ class DirectoryReleaseTransaction:
                 )
                 _guard_program_trees(target, candidate, previous, previous_staging)
                 state = payload.get("state")
+                if accepted_program is not None:
+                    state = _accepted_recovery_state(
+                        state, target, previous, candidate, accepted_program
+                    )
                 if state == "copying_previous":
                     if previous_staging and previous_staging.is_dir():
                         _guarded_rmtree(previous_staging, ignore_errors=True)
@@ -243,14 +278,19 @@ class DirectoryReleaseTransaction:
             except TransactionBoundaryError:
                 raise
             except (OSError, ValueError, json.JSONDecodeError) as error:
+                if accepted_program is not None:
+                    raise TransactionBoundaryError(
+                        errno.EBUSY,
+                        "Cannot verify the interrupted program swap. Preserve the install journal for review.",
+                    ) from error
                 logger.warning(
                     "Unable to recover install transaction %s: %s", journal, error
                 )
         return recovered
 
-    def prepare(self) -> str:
+    def prepare(self, *, accepted_program=None) -> str:
         _guard_program_trees(self.target)
-        self.recover_incomplete(str(self.target))
+        self.recover_incomplete(str(self.target), accepted_program=accepted_program)
         self.target.parent.mkdir(parents=True, exist_ok=True)
         if self.candidate.exists():
             _guarded_rmtree(self.candidate)

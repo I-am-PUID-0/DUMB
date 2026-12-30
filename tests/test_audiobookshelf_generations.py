@@ -14,6 +14,10 @@ from utils.audiobookshelf_settings import audiobookshelf_launch_config
 from utils.runtime_install_state import RuntimeInstallStateError
 
 
+class InterruptedSwap(BaseException):
+    """Model controller loss without running the ordinary exception handler."""
+
+
 class AudiobookshelfGenerationsTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixture = fixtures.AudiobookshelfRuntimeCacheTests()
@@ -136,6 +140,188 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
             return installer.audiobookshelf_target_status(
                 self.config, downloader=self.client
             )
+
+    def accepted_two(self):
+        self.fixture.advance(commit="a" * 40, version="2.37.1")
+        self.fixture.install()
+        self.assertEqual("2.37.1", self.fixture.receipt()["identity"]["version"])
+        return self.fixture.receipt()
+
+    def interrupt_swap(
+        self, *, accepted=False, same_major=False, previously_pinned=False
+    ):
+        if previously_pinned:
+            self.config.update(release_version_enabled=True, release_version="v2.37.1")
+        old = self.accepted_two()
+        if previously_pinned:
+            self.config["release_version_enabled"] = False
+            self.fixture.remember()
+            old = self.fixture.receipt()
+            self.assertEqual("latest", old["selector"])
+            self.assertEqual(
+                "v2.37.1", installer._metadata(self.runtime)["install_selector"]
+            )
+        if not same_major:
+            self.config.update(release_version_enabled=True, release_version="v3.0.1")
+        self.fixture.advance(version="2.38.0" if same_major else "3.0.1")
+        write = self.fixture.state.write
+
+        def interrupt(*args, **kwargs):
+            if accepted:
+                write(*args, **kwargs)
+            raise InterruptedSwap
+
+        with patch.object(self.fixture.state, "write", side_effect=interrupt):
+            with self.assertRaises(InterruptedSwap):
+                self.fixture.install(force=True)
+        (journal,) = (self.fixture.cache.root / "transactions").glob("program-*.json")
+        record = json.loads(journal.read_bytes())
+        self.assertEqual("activated", record["state"])
+        self.assertEqual(
+            self.fixture.head, (self.runtime / "fixture-source.txt").read_text()
+        )
+        self.assertEqual(accepted, old != self.fixture.receipt())
+        self.fixture.probe.reset_mock()
+        self.client.download_and_extract.reset_mock()
+        return journal, Path(record["previous"])
+
+    def assert_recovered(self, receipt, journal, previous):
+        self.assertEqual(receipt, self.fixture.receipt())
+        self.assertEqual(
+            receipt["artifact_manifest_sha256"],
+            installer.payload_digest(self.fixture.cache, self.runtime),
+        )
+        self.assertFalse(journal.exists())
+        self.assertFalse(previous.exists())
+        self.fixture.assert_application_data_unchanged()
+
+    def test_interrupted_major_change_restores_accepted_two_before_reuse(self):
+        journal, previous = self.interrupt_swap()
+        accepted = self.fixture.receipt()
+        self.assertFalse(self.fixture.remember())  # The operator still selected 3.x.
+        self.assert_recovered(accepted, journal, previous)
+        self.fixture.probe.assert_not_called()
+        self.client.download_and_extract.assert_not_called()
+        self.assertEqual("3.0.1", self.fixture.install()["version"])
+
+    def test_interrupted_latest_change_uses_exact_accepted_commit_offline(self):
+        journal, previous = self.interrupt_swap(same_major=True)
+        accepted = self.fixture.receipt()
+        self.fixture.offline()
+        self.assertEqual("2.37.1", self.fixture.install()["version"])
+        self.assert_recovered(accepted, journal, previous)
+        self.fixture.probe.assert_not_called()
+        self.client.download_and_extract.assert_not_called()
+
+    def test_interrupted_latest_update_restores_reselected_pinned_payload(self):
+        journal, previous = self.interrupt_swap(same_major=True, previously_pinned=True)
+        accepted = self.fixture.receipt()
+        self.fixture.offline()
+        self.assertEqual("2.37.1", self.fixture.remember()["version"])
+        self.assert_recovered(accepted, journal, previous)
+        self.client.download_and_extract.assert_not_called()
+        self.fixture.probe.assert_not_called()
+
+    def test_interrupted_after_receipt_keeps_verified_three_and_finishes_cleanup(self):
+        journal, previous = self.interrupt_swap(accepted=True)
+        accepted = self.fixture.receipt()
+        self.fixture.offline()
+        self.assertEqual("3.0.1", self.fixture.remember()["version"])
+        self.assert_recovered(accepted, journal, previous)
+        self.assertEqual("3.0.1", self.fixture.install()["version"])
+        self.client.download_and_extract.assert_not_called()
+
+    def test_interrupted_cleanup_never_restores_a_partially_deleted_previous(self):
+        journal, previous = self.interrupt_swap(accepted=True)
+        record = json.loads(journal.read_bytes())
+        record["state"] = "committing"
+        journal.write_text(json.dumps(record))
+        (previous / "dist-server/index.js").unlink()
+        accepted = self.fixture.receipt()
+        self.fixture.offline()
+        self.assertEqual("3.0.1", self.fixture.install()["version"])
+        self.assert_recovered(accepted, journal, previous)
+        self.client.download_and_extract.assert_not_called()
+
+    def test_missing_receipt_cannot_authorize_adoption_during_interrupted_swap(self):
+        journal, previous = self.interrupt_swap()
+        self.fixture.forget_authority()
+        self.assert_swap_held(journal, previous)
+
+    def test_tampered_new_program_never_restores_two_over_accepted_three(self):
+        journal, previous = self.interrupt_swap(accepted=True)
+        (self.runtime / "dist-server/index.js").write_text("changed new program")
+        self.assert_swap_held(journal, previous)
+
+    def test_receipt_error_after_publication_never_rolls_back_to_two(self):
+        self.accepted_two()
+        self.config.update(release_version_enabled=True, release_version="v3.0.1")
+        self.fixture.advance(version="3.0.1")
+        write = self.fixture.state.write
+
+        def published_then_failed(*args, **kwargs):
+            write(*args, **kwargs)
+            raise RuntimeInstallStateError("receipt acknowledgement unavailable")
+
+        with patch.object(
+            self.fixture.state, "write", side_effect=published_then_failed
+        ):
+            with self.assertRaises(installer.AudiobookshelfInstallError):
+                self.fixture.install(force=True)
+        accepted = self.fixture.receipt()
+        self.assertEqual("3.0.1", accepted["identity"]["version"])
+        self.assertEqual(
+            accepted["artifact_manifest_sha256"],
+            installer.payload_digest(self.fixture.cache, self.runtime),
+        )
+        self.fixture.offline()
+        self.assertEqual("3.0.1", self.fixture.install()["version"])
+        self.assertEqual(accepted, self.fixture.receipt())
+        self.fixture.assert_application_data_unchanged()
+
+    def test_missing_target_between_renames_restores_previous_before_snapshot(self):
+        accepted = self.accepted_two()
+        transaction = installer.DirectoryReleaseTransaction(
+            str(self.runtime), "Audiobookshelf"
+        )
+        transaction.prepare()
+        transaction._write_journal("activating")
+        self.runtime.rename(transaction.previous)
+        self.fixture.offline()
+        self.client.download_and_extract.reset_mock()
+        self.fixture.probe.reset_mock()
+        self.assertEqual("2.37.1", self.fixture.install()["version"])
+        self.assert_recovered(accepted, transaction.journal, transaction.previous)
+        self.assertFalse(transaction.candidate.exists())
+        self.client.download_and_extract.assert_not_called()
+        self.fixture.probe.assert_not_called()
+
+    def test_unmatched_previous_payload_blocks_both_paths_without_discarding_evidence(
+        self,
+    ):
+        journal, previous = self.interrupt_swap()
+        (previous / "dist-server/index.js").write_text("changed previous")
+        self.assert_swap_held(journal, previous)
+
+    def assert_swap_held(self, journal, previous):
+        accepted = self.fixture.receipt()
+        old = installer.payload_digest(self.fixture.cache, previous)
+        live = installer.payload_digest(self.fixture.cache, self.runtime)
+        journal_bytes = journal.read_bytes()
+        for operation in (self.fixture.remember, self.fixture.install):
+            with self.assertRaises(installer.AudiobookshelfInstallError):
+                operation()
+            self.assertEqual(journal_bytes, journal.read_bytes())
+            self.assertEqual(
+                old, installer.payload_digest(self.fixture.cache, previous)
+            )
+            self.assertEqual(
+                live, installer.payload_digest(self.fixture.cache, self.runtime)
+            )
+            self.assertEqual(accepted, self.fixture.receipt())
+            self.fixture.assert_application_data_unchanged()
+        self.client.download_and_extract.assert_not_called()
+        self.fixture.probe.assert_not_called()
 
     def test_fresh_three_uses_paired_runtime_and_offline_cache(self):
         self.fresh()
