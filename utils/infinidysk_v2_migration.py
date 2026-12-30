@@ -3732,22 +3732,45 @@ class InfiniDyskV2MigrationManager:
                     self._check_cancel(job)
             from utils.infinidysk_migration_admission import v2_migration_owner
 
+            def execution_progress(stage, message=None, **detail):
+                nonlocal rehearsal_restored
+                # The executor reports this boundary only after stopping the
+                # importer and restoring all retained owners. Cancellation at
+                # this very checkpoint must not stop those services again.
+                if (
+                    stage == "source_restored"
+                    and job["mode"] == "rehearsal"
+                    and job.get("accepted_import")
+                ):
+                    rehearsal_restored = True
+                try:
+                    self._progress(job, stage, message, **detail)
+                except InfiniDyskV2Cancelled:
+                    # Finish the already accepted, disposable candidate cleanup.
+                    # Observe cancellation before refreshing the preview.
+                    if not rehearsal_restored or stage not in {
+                        "source_restored",
+                        "discarding_rehearsal",
+                    }:
+                        raise
+
             job["execution_started"] = True
             self._write(self._job_path(job["job_id"]), job)
             with v2_migration_owner("major"):
                 receipt = operation(
-                    copy.deepcopy(job["plan"]),
-                    workspace,
-                    lambda stage, message=None, **detail: self._progress(
-                        job, stage, message, **detail
-                    ),
+                    copy.deepcopy(job["plan"]), workspace, execution_progress
                 )
-            self._check_cancel(job)
+            if job["mode"] != "rehearsal":
+                self._check_cancel(job)
             self._validate_receipt(job, receipt)
             if not job.get("accepted_import"):
                 raise InfiniDyskV2MigrationError(
                     "The executor did not pass native import acceptance."
                 )
+            if job["mode"] == "rehearsal":
+                if receipt.get("source_restored") is True:
+                    rehearsal_restored = True
+                self._check_cancel(job)
             if job["mode"] == "prepare" and not activating:
                 from utils.infinidysk_v2_prepared import PreparedMigration
 
@@ -3759,7 +3782,6 @@ class InfiniDyskV2MigrationManager:
                     raise InfiniDyskV2MigrationError(
                         "Rehearsal did not restore the original v1 service."
                     )
-                rehearsal_restored = True
                 current = self._plan(
                     job["plan"]["options"], progress=scan_reporter, after_rehearsal=True
                 )
