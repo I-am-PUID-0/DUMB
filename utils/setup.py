@@ -7815,34 +7815,15 @@ def _resolve_traefik_proxy_admin_version_marker(config: dict, config_dir: str):
 
 
 def _sync_traefik_proxy_admin_standalone_assets(config_dir: str) -> bool:
-    standalone_dir = os.path.join(config_dir, ".next", "standalone")
-    if not os.path.isdir(standalone_dir):
-        return False
+    from utils.tpa_assets import sync_assets
 
-    changed = False
-    source_static = os.path.join(config_dir, ".next", "static")
-    target_static = os.path.join(standalone_dir, ".next", "static")
-    if os.path.isdir(source_static):
-        if os.path.exists(target_static):
-            shutil.rmtree(target_static)
-        os.makedirs(os.path.dirname(target_static), exist_ok=True)
-        shutil.copytree(source_static, target_static)
-        changed = True
-
-    source_public = os.path.join(config_dir, "public")
-    target_public = os.path.join(standalone_dir, "public")
-    if os.path.isdir(source_public):
-        if os.path.exists(target_public):
-            shutil.rmtree(target_public)
-        shutil.copytree(source_public, target_public)
-        changed = True
-
-    if changed:
-        logger.info("Synced Traefik Proxy Admin standalone static assets.")
-        _chown_recursive_or_raise(
-            standalone_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
-        )
-    return changed
+    return sync_assets(
+        config_dir,
+        CONFIG_MANAGER.get("puid"),
+        CONFIG_MANAGER.get("pgid"),
+        CONFIG_MANAGER.get("data_root") or "/data",
+        _chown_recursive_or_raise,
+    )
 
 
 def setup_traefik_proxy_admin(
@@ -8136,7 +8117,15 @@ def setup_traefik_proxy_admin(
                     f"Failed to set up Traefik Proxy Admin environment: {error}",
                 )
 
-    _sync_traefik_proxy_admin_standalone_assets(config_dir)
+    try:
+        if _sync_traefik_proxy_admin_standalone_assets(config_dir):
+            logger.info("Synced Traefik Proxy Admin standalone static assets.")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        return False, (
+            "Traefik Proxy Admin web assets are unavailable. Check the generated "
+            "build permissions and storage ACLs for the configured PUID/PGID "
+            f"({type(error).__name__})."
+        )
 
     if install_only:
         return True, None
