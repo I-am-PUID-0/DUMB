@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.69">
+    <meta name="dumb-docs-package-version" content="1.27.70">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="5548289b0dc975bfe6a05d38042a68d79fe55454">
-    <meta name="dumb-docs-release-tag" content="1.27.69">
+    <meta name="dumb-docs-build-commit" content="9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb">
+    <meta name="dumb-docs-release-tag" content="1.27.70">
   
 
     
@@ -6761,10 +6761,10 @@
   </div>
   <p>Review open findings and check which processes and connections DUMB can see.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/1b5b0a032a16-cfec8018de54-853dd13881dc/light/security.webp" aria-label="Open full-size image: Security monitoring">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/1096cf0fabee-861431cc78b1-6e5b8d086871/light/security.webp" aria-label="Open full-size image: Security monitoring">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/1b5b0a032a16-cfec8018de54-853dd13881dc/dark/security.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/1b5b0a032a16-cfec8018de54-853dd13881dc/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/1096cf0fabee-861431cc78b1-6e5b8d086871/dark/security.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/1096cf0fabee-861431cc78b1-6e5b8d086871/light/security.webp" alt="Security monitoring in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6776,10 +6776,20 @@
 <p>On dashboards with the new <strong>Overview</strong>, start with <strong>Monitoring coverage</strong> and the last scan. A dash means a count was not reported. A zero does not tell you whether a check ran.</p>
 <ul>
 <li><strong>Unresolved findings</strong> counts all retained open and acknowledged findings by severity, including historical ones. Select a severity to search <strong>Findings</strong>, or choose <strong>All findings</strong> to search across severities.</li>
-<li><strong>Recent findings</strong> previews up to 50 of the latest unresolved records. It shows five at first, with <strong>Current</strong> evidence first and higher severity first within each evidence group. Filter by evidence or service and expand a finding. These filters do not change the overall counts.</li>
+<li><strong>Recent findings</strong> previews up to 50 of the latest unresolved records. It shows five cards at first, with <strong>Current</strong> evidence first and higher severity first within each evidence group. Filter by evidence or service and expand a finding. These filters do not change the overall counts.</li>
 <li><strong>Activity snapshot</strong> shows sampled sockets by scope and processes by ownership. Choose <strong>Inspect network</strong> or <strong>Inspect processes</strong> for the underlying observations.</li>
 </ul>
 <p>When a snapshot has several services, <strong>By service</strong> shows the busiest entries by observation count, not bandwidth or risk. Select a card or choose a service from the list, then use <strong>Filter snapshot</strong> to narrow the results. <strong>Clear snapshot filters</strong> restores the full sample. Use <strong>View history</strong> for earlier observations.</p>
+<h3 id="review-repeated-findings">Review repeated findings<a class="headerlink" href="#review-repeated-findings" title="Permanent link">&para;</a></h3>
+<p>On <strong>Overview</strong> and in <strong>Findings</strong>, a card can group similar warnings on the current preview or results page. Expand it to compare individual records. <strong>Show individually</strong> and <strong>Group repeats</strong> change only the view. The totals still count findings, not groups. Review each record separately; an exception can still apply to the entire service and rule.</p>
+<h3 id="check-socket-health">Check socket health<a class="headerlink" href="#check-socket-health" title="Permanent link">&para;</a></h3>
+<p>On supporting versions, <strong>Overview → Operational anomalies</strong> highlights patterns worth troubleshooting, separate from security findings. Select <strong>View sockets</strong> to inspect the service in <strong>Network</strong>.</p>
+<ul>
+<li><strong>CLOSE_WAIT:</strong> the other side closed the connection, but the app has held the socket for at least ten minutes of sampling. Check whether the count keeps growing.</li>
+<li><strong>Socket replacements:</strong> rapid turnover can come from a busy download or repeated retries. Compare the timing with service logs before treating it as a problem.</li>
+</ul>
+<p>Turnover checks need three consecutive intervals between complete scheduled samples within one minute. A long <strong>Custom</strong> network interval or collector backoff can leave turnover unavailable even when DUMB can still report waiting sockets. A missing panel, a warm-up message or an unavailable check is not an all-clear.</p>
+<p>With activity history enabled, search <strong>Activity</strong> for the rule <code>socket-health</code>. Compare the process ID and start ticks to distinguish different runs of the same service. DUMB records up to 20 new signals per sample, not their full duration or resolution.</p>
 <h2 id="choose-a-profile">Choose a profile<a class="headerlink" href="#choose-a-profile" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -6879,9 +6889,9 @@
 </tr>
 <tr>
 <td>Storage budget</td>
-<td>25 MB</td>
-<td>150 MB</td>
-<td>500 MB</td>
+<td>25 MiB</td>
+<td>150 MiB</td>
+<td>500 MiB</td>
 </tr>
 </tbody>
 </table>
@@ -6899,22 +6909,25 @@
 <h3 id="read-a-grouped-connection">Read a grouped connection<a class="headerlink" href="#read-a-grouped-connection" title="Permanent link">&para;</a></h3>
 <p>A <strong>Grouped</strong> row combines routine, unflagged socket records that have ended. A record becomes eligible for grouping in five-minute windows only if it is still retained at least 15 minutes after its last observation. Storage pressure can remove it sooner. DUMB groups records only for the same managed process instance, peer and server port. Restarting a process creates a new identity even if Linux reuses its process ID.</p>
 <p>For example, if DUMB observed each of three TCP connections twice, the grouped row shows <strong>3 sessions</strong> and <strong>6 samples</strong>. The group keeps the first and last observations, but not each temporary client port. These are observed connections, not a complete traffic log.</p>
-<p>For TCP, only outbound connections and local inbound traffic (loopback or a matching pair inside this installation or dedicated guest) qualify. External inbound connections, flagged activity, findings and audits are not folded into these groups. Live sockets stay separate. Older records without the required evidence may stay separate too.</p>
+<p>DUMB can group outbound TCP connections and local inbound traffic. On supported Docker installations, it can also group a managed loopback pair when both sockets and the listening service match. These rows count <strong>sockets</strong>, not requests. Direction stays unknown. External inbound connections, flagged activity, findings and audits remain separate. Live sockets and older records without the required evidence stay separate too.</p>
 <p>On supported Docker installations, <strong>UDP local resolver</strong> groups cover sockets to the configured local DNS resolver. Expand the row to compare <strong>sockets</strong> with <strong>Samples</strong> on dashboards that distinguish them. Neither count tells you how many DNS queries were sent. DUMB does not inspect packets or record the names requested. Direction remains unknown. Other UDP traffic stays separate.</p>
 <h3 id="check-why-a-connection-is-expected">Check why a connection is expected<a class="headerlink" href="#check-why-a-connection-is-expected" title="Permanent link">&para;</a></h3>
 <p>Expand a row in <strong>Network</strong>. Compare <strong>Context</strong> (when shown), the owning process, bind address and port. Expected sockets stay visible. A familiar port alone never identifies a service.</p>
 <ul>
-<li><strong>InfiniDysk 2:</strong> a temporary loopback listener can serve a local FFprobe media check. DUMB must match the managed listener to a connection from its FFprobe child. An unrelated listener on the same machine or a wildcard bind such as <code>0.0.0.0</code> does not qualify.</li>
+<li><strong>InfiniDysk 2:</strong> a temporary loopback listener can serve a local FFprobe media check. A match in the previous or next sample adds context to the original warning; it does not clear it. DUMB must see a direct FFprobe child connect to the same listener. Timing, a reused port or a wildcard bind such as <code>0.0.0.0</code> is not enough.</li>
 <li><strong>Silo:</strong> compare the listener with that instance's <a href="../../services/core/silo/#browser-and-client-access">native and compatibility ports</a>. A client using the configured Jellyfin interface need not use Silo's main port.</li>
 <li><strong>Traefik:</strong> the <a href="../../reference/ports/#dumb-listeners">dashboard/API port</a> is one above the managed web port (for example, 18081 for 18080). Even when the port matches, an administrative listener bound beyond loopback still needs review.</li>
 </ul>
 <h3 id="investigate-an-infinidysk-connection-burst">Investigate an InfiniDysk connection burst<a class="headerlink" href="#investigate-an-infinidysk-connection-burst" title="Permanent link">&para;</a></h3>
-<p>A burst means the number of observed connections grew quickly. Compare the peers with your provider settings and connection limits in <a href="../../services/core/infinidysk/#generation-2-configuration">InfiniDysk 2</a>. Security checks local provider settings and connection pool data only for a possible burst. It does not look up hostnames or contact providers.</p>
-<p>If every destination matches a configured numeric IP address and port and the connections fit the configured capacity, look for an explanation in <strong>Activity</strong> instead of a generic burst finding. If a provider uses a hostname, a matching port and connection count cannot confirm its address. The finding remains; use the capacity information, when available, to investigate. Mixed destinations, excess connections or missing evidence also keep the finding eligible for alerts.</p>
+<p>A burst means the observed public socket count grew quickly. Compare the peers with <a href="../../services/core/infinidysk/#generation-2-configuration">InfiniDysk 2 provider settings</a>. If all numeric destinations and ports match the live pool counts and fit the configured capacity, look for an explanation in <strong>Activity</strong> instead of a generic burst finding. Missing evidence or a mismatch keeps the burst eligible for a finding.</p>
 <h3 id="investigate-a-sabnzbd-connection-burst">Investigate a SABnzbd connection burst<a class="headerlink" href="#investigate-a-sabnzbd-connection-burst" title="Permanent link">&para;</a></h3>
 <p>A download can open many connections at once. On controllers that recognize the <a href="../../services/optional/sabnzbd/#manual-first-time-setup">managed SABnzbd downloader</a>, expand the event in <strong>Activity</strong> or <strong>Findings</strong>. Compare <strong>Context</strong> with the enabled servers, ports and connection limits in SABnzbd.</p>
 <p>A complete sample can explain the burst when all observed public connections belong to the same verified downloader, match configured numeric TLS server addresses and ports, and fit each server's limit. Security compares local settings, not live provider counters. It does not verify the TLS handshake.</p>
-<p>A matching count alone is not enough. Provider hostnames, untrusted settings or incomplete evidence leave the burst eligible for a finding. Keep the hostname your provider recommends rather than switching to an address just to clear a warning.</p>
+<p>A matching count alone is not enough. Keep the hostname your provider recommends rather than switching to an address just to clear a warning.</p>
+<h3 id="compare-provider-hostnames-with-dns">Compare provider hostnames with DNS<a class="headerlink" href="#compare-provider-hostnames-with-dns" title="Permanent link">&para;</a></h3>
+<p>This option is <strong>off by default</strong>. In <strong>Security → Settings</strong>, choose <strong>Standard</strong>, <strong>Enhanced</strong> or <strong>Custom</strong> with a nonzero network interval. On supporting versions, select <strong>Match provider hostnames with DNS</strong> and <strong>Save settings</strong>.</p>
+<p>For eligible InfiniDysk 2 or SABnzbd bursts, DUMB can send configured provider names to the system resolver. The resolver may forward or log those names. This check does not contact the provider or run during <strong>Scan now</strong>. Leave it off if you do not want these extra lookups.</p>
+<p>Expand the finding and check <strong>Context</strong>. A matching answer helps explain a destination but does not prove who operates it, verify TLS or clear the finding. Missing, changing or overlapping answers can leave the comparison inconclusive.</p>
 <h2 id="investigate-a-dumb-sign-in">Investigate a DUMB sign-in<a class="headerlink" href="#investigate-a-dumb-sign-in" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Open <strong>Security → Audit</strong>. Select the local <strong>Period</strong> to check and leave <strong>Service instance</strong> blank.</li>
@@ -7006,6 +7019,8 @@
 <p>For service configuration, search <strong>Audit</strong> for <code>read_service_config</code> to find requests to view settings or <code>write_service_config</code> to find requests with updates. Check <strong>Outcome</strong> too: a rejected write is not a saved change.</p>
 <p><strong>Detection sensitivity</strong> controls which rules produce findings. <strong>Balanced</strong> starts at medium severity. <strong>Strict</strong> includes low severity, while <strong>High only</strong> starts at high. This is distinct from which findings send a notification.</p>
 <p>Open <strong>Overview → Review baseline</strong> to see learned process identities and public peers. Learning requires activity history. Learned patterns describe previous observations; they do not grant trust. For example, a new content delivery address after an update can be normal. Verify the update and its source before dismissing an unexpected executable change.</p>
+<h3 id="check-an-unrecognized-process">Check an unrecognized process<a class="headerlink" href="#check-an-unrecognized-process" title="Permanent link">&para;</a></h3>
+<p>Expand the record in <strong>Processes</strong> or <strong>Findings</strong>. <strong>Controller child</strong> and <strong>Controller descendant</strong> describe process ancestry, not a verified task. <strong>Possible external launch</strong> means the process or one of its ancestors may have started outside the visible Docker process tree. Compare the time with maintenance records and container events. This label does not identify an operator or confirm authorization.</p>
 <h3 id="review-a-service-starting-up">Review a service starting up<a class="headerlink" href="#review-a-service-starting-up" title="Permanent link">&para;</a></h3>
 <p>An app can open a connection before DUMB finishes registering its process. On supporting controllers, a finding can say <strong>Later matched to</strong> followed by the service name. Expand it to see when DUMB matched the process and whether it was the managed app, a child or a helper.</p>
 <p>The original service remains <strong>Unrecognized</strong> in that finding. Use <strong>Search records</strong> to find the later name, then check <strong>Processes</strong> and <strong>Network</strong> for the current owner and any separate warnings. The match does not establish that a connection was safe or change your review decision.</p>
@@ -7122,6 +7137,7 @@
 <h3 id="how-much-activity-history-will-fit">How much activity history will fit?<a class="headerlink" href="#how-much-activity-history-will-fit" title="Permanent link">&para;</a></h3>
 <p>Open <strong>Security → Overview → History and storage</strong> or <strong>Security → Settings → History and storage</strong>. Compare <strong>Requested activity history</strong> with <strong>Estimated activity history</strong>, the space used, the budget and the oldest retained activity. The oldest activity is based on when a retained record was last observed, not when you enabled monitoring.</p>
 <p>DUMB measures <strong>net growth of the whole security database</strong>, including findings and audit records. It samples at five-minute intervals over at most 24 hours. The estimate needs at least one hour of usable measurements and never exceeds the requested activity period. For example, a seven-day setting can yield less than seven days of history on a busy installation.</p>
+<p><strong>Estimated time to budget</strong> answers a different question: how long until the remaining space runs out at this rate? It is not a deletion deadline. <strong>Last storage pressure</strong> shows the latest budget-driven cleanup, including the number of records removed and usage before and after. Ordinary age expiry does not produce this report.</p>
 <p>A missing estimate does not mean unlimited retention. History can be off, still measuring, stable without enough positive growth, or limited by pruning or the storage budget. Stale samples and changes to the measurement window can interrupt the estimate. DUMB does not increase your budget or switch profiles automatically.</p>
 <h3 id="require-the-original-security-store">Require the original security store<a class="headerlink" href="#require-the-original-security-store" title="Permanent link">&para;</a></h3>
 <p>After first setup, you can pin the security store to this installation. Copy the <code>installation_id</code> UUID from the <a href="../../api/security/#read-and-change-settings">Security overview</a> into <code>DUMB_SECURITY_EXPECTED_INSTALLATION_ID</code> in the controller's deployment environment, <strong>outside the managed volume</strong>. Restart DUMB and verify that Security opens with the expected history.</p>
@@ -7230,11 +7246,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.69</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.69">Release notes</a>
+              <span>Documentation release 1.27.70</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.70">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5548289b0dc975bfe6a05d38042a68d79fe55454" title="Documentation source commit 5548289b0dc975bfe6a05d38042a68d79fe55454">Source 5548289b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb" title="Documentation source commit 9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb">Source 9f96c793</a>
             
             
           </div>

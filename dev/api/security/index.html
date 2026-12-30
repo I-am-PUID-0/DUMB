@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.69">
+    <meta name="dumb-docs-package-version" content="1.27.70">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="5548289b0dc975bfe6a05d38042a68d79fe55454">
-    <meta name="dumb-docs-release-tag" content="1.27.69">
+    <meta name="dumb-docs-build-commit" content="9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb">
+    <meta name="dumb-docs-release-tag" content="1.27.70">
   
 
     
@@ -5772,6 +5772,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#read-socket-health" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Read socket health
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#search-history" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6483,6 +6494,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#read-socket-health" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Read socket health
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#search-history" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6775,6 +6797,7 @@
 </table>
 <p>A process with <code>ownership: "healthcheck"</code> and <code>service: "DUMB health check"</code> is the verified packaged probe. On controllers with maintenance attribution, <code>context</code> can distinguish Docker and controller launches. Only the expected read-only controller settings descriptor is exempt from the cross-service warning. Authentication files, other service settings and network activity are not exempt. See <a href="../../features/security/#what-file-checks-cover">integrity and open-file checks</a> for mapping and attribution limits.</p>
 <p>A supervised storage worker can report <code>ownership: "diagnostic"</code> and <code>service: "DUMB storage diagnostic"</code> while its active launch, process generation, identity and interpreter match. This does not exempt its file or network activity. For <code>ownership: "unrecognized"</code>, optional <code>context</code> can explain missing parent or launch evidence. Do not parse this text as a status code.</p>
+<p>For unrecognized processes and their sockets, optional <code>launch_origin</code> describes observed ancestry: <code>controller_child</code>, <code>controller_descendant</code>, <code>external_candidate</code> (the process or an ancestor may have launched across the Docker PID boundary) or <code>unknown</code>. It does not identify an actor or change ownership, severity or authorization.</p>
 <h3 id="compare-controller-files-with-the-installed-package">Compare controller files with the installed package<a class="headerlink" href="#compare-controller-files-with-the-installed-package" title="Permanent link">&para;</a></h3>
 <p>On supporting controllers, the integrity rows for <code>main.py</code>, <code>utils/processes.py</code> and <code>api/api_service.py</code>, and associated findings, can include:</p>
 <ul>
@@ -6802,7 +6825,7 @@
 <tbody>
 <tr>
 <td><code>used_bytes</code>, <code>budget_bytes</code></td>
-<td>Current database usage and configured budget, in bytes.</td>
+<td>Active SQLite pages and configured budget, in bytes. File length can differ.</td>
 </tr>
 <tr>
 <td><code>history_days</code></td>
@@ -6825,12 +6848,42 @@
 <td>Estimated effective activity retention, capped at <code>history_days</code>. <code>null</code> outside <code>estimating</code>.</td>
 </tr>
 <tr>
+<td><code>seconds_to_budget</code></td>
+<td>Estimated time to consume the remaining budget at the measured growth rate. An integer in seconds, or <code>null</code> outside <code>estimating</code>.</td>
+</tr>
+<tr>
+<td><code>last_pressure</code></td>
+<td>Latest budget-driven cleanup: <code>at</code> (Unix seconds), <code>before_bytes</code>, <code>after_bytes</code> and <code>evicted</code> (records removed in that pass). Otherwise <code>null</code>. Ordinary age expiry does not create this report.</td>
+</tr>
+<tr>
 <td><code>state</code></td>
 <td><code>off</code> when history is disabled, <code>limited</code> after recent age or size pruning or at budget, <code>measuring</code> for insufficient or stale samples, <code>stable</code> for insufficient positive growth, or <code>estimating</code> when a projection is available.</td>
 </tr>
 </tbody>
 </table>
-<p>Samples are five minutes apart over a maximum 24-hour window. A projection needs at least an hour of usable measurements. Do not extrapolate through a gap, clock rollback, policy change or purge.</p>
+<p>Samples are five minutes apart over a maximum 24-hour window. A projection needs at least an hour of usable measurements. Do not extrapolate through a gap, clock rollback, policy change or purge. Saving a policy or purging history clears the pressure report. Older controllers can omit both projections and pressure data.</p>
+<h2 id="read-socket-health">Read socket health<a class="headerlink" href="#read-socket-health" title="Permanent link">&para;</a></h2>
+<p>The optional <code>operational</code> object in <code>GET /security/overview</code> is independent of finding counts. Treat a missing field, <code>state: "unavailable"</code> or <code>state: "warming_up"</code> as insufficient evidence. For <code>state: "monitoring"</code>, <code>total</code> counts active signals and <code>items</code> contains up to 20, highest count first. Each item includes <code>service</code>, <code>kind</code>, <code>summary</code>, <code>count</code> and <code>seconds</code>. Identify the process instance by <code>pid</code>, <code>start_ticks</code> and <code>user</code>, plus <code>guest_process</code> when present. A service can have several process instances.</p>
+<p>Check <code>operational.churn_available</code> separately. When false, fewer than three consecutive complete sample intervals fit within the last 60 seconds. This can happen with a slow Custom interval or collector backoff, even while other socket checks are active. Do not interpret missing turnover evidence as zero turnover.</p>
+<table>
+<thead>
+<tr>
+<th><code>kind</code></th>
+<th>Interpretation for one process instance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>close_wait</code></td>
+<td><code>count</code> sockets observed in <code>CLOSE_WAIT</code> for at least 600 seconds. <code>seconds</code> is the longest observed wait.</td>
+</tr>
+<tr>
+<td><code>connection_churn</code></td>
+<td>At least 50 TCP socket additions and 50 removals within 60 seconds, with additions across at least three intervals. <code>count</code> is the smaller total; <code>seconds</code> is the sampled window.</td>
+</tr>
+</tbody>
+</table>
+<p>Only complete scheduled samples contribute. With activity history enabled, up to 20 newly detected signals per sample can produce informational network records with <code>rule: "socket-health"</code>. These records retain the process identity. Read <code>socket_count</code> for the signal magnitude; history reserves <code>count</code> for observations. This is not a security finding or a stream of updates. <a href="../../features/security/#check-socket-health">Check socket health</a>.</p>
 <h2 id="search-history">Search history<a class="headerlink" href="#search-history" title="Permanent link">&para;</a></h2>
 <p>To read the most recently observed connections, send this JSON body to <code>POST /security/history</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"section"</span><span class="p">:</span><span class="w"> </span><span class="s2">"network"</span><span class="p">,</span><span class="w"> </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"offset"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}</span>
@@ -6843,7 +6896,8 @@
 </ul>
 <h3 id="interpret-grouped-tcp-history">Interpret grouped TCP history<a class="headerlink" href="#interpret-grouped-tcp-history" title="Permanent link">&para;</a></h3>
 <p>A TCP history row with <code>status: "grouped"</code> combines eligible ended socket records in a five-minute window. Only records still retained at least 15 minutes after <code>last_seen</code> qualify. This is not a minimum retention guarantee; storage pressure can evict data earlier. <code>count</code> is the number of samples and <code>occurrences</code> is the number of combined socket records shown as sessions. Neither is a packet count.</p>
-<p>Groups preserve the managed process generation (PID and start ticks), peer, server port and first and last observation times. Do not expect the transient client port or individual socket inode. Only unflagged outbound or local inbound TCP traffic qualifies. Local inbound means loopback or a matching pair inside the installation or opted-in guest. Do not assume older records will be grouped. <a href="../../features/security/#read-a-grouped-connection">See the operator example</a>.</p>
+<p>Groups preserve the managed process generation (PID and start ticks), peer, server port and observation times. Do not expect the temporary client port or individual socket inode. Only unflagged outbound or local inbound TCP traffic normally qualifies. Local inbound means loopback or a matching pair inside the installation or opted-in guest.</p>
+<p>A verified Docker loopback pair can also carry <code>local_peer</code> with the peer's <code>service</code>, <code>pid</code>, <code>start_ticks</code> and <code>user</code>. This requires both managed endpoints and a unique matching service listener in the same sample. Groups keep both process generations and the peer's <code>port</code>; <code>occurrences</code> counts sockets. Both <code>direction</code> and <code>confidence</code> stay <code>unknown</code>. Do not infer a pair from old unmarked records. <a href="../../features/security/#read-a-grouped-connection">See the operator example</a>.</p>
 <h3 id="interpret-grouped-resolver-sockets">Interpret grouped resolver sockets<a class="headerlink" href="#interpret-grouped-resolver-sockets" title="Permanent link">&para;</a></h3>
 <p>On supported Docker installations, a network row can carry <code>dns_resolver_socket: true</code> for a managed UDP peer matching the configured local resolver. Only eligible ended records with that evidence can share a group under the same timing and process constraints as TCP. Older unmarked UDP records are not grouped retroactively.</p>
 <p>For these <code>grouped</code> rows, <code>occurrences</code> counts sockets and <code>count</code> counts samples. Expect <code>protocol: "UDP"</code>, <code>state: "PEER"</code>, <code>scope: "host-local"</code> and the resolver's <code>port</code>. Both <code>direction</code> and <code>confidence</code> remain <code>unknown</code>. Do not infer DNS names, query counts or packets from these observations.</p>
@@ -6877,17 +6931,18 @@
 </table>
 <p>For <code>current</code> or <code>historical</code> findings, optional <code>observation_at</code> is the Unix timestamp in seconds of the sample used for that assessment. It is not the review time. It can be later than <code>last_seen</code> when the condition is no longer observed.</p>
 <p>Older protocol 1 controllers can omit these fields. Treat missing or unrecognized values as unknown, not as historical or resolved. Keep <code>status</code> for the existing review filter and actions. Read the finding again for a fresh assessment; do not infer current activity from <code>last_seen</code> alone.</p>
+<p>The dashboard can group repeats on the visible preview or search page. The API still returns individual findings. Use each finding's own <code>id</code> for review actions, never a group label or count.</p>
 <h3 id="interpret-later-process-attribution">Interpret later process attribution<a class="headerlink" href="#interpret-later-process-attribution" title="Permanent link">&para;</a></h3>
 <p>A retained <code>unknown-process</code>, <code>unexpected-listener</code> or <code>unknown-public-peer</code> finding can gain <code>registration_service</code>, <code>registration_ownership</code> (<code>managed</code>, <code>child</code> or <code>helper</code>) and <code>registration_at</code> (Unix seconds of the later match). The original <code>service</code>, severity, timestamps, count and review status remain intact. Search the later name with <code>q</code>; the service filter still uses the original label.</p>
 <p>This is a bounded comparison of scheduled samples during service startup. It requires matching process generation, executable path identity, account and ancestry, plus a live managed registration. A reused process ID, incomplete evidence or a similar name is not sufficient. A match does not verify the safety of earlier traffic or suppress separate warnings. Missing fields do not prove a process was unrelated.</p>
 <h3 id="interpret-network-context">Interpret network context<a class="headerlink" href="#interpret-network-context" title="Permanent link">&para;</a></h3>
 <p>An observation can include a <code>context</code> string explaining the classification. A network row with <code>infinidysk_native: true</code> identifies the verified InfiniDysk 2 owner; it does <strong>not</strong> establish that every peer or listener is expected.</p>
 <ul>
-<li>A local FFprobe listener requires matching child connection evidence. Silo compatibility ports and Traefik's separate API port are evaluated against the owning service's configuration. An expected port does not remove an administrative exposure warning.</li>
-<li>Only a fully matched set of numeric provider endpoints within configured capacity can explain a candidate <a href="../../features/security/#investigate-an-infinidysk-connection-burst">connection burst</a> instead of a generic finding. Hostnames can provide capacity context, not proof of a matching peer. Missing or incomplete evidence is not an exemption.</li>
+<li>A verified InfiniDysk loopback listener can report <code>ffprobe_match: "same_sample"</code> when a direct FFprobe child connected to it. An <code>unexpected-listener</code> finding can instead gain <code>previous_sample</code> or <code>next_sample</code> with <code>ffprobe_at</code> (Unix seconds). This requires the same listener socket and process generation in adjacent complete scheduled samples no more than 12 seconds apart. The original warning and review status remain intact.</li>
+<li>Silo compatibility ports and Traefik's separate API port are checked against the owning service's configuration. An expected port does not remove an administrative exposure warning.</li>
 </ul>
-<p>On supporting controllers, <code>sabnzbd_native: true</code> identifies a verified managed SABnzbd process, not a verified provider. A complete sample must match the same managed listener and established outbound connections against trusted local settings. Each numeric destination must fit its enabled TLS server's connection limit. No hostname lookup, live provider counter or TLS handshake check is performed.</p>
-<p>A matched burst can appear as an informational <code>provider-pool</code> event in network history when activity recording is enabled. Otherwise <code>connection-burst</code> remains subject to the configured finding policy. A capacity hint in <code>context</code> is not a match. See <a href="../../features/security/#investigate-a-sabnzbd-connection-burst">SABnzbd burst checks</a>.</p>
+<p>A fully matched <strong>numeric</strong> provider pool can produce an informational <code>provider-pool</code> event in network history instead of a generic finding. <a href="../../features/security/#investigate-an-infinidysk-connection-burst">InfiniDysk 2</a> compares live counts and capacity. <a href="../../features/security/#investigate-a-sabnzbd-connection-burst">SABnzbd</a> compares trusted settings and configured TLS server limits, not live counters. Like <code>infinidysk_native</code>, <code>sabnzbd_native: true</code> identifies the managed owner, not the provider.</p>
+<p>With <code>provider_dns</code> enabled, only eligible scheduled bursts can trigger bounded forward lookups of configured provider names through the system resolver. No reverse lookups of observed peers or lookups during <code>scan_network</code>. Even a DNS match adds only <code>context</code>: it neither verifies TLS nor changes a <code>connection-burst</code> into an exemption. The finding policy still applies.</p>
 <h2 id="read-and-change-settings">Read and change settings<a class="headerlink" href="#read-and-change-settings" title="Permanent link">&para;</a></h2>
 <p>Read <code>GET /security/overview</code> before editing. Keep <code>installation_id</code> and <code>revision</code> from the same response as <code>settings</code> and <code>presets</code>. The installation ID and revision are strings. Treat the revision as an opaque value, not a sequence number.</p>
 <p>Send three fields to <code>PUT /security/settings</code>: copy <code>installation_id</code> into <code>expected_installation_id</code>, copy <code>revision</code> into <code>expected_revision</code>, and put the policy in <code>settings</code>. For example, to enable Standard <strong>for the first time</strong>, when the overview reports an empty installation ID and revision <code>initial</code>, send:</p>
@@ -6898,6 +6953,7 @@
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
 </code></pre></div>
 <p>Do not reuse these initial values for an existing installation. Use an explicit <code>profile</code> for every update. For a preset, the profile alone is sufficient <strong>inside</strong> <code>settings</code>. For individual changes, copy the full current policy into <code>settings</code>, set its <code>profile</code> to <code>custom</code> and edit the intended keys. This is not a partial update.</p>
+<p>Check for a boolean <code>settings.provider_dns</code> before offering <a href="../../features/security/#compare-provider-hostnames-with-dns">provider hostname checks</a>. Omit the field on older controllers. On supporting controllers, omission defaults to false. To opt in, send <code>"provider_dns": true</code> alongside <code>"profile": "standard"</code> or <code>"profile": "enhanced"</code>, or in a Custom policy with <code>network_sec</code> greater than zero. True is invalid for Minimal or Disabled. Consent is tied to the saved revision; include the reviewed choice on each update.</p>
 <p>The response is the effective policy. Re-read the overview for the current installation ID and revision before another change. Changing profiles can shorten retention or switch off external event ingestion.</p>
 <table>
 <thead>
@@ -6941,7 +6997,7 @@
 </tr>
 <tr>
 <td><code>max_mb</code></td>
-<td>10–1024 MB.</td>
+<td>10–1024 MiB.</td>
 </tr>
 </tbody>
 </table>
@@ -7169,11 +7225,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.69</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.69">Release notes</a>
+              <span>Documentation release 1.27.70</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.70">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;5548289b0dc975bfe6a05d38042a68d79fe55454" title="Documentation source commit 5548289b0dc975bfe6a05d38042a68d79fe55454">Source 5548289b</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb" title="Documentation source commit 9f96c793e7a9e5dc7b9f17b49d6c35979453a8cb">Source 9f96c793</a>
             
             
           </div>
