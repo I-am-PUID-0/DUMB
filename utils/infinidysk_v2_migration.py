@@ -1241,7 +1241,7 @@ class InfiniDyskV2MigrationManager:
             capacity=report,
         )
 
-    def _plan(self, options, *, progress=None):
+    def _plan(self, options, *, progress=None, after_rehearsal=False):
         reporter = metadata_progress(progress)
 
         def report(stage, message):
@@ -1507,15 +1507,22 @@ class InfiniDyskV2MigrationManager:
             "checking_queue",
             "Checking the current v1 download queue. Services keep running.",
         )
-        observed_queue = (
-            observe_queue(
-                plan,
-                check=reporter.check_cancel,
-                scratch_root=self._directory(self.state_root / "queue-checks"),
-            )
-            if mode == "migrate"
-            else None
-        )
+        observed_queue = None
+        if mode == "migrate":
+            # The restored service can still be writing its WAL. Repeat only
+            # the read-only observation, never the conversion or restoration.
+            retry = after_rehearsal and provider == "sqlite"
+            for delay in ((0, 0.1, 0.3) if retry else (0,)):
+                reporter.check_cancel()
+                if delay:
+                    time.sleep(delay)
+                observed_queue = observe_queue(
+                    plan,
+                    check=reporter.check_cancel,
+                    scratch_root=self._directory(self.state_root / "queue-checks"),
+                )
+                if type((observed_queue or {}).get("history_links")) is bool:
+                    break
         plan["source_queue"] = public_queue(plan["options"], observed_queue)
         history_links = (observed_queue or {}).get("history_links")
         queue_blocked = bool(
@@ -3659,6 +3666,7 @@ class InfiniDyskV2MigrationManager:
         )
 
     def _run(self, job, *, activating=False):
+        rehearsal_restored = False
         worker = threading.current_thread()
         update_lock = getattr(self.updater, "updating", None)
         acquired = update_lock is not None and update_lock.acquire(blocking=False)
@@ -3751,7 +3759,14 @@ class InfiniDyskV2MigrationManager:
                     raise InfiniDyskV2MigrationError(
                         "Rehearsal did not restore the original v1 service."
                     )
-                current = self._plan(job["plan"]["options"])
+                rehearsal_restored = True
+                current = self._plan(
+                    job["plan"]["options"], progress=scan_reporter, after_rehearsal=True
+                )
+                if current["mode"] == "migrate" and importer_version(current) is None:
+                    raise InfiniDyskV2MigrationError(
+                        "The original service was restored, but its source schema could not be verified after rehearsal. Let writes settle and preview again."
+                    )
                 if current["plan_fingerprint"] != job["plan_fingerprint"]:
                     from utils.infinidysk_v2_space_control import restored_plan_matches
 
@@ -3837,6 +3852,10 @@ class InfiniDyskV2MigrationManager:
             elif self._possibly_exposed(job):
                 self._consumer_recovery().hold(job, error)
                 return
+            elif rehearsal_restored:
+                # The verified executor already restored v1. A stale or
+                # unreadable final plan must not stop the service a second time.
+                restored = True
             elif acquired and job.get("execution_started"):
                 try:
                     self._recovery_progress(

@@ -1,6 +1,8 @@
 """The reviewed converter is neither a moving release nor a user-supplied pin."""
 
 import hashlib
+from pathlib import Path
+import stat
 import json
 import sqlite3
 import unittest
@@ -77,6 +79,49 @@ class ImporterPlanTests(unittest.TestCase):
             self.manager._request_plan(request)
         self.assertEqual(original, (program / "infinidysk").read_bytes())
         self.assertEqual(self.executor.calls, [])
+
+    def final_observations(self, values):
+        from utils import infinidysk_v2_migration as controller
+
+        observe = controller.observe_queue
+        reads = []
+        preview, request = self.preview_request()
+
+        def inspect(*args, **kwargs):
+            if not self.executor.calls:
+                return observe(*args, **kwargs)
+            reads.append(1)
+            links = values[len(reads) - 1]
+            return None if links is None else {"count": 0, "history_links": links}
+
+        with patch.object(controller, "observe_queue", side_effect=inspect):
+            job = self.wait(self.manager.rehearse(request))
+        self.assertEqual(self.executor.calls, ["rehearse"])
+        self.assertEqual(len(values), len(reads))
+        return job, preview, request
+
+    def test_transient_final_observation_reuses_the_verified_rehearsal(self):
+        job, preview, request = self.final_observations([None, False])
+        self.assertEqual(job["status"], "rehearsed", job)
+        self.assertEqual(job["result"]["plan_fingerprint"], preview["plan_fingerprint"])
+        plan, _, _ = self.manager._request_plan(request)
+        self.assertEqual(plan["target"]["importer_version"], LEGACY_IMPORTER)
+
+    def test_final_observation_exhausted_cannot_authorize_cutover_or_repeat_restore(
+        self,
+    ):
+        job, _, request = self.final_observations([None, None, None])
+        self.assertEqual(job["status"], "failed_restored", job)
+        self.assertIn("could not be verified after rehearsal", job["error"])
+        self.assertFalse(job["result"]["validated"])
+        with self.assertRaises(migration.InfiniDyskV2MigrationError):
+            self.manager.start({**request, "rehearsal_job_id": job["job_id"]})
+        self.assertEqual(self.executor.calls, ["rehearse"])
+
+    def test_confirmed_final_schema_change_is_not_retried_or_rebound(self):
+        job, _, _ = self.final_observations([True])
+        self.assertEqual(job["status"], "failed_restored", job)
+        self.assertIn("source plan changed", job["error"])
 
     def test_postgres_preview_uses_the_verified_catalog(self):
         self.config.config["infinidysk"]["postgres_enabled"] = True
@@ -229,6 +274,53 @@ class ImporterExecutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ContainedImportError, "captured source"):
             self.executor.prepare(self.plan, self.workspace, self.progress)
         self.native.assert_not_called()
+
+    def test_qualified_importer_prepares_and_activates_only_the_verified_receipt(self):
+        self.plan["target"]["importer_version"] = V2_RELEASE
+        capture = self.workspace["capture_source"]
+
+        def capture_linked(**kwargs):
+            snapshot = capture(**kwargs)
+            snapshot["source_schema"]["history_links"] = True
+            return snapshot
+
+        self.workspace["capture_source"] = capture_linked
+        with (
+            patch("utils.infinidysk_v2_execution.install_v2_runtime") as legacy,
+            patch(
+                "utils.infinidysk_v2_execution.install_selected_v2_runtime",
+                return_value=(True, None),
+            ) as stable,
+            patch(
+                "utils.infinidysk_v2_execution.verified_importer",
+                return_value=V2_RELEASE,
+            ),
+        ):
+            receipt = self.executor.prepare(self.plan, self.workspace, self.progress)
+            self.assertTrue(receipt["candidate_prepared"])
+            self.assertEqual(receipt["importer_version"], V2_RELEASE)
+            self.assertEqual(stable.call_args.kwargs, {"qualified_import": True})
+            legacy.assert_not_called()
+            candidate = Path(self.workspace["candidate_data"])
+            stamp = candidate.stat()
+            self.workspace["snapshot"] = {
+                "candidate_identity": {
+                    "device": stamp.st_dev,
+                    "inode": stamp.st_ino,
+                    "mode": stat.S_IFDIR,
+                }
+            }
+            wrong = dict(receipt, importer_version=LEGACY_IMPORTER)
+            with self.assertRaisesRegex(ContainedImportError, "before activation"):
+                self.executor.activate(self.plan, self.workspace, self.progress, wrong)
+            self.assertTrue(candidate.is_dir())
+            self.workspace["activate_config"].assert_not_called()
+            result = self.executor.activate(
+                self.plan, self.workspace, self.progress, receipt
+            )
+        self.assertTrue(result["generation_2_started"])
+        self.assertEqual(self.native.call_count, 1)
+        self.assertEqual(self.candidate.wait_import.call_count, 1)
 
     def test_stable_importer_never_falls_back_on_failed_verification(self):
         self.plan["target"]["importer_version"] = V2_RELEASE
