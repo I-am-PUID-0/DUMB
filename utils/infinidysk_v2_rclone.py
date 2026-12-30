@@ -1,0 +1,185 @@
+"""Adapt a retained WebDAV mount for native activation without editing rollback state."""
+
+from configparser import ConfigParser, Error as ConfigError
+import os
+from pathlib import Path
+import stat
+
+from utils.infinidysk_v2_topology import (
+    associated_rclone,
+    is_v2,
+    rclone_mount_path,
+    validate_native_mount_target,
+    validate_rclone_topology,
+)
+
+REFUSED = "Cannot verify the retained InfiniDysk rclone configuration; review the managed mount before starting it."
+
+
+def _urls(service):
+    ports = service.get("frontend_port", 3000), service.get("backend_port", 8080)
+    if any(type(port) is not int or not 1 <= port <= 65535 for port in ports):
+        raise ValueError(REFUSED)
+    return tuple(f"http://127.0.0.1:{port}/" for port in ports)
+
+
+def _check_remote(path, name, urls):
+    # Retain rclone's existing obscured credentials in its private file. Never
+    # pass them in argv or propagate parser diagnostics containing source rows.
+    try:
+        if (
+            not path.is_absolute()
+            or ".." in path.parts
+            or any(parent.is_symlink() for parent in path.parents)
+        ):
+            raise ValueError(REFUSED)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError(REFUSED)
+            raw = source.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            raise ValueError(REFUSED)
+        remote = ConfigParser(interpolation=None)
+        remote.read_string(raw.decode("utf-8"))
+        section = remote[name]
+        if (
+            remote.defaults()
+            or section.get("type") != "webdav"
+            or section.get("url") not in urls
+            or not section.get("user")
+            or not section.get("pass")
+        ):
+            raise ValueError(REFUSED)
+    except (OSError, UnicodeError, ConfigError, KeyError, ValueError):
+        raise ValueError(REFUSED) from None
+
+
+def prepared_rclone_command(service, instance):
+    """Return the exact nonpersistent command used by launch and RC verification."""
+    command = instance.get("command")
+    name = instance.get("mount_name")
+    path = instance.get("config_file")
+    if (
+        not is_v2(service)
+        or service.get("mount_backend", "rclone") != "rclone"
+        or instance.get("enabled") is not True
+        or str(instance.get("key_type")).lower() != "infinidysk"
+        or instance.get("zurg_enabled")
+        or instance.get("decypharr_enabled")
+        or not isinstance(name, str)
+        or not name
+        or any(char in name for char in "/:\\")
+        or name in {".", ".."}
+        or not isinstance(path, str)
+        or not isinstance(instance.get("mount_dir"), str)
+        or not isinstance(command, list)
+        or not all(isinstance(arg, str) and arg and "\0" not in arg for arg in command)
+        or command[:4] != ["rclone", "mount", name + ":", rclone_mount_path(instance)]
+        or command[3] != (service.get("mount_path") or "/mnt/debrid/infinidysk")
+    ):
+        raise ValueError(REFUSED)
+
+    urls = _urls(service)
+    result = command[:4]
+    config_seen = False
+    index = 4
+    while index < len(command):
+        start = index
+        flag, separator, value = command[index].partition("=")
+        index += 1
+        if not flag.startswith("--") or flag == "--":
+            raise ValueError(REFUSED)
+        if (
+            not separator
+            and index < len(command)
+            and not command[index].startswith("-")
+        ):
+            value = command[index]
+            index += 1
+        if flag == "--config":
+            if config_seen or value != path:
+                raise ValueError(REFUSED)
+            config_seen = True
+        elif flag == "--webdav-url":
+            if value not in urls:
+                raise ValueError(REFUSED)
+            continue
+        elif flag == "--devname":
+            if value not in {name, name + ":"}:
+                raise ValueError(REFUSED)
+            continue
+        elif flag in {"--links", "--dir-cache-time"}:
+            continue
+        elif flag.startswith("--webdav-") or flag in {
+            "--daemon",
+            "--copy-links",
+            "--skip-links",
+        }:
+            raise ValueError(REFUSED)
+        result.extend(command[start:index])
+    if not config_seen:
+        raise ValueError(REFUSED)
+    _check_remote(Path(path), name, urls)
+    # A backend flag makes rclone suffix the remote with an options hash.
+    # Preserve the exact source checked by mountinfo and downstream delivery.
+    return [
+        *result,
+        "--devname=" + name + ":",
+        "--webdav-url=" + urls[0],
+        "--links",
+        "--dir-cache-time=20s",
+    ]
+
+
+def prepared_rclone_launch(manager, instance_name, instance, command):
+    service = manager.get("infinidysk") or {}
+    if not is_v2(service) or not associated_rclone(instance):
+        return command, instance
+    instances = (manager.get("rclone") or {}).get("instances", {})
+    if (
+        service.get("enabled") is not True
+        or instances.get(instance_name) != instance
+        or command != instance.get("command")
+        or not validate_rclone_topology(service, instances)[0]
+    ):
+        raise ValueError(REFUSED)
+    adapted = prepared_rclone_command(service, instance)
+    if not validate_native_mount_target(adapted[3])[0]:
+        raise ValueError(REFUSED)
+    native, legacy = _urls(service)
+    waits = instance.get("wait_for_url")
+    if waits and not (
+        isinstance(waits, list)
+        and len(waits) == 1
+        and isinstance(waits[0], dict)
+        and set(waits[0]) <= {"url", "auth"}
+        and waits[0].get("url") in (legacy, native + "healthz")
+    ):
+        raise ValueError(REFUSED)
+    return adapted, {**instance, "wait_for_url": [{"url": native + "healthz"}]}
+
+
+def verify_prepared_rclone(manager, name, retained, command, waits, env):
+    """A provider wait may outlive the reviewed owner or mount settings."""
+    current, current_waits = prepared_rclone_launch(
+        manager, name, retained, retained["command"]
+    )
+    prefix = "RCLONE_CONFIG_" + retained["mount_name"].upper().replace("-", "_") + "_"
+    if (
+        current_waits is retained
+        or current != command
+        or current_waits != waits
+        or any(
+            key.startswith((prefix, "RCLONE_WEBDAV_"))
+            or key
+            in {
+                "RCLONE_DAEMON",
+                "RCLONE_COPY_LINKS",
+                "RCLONE_SKIP_LINKS",
+                "RCLONE_DEVNAME",
+            }
+            for key in env
+        )
+    ):
+        raise ValueError(REFUSED)

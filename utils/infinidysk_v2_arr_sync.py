@@ -181,38 +181,34 @@ def _ensure_sab_category(config, scope, service, check_cancel):
             fail()
         return body
 
-    def categories(body):
-        native = body.get("settings")
-        sab = native.get("sab") if isinstance(native, dict) else None
-        values = sab.get("categories") if isinstance(sab, dict) else None
-        if not isinstance(values, list) or not all(
-            isinstance(item, str) for item in values
-        ):
-            fail()
-        return values
+    from utils.infinidysk_v2_setup_checks import sab_categories, setting_status
 
     current = settings("GET")
-    existing = categories(current)
-    if category in existing:
-        return
-    locked = current.get("locked")
-    revision = current.get("revision")
-    if (
-        not isinstance(locked, list)
-        or not all(isinstance(item, str) for item in locked)
-        or not isinstance(revision, str)
-        or not revision
-    ):
+    try:
+        existing, advertised = sab_categories(current)
+    except ValueError:
         fail()
-    if "sab.categories" in locked or "sab" in locked:
+    if category in advertised:
+        return
+    status = setting_status(current, "sab.categories")
+    if status == "locked":
         fail("category_locked")
+    if status == "upgrade_required":
+        fail("category_upgrade_required")
+    if status != "available":
+        fail()
+    revision = current["revision"]
     # Never replay the masked full settings document or replace a concurrent edit.
     desired = [*existing, category]
     check_cancel()
     settings(
         "PATCH", {"revision": revision, "changes": {"sab": {"categories": desired}}}
     )
-    if categories(settings("GET")) != desired:
+    try:
+        saved, advertised = sab_categories(settings("GET"))
+    except ValueError:
+        fail()
+    if saved != desired or category not in advertised:
         fail()
 
 

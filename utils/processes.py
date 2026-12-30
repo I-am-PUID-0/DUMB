@@ -1215,6 +1215,7 @@ class ProcessHandler:
         key = None
         config_for_wait = None
         native_child = None
+        retained_rclone = None
 
         if prepared_only or process_name in skip_setup:
             self.logger.info(
@@ -1280,7 +1281,8 @@ class ProcessHandler:
                 else:
                     command = config.get("command", command)
                     config_dir = config.get("config_dir", config_dir)
-                self.logger.debug(f"Command for {process_name}: {command}")
+                if not (prepared_only and key == "rclone"):
+                    self.logger.debug(f"Command for {process_name}: {command}")
                 suppress_logging = config.get("suppress_logging", suppress_logging)
                 env = {**(config.get("env", {}) or {}), **(env or {})}
 
@@ -1312,6 +1314,23 @@ class ProcessHandler:
                     False,
                     "Associated rclone is inactive while InfiniDysk uses native FUSE",
                 )
+
+            if prepared_only and key == "rclone":
+                from utils.infinidysk_v2_rclone import (
+                    REFUSED,
+                    prepared_rclone_launch,
+                    verify_prepared_rclone,
+                )
+
+                original = config_for_wait
+                try:
+                    command, config_for_wait = prepared_rclone_launch(
+                        CONFIG_MANAGER, instance_name, config_for_wait, command
+                    )
+                    if config_for_wait is not original:
+                        retained_rclone = copy.deepcopy(original)
+                except (OSError, TypeError, ValueError, KeyError):
+                    return False, REFUSED
 
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
                 success, error = infinidysk_v2_runtime.prepare_v2_launch(
@@ -1664,6 +1683,18 @@ class ProcessHandler:
             process_env = os.environ.copy()
             if env is not None:
                 process_env.update(env)
+            if retained_rclone is not None:
+                try:
+                    verify_prepared_rclone(
+                        CONFIG_MANAGER,
+                        instance_name,
+                        retained_rclone,
+                        command,
+                        config_for_wait,
+                        process_env,
+                    )
+                except (OSError, TypeError, ValueError, KeyError):
+                    return False, REFUSED
             if key == "silo":
                 # The native target is the prepared DUMB configuration. Inherited
                 # container settings must not select a different database/key.

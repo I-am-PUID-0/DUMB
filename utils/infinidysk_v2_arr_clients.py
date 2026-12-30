@@ -34,6 +34,7 @@ _MESSAGES = {
     "native_key_unavailable": "The effective native download-client key could not be read or changed during reconciliation. Review it before retrying consumer recovery.",
     "ownership_unverified": "The saved DUMB ownership record for this Arr connection needs review. Existing client settings were preserved.",
     "category_locked": "The required Arr category is missing from InfiniDysk's environment-managed SAB categories. Add it to the configured list and restart InfiniDysk.",
+    "category_upgrade_required": "This InfiniDysk release cannot safely add a missing SAB category. Update the running InfiniDysk 2 service or add the category manually, then retry setup.",
     "category_unverified": "DUMB could not verify the required SAB category in InfiniDysk. Check native category settings and retry.",
     "arr_unready": "The managed Arr API configuration is not ready yet. DUMB will retry its connection after startup.",
     "native_recovery_pending": "A native InfiniDysk runtime update needs recovery review. Arr credential synchronization is paused to preserve its recorded settings.",
