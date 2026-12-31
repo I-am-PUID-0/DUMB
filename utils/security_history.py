@@ -11,7 +11,8 @@ import time
 from uuid import UUID, uuid4
 
 from utils import security_storage
-from utils.security_policy import Policy, RANK
+from utils.security_inventory import MAX_ROWS
+from utils.security_policy import Policy, RANK, SECTIONS
 from utils.security_storage_marker import (
     SECURITY_MARKER,
     PENDING_MARKER,
@@ -27,6 +28,9 @@ DAY = 86400
 _ACTIVITY = (*security_storage.ACTIVITY, "baseline", "sensor", "intelligence")
 _BATCH_SIZE = 512
 _EVICTION_LIMIT = 4 * _BATCH_SIZE
+# Even a burst of new observations, baselines, events and findings cannot
+# grant unlimited cleanup work to one scan.
+_MAX_SCAN_INSERTS = 4 * MAX_ROWS * len(SECTIONS)
 
 
 def _oldest(sections):
@@ -55,7 +59,7 @@ _EVICTION_ORDER = (
 )
 
 
-def _evict(db, limit, size):
+def _evict(db, limit, size, allowance):
     # Try for 10% headroom in the current tier, but never touch the next
     # tier once within budget. Resume on the next pass if still over budget.
     evicted = 0
@@ -64,10 +68,10 @@ def _evict(db, limit, size):
             break
         while size(db) * 10 > limit * 9:
             # A sparse tier consumes only the rows actually removed.
-            batch = min(_BATCH_SIZE, _EVICTION_LIMIT - evicted)
+            batch = min(_BATCH_SIZE, allowance - evicted)
             deleted = db.execute(statement, (*args, batch)).rowcount
             evicted += deleted
-            if evicted >= _EVICTION_LIMIT:
+            if evicted >= allowance:
                 return evicted
             if deleted < batch:
                 break
@@ -376,7 +380,16 @@ class History:
             - db.execute("PRAGMA freelist_count").fetchone()[0]
         ) * db.execute("PRAGMA page_size").fetchone()[0]
 
-    def prune(self, db, policy, now):
+    @staticmethod
+    def record_sequence(db):
+        # The records AUTOINCREMENT sequence is transaction-local under our
+        # writer lock. Unlike total_changes, it excludes updates and deletions.
+        row = db.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='records'"
+        ).fetchone()
+        return row[0] if row else 0
+
+    def prune(self, db, policy, now, scan_start=None):
         db.execute("DELETE FROM received WHERE expires < ?", (now,))
         db.execute(
             "DELETE FROM records WHERE section='exceptions' AND json_extract(payload,'$.expires')<=?",
@@ -409,7 +422,13 @@ class History:
             security_storage.note_limit(db, now)
         evicted = 0
         if over_limit:
-            evicted = _evict(db, limit, self.size)
+            allowance = _EVICTION_LIMIT
+            if scan_start is not None:
+                # Match this scan's writes plus one catch-up page. A large
+                # pre-existing backlog alone must never increase the allowance.
+                inserted = min(_MAX_SCAN_INSERTS, self.record_sequence(db) - scan_start)
+                allowance = max(allowance, inserted + _BATCH_SIZE)
+            evicted = _evict(db, limit, self.size, allowance)
             security_storage.note_pressure(db, now, before, self.size(db), evicted)
         if excess or evicted:
             db.execute("CREATE TEMP TABLE IF NOT EXISTS evictions(amount INTEGER)")

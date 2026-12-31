@@ -257,9 +257,9 @@ class Monitor:
         if not self.worker:
             self.collector.close()
 
-    def _expire(self, db, now, force=False):
+    def _expire(self, db, now, force=False, *, scan_start=None):
         if force or not 0 <= now - self.pruned_at < 60:
-            self.store.prune(db, self.policy, now)
+            self.store.prune(db, self.policy, now, scan_start)
             self.pruned_at = now
 
     @staticmethod
@@ -598,6 +598,7 @@ class Monitor:
                 return
             storage_started = time.monotonic()
             with self.admission(), self.store.transaction() as db:
+                scan_start = self.store.record_sequence(db) if due else None
                 ids = self.record_ids.copy()
                 coverage = result.pop("coverage", {})
                 complete = result.pop("_complete", {})
@@ -700,7 +701,9 @@ class Monitor:
                     security_storage.compact(db, now)
                 if policy.history_days:
                     security_storage.sample_usage(db, self.store.size(db), now)
-                self._expire(db, now, bool(result) or bool(self.queue))
+                self._expire(
+                    db, now, bool(result) or bool(self.queue), scan_start=scan_start
+                )
             committed = time.monotonic()
             if "network" in due and "network" in result and policy.network_sec:
                 previous_commit = self.last_network_commit

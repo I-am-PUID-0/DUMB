@@ -199,6 +199,85 @@ class StorageTests(unittest.TestCase):
                 1,
             )
 
+    def test_scheduled_pressure_keeps_up_with_multiple_busy_collectors(self):
+        m = self.monitor
+        m.configure(
+            parse_policy(
+                dict(
+                    profile="custom",
+                    network_sec=2,
+                    processes_sec=2,
+                    history_days=7,
+                    max_mb=1,
+                )
+            ),
+            "operator",
+        )
+        with self.store.transaction() as db:
+            self.store.add(
+                db, "findings", socket_row(1, rule="alert"), self.now, "open"
+            )
+            self.store.add(db, "audit", socket_row(2), self.now)
+            initial = db.execute("SELECT count(*) FROM records").fetchone()[0]
+
+        # Both collections fit the per-section cap, but together exceed
+        # the normal maintenance allowance on every scheduled scan.
+        for tick in range(4):
+            previous_evictions = self.store.evicted
+            offset = 1600 * tick
+            m.collector.collect.return_value = {
+                "network": [
+                    socket_row(offset + i + 1, scope="private") for i in range(1600)
+                ],
+                "processes": [
+                    dict(
+                        key=f"process-{offset + i}",
+                        service="Example",
+                        severity="info",
+                        summary="process",
+                    )
+                    for i in range(1600)
+                ],
+            }
+            m.due.clear()
+            with patch(
+                "utils.security_monitor.time.time", return_value=self.now + tick * 2
+            ):
+                m.tick()
+            with self.store.transaction() as db:
+                remaining = db.execute("SELECT count(*) FROM records").fetchone()[0]
+                used = self.store.size(db)
+                pressure = storage.storage(db, m.policy, used, self.now + tick * 2)[
+                    "last_pressure"
+                ]
+                self.assertEqual(pressure["evicted"], initial + 3200 - remaining)
+                self.assertLessEqual(pressure["evicted"], 3200 + 512)
+                self.assertEqual(
+                    self.store.evicted, previous_evictions + pressure["evicted"]
+                )
+                self.assertLessEqual(used, MIB)
+                initial = remaining
+        self.assertEqual(m.history(section="findings")["total"], 1)
+        self.assertGreaterEqual(m.history(section="audit")["total"], 1)
+
+    def test_repeated_observations_do_not_increase_the_cleanup_allowance(self):
+        policy = parse_policy(dict(profile="standard", max_mb=1))
+        with self.store.transaction() as db:
+            for i in range(3000):
+                self.store.add(
+                    db, "network", socket_row(i, summary="x" * 1500), self.now
+                )
+            scan_start = self.store.record_sequence(db)
+            db.execute("UPDATE records SET count=count+1 WHERE section='network'")
+            self.store.prune(db, policy, self.now, scan_start)
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM records WHERE section='network'"
+                ).fetchone()[0],
+                3000 - 2048,
+            )
+        self.assertEqual(self.store.evicted, 2048)
+
     def test_cadence_and_timing_follow_committed_network_samples(self):
         m = self.monitor
         m.configure(parse_policy(dict(profile="custom", network_sec=5)), "operator")
