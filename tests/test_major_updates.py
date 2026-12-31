@@ -440,15 +440,18 @@ class MajorUpdateTests(unittest.TestCase):
             patch.object(setup, "versions", self.versions),
             patch.object(setup, "_chown_recursive_if_needed"),
             patch.object(setup, "_profilarr_sqlite_library_path", return_value=""),
-            patch(
-                "utils.profilarr_settings.detect_profilarr_layout", return_value="v2"
-            ),
-            patch(
-                "utils.profilarr_settings.validate_profilarr_layout",
-                return_value=("v2", None),
-            ),
-            patch(
-                "utils.profilarr_settings.profilarr_runtime_ready", return_value=True
+            # Other router suites install import-time stubs. Isolate the
+            # layout dependencies; the release decision stays in real setup.
+            patch.dict(
+                "sys.modules",
+                {
+                    "utils.profilarr_settings": SimpleNamespace(
+                        detect_profilarr_layout=Mock(return_value="v2"),
+                        validate_profilarr_layout=Mock(return_value=("v2", None)),
+                        profilarr_runtime_ready=Mock(return_value=True),
+                        profilarr_v2_runtime_environment=Mock(return_value={}),
+                    )
+                },
             ),
             patch.object(setup, "downloader") as downloader,
             patch("utils.dependencies.get_api_state") as state,
@@ -479,6 +482,66 @@ class MajorUpdateTests(unittest.TestCase):
                 "v2.0.0",
             )
             self.assertEqual(instance["release_version"], raw)
+
+    def test_manual_patch_retains_only_the_same_announced_major_through_progress(self):
+        for first, protected, expected in (
+            ("v3.0.1", False, 1),
+            ("v3.0.1", True, 1),
+            ("v3.0.2", True, 2),
+            (None, False, 1),
+        ):
+            state = object.__new__(APIState)
+            state._update_cache = {}
+            state._update_cache_lock = threading.Lock()
+            state._record_applied_update_notice = Mock()
+            self.updater._write_update_status.side_effect = state.set_update_status
+            self.manager.find_key_for_process.return_value = ("audiobookshelf", None)
+            self.config.update(repo_owner="audiobookshelf", repo_name="audiobookshelf")
+            target = {
+                "installed": False,
+                "current_version": "2.38.0",
+                "available_version": "2.39.0",
+                "major_update_version": "v3.0.1",
+                "commit_sha": "a" * 40,
+            }
+            with (
+                self.subTest(previous=first, protected=protected),
+                patch.object(
+                    auto_update, "audiobookshelf_target_status", return_value=target
+                ),
+                patch.object(auto_update, "_audiobookshelf_launch_configuration"),
+                patch.object(
+                    auto_update,
+                    "install_audiobookshelf_runtime",
+                    return_value={"version": "2.39.0"},
+                ),
+                patch("api.api_state.notify_event") as notify,
+            ):
+                if first:
+                    state.set_update_status(
+                        "Audiobookshelf",
+                        {
+                            "status": "update_available",
+                            "current_version": "2.38.0",
+                            "available_version": "2.39.0",
+                            "major_update_available": True,
+                            "major_update_version": first,
+                        },
+                    )
+                if protected:
+                    state.set_update_status(
+                        "Audiobookshelf", {"status": "protection_required"}
+                    )
+                result = self.updater.manual_update_install("Audiobookshelf")
+                self.assertEqual(result["status"], "updated", result)
+                self.assertEqual(
+                    state.get_update_status("Audiobookshelf")["major_update_version"],
+                    "v3.0.1",
+                )
+                events = [call.args[0] for call in notify.call_args_list]
+                self.assertEqual(events.count("update.available"), expected)
+                self.assertEqual(events.count("update.succeeded"), 1)
+                self.assertFalse(state._scheduler_previous_update_statuses)
 
     def test_followup_only_suppresses_the_major_actually_announced(self):
         for first in ("v3.0.1", None):

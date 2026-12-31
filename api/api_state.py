@@ -273,7 +273,13 @@ class APIState:
             previous = self._update_cache.get(normalized)
             if not hasattr(self, "_scheduler_previous_update_statuses"):
                 self._scheduler_previous_update_statuses = {}
-            if payload.get("scheduler_state") in {"running", "deferred"}:
+            if payload.get("scheduler_state") in {
+                "running",
+                "deferred",
+            } or incoming_status in {"installing", "protection_required"}:
+                # Manual progress, like a scheduler heartbeat, is not a new
+                # release check. Retain the last announced offer until the
+                # next actual result, including across a protection prompt.
                 self._scheduler_previous_update_statuses.setdefault(
                     normalized, previous
                 )
@@ -371,7 +377,11 @@ class APIState:
                 incoming_status in {"updated", "no_update"}
                 and update_payload.get("timing_completed_at")
                 and isinstance(notification_previous, dict)
-                and notification_previous.get("status") == "update_available"
+                and (
+                    notification_previous.get("status") == "update_available"
+                    or notification_previous.get("reason")
+                    == "major_update_requires_selection"
+                )
                 and notification_previous.get("major_update_available")
             ):
                 # A follow-up can discover a different major than preflight.
@@ -407,7 +417,8 @@ class APIState:
         elif (
             update_payload.get("status") == "update_available"
             or (
-                update_payload.get("reason") == "major_update_requires_selection"
+                update_payload.get("status") == "blocked"
+                and update_payload.get("reason") == "major_update_requires_selection"
                 # A compatible patch may have just completed. Its preflight
                 # already advertised the major; the follow-up only refreshes
                 # the installed version in the cache.
