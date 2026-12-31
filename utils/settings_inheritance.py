@@ -39,7 +39,16 @@ _INSTANCES = {
         )
     },
 }
-SUPPORTED = frozenset(_FIXED) | frozenset(_INSTANCES) | {"traefik"}
+# These documents sit at the top of their service data aliases. Never
+# generalize the dedicated-directory policy to arbitrary application roots.
+_ROOT_FILES = {
+    "sabnzbd": "sabnzbd.ini",
+    "pgadmin": "config_local.py",
+    "postgres": "postgresql.conf",
+}
+SUPPORTED = (
+    frozenset(_FIXED) | frozenset(_INSTANCES) | frozenset(_ROOT_FILES) | {"traefik"}
+)
 
 
 @contextmanager
@@ -101,7 +110,14 @@ def _selected(kind, profile, config):
     mapping = mapping_for(config, kind, profile)
     if not mapping or not path.is_relative_to(mapping.logical):
         return None
-    if kind in _FIXED:
+    if kind in _ROOT_FILES:
+        if (
+            config.get(kind) is not profile
+            or app != mapping.logical
+            or path != app / _ROOT_FILES[kind]
+        ):
+            return None
+    elif kind in _FIXED:
         directory, leaf = _FIXED[kind]
         expected = Path("/opt/bazarr") if kind == "bazarr" else mapping.logical
         if (
@@ -118,7 +134,7 @@ def _selected(kind, profile, config):
     return path, mapping
 
 
-def _protect(path, mapping, owner):
+def _protect(path, mapping, owner, *, kind=None):
     excluded = _excluded_mounts()
     with (
         open_target(path, excluded, mapping) as (directory, first, _),
@@ -143,7 +159,21 @@ def _protect(path, mapping, owner):
             or first.info.st_mode & 0o7000
         ):
             return False
-        if not first.info:
+        desired = mode & 0o770
+        if kind in _ROOT_FILES:
+            # Service setup should already have prepared the document.
+            # Do not adopt a root based on a missing or foreign file.
+            if not first.info or (first.info.st_uid, first.info.st_gid) != owner:
+                return False
+            if kind == "sabnzbd":
+                # Native downloads can live below this directory. Block
+                # replacement by others without taking away read or traversal.
+                desired = mode & ~0o002
+            elif mode & 0o007:
+                # Database setup owns the existing directory mode. Only
+                # correct default inheritance on an already private root.
+                return False
+        elif not first.info:
             # Only an empty prepared settings directory may lack its document.
             with os.scandir(fd) as entries:
                 if next(entries, None) is not None:
@@ -187,9 +217,9 @@ def _protect(path, mapping, owner):
             # existing restrictions and any unrelated settings intact.
             # If the host later refuses the ACL write, retain the narrowed
             # mode and report the incomplete repair. Never restore public access.
-            if mode & 7:
-                os.fchmod(fd, mode & 0o770)
-            if not unchanged() or stat.S_IMODE(os.fstat(fd).st_mode) != (mode & 0o770):
+            if mode != desired:
+                os.fchmod(fd, desired)
+            if not unchanged() or stat.S_IMODE(os.fstat(fd).st_mode) != desired:
                 return False
             if _other_access(acl):
                 if _acl(up) != acl or _acl(fd) != acl:
@@ -199,7 +229,7 @@ def _protect(path, mapping, owner):
                 if (
                     not unchanged()
                     or _acl(fd) != private
-                    or stat.S_IMODE(os.fstat(fd).st_mode) != (mode & 0o770)
+                    or stat.S_IMODE(os.fstat(fd).st_mode) != desired
                 ):
                     return False
             return True
@@ -226,15 +256,21 @@ def protect_settings_directory(kind, profile, config, logger):
     try:
         owner = config.get("puid"), config.get("pgid")
         if any(type(i) is not int or not 0 < i < 2**32 - 1 for i in owner):
-            return
+            if kind not in _ROOT_FILES:
+                return
+            raise ValueError("Invalid service identity")
         target = _selected(kind, profile, config)
         if not target:
-            return
-        if _protect(*target, owner):
+            if kind not in _ROOT_FILES:
+                return
+            raise ValueError("Unverified service root")
+        if _protect(*target, owner, kind=kind):
             return
     except FileNotFoundError:
-        # Some services create their own settings directories on first start.
-        return
+        # Dedicated settings directories may appear only after first start.
+        # Service-root documents should have been prepared before launch.
+        if kind not in _ROOT_FILES:
+            return
     except (KeyError, OSError, ValueError, TypeError):
         pass
     logger.warning(

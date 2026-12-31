@@ -258,3 +258,182 @@ class DirectoryInheritance(unittest.TestCase):
         policy.protect_settings_directory("seerr", self.profile, self.config, log)
         log.warning.assert_not_called()
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o770)
+
+
+class ServiceRootInheritance(unittest.TestCase):
+    """Root-level settings share space with state and possibly user downloads."""
+
+    def fixture(self, kind, mode):
+        logical, document = {
+            "sabnzbd": ("sabnzbd", "sabnzbd.ini"),
+            "pgadmin": ("pgadmin/data", "config_local.py"),
+            "postgres": ("postgres_data", "postgresql.conf"),
+        }[kind]
+        self.kind = kind
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.logical = self.base / logical
+        self.logical.parent.mkdir(exist_ok=True)
+        self.root = self.base / "data"
+        self.folder = self.root / kind
+        self.folder.mkdir(parents=True)
+        self.logical.symlink_to(self.folder)
+        self.path = self.folder / document
+        self.path.write_bytes(b"existing")
+        self.path.chmod(0o600)
+        self.owner = os.geteuid() or 1001, os.getegid() or 1001
+        if not os.geteuid():
+            for path in (self.folder, self.path):
+                os.chown(path, *self.owner)
+        self.folder.chmod(mode)
+        self.profile = dict(
+            enabled=True,
+            config_dir=str(self.logical),
+            config_file=str(self.logical / document),
+        )
+        self.config = dict(
+            puid=self.owner[0], pgid=self.owner[1], data_root=str(self.root)
+        )
+        self.config[kind] = self.profile
+        self.enterContext(
+            patch(
+                "utils.managed_data_aliases.MANAGED_DATA_ALIASES",
+                ((kind, str(self.logical), kind),),
+            )
+        )
+
+    def launch(self, *, refused=False):
+        log = Mock()
+        policy.protect_settings_directory(self.kind, self.profile, self.config, log)
+        if refused:
+            log.warning.assert_called_once()
+            self.assertNotIn(str(self.base), repr(log.mock_calls))
+        else:
+            log.warning.assert_not_called()
+
+    def test_sab_preserves_existing_download_access_but_not_root_replacement(self):
+        self.fixture("sabnzbd", 0o777)
+        downloads = self.folder / "Downloads"
+        downloads.mkdir()
+        downloads.chmod(0o755)
+        item = downloads / "untouched"
+        item.write_bytes(b"download")
+        before = [p.stat() for p in (self.root, self.path, downloads, item)]
+        with patch.object(os, "scandir", side_effect=AssertionError):
+            self.launch()
+        self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o775)
+        self.assertEqual(
+            before, [p.stat() for p in (self.root, self.path, downloads, item)]
+        )
+        with patch.object(os, "fchmod", side_effect=AssertionError):
+            self.launch()
+
+    @unittest.skipUnless(os.geteuid() == 0, "requires disposable UID/GID drop")
+    def test_sab_launch_stops_replacement_by_an_unrelated_identity(self):
+        self.fixture("sabnzbd", 0o777)
+        self.base.chmod(0o711)
+        self.root.chmod(0o711)
+        self.path.chmod(0o660)
+
+        def observe():
+            problems = set()
+            rows = access_posture(
+                self.config,
+                {self.profile["config_file"]: ("Example", "application settings")},
+                {"Example": policy.mapping_for(self.config, self.kind, self.profile)},
+                set(),
+                problems,
+            )
+            self.assertFalse(problems)
+            return {row["key"]: row["result"] for row in rows}
+
+        parent = "Example:access-sample-application-settings-parent"
+        self.assertEqual(observe()[parent], "finding")
+        self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o777)
+        os.chown(self.path, 0, 0)
+        self.launch(refused=True)
+        self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o777)
+        os.chown(self.path, *self.owner)
+        self.launch()
+        after = observe()
+        self.assertEqual(after[parent], "pass")
+        self.assertEqual(
+            after["Example:access-sample-application-settings-file"], "pass"
+        )
+
+    def test_matching_default_narrows_new_entries_without_rewriting_settings(self):
+        for kind, mode, expected in (
+            ("sabnzbd", 0o757, 0o755),
+            ("pgadmin", 0o700, 0o700),
+            ("postgres", 0o750, 0o750),
+        ):
+            with self.subTest(kind=kind):
+                self.fixture(kind, mode)
+                try:
+                    for directory in (self.root, self.folder):
+                        os.setxattr(directory, DEFAULT, simple())
+                except OSError as error:
+                    if error.errno in {errno.EOPNOTSUPP, errno.ENOSYS}:
+                        self.skipTest("POSIX default ACLs unavailable")
+                    raise
+                before = self.path.stat()
+                self.launch()
+                self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), expected)
+                self.assertEqual(os.getxattr(self.folder, DEFAULT), simple(0))
+                self.assertEqual(os.getxattr(self.root, DEFAULT), simple())
+                self.assertEqual(before, self.path.stat())
+                if os.geteuid():
+                    replacement = self.folder / "replacement"
+                    replacement.write_bytes(b"updated")
+                    replacement.replace(self.path)
+                    self.assertEqual(self.path.read_bytes(), b"updated")
+                    self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o660)
+                with (
+                    patch.object(os, "fchmod", side_effect=AssertionError),
+                    patch.object(os, "setxattr", side_effect=AssertionError),
+                ):
+                    self.launch()
+
+    def test_unverified_service_roots_remain_untouched(self):
+        self.fixture("sabnzbd", 0o777)
+        with (
+            patch.object(os, "fchmod", side_effect=AssertionError),
+            patch.object(os, "setxattr", side_effect=AssertionError),
+        ):
+            for key in ("config_dir", "config_file"):
+                with patch.dict(self.profile, {key: str(self.folder)}):
+                    self.launch(refused=True)
+            for override in (
+                {"pgid": self.owner[1] + 1},
+                {"puid": 0},
+                {self.kind: self.profile.copy()},
+            ):
+                with patch.dict(self.config, override):
+                    self.launch(refused=True)
+            with patch.object(policy, "_mount", side_effect=[1, 2]):
+                self.launch(refused=True)
+            with patch.object(
+                os, "listxattr", return_value=["system.posix_acl_access"]
+            ):
+                self.launch(refused=True)
+            with patch.object(os, "getxattr", side_effect=[simple(), simple(0)]):
+                self.launch(refused=True)
+            os.link(self.path, self.folder / "other")
+            self.launch(refused=True)
+            self.path.unlink()
+            self.path.symlink_to(self.folder / "other")
+            self.launch(refused=True)
+            self.path.unlink()
+            (self.folder / "other").unlink()
+            self.launch(refused=True)  # Even an empty service root needs its document.
+            self.logical.unlink()
+            self.logical.symlink_to(self.base)
+            self.launch(refused=True)
+            self.logical.unlink()
+            self.path.write_bytes(b"existing")
+            if not os.geteuid():
+                os.chown(self.path, *self.owner)
+            self.folder.rename(self.logical)
+            self.launch(refused=True)  # A direct directory is not a managed alias.
+            for kind in ("pgadmin", "postgres"):
+                self.fixture(kind, 0o777)
+                self.launch(refused=True)
