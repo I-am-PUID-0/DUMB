@@ -156,6 +156,7 @@ class Monitor:
         self.suspended = False
         self.generation = 0
         self.pruned_at = 0
+        self.last_network_commit = None
         self.next_manual_scan = 0
         self.next_watch_check = 0
         self.integrity_retry = 0
@@ -170,6 +171,9 @@ class Monitor:
             sensor_last_seen=0,
             skipped=0,
             interval_multiplier=1,
+            collection_ms=None,
+            storage_ms=None,
+            network_gap_seconds=None,
             cpu_ms=0,
         )
         self.loaded = False
@@ -302,6 +306,10 @@ class Monitor:
         self.coverage.clear()
         self.failures.clear()
         self.due.clear()
+        self.last_network_commit = None
+        self.health.update(
+            collection_ms=None, storage_ms=None, network_gap_seconds=None
+        )
         self.health["last_scan"] = 0
         self.health["sensor_last_seen"] = 0
 
@@ -402,6 +410,16 @@ class Monitor:
                 self.health["errors"] += 1
                 self.wake.set()
 
+    def _poll_delay(self):
+        """Wake for the next scheduled collector, without replaying missed ticks."""
+        with self.lock:
+            normal = 2 * self.health["interval_multiplier"]
+            now = time.monotonic()
+            # Deadlines are based on the *start* of the scan. Sleeping a full
+            # poll after a slow commit would add its duration to every interval.
+            # Do not spin on overdue or hour-gated collectors.
+            return min((normal, *(at - now for at in self.due.values() if at > now)))
+
     def _run(self):
         try:
             while True:
@@ -411,6 +429,7 @@ class Monitor:
                         self.collector.close()
                         self.worker = None
                         return
+                delay = None
                 try:
                     if not self.auth():
                         with self.lock:
@@ -423,6 +442,7 @@ class Monitor:
                     else:
                         self.suspended = False
                         self.tick()
+                        delay = self._poll_delay()
                 except BlockingIOError:
                     self.health["skipped"] += 1
                     self.health["state"] = "paused"
@@ -434,7 +454,11 @@ class Monitor:
                     self.health["interval_multiplier"] = min(
                         8, 2 * self.health["interval_multiplier"]
                     )
-                self.wake.wait(2 * self.health["interval_multiplier"])
+                self.wake.wait(
+                    delay
+                    if delay is not None
+                    else 2 * self.health["interval_multiplier"]
+                )
         finally:
             if self.stop.is_set():
                 self.collector.close()
@@ -485,6 +509,7 @@ class Monitor:
                 **self.reference,
             }
         with self._scan(generation):
+            collection_started = time.monotonic()
             if not policy.integrity_sec:
                 self.collector.close()
             else:
@@ -560,6 +585,7 @@ class Monitor:
                         result["network"],
                         result.get("_complete", {}).get("network", False),
                     )
+        collection_finished = time.monotonic()
         now = int(time.time())
         if not due and not self.queue and 0 <= now - self.pruned_at < 60:
             return
@@ -570,6 +596,7 @@ class Monitor:
             if guest and not lxc_guest_available():
                 self._set_scope(False)
                 return
+            storage_started = time.monotonic()
             with self.admission(), self.store.transaction() as db:
                 ids = self.record_ids.copy()
                 coverage = result.pop("coverage", {})
@@ -674,6 +701,15 @@ class Monitor:
                 if policy.history_days:
                     security_storage.sample_usage(db, self.store.size(db), now)
                 self._expire(db, now, bool(result) or bool(self.queue))
+            committed = time.monotonic()
+            if "network" in due and "network" in result and policy.network_sec:
+                previous_commit = self.last_network_commit
+                self.health["network_gap_seconds"] = (
+                    round(committed - previous_commit, 3)
+                    if previous_commit is not None and committed > previous_commit
+                    else None
+                )
+                self.last_network_commit = committed
             self._committed(failures)
             self.socket_health = operational
             if result.get("integrity"):
@@ -724,6 +760,10 @@ class Monitor:
                     duration_ms=round(1000 * elapsed, 2),
                     cpu_ms=round(1000 * (time.thread_time() - cpu), 2),
                     interval_multiplier=multiplier,
+                    collection_ms=round(
+                        1000 * (collection_finished - collection_started), 2
+                    ),
+                    storage_ms=round(1000 * (committed - storage_started), 2),
                 )
             self.health["state"] = (
                 "degraded"
@@ -1073,6 +1113,8 @@ class Monitor:
             elif action == "reset_baseline":
                 db.commit()
                 self.socket_health = None
+                self.last_network_commit = None
+                self.health["network_gap_seconds"] = None
                 self.inventory.pop("network", None)
                 self.inventory.pop("processes", None)
                 self.registrations.clear()

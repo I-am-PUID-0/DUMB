@@ -21,6 +21,57 @@ from utils.security_storage_marker import (
 )
 
 DAY = 86400
+# Keep each writer admission bounded even after a large budget reduction.
+# Use the existing per-section time index to merge the oldest candidates.
+# Scanning by_time while filtering sections can walk the entire audit log.
+_ACTIVITY = (*security_storage.ACTIVITY, "baseline", "sensor", "intelligence")
+_BATCH_SIZE = 512
+_EVICTION_LIMIT = 4 * _BATCH_SIZE
+
+
+def _oldest(sections):
+    branches = " UNION ALL ".join(
+        "SELECT id,last_seen FROM records INDEXED BY retention WHERE section=?"
+        for _ in sections
+    )
+    return (
+        "DELETE FROM records WHERE id IN (SELECT id FROM ("
+        + branches
+        + " ORDER BY last_seen,id LIMIT ?))",
+        sections,
+    )
+
+
+_EVICTION_ORDER = (
+    (
+        """DELETE FROM records WHERE id IN (
+            SELECT id FROM records INDEXED BY by_status
+            WHERE section='audit' AND status='unverified'
+            ORDER BY last_seen,id LIMIT ?)""",
+        (),
+    ),
+    _oldest(_ACTIVITY),
+    _oldest(("audit", "findings")),
+)
+
+
+def _evict(db, limit, size):
+    # Try for 10% headroom in the current tier, but never touch the next
+    # tier once within budget. Resume on the next pass if still over budget.
+    evicted = 0
+    for statement, args in _EVICTION_ORDER:
+        if size(db) <= limit:
+            break
+        while size(db) * 10 > limit * 9:
+            # A sparse tier consumes only the rows actually removed.
+            batch = min(_BATCH_SIZE, _EVICTION_LIMIT - evicted)
+            deleted = db.execute(statement, (*args, batch)).rowcount
+            evicted += deleted
+            if evicted >= _EVICTION_LIMIT:
+                return evicted
+            if deleted < batch:
+                break
+    return evicted
 
 
 def _require_private(info, directory=False):
@@ -340,15 +391,16 @@ class History:
                 (section, now - days * DAY),
             )
         cutoff = now - policy.history_days * DAY if policy.history_days else 2**62
-        expired = db.execute(
-            """DELETE FROM records WHERE section NOT IN ('audit','findings','exceptions')
-                      AND last_seen<?""",
-            (cutoff,),
+        # In particular with history disabled, a negative section filter
+        # would revisit all retained audit records on every sample.
+        expired = db.executemany(
+            "DELETE FROM records WHERE section=? AND last_seen<?",
+            ((section, cutoff) for section in _ACTIVITY),
         ).rowcount
         # Anonymous clients must not be able to evict administrator evidence.
         # Store at most 256 time buckets across all unverified refusals.
         excess = db.execute("""DELETE FROM records WHERE id IN (
-            SELECT id FROM records WHERE section='audit' AND status='unverified'
+            SELECT id FROM records INDEXED BY by_status WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
         before = self.size(db)
@@ -357,23 +409,7 @@ class History:
             security_storage.note_limit(db, now)
         evicted = 0
         if over_limit:
-            # Evict old observations before findings/audit. Keep active operator
-            # exceptions; their count and length are separately limited.
-            for condition in (
-                "section='audit' AND status='unverified'",
-                "section NOT IN ('audit','findings','exceptions')",
-                "section!='exceptions'",
-            ):
-                if self.size(db) <= limit:
-                    break
-                while self.size(db) > limit * 0.9:
-                    deleted = db.execute(
-                        f"""DELETE FROM records WHERE id IN
-                         (SELECT id FROM records WHERE {condition} ORDER BY last_seen,id LIMIT 512)"""
-                    ).rowcount
-                    evicted += deleted
-                    if not deleted:
-                        break
+            evicted = _evict(db, limit, self.size)
             security_storage.note_pressure(db, now, before, self.size(db), evicted)
         if excess or evicted:
             db.execute("CREATE TEMP TABLE IF NOT EXISTS evictions(amount INTEGER)")
