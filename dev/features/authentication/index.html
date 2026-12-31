@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.80">
+    <meta name="dumb-docs-package-version" content="1.27.81">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e915afdbd37074bc1c727fae11c3d1ce86c1b303">
-    <meta name="dumb-docs-release-tag" content="1.27.80">
+    <meta name="dumb-docs-build-commit" content="4086b6469cefe1d0ce1a09f7412ca4a03efbb221">
+    <meta name="dumb-docs-release-tag" content="1.27.81">
   
 
     
@@ -6894,10 +6894,10 @@ explicit lockout-risk confirmation in Settings or the Authelia wizard.</p>
   </div>
   <p>Create the first account for your DUMB installation.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/account-setup.webp" aria-label="Open full-size image: Create your first account">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/account-setup.webp" aria-label="Open full-size image: Create your first account">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/dark/account-setup.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/account-setup.webp" alt="Create your first account in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/dark/account-setup.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/account-setup.webp" alt="Create your first account in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6948,10 +6948,10 @@ paths fall back to the dashboard home page.</p>
   </div>
   <p>Sign in with your DUMB account.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/login.webp" aria-label="Open full-size image: Sign in to DUMB">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/login.webp" aria-label="Open full-size image: Sign in to DUMB">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/dark/login.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/login.webp" alt="Sign in to DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/dark/login.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/login.webp" alt="Sign in to DUMB in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -7193,12 +7193,12 @@ the file private and include it in protected configuration backups.</p>
 <p>Keep <code>/config/users.json</code> private: it contains the OIDC client secret and JWT signing secret as well as local password hashes. Include it only in protected configuration backups.</p>
 <h2 id="configure-an-oidc-provider">Configure an OIDC provider<a class="headerlink" href="#configure-an-oidc-provider" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Open <strong>Settings → Authentication</strong> and choose <strong>Hybrid</strong> so local sign-in remains available during setup.</li>
-<li>Choose your provider preset. Except for managed Authelia, create a web application at that provider and obtain its client ID/secret.</li>
-<li>Enter the provider's issuer and client details. Register the exact <strong>Redirect URI</strong> shown in DUMB at the provider; use your browser-facing HTTPS address.</li>
-<li>Select <strong>Check discovery</strong> and resolve any error. Select <strong>Save provider</strong> to persist the configuration, or <strong>Link managed Authelia</strong> for its managed preset.</li>
-<li>Test <strong>Continue with</strong> your provider in a separate private browser window. Confirm that you return to DUMB and can open a service.</li>
-<li>Keep a working local recovery account. Select <strong>OIDC only</strong> only after both provider sign-in and your recovery plan have been tested; review its lockout confirmation.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Open <strong>Settings → Authentication → Sign-in provider</strong>. Under <strong>Authentication mode</strong>, choose <strong>SSO + local fallback (recommended)</strong> if available. Keep your current session open.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Choose a <strong>Provider preset</strong>. For an external provider, create a web application at the provider and obtain its client ID and secret. DUMB creates the client for managed Authelia.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> For an external provider, enter the issuer and client details. Register the exact <strong>Redirect URI</strong> shown in DUMB using your browser-facing HTTPS address.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> For an external provider, select <strong>Check discovery</strong> and resolve any error before <strong>Save provider</strong>. For managed Authelia, <a href="#review-managed-authelia-linking">review the link</a> before confirming.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Test <strong>Continue with</strong> your provider in a separate private browser window. Confirm that you return to DUMB and can open a service.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> Keep a working recovery account. Test sign-in and recovery before switching to <strong>SSO only</strong>. Confirm that you understand this disables local sign-in.</li>
 </ol>
 <p>Open <strong>Settings → Authentication → Sign-in provider</strong>. The <strong>Provider preset</strong>
 list includes:</p>
@@ -7236,7 +7236,11 @@ field blank instead of presenting that origin as a usable default.</p>
 <p>For Google, standard OpenID Connect does not return Google Group membership in
 DUMB's <code>groups</code> claim. Leave <strong>Allowed groups</strong> blank unless an intermediary or
 custom provider mapping deliberately supplies that claim.</p>
-<p>Use <strong>Check discovery</strong>, then <strong>Save provider</strong>. Discovery fetches and validates provider
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>For external providers, use <strong>Check discovery</strong>, then <strong>Save provider</strong>.</p>
+</div>
+<p>Discovery fetches and validates provider
 metadata without changing the active login configuration.</p>
 <h3 id="provider-connection-safety">Provider connection safety<a class="headerlink" href="#provider-connection-safety" title="Permanent link">&para;</a></h3>
 <table>
@@ -7269,12 +7273,40 @@ metadata without changing the active login configuration.</p>
 browser-to-DUMB TLS. Changing provider presets resets them to the safe defaults
 so an exception intended for an internal provider is not silently carried to a
 different provider.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <p>When a bootstrapped DUMB-managed Authelia instance is available, its preset
-fills the issuer and <code>dumb</code> client ID automatically. <strong>Link managed Authelia</strong>
-creates or reuses the dedicated client and transfers its generated secret
+fills the issuer and <code>dumb</code> client ID automatically. Linking it creates or
+reuses the dedicated client and transfers its generated secret
 without exposing it in the browser. Use the
 <a href="../../services/optional/authelia/">Authelia service-page wizard</a> for the initial
 bootstrap, TPA linking, ForwardAuth publishing, or later integration changes.</p>
+<h3 id="review-managed-authelia-linking">Review managed Authelia linking<a class="headerlink" href="#review-managed-authelia-linking" title="Permanent link">&para;</a></h3>
+<p>Use <strong>Settings → Authentication → Sign-in provider</strong> or <strong>2. Recommended — Use Authelia for DUMB sign-in</strong>
+in the <a href="../../services/optional/authelia/#guided-setup">Authelia wizard</a>.
+Linking restarts Authelia. Keep a recovery session open until you have tested sign-in in another browser window.</p>
+<ol>
+<li>
+<p>Under <strong>Route handling</strong>, choose who manages the public HTTPS routes:</p>
+<ul>
+<li><strong>Use Traefik Proxy Admin</strong>: In <strong>Settings</strong>, only the Authelia portal hostname needs a unique TPA domain match. DUMB creates or verifies just the portal route. In the <strong>wizard</strong>, both the portal and DUMB frontend hostnames must match the same selected TPA domain unambiguously. The wizard creates or verifies the portal route first, then the frontend route.</li>
+<li><strong>Manage routes manually</strong>: Verify that the public Authelia and DUMB addresses already work. DUMB leaves routes untouched and still links the managed instance. This is not the <strong>External Authelia</strong> preset.</li>
+</ul>
+</li>
+<li>
+<p>Select <strong>Review managed link</strong>. Check the full issuer URL, sign-in mode, callback address and any route targets. To change the plan, select <strong>Cancel review</strong>.</p>
+</li>
+<li>Select <strong>Confirm and link</strong>. DUMB checks again before making changes. If the account, issuer or routing choice changes, review the new plan. <strong>SSO only</strong> requires explicit confirmation before any route or sign-in change.</li>
+</ol>
+<p><strong>If a check fails</strong>, do not assume TPA is disabled. Restore access or resolve
+an ambiguous domain selection, then select <strong>Retry checks</strong> to refresh the
+status without changing routes or sign-in.</p>
+<p><strong>If linking stops partway through</strong>, check which steps completed and which
+are unconfirmed. A route may already exist even if sign-in was not linked.
+If linking succeeded but the status refresh failed, do not submit the link
+again. Use <strong>Retry checks</strong> to refresh the status. Verify the routes and
+sign-in before deciding whether another change is needed.</p>
+</div>
 <h2 id="oidc-versus-forwardauth">OIDC versus ForwardAuth<a class="headerlink" href="#oidc-versus-forwardauth" title="Permanent link">&para;</a></h2>
 <p>OIDC changes how users sign in to DUMB or TPA. ForwardAuth is a Traefik
 middleware that protects a routed service before its upstream receives the
@@ -7397,11 +7429,11 @@ for the safe sequence.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.80</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.80">Release notes</a>
+              <span>Documentation release 1.27.81</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.81">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e915afdbd37074bc1c727fae11c3d1ce86c1b303" title="Documentation source commit e915afdbd37074bc1c727fae11c3d1ce86c1b303">Source e915afdb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4086b6469cefe1d0ce1a09f7412ca4a03efbb221" title="Documentation source commit 4086b6469cefe1d0ce1a09f7412ca4a03efbb221">Source 4086b646</a>
             
             
           </div>

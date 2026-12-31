@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.80">
+    <meta name="dumb-docs-package-version" content="1.27.81">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e915afdbd37074bc1c727fae11c3d1ce86c1b303">
-    <meta name="dumb-docs-release-tag" content="1.27.80">
+    <meta name="dumb-docs-build-commit" content="4086b6469cefe1d0ce1a09f7412ca4a03efbb221">
+    <meta name="dumb-docs-release-tag" content="1.27.81">
   
 
     
@@ -1935,6 +1935,17 @@
       On this page
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#infinidysk-2-database-conversion" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2 database conversion
+      </span>
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#planned-stop-restart-or-update" class="md-nav__link">
@@ -6411,6 +6422,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#infinidysk-2-database-conversion" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        InfiniDysk 2 database conversion
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#planned-stop-restart-or-update" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6657,7 +6679,17 @@
 <p class="admonition-title">Protection is not a backup</p>
 <p>This feature reduces outage risk but cannot reverse an application database change that already occurred. Keep media-server database/config backups, and avoid exposing the media server directly to mount paths that can disappear without warning.</p>
 </div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <p>New policies created by arrangement setup stay disabled until you review their mount scope and enable them deliberately. Existing policies retain their settings.</p>
+<h2 id="infinidysk-2-database-conversion">InfiniDysk 2 database conversion<a class="headerlink" href="#infinidysk-2-database-conversion" title="Permanent link">&para;</a></h2>
+<p>Use the <a href="../infinidysk-v2-migration/#library-protection-deferred-the-switch">database conversion panel</a>
+rather than the ordinary service controls. A safe switch to PostgreSQL defers
+when a protected server is busy, DUMB cannot check its activity, or a required
+stop fails. Only a backend and dashboard that both support interruption
+review can offer a separate confirmation to stop the listed servers.
+<strong>Keep server running</strong> is not a conversion option.</p>
+</div>
 <h2 id="planned-stop-restart-or-update">Planned stop, restart, or update<a class="headerlink" href="#planned-stop-restart-or-update" title="Permanent link">&para;</a></h2>
 <p>The ordinary safe-maintenance path waits for known idle activity and checks recovery afterward:</p>
 <pre class="mermaid"><code>flowchart TD
@@ -6681,7 +6713,7 @@
 <li>restores only the scan settings and media-server processes DUMB changed.</li>
 </ol>
 <p>Scheduled updates use this safe policy automatically. If playback is active or activity cannot be determined, the update is deferred.</p>
-<p>For a manual operation, dmbdb always shows the choice before DUMB pauses or stops a downstream media server:</p>
+<p>For a manual storage stop, restart or update, the dashboard offers these choices when downstream protection applies:</p>
 <table>
 <thead>
 <tr>
@@ -6725,10 +6757,10 @@
   </div>
   <p>Choose how DUMB protects your Plex library during storage outages.</p>
 
-  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/library-protection.webp" aria-label="Open full-size image: Media library protection">
+  <a class="ui-example-image" data-showcase-zoom href="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/library-protection.webp" aria-label="Open full-size image: Media library protection">
     <picture data-ui-picture>
-      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/dark/library-protection.webp">
-      <img src="../../assets/images/guides/frontend/channels/dev/73eb42f48c21-b1de5e4c5d4a-1f5492a39fc9/light/library-protection.webp" alt="Media library protection in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
+      <source data-ui-dark media="(prefers-color-scheme: dark)" srcset="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/dark/library-protection.webp">
+      <img src="../../assets/images/guides/frontend/channels/dev/e059feeea4b6-b9aeb9393bfb-d083c511e5f7/light/library-protection.webp" alt="Media library protection in the actual DUMB frontend, with example data." width="1280" height="800" loading="lazy" decoding="async">
     </picture>
     <span class="ui-example-enlarge" aria-hidden="true">View full size <span>↗</span></span>
   </a>
@@ -6810,7 +6842,7 @@
 </details>
 <h2 id="recovery-and-troubleshooting">Recovery and troubleshooting<a class="headerlink" href="#recovery-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Operation keeps deferring:</strong> activity is busy or unknown. End the stream, configure the Jellyfin/Emby key, or use an explicit manual override.</li>
+<li><strong>Operation keeps deferring:</strong> check each server's activity and API access. Wait for active work to finish or resolve the reported setup or stop error. Use an override only if the operation offers it and you accept the impact.</li>
 <li><strong>Unused storage services:</strong> disabled services do not open new protection incidents. DUMB automatically retires completed-operation recovery records for disabled or removed targets only when no scan snapshot, server stop, guard error, or interrupted operation is recorded. Records with possible side effects remain available for recovery.</li>
 <li><strong>Protection was disabled:</strong> this prevents new guards and later idle-stop actions; it does not discard existing scan snapshots or restart servers while storage is unavailable.</li>
 <li><strong>Protection remains active:</strong> verify the storage process, application health probe, mount state, and directory access. Recovery begins only after all checks remain healthy for the stabilization period.</li>
@@ -6900,11 +6932,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.80</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.80">Release notes</a>
+              <span>Documentation release 1.27.81</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.81">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e915afdbd37074bc1c727fae11c3d1ce86c1b303" title="Documentation source commit e915afdbd37074bc1c727fae11c3d1ce86c1b303">Source e915afdb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4086b6469cefe1d0ce1a09f7412ca4a03efbb221" title="Documentation source commit 4086b6469cefe1d0ce1a09f7412ca4a03efbb221">Source 4086b646</a>
             
             
           </div>

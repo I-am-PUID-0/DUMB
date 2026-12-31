@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.80">
+    <meta name="dumb-docs-package-version" content="1.27.81">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e915afdbd37074bc1c727fae11c3d1ce86c1b303">
-    <meta name="dumb-docs-release-tag" content="1.27.80">
+    <meta name="dumb-docs-build-commit" content="4086b6469cefe1d0ce1a09f7412ca4a03efbb221">
+    <meta name="dumb-docs-release-tag" content="1.27.81">
   
 
     
@@ -7193,6 +7193,16 @@ other tools' backups are retained separately.</p>
 of the current installation and keep external writers stopped throughout the
 operation, including any other DUMB container using the same mounted state.
 Restore only archives whose origin you trust.</p>
+<div class="admonition note">
+<p class="admonition-title">Complete restores on Docker</p>
+<p>A verified archive is not proof that you can restore it. Rehearse with the <strong>exact DUMB controller build</strong> that created it, using isolated storage at the original container paths.</p>
+<p>On builds with managed link and overlay checks:</p>
+<ul>
+<li>DUMB leaves standard top-level links such as <code>/sonarr</code> in place. The archived and installed links must both point to the directory DUMB expects. That directory must exist and be included separately in the archive. Do not edit links to get past a failed preview.</li>
+<li>Docker's writable overlay can prevent DUMB from replacing the image directories <code>/cli_debrid</code> and <code>/zilean</code>. DUMB keeps them in place only if contents, link targets, ownership, permissions and modification times match the archive. When startup creates <code>/zilean/app/data</code> pointing exactly to <code>/data/zilean</code> and the archive includes that directory separately, only the modification times of the link and its parent <code>/zilean/app</code> may differ. Both times must stay unchanged after preview.</li>
+</ul>
+<p>A mismatch during preview or staging blocks the restore before downtime. If DUMB detects a change after services stop, it may keep them stopped for recovery. Preserve the archive and recovery files, leave links in place and follow the job's recovery instructions. Backup profiles and archive formats are unchanged.</p>
+</div>
 <ol>
 <li>Provision the required container image and original container-visible mounts.
    For a fresh installation, open the backup/restore entry before rerunning
@@ -7395,11 +7405,11 @@ has its own job, cancellation and rollback flow.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.80</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.80">Release notes</a>
+              <span>Documentation release 1.27.81</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.81">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e915afdbd37074bc1c727fae11c3d1ce86c1b303" title="Documentation source commit e915afdbd37074bc1c727fae11c3d1ce86c1b303">Source e915afdb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4086b6469cefe1d0ce1a09f7412ca4a03efbb221" title="Documentation source commit 4086b6469cefe1d0ce1a09f7412ca4a03efbb221">Source 4086b646</a>
             
             
           </div>

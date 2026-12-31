@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.80">
+    <meta name="dumb-docs-package-version" content="1.27.81">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e915afdbd37074bc1c727fae11c3d1ce86c1b303">
-    <meta name="dumb-docs-release-tag" content="1.27.80">
+    <meta name="dumb-docs-build-commit" content="4086b6469cefe1d0ce1a09f7412ca4a03efbb221">
+    <meta name="dumb-docs-release-tag" content="1.27.81">
   
 
     
@@ -7782,6 +7782,52 @@ text from <code>status.confirmation_texts[action]</code> and both acknowledgemen
 do not reuse an expired initial preview token after a long synchronization.
 Only strict <code>status.actions[action] == true</code> admits an action; the backend
 rechecks native state, source/target identities and recovery evidence.</p>
+<p>A safe <code>POST /process/infinidysk-v2/postgres/cutover</code> can still return <code>409</code>
+when library protection defers the switch. The following review and recovery
+fields require <a href="https://github.com/I-am-PUID-0/DUMB/pull/613">DUMB #613</a>
+or an equivalent backend revision. The dashboard interruption controls also
+require <a href="https://github.com/I-am-PUID-0/dmbdb/pull/351">dmbdb #351</a> or equivalent.
+A <code>409</code> alone never authorizes an override.</p>
+<p>Refresh <code>GET /process/infinidysk-v2/postgres/status</code> and check the optional
+<code>protection</code> object. Protocol <code>1</code> identifies the current <code>job_id</code>, <code>blocked: true</code>,
+<code>allow_stop_now</code>, a nullable <code>review_id</code> and <code>media_servers</code>. Each entry has
+a <code>key</code> (<code>plex</code>, <code>jellyfin</code>, <code>emby</code> or <code>silo</code>) and a <code>state</code> (<code>idle</code>, <code>busy</code>,
+<code>unknown</code> or <code>stop_failed</code>). Unknown activity is not idle.</p>
+<p>Omit override fields for the normal safe attempt. Only for the same confirmed
+<code>syncing</code> job, with <code>allow_stop_now: true</code> and fresh explicit consent to
+interrupt every listed server, send <code>protection_override: "stop_now"</code> and
+<code>protection_review_id</code> matching the current review in addition to the usual
+cutover fields. A review is single-use and held in memory for at most five
+minutes. If the server list or activity changes, repeat the safe check and
+obtain fresh consent. Never persist consent, automatically replay an override
+or send <code>keep_running</code>. A failed stop blocks cutover.</p>
+<p>If a switch completed in InfiniDysk's own UI, DUMB can verify it at startup
+after power loss or during a status read. Neither path sends another cutover
+request or automatically rolls back. DUMB must have started the transfer
+and recorded that InfiniDysk accepted it. An active native transfer is not
+a completed switch. An unconfirmed start or a migration started outside
+DUMB does not qualify.</p>
+<ul>
+<li><a href="https://github.com/I-am-PUID-0/DUMB/pull/613">DUMB #613</a> requires a
+  confirmed <code>syncing</code> stage. This remains the rule for live status reads.</li>
+<li><a href="https://github.com/I-am-PUID-0/DUMB/pull/638">DUMB #638</a> extends
+  <strong>cold startup only</strong>. On builds containing this change, DUMB can also
+  check a job with <code>status: "copying"</code> and <code>stage: "copying"</code> or
+  <code>stage: "verifying"</code>. An older <code>recovery_required</code> record at one of
+  these stages qualifies only for the specific disappeared-transfer
+  warning with a recorded PostgreSQL selection. Other recovery errors
+  do not qualify.</li>
+</ul>
+<p>A status read cannot clear an earlier copy record. After correcting and
+checking the failed prerequisite, restart DUMB once to retry startup
+verification, not the copy or switch.</p>
+<p>Completion requires a settled PostgreSQL selection, the exact physical
+destination, both retained SQLite copies, a healthy InfiniDysk instance
+and the selected delivery mount. A verified switch reports
+<code>job.status: "completed"</code>, <code>job.external_cutover: true</code> and
+<code>job.can_rollback: false</code>. An unverified provider selection does not
+authorize cancellation or rollback. See
+<a href="../../features/infinidysk-v2-migration/#infinidysk-already-shows-postgresql">recovery after a switch outside DUMB</a>.</p>
 <p>Cancel can truncate the dedicated destination's migration tables. Rollback
 does not merge later PostgreSQL writes into SQLite. Environment-managed
 <code>INFINIDYSK_DATABASE_URL</code> configurations disable native provider moves, and
@@ -7887,11 +7933,11 @@ cannot be confirmed, and disable actions until a valid current response returns.
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.80</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.80">Release notes</a>
+              <span>Documentation release 1.27.81</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.81">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e915afdbd37074bc1c727fae11c3d1ce86c1b303" title="Documentation source commit e915afdbd37074bc1c727fae11c3d1ce86c1b303">Source e915afdb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4086b6469cefe1d0ce1a09f7412ca4a03efbb221" title="Documentation source commit 4086b6469cefe1d0ce1a09f7412ca4a03efbb221">Source 4086b646</a>
             
             
           </div>

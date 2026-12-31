@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.80">
+    <meta name="dumb-docs-package-version" content="1.27.81">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="e915afdbd37074bc1c727fae11c3d1ce86c1b303">
-    <meta name="dumb-docs-release-tag" content="1.27.80">
+    <meta name="dumb-docs-build-commit" content="4086b6469cefe1d0ce1a09f7412ca4a03efbb221">
+    <meta name="dumb-docs-release-tag" content="1.27.81">
   
 
     
@@ -7019,21 +7019,21 @@ onboarding is expected and does not mean installation failed.</p>
    opens before configuring sign-in.</li>
 <li>
 <p>Choose any optional integrations:</p>
+<ul>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> <strong>2. Recommended — Use Authelia for DUMB sign-in</strong> appears when the backend advertises <code>auth_oidc</code> and creates a dedicated DUMB OIDC client. When <code>auth_hybrid</code> is supported, keep <strong>SSO + local fallback (recommended)</strong> until sign-in is tested. With TPA routing, the wizard creates or verifies the Authelia portal route first, then the DUMB frontend route.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> <strong>3. Optional — Use Authelia for TPA admin sign-in</strong> creates a separate TPA OIDC client. Skip it when TPA is not installed. A compatible TPA release also lets this step create or reuse TPA's own public route before configuring admin SSO.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> <strong>4. Optional — Protect other apps with ForwardAuth</strong> creates a reusable middleware for selected apps that do not have their own OIDC login.</li>
+</ul>
 </li>
-<li>
-<p><strong>Step 2: DUMB sign-in</strong> appears when the backend advertises <code>auth_oidc</code>
-     and creates a dedicated DUMB OIDC client. <strong>SSO + local fallback</strong> is
-     offered only with <code>auth_hybrid</code>; keep it until sign-in is tested. When the
-     connected TPA release advertises DUMB application-route support, the same
-     step first creates or verifies the prerequisite Authelia portal route, then
-     creates or reuses the DUMB frontend's public route.</p>
-</li>
-<li><strong>Step 3: TPA admin sign-in</strong> creates a separate TPA OIDC client. Skip it
-     when TPA is not installed. A compatible TPA release also lets this step
-     create or reuse TPA's own public route before configuring admin SSO.</li>
-<li><strong>Step 4: ForwardAuth</strong> creates a reusable middleware for selected apps
-     that do not have their own OIDC login.</li>
 </ol>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>In <strong>Step 2</strong>, choose <strong>Use Traefik Proxy Admin</strong> only if both hostnames
+match the same selected TPA domain. Choose <strong>Manage routes manually</strong> if
+you already provide both routes. Select
+<strong>Review managed link</strong> and check the issuer, callback and route targets
+before <strong>Confirm and link</strong>. Linking restarts Authelia, so keep a recovery session open until you have tested sign-in. If a step fails, <a href="../../../features/authentication/#review-managed-authelia-linking">check what completed before retrying</a>.</p>
+</div>
 <h3 id="enroll-the-first-authenticator">Enroll the first authenticator<a class="headerlink" href="#enroll-the-first-authenticator" title="Permanent link">&para;</a></h3>
 <p>When Step 1 uses the recommended <strong>Two factor</strong> policy, the expanded walkthrough
 includes <strong>First login — enroll your authenticator</strong>. Complete Step 2 before
@@ -7133,11 +7133,14 @@ only DUMB's loopback Authelia listener, and adds no authentication middleware.
 If another TPA service already owns the requested hostname, DUMB reports the
 conflict and leaves that service unchanged. Authelia remains running, so you can
 choose another hostname or resolve the TPA route manually.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
 <p>After bootstrap, the completed setup summary retains a <strong>Create/reuse Authelia
 route</strong> action. Use it when TPA was unavailable during bootstrap or when the
-route was skipped. Step 2 also performs this prerequisite check before linking
-DUMB authentication, because OIDC discovery cannot succeed until the public
-Authelia issuer route is reachable.</p>
+route was skipped. Step 2 checks the portal route when you choose TPA routing.
+With manual routing, make sure the public Authelia issuer is reachable before
+linking DUMB authentication.</p>
+</div>
 <p>The optional route controls in Steps 2 and 3 use the same safety model:</p>
 <table>
 <thead>
@@ -7227,9 +7230,7 @@ list can deny sign-in unless the provider returns at least one matching group.</
 <h2 id="dumb-managed-external-or-other-oidc-providers">DUMB-managed, external, or other OIDC providers<a class="headerlink" href="#dumb-managed-external-or-other-oidc-providers" title="Permanent link">&para;</a></h2>
 <p>Open <strong>DUMB Settings → Authentication → Sign-in provider</strong> and select:</p>
 <ul>
-<li><strong>DUMB-managed Authelia</strong> when this service has completed bootstrap. DUMB
-  prefills its public issuer and <code>dumb</code> client ID, then creates or reuses the
-  generated client when you select <strong>Link managed Authelia</strong>.</li>
+<li><span class="docs-channel-badge" data-channel="dev" title="Added after the released DUMB 2.26.0 documentation snapshot">Dev</span> <strong>DUMB-managed Authelia</strong> when this service has completed bootstrap. DUMB prefills its public issuer and <code>dumb</code> client ID. Select <strong>Review managed link</strong>, check the plan, and choose <strong>Confirm and link</strong> to create or reuse the client.</li>
 <li><strong>External Authelia</strong> for an independently managed Authelia deployment.</li>
 <li>A named preset for Google, Authentik, Keycloak, Microsoft Entra ID, Auth0,
   Okta, ZITADEL, or Dex.</li>
@@ -7473,11 +7474,11 @@ secrets.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.80</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.80">Release notes</a>
+              <span>Documentation release 1.27.81</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.81">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;e915afdbd37074bc1c727fae11c3d1ce86c1b303" title="Documentation source commit e915afdbd37074bc1c727fae11c3d1ce86c1b303">Source e915afdb</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;4086b6469cefe1d0ce1a09f7412ca4a03efbb221" title="Documentation source commit 4086b6469cefe1d0ce1a09f7412ca4a03efbb221">Source 4086b646</a>
             
             
           </div>
