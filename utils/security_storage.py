@@ -8,6 +8,7 @@ from utils.security_dns import resolver_peer
 from utils.security_local import verified_pair
 
 DAY = 86400
+MAX_SAFE_INTEGER = 2**53 - 1
 BUCKET = 300
 DETAIL = 900
 PAGE = 512
@@ -134,26 +135,49 @@ def _identity(record):
     return key, summary
 
 
-def compact(db, now):
-    """One page per 30 seconds. Recent, current and changed evidence stays exact."""
+def _cursor(db, now):
     cursor = _load(db, "network_cursor")
     if (
         not isinstance(cursor, list)
         or len(cursor) != 3
         or not all(type(i) is int and 0 <= i < 2**63 for i in cursor)
-        or now < cursor[0]
+        or not 0 <= cursor[1] <= cursor[0] <= now
     ):
-        cursor = [0, 0, 0]
-    last, stamp, record_id = cursor
+        return None
+    return cursor
+
+
+def _lag(db, now, cursor):
+    # A quiet service can leave the checkpoint unchanged for days. Measure
+    # the first retained row still waiting for examination, not cursor age.
+    if not cursor:
+        return None
+    until = (now - DETAIL) // BUCKET * BUCKET
+    next_row = db.execute(
+        """SELECT last_seen FROM records INDEXED BY by_status
+           WHERE section='network' AND status='last observed'
+           AND (last_seen,id)>(?,?) AND last_seen<?
+           ORDER BY last_seen LIMIT 1""",
+        (cursor[1], cursor[2], until),
+    ).fetchone()
+    return until - next_row[0] if next_row else 0
+
+
+def compact(db, now):
+    """One bounded page per pass; catch up without a long write transaction."""
+    cursor = _cursor(db, now)
+    last, stamp, record_id = cursor or (0, 0, 0)
+    # While over a full bucket behind, allow up to three pages per 30s.
     if last and now - last < 30:
-        return
+        if now - last < 10 or _lag(db, now, cursor) <= BUCKET:
+            return
     # Finish whole five-minute buckets only. An indexed seek, not a scan
     # of all historical sockets on every dashboard poll.
     until = (now - DETAIL) // BUCKET * BUCKET
     rows = db.execute(
         """
         SELECT id,key,service,first_seen,last_seen,count,payload,severity,rule
-        FROM records WHERE section='network' AND status='last observed'
+        FROM records INDEXED BY by_status WHERE section='network' AND status='last observed'
           AND (last_seen,id)>(?,?) AND last_seen<?
         ORDER BY last_seen,id LIMIT ?
         """,
@@ -296,6 +320,8 @@ def storage(db, policy, used, now):
     result = dict(
         used_bytes=used,
         budget_bytes=budget,
+        minimum_budget_mb=1,
+        compaction_lag_seconds=None,
         history_days=policy.history_days,
         oldest_activity=oldest,
         growth_bytes_per_day=None,
@@ -307,6 +333,8 @@ def storage(db, policy, used, now):
     )
     if not policy.enabled or not policy.history_days:
         return dict(result, state="off")
+    if policy.network_sec:
+        result["compaction_lag_seconds"] = _lag(db, now, _cursor(db, now))
     limited = _load(db, "usage_limit")
     if used >= budget or (type(limited) is int and 0 <= now - limited < MIN_WINDOW):
         return dict(result, state="limited")
@@ -321,10 +349,14 @@ def storage(db, policy, used, now):
     if growth < 65536:
         return dict(result, state="stable")
     daily = round(growth * DAY / duration)
+    # Cap before converting to float. Very large whole-MiB policies must
+    # never overflow or publish a countdown that JS cannot represent.
+    days = min(policy.history_days * daily, budget) / daily
+    remaining = ((budget - used) * DAY + daily - 1) // daily
     return dict(
         result,
         state="estimating",
         growth_bytes_per_day=daily,
-        estimated_days=min(policy.history_days, budget / daily),
-        seconds_to_budget=((budget - used) * DAY + daily - 1) // daily,
+        estimated_days=days,
+        seconds_to_budget=remaining if remaining <= MAX_SAFE_INTEGER else None,
     )

@@ -11,7 +11,8 @@ import time
 from uuid import UUID, uuid4
 
 from utils import security_storage
-from utils.security_policy import Policy, RANK
+from utils.security_inventory import MAX_ROWS
+from utils.security_policy import Policy, RANK, SECTIONS
 from utils.security_storage_marker import (
     SECURITY_MARKER,
     PENDING_MARKER,
@@ -21,6 +22,91 @@ from utils.security_storage_marker import (
 )
 
 DAY = 86400
+# Keep each writer admission bounded even after a large budget reduction.
+# Use the existing per-section time index to merge the oldest candidates.
+# Scanning by_time while filtering sections can walk the entire audit log.
+_ACTIVITY = (*security_storage.ACTIVITY, "baseline", "sensor", "intelligence")
+_BATCH_SIZE = 512
+_EVICTION_LIMIT = 4 * _BATCH_SIZE
+# Even a burst of new observations, baselines, events and findings cannot
+# grant unlimited cleanup work to one scan.
+_MAX_SCAN_INSERTS = 4 * MAX_ROWS * len(SECTIONS)
+
+
+def _valid_revision(value):
+    try:
+        return isinstance(value, str) and str(UUID(value, version=4)) == value
+    except ValueError:
+        return False
+
+
+def _legacy_budget(amount):
+    # Security v1 controllers originally accepted only this range on load.
+    return min(1024, max(10, amount))
+
+
+def _effective_policy(policy, revision, raw):
+    """An older controller can replace the policy but not this extension."""
+    try:
+        saved = json.loads(raw)
+        if not _valid_revision(saved["revision"]):
+            raise ValueError
+        if saved["revision"] != revision:
+            return policy
+        effective = Policy.model_validate(
+            {**policy.model_dump(), "max_mb": saved["max_mb"]}
+        )
+        if policy.max_mb == _legacy_budget(effective.max_mb):
+            return effective
+    except (KeyError, TypeError, ValueError):
+        pass
+    # Never prune at the fallback limit on a broken active extension.
+    raise sqlite3.DatabaseError("Invalid history budget metadata")
+
+
+def _oldest(sections):
+    branches = " UNION ALL ".join(
+        "SELECT id,last_seen FROM records INDEXED BY retention WHERE section=?"
+        for _ in sections
+    )
+    return (
+        "DELETE FROM records WHERE id IN (SELECT id FROM ("
+        + branches
+        + " ORDER BY last_seen,id LIMIT ?))",
+        sections,
+    )
+
+
+_EVICTION_ORDER = (
+    (
+        """DELETE FROM records WHERE id IN (
+            SELECT id FROM records INDEXED BY by_status
+            WHERE section='audit' AND status='unverified'
+            ORDER BY last_seen,id LIMIT ?)""",
+        (),
+    ),
+    _oldest(_ACTIVITY),
+    _oldest(("audit", "findings")),
+)
+
+
+def _evict(db, limit, size, allowance):
+    # Try for 10% headroom in the current tier, but never touch the next
+    # tier once within budget. Resume on the next pass if still over budget.
+    evicted = 0
+    for statement, args in _EVICTION_ORDER:
+        if size(db) <= limit:
+            break
+        while size(db) * 10 > limit * 9:
+            # A sparse tier consumes only the rows actually removed.
+            batch = min(_BATCH_SIZE, allowance - evicted)
+            deleted = db.execute(statement, (*args, batch)).rowcount
+            evicted += deleted
+            if evicted >= allowance:
+                return evicted
+            if deleted < batch:
+                break
+    return evicted
 
 
 def _require_private(info, directory=False):
@@ -268,13 +354,13 @@ class History:
             policy = Policy.model_validate_json(meta.get("policy", "{}"))
             # Never let missing or malformed metadata compare equal to a
             # missing consent record. Revisions are canonical, generated UUIDs.
-            try:
-                valid = (
-                    isinstance(self.revision, str)
-                    and str(UUID(self.revision, version=4)) == self.revision
+            valid = _valid_revision(self.revision)
+            if "storage_budget" in meta:
+                if not valid:
+                    raise sqlite3.DatabaseError("Invalid budget revision")
+                policy = _effective_policy(
+                    policy, self.revision, meta["storage_budget"]
                 )
-            except ValueError:
-                valid = False
             consent = (
                 policy.enabled
                 and valid
@@ -299,10 +385,19 @@ class History:
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
         # controller cannot silently opt back into guest scope or DNS lookups.
+        fallback = _legacy_budget(policy.max_mb)
+        compatible = policy.model_copy(update={"max_mb": fallback})
         db.execute(
             "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-            (policy.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
+            (compatible.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
         )
+        if fallback == policy.max_mb:
+            db.execute("DELETE FROM metadata WHERE key='storage_budget'")
+        else:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('storage_budget',?)",
+                (json.dumps({"revision": revision, "max_mb": policy.max_mb}),),
+            )
         if policy.provider_dns:
             db.execute(
                 "INSERT OR REPLACE INTO metadata VALUES('provider_dns_revision',?)",
@@ -325,7 +420,16 @@ class History:
             - db.execute("PRAGMA freelist_count").fetchone()[0]
         ) * db.execute("PRAGMA page_size").fetchone()[0]
 
-    def prune(self, db, policy, now):
+    @staticmethod
+    def record_sequence(db):
+        # The records AUTOINCREMENT sequence is transaction-local under our
+        # writer lock. Unlike total_changes, it excludes updates and deletions.
+        row = db.execute(
+            "SELECT seq FROM sqlite_sequence WHERE name='records'"
+        ).fetchone()
+        return row[0] if row else 0
+
+    def prune(self, db, policy, now, scan_start=None):
         db.execute("DELETE FROM received WHERE expires < ?", (now,))
         db.execute(
             "DELETE FROM records WHERE section='exceptions' AND json_extract(payload,'$.expires')<=?",
@@ -340,15 +444,16 @@ class History:
                 (section, now - days * DAY),
             )
         cutoff = now - policy.history_days * DAY if policy.history_days else 2**62
-        expired = db.execute(
-            """DELETE FROM records WHERE section NOT IN ('audit','findings','exceptions')
-                      AND last_seen<?""",
-            (cutoff,),
+        # In particular with history disabled, a negative section filter
+        # would revisit all retained audit records on every sample.
+        expired = db.executemany(
+            "DELETE FROM records WHERE section=? AND last_seen<?",
+            ((section, cutoff) for section in _ACTIVITY),
         ).rowcount
         # Anonymous clients must not be able to evict administrator evidence.
         # Store at most 256 time buckets across all unverified refusals.
         excess = db.execute("""DELETE FROM records WHERE id IN (
-            SELECT id FROM records WHERE section='audit' AND status='unverified'
+            SELECT id FROM records INDEXED BY by_status WHERE section='audit' AND status='unverified'
             ORDER BY last_seen DESC,id DESC LIMIT -1 OFFSET 256)""").rowcount
         limit = policy.max_mb * 1024 * 1024
         before = self.size(db)
@@ -357,23 +462,13 @@ class History:
             security_storage.note_limit(db, now)
         evicted = 0
         if over_limit:
-            # Evict old observations before findings/audit. Keep active operator
-            # exceptions; their count and length are separately limited.
-            for condition in (
-                "section='audit' AND status='unverified'",
-                "section NOT IN ('audit','findings','exceptions')",
-                "section!='exceptions'",
-            ):
-                if self.size(db) <= limit:
-                    break
-                while self.size(db) > limit * 0.9:
-                    deleted = db.execute(
-                        f"""DELETE FROM records WHERE id IN
-                         (SELECT id FROM records WHERE {condition} ORDER BY last_seen,id LIMIT 512)"""
-                    ).rowcount
-                    evicted += deleted
-                    if not deleted:
-                        break
+            allowance = _EVICTION_LIMIT
+            if scan_start is not None:
+                # Match this scan's writes plus one catch-up page. A large
+                # pre-existing backlog alone must never increase the allowance.
+                inserted = min(_MAX_SCAN_INSERTS, self.record_sequence(db) - scan_start)
+                allowance = max(allowance, inserted + _BATCH_SIZE)
+            evicted = _evict(db, limit, self.size, allowance)
             security_storage.note_pressure(db, now, before, self.size(db), evicted)
         if excess or evicted:
             db.execute("CREATE TEMP TABLE IF NOT EXISTS evictions(amount INTEGER)")

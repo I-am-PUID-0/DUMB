@@ -1,16 +1,21 @@
 """Real disposable Security stores with a deterministic clock and synthetic sockets."""
 
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from pydantic import ConfigDict, Field, ValidationError, create_model
 
 from utils import security_storage as storage
 from utils.security_monitor import Monitor
-from utils.security_policy import PRESETS
+from utils.security_policy import PRESETS, Policy, parse_policy
 
 MIB = 1024 * 1024
 
@@ -83,6 +88,370 @@ class StorageTests(unittest.TestCase):
         self.addCleanup(m.close)
         m.start()
         return m
+
+    def test_positive_whole_budget_across_presets_and_restarts(self):
+        for profile in ("minimal", "standard", "enhanced"):
+            for amount in (1, 4096, 2**53 - 1):
+                policy = parse_policy(dict(profile=profile, max_mb=amount))
+                self.assertEqual(
+                    policy, PRESETS[profile].model_copy(update={"max_mb": amount})
+                )
+            self.assertEqual(parse_policy(dict(profile=profile)), PRESETS[profile])
+        for bad in (0, -1, True, 1.5, 3.0, "123", None):
+            with self.assertRaises(ValueError):
+                parse_policy(dict(profile="enhanced", max_mb=bad))
+        with self.assertRaises(ValueError):
+            parse_policy(dict(profile="standard", max_mb=4096, network_sec=30))
+        policy = parse_policy(
+            dict(profile="custom", network_sec=10, history_days=28, max_mb=2**53 - 1)
+        )
+        self.monitor.configure(policy, "operator")
+        self.assertEqual(self.create().policy, policy)
+        self.monitor.configure(PRESETS["disabled"], "operator")
+        self.assertEqual(self.create().policy.max_mb, policy.max_mb)
+        self.assertEqual(
+            self.monitor.overview()["health"]["storage"]["minimum_budget_mb"], 1
+        )
+
+    def test_legacy_budget_is_readable_without_losing_the_saved_target(self):
+        # Freeze the v1 reader's field list, reusing only unchanged field types.
+        legacy_fields = (
+            "profile processes_sec network_sec accounts_sec posture_sec integrity_sec "
+            "files_sec integrity_hour expanded audit baseline sensors sensitivity "
+            "notify cooldown_min history_days audit_days findings_days"
+        ).split()
+        LegacyPolicy = create_model(
+            "LegacyPolicy",
+            __config__=ConfigDict(strict=True, extra="forbid"),
+            max_mb=(int, Field(ge=10, le=1024)),
+            **{
+                name: (Policy.model_fields[name].rebuild_annotation(), ...)
+                for name in legacy_fields
+            },
+        )
+        for amount, fallback in ((1, 10), (4096, 1024), (10**320, 1024), (67, 67)):
+            with self.subTest(amount=amount):
+                self.monitor.configure(
+                    parse_policy(dict(profile="enhanced", max_mb=amount)), "operator"
+                )
+                with self.store.transaction() as db:
+                    meta = dict(db.execute("SELECT key,value FROM metadata"))
+                saved = LegacyPolicy.model_validate_json(meta["policy"])
+                self.assertEqual(saved.max_mb, fallback)
+                if amount != fallback:
+                    with self.assertRaises(ValidationError):
+                        LegacyPolicy.model_validate_json(
+                            json.dumps({**saved.model_dump(), "max_mb": amount})
+                        )
+                self.assertEqual("storage_budget" in meta, amount != fallback)
+                self.assertEqual(self.create().policy.max_mb, amount)
+                self.assertEqual(
+                    self.monitor.overview()["health"]["storage"]["budget_bytes"],
+                    amount * MIB,
+                )
+
+    def test_legacy_save_supersedes_extended_budget_and_failed_save_is_atomic(self):
+        self.monitor.configure(
+            parse_policy(dict(profile="standard", max_mb=4096)), "operator"
+        )
+        with self.assertRaises(RuntimeError), self.store.transaction() as db:
+            self.store.save_policy(db, PRESETS["minimal"], str(uuid4()))
+            raise RuntimeError("interrupted")
+        self.assertEqual(self.create().policy.max_mb, 4096)
+        with self.store.transaction() as db:
+            # An older writer knows only the policy and revision.
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='revision'", (str(uuid4()),)
+            )
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='policy'",
+                (json.dumps({"profile": "custom", "max_mb": 225}),),
+            )
+        self.assertEqual(self.create().policy.max_mb, 225)
+
+    def test_corrupt_active_budget_cannot_silently_truncate_history(self):
+        self.monitor.configure(
+            parse_policy(dict(profile="standard", max_mb=4096)), "operator"
+        )
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='storage_budget'",
+                (json.dumps({"revision": self.store.revision, "max_mb": False}),),
+            )
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.store.load()
+
+    def test_enormous_budgets_keep_estimates_finite_and_serializable(self):
+        with self.store.transaction() as db:
+            for i in range(13):
+                storage.sample_usage(db, i * MIB, self.now + i * 300)
+            for amount in (2**53 - 1, 10**320):
+                policy = parse_policy(dict(profile="enhanced", max_mb=amount))
+                self.store.prune(db, policy, self.now + 3600)
+                rendered = storage.storage(db, policy, 12 * MIB, self.now + 3600)
+                self.assertEqual(rendered["budget_bytes"], amount * MIB)
+                self.assertEqual(rendered["estimated_days"], policy.history_days)
+                self.assertIsNone(rendered["seconds_to_budget"])
+
+    def test_budget_must_remain_json_serializable_after_conversion_to_bytes(self):
+        digits = sys.get_int_max_str_digits()
+        if not digits:
+            self.skipTest("No integer serialization limit configured")
+        # The request itself fits. Its byte count must not poison future reads.
+        with self.assertRaises(ValueError):
+            parse_policy(dict(profile="standard", max_mb=10 ** (digits - 1)))
+
+    def test_compaction_lag_uses_unprocessed_rows_not_cursor_age(self):
+        p = self.monitor.policy
+        t = self.now + 1800
+        with self.store.transaction() as db:
+
+            def lag(stamp):
+                return storage.storage(db, p, self.store.size(db), stamp)[
+                    "compaction_lag_seconds"
+                ]
+
+            self.assertIsNone(lag(t))
+            for i in range(700):
+                self.store.add(db, "network", socket_row(i), self.now, "last observed")
+            self.store.add(db, "network", socket_row(700), t - 2, "last observed")
+            storage.compact(db, t)
+            self.assertEqual(lag(t), 900)
+            storage.compact(db, t + 1)
+            self.assertEqual(lag(t + 1), 900)
+            storage.compact(db, t + 12)
+            self.assertEqual(lag(t + 12), 0)
+            self.assertEqual(lag(t + 600), 0)
+            self.assertIsNone(lag(t - 1))
+            storage.reset(db)
+            self.assertIsNone(lag(t + 12))
+
+    def test_budget_shrink_is_bounded_resumable_and_protects_operator_evidence(self):
+        p = parse_policy(dict(profile="standard", max_mb=1))
+        with self.store.transaction() as db:
+            self.store.add(
+                db, "findings", socket_row(1, rule="alert"), self.now, "open"
+            )
+            self.store.add(db, "audit", socket_row(2), self.now - 60)
+            before = db.execute(
+                "SELECT count(*) FROM records WHERE section='audit'"
+            ).fetchone()[0]
+            for i in range(3500):
+                self.store.add(
+                    db,
+                    "processes" if i % 2 else "network",
+                    socket_row(i, summary="x" * 1500),
+                    self.now + i,
+                )
+            self.store.prune(db, p, self.now + 4000)
+            pressure = storage.storage(db, p, self.store.size(db), self.now + 4000)
+            # An empty unverified-audit tier must not reduce the budget
+            # below one full scheduled network page (2,000 rows).
+            self.assertEqual(pressure["last_pressure"]["evicted"], 2048)
+            self.assertEqual(
+                db.execute(
+                    "SELECT min(last_seen) FROM records WHERE section IN ('processes','network')"
+                ).fetchone()[0],
+                self.now + 2048,
+            )
+            self.assertGreater(pressure["used_bytes"], MIB)
+            self.assertEqual(pressure["state"], "limited")
+            self.store.prune(db, p, self.now + 4002)
+            self.assertLessEqual(self.store.size(db), MIB)
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM records WHERE section='audit'"
+                ).fetchone()[0],
+                before,
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM records WHERE section='findings'"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_scheduled_pressure_keeps_up_with_multiple_busy_collectors(self):
+        m = self.monitor
+        m.configure(
+            parse_policy(
+                dict(
+                    profile="custom",
+                    network_sec=2,
+                    processes_sec=2,
+                    history_days=7,
+                    max_mb=1,
+                )
+            ),
+            "operator",
+        )
+        with self.store.transaction() as db:
+            self.store.add(
+                db, "findings", socket_row(1, rule="alert"), self.now, "open"
+            )
+            self.store.add(db, "audit", socket_row(2), self.now)
+            initial = db.execute("SELECT count(*) FROM records").fetchone()[0]
+
+        # Both collections fit the per-section cap, but together exceed
+        # the normal maintenance allowance on every scheduled scan.
+        for tick in range(4):
+            previous_evictions = self.store.evicted
+            offset = 1600 * tick
+            m.collector.collect.return_value = {
+                "network": [
+                    socket_row(offset + i + 1, scope="private") for i in range(1600)
+                ],
+                "processes": [
+                    dict(
+                        key=f"process-{offset + i}",
+                        service="Example",
+                        severity="info",
+                        summary="process",
+                    )
+                    for i in range(1600)
+                ],
+            }
+            m.due.clear()
+            with patch(
+                "utils.security_monitor.time.time", return_value=self.now + tick * 2
+            ):
+                m.tick()
+            with self.store.transaction() as db:
+                remaining = db.execute("SELECT count(*) FROM records").fetchone()[0]
+                used = self.store.size(db)
+                pressure = storage.storage(db, m.policy, used, self.now + tick * 2)[
+                    "last_pressure"
+                ]
+                self.assertEqual(pressure["evicted"], initial + 3200 - remaining)
+                self.assertLessEqual(pressure["evicted"], 3200 + 512)
+                self.assertEqual(
+                    self.store.evicted, previous_evictions + pressure["evicted"]
+                )
+                self.assertLessEqual(used, MIB)
+                initial = remaining
+        self.assertEqual(m.history(section="findings")["total"], 1)
+        self.assertGreaterEqual(m.history(section="audit")["total"], 1)
+
+    def test_repeated_observations_do_not_increase_the_cleanup_allowance(self):
+        policy = parse_policy(dict(profile="standard", max_mb=1))
+        with self.store.transaction() as db:
+            for i in range(3000):
+                self.store.add(
+                    db, "network", socket_row(i, summary="x" * 1500), self.now
+                )
+            scan_start = self.store.record_sequence(db)
+            db.execute("UPDATE records SET count=count+1 WHERE section='network'")
+            self.store.prune(db, policy, self.now, scan_start)
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM records WHERE section='network'"
+                ).fetchone()[0],
+                3000 - 2048,
+            )
+        self.assertEqual(self.store.evicted, 2048)
+
+    def test_cadence_and_timing_follow_committed_network_samples(self):
+        m = self.monitor
+        m.configure(parse_policy(dict(profile="custom", network_sec=5)), "operator")
+        m.collector.collect.side_effect = lambda *_: {
+            "network": [],
+            "coverage": {"network": "Available"},
+        }
+        with patch(
+            "utils.security_monitor.time.monotonic", return_value=100.0
+        ) as clock:
+            m.tick()
+            self.assertIsNone(m.health["network_gap_seconds"])
+            clock.return_value = 104.5
+            self.assertAlmostEqual(m._poll_delay(), 0.5)
+            clock.return_value = 105.0
+            with patch.object(m.store, "prune", side_effect=sqlite3.OperationalError):
+                with self.assertRaises(sqlite3.OperationalError):
+                    m.tick()
+            self.assertIsNone(m.health["network_gap_seconds"])
+            clock.return_value = 110.0
+            m.tick()
+            self.assertEqual(m.health["network_gap_seconds"], 10.0)
+            self.assertEqual(
+                (m.health["collection_ms"], m.health["storage_ms"]), (0, 0)
+            )
+            m._clear()
+            self.assertIsNone(m.health["network_gap_seconds"])
+
+    def test_regular_maintenance_seeks_past_unrelated_history(self):
+        with self.store.transaction() as db:
+
+            def seed(section, status):
+                db.executemany(
+                    """INSERT INTO records(section,key,first_seen,last_seen,status)
+                       VALUES(?,?,?,?,?)""",
+                    (
+                        (section, str(i), self.now, self.now, status)
+                        for i in range(12000)
+                    ),
+                )
+
+            # Use an instruction budget, not a hardware-sensitive wall-clock test.
+            seed("audit", "recorded")
+            db.set_progress_handler(lambda: 1, 30000)
+            try:
+                self.store.prune(db, PRESETS["minimal"], self.now + 100)
+            finally:
+                db.set_progress_handler(None, 0)
+            seed("network", "grouped")
+            db.set_progress_handler(lambda: 1, 30000)
+            try:
+                storage.compact(db, self.now + 1800)
+                self.assertEqual(
+                    storage.storage(db, self.monitor.policy, 0, self.now + 1800)[
+                        "compaction_lag_seconds"
+                    ],
+                    0,
+                )
+            finally:
+                db.set_progress_handler(None, 0)
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM records WHERE status='grouped'"
+                ).fetchone()[0],
+                12000,
+            )
+
+    def test_slow_scan_preserves_backoff_and_reports_actual_phase_costs(self):
+        m = self.monitor
+        m.configure(parse_policy(dict(profile="custom", network_sec=5)), "operator")
+        with patch(
+            "utils.security_monitor.time.monotonic", return_value=100.0
+        ) as clock:
+
+            def collect(*_):
+                clock.return_value += 3
+                return {"network": [], "coverage": {"network": "Available"}}
+
+            def prune(*_):
+                clock.return_value += 0.25
+
+            m.collector.collect.side_effect = collect
+            with patch.object(self.store, "prune", side_effect=prune):
+                m.tick()
+            self.assertEqual(m.health["state"], "backoff")
+            self.assertEqual(m.health["interval_multiplier"], 2)
+            self.assertEqual(m.health["collection_ms"], 3000)
+            self.assertEqual(m.health["storage_ms"], 250)
+            self.assertEqual(m._poll_delay(), 4)
+            clock.return_value = 109
+            self.assertEqual(m._poll_delay(), 1)
+            clock.return_value = 110
+            m.collector.collect.side_effect = None
+            m.collector.collect.return_value = {
+                "network": [],
+                "coverage": {"network": "Available"},
+            }
+            m.tick()
+            self.assertEqual(m.health["interval_multiplier"], 1)
+            self.assertEqual(m.health["network_gap_seconds"], 6.75)
+            clock.return_value = 116
+            self.assertEqual(m._poll_delay(), 2)
 
     def test_dns_socket_groups_keep_samples_and_do_not_infer_traffic(self):
         with self.store.transaction() as db:

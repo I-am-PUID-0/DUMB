@@ -39,10 +39,16 @@ class Policy(BaseModel):
     history_days: int = Field(default=0, ge=0, le=365)
     audit_days: int = Field(default=90, ge=1, le=365)
     findings_days: int = Field(default=90, ge=1, le=365)
-    max_mb: int = Field(default=150, ge=10, le=1024)
+    max_mb: int = Field(default=150, ge=1)
 
     @model_validator(mode="after")
     def intervals(self):
+        # The integer request may fit the runtime's decimal conversion limit
+        # while the larger byte count in the JSON overview would not.
+        try:
+            str(self.max_mb * 1024 * 1024)
+        except ValueError:
+            raise ValueError("Storage budget cannot be represented in bytes") from None
         if self.lxc_guest and not self.enabled:
             raise ValueError("Disabled monitoring cannot include the guest")
         if self.provider_dns and (
@@ -114,6 +120,10 @@ def parse_policy(data):
     if policy.profile == "custom":
         return policy
     options = {"lxc_guest": policy.lxc_guest, "provider_dns": policy.provider_dns}
+    # A storage budget is independent of collection cadence. Omission must
+    # keep each preset's own default, not the model's Standard default.
+    if policy.enabled and "max_mb" in data:
+        options["max_mb"] = policy.max_mb
     preset = PRESETS[policy.profile].model_copy(update=options)
     if set(data) - {"profile", *options} and policy != preset:
         raise ValueError("Use custom for overrides")
