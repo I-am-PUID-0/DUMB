@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.83">
+    <meta name="dumb-docs-package-version" content="1.27.84">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7cf066a562988fa7343ee7babf1b797f36c947b2">
-    <meta name="dumb-docs-release-tag" content="1.27.83">
+    <meta name="dumb-docs-build-commit" content="62c43248fe29373a98c3015e9c7997f1eb0874f1">
+    <meta name="dumb-docs-release-tag" content="1.27.84">
   
 
     
@@ -6763,8 +6763,10 @@
 <h2 id="first-time-setup">First-time setup<a class="headerlink" href="#first-time-setup" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Start Audiobookshelf and open its UI from the DUMB service page.</li>
-<li>Complete <strong>Initial Server Setup</strong> to create its root administrator account and password. The displayed config and metadata paths should match your DUMB configuration.</li>
-<li>Sign in with that Audiobookshelf account.</li>
+<li>On a new server, create its first administrator account and password.
+   If you expected an existing library, <a href="#the-setup-screen-appears-again-after-container-replacement">check the configuration directory</a>
+   before creating an account.</li>
+<li>Sign in with your Audiobookshelf account.</li>
 <li>Add a book or podcast library and choose one or more mounted container folders.</li>
 <li>Scan the library and review the identified items before listening or reading.</li>
 </ol>
@@ -6785,22 +6787,20 @@
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nt">"audiobookshelf"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Audiobookshelf"</span><span class="p">,</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"repo_owner"</span><span class="p">:</span><span class="w"> </span><span class="s2">"advplyr"</span><span class="p">,</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"repo_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"audiobookshelf"</span><span class="p">,</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span><span class="nt">"release_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"latest"</span><span class="p">,</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span><span class="nt">"branch_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span><span class="nt">"branch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"master"</span><span class="p">,</span>
-<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">  </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">  </span><span class="nt">"auto_update_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
-<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">  </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">13378</span><span class="p">,</span>
-<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">  </span><span class="nt">"runtime_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/opt/audiobookshelf"</span><span class="p">,</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">  </span><span class="nt">"config_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/audiobookshelf/config"</span><span class="p">,</span>
-<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="w">  </span><span class="nt">"metadata_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/audiobookshelf/metadata"</span>
-<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="p">}</span>
-<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="p">}</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"release_version_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"release_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"latest"</span><span class="p">,</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span><span class="nt">"commit_sha"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span><span class="nt">"branch_enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span><span class="nt">"branch"</span><span class="p">:</span><span class="w"> </span><span class="s2">"master"</span><span class="p">,</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span><span class="nt">"auto_update"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span><span class="nt">"auto_update_interval"</span><span class="p">:</span><span class="w"> </span><span class="mi">24</span><span class="p">,</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span><span class="nt">"auto_update_start_time"</span><span class="p">:</span><span class="w"> </span><span class="s2">"04:00"</span><span class="p">,</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">  </span><span class="nt">"port"</span><span class="p">:</span><span class="w"> </span><span class="mi">13378</span><span class="p">,</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">  </span><span class="nt">"runtime_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/opt/audiobookshelf"</span><span class="p">,</span>
+<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="w">  </span><span class="nt">"config_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/audiobookshelf/config"</span><span class="p">,</span>
+<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="w">  </span><span class="nt">"metadata_dir"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/audiobookshelf/metadata"</span>
+<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="p">}</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="p">}</span>
 </code></pre></div>
 <table>
 <thead>
@@ -6828,7 +6828,7 @@
 </tr>
 <tr>
 <td><code>release_version_enabled</code> / <code>release_version</code></td>
-<td>Select an official published release, using <code>latest</code> or an exact tag</td>
+<td>Follow the <a href="#published-releases">supported release line</a> with <code>latest</code>, or select an exact published tag</td>
 </tr>
 <tr>
 <td><code>branch_enabled</code> / <code>branch</code></td>
@@ -6883,9 +6883,84 @@ for prerequisites, cache maintenance and accepted-target records.</p>
 <p>Ebook support is basic. Supported formats include EPUB, PDF, CBR, CBZ, AZW3, and MOBI; AZW3 and MOBI do not track reading progress. See <a href="https://audiobookshelf.org/docs/documentation/libraries/book-library/ebooks/">Audiobookshelf's ebook guide</a> for primary and supplementary ebooks.</p>
 <p>Create podcast libraries and subscriptions in Audiobookshelf. Its own podcast controls can fetch episodes into a writable library folder. See <a href="https://audiobookshelf.org/docs/category/podcast-library/">podcast libraries</a>.</p>
 <h2 id="updates-and-backups">Updates and backups<a class="headerlink" href="#updates-and-backups" title="Permanent link">&para;</a></h2>
-<p>DUMB builds Audiobookshelf from its official source repository. It stages the server and web client together, uses the selected source's npm lockfiles, and checks the candidate runtime before replacing the installed application.</p>
+<p>DUMB builds the server from the <a href="https://github.com/audiobookshelf/audiobookshelf">official Audiobookshelf repository</a>
+and checks the server and web client together before replacing the installed
+application. Older DUMB configurations that name the previous repository
+owner still work; you do not need to edit the repository settings.</p>
+<p>The 2.x source includes the Nuxt client. For 3.x, supporting DUMB builds
+use the official React client release specified by the server, including
+for branch and commit builds. DUMB checks the client archive against its
+published SHA-256 digest and verifies the application path before installation.
+If either check fails, DUMB leaves the existing installation in place.</p>
 <h3 id="published-releases">Published releases<a class="headerlink" href="#published-releases" title="Permanent link">&para;</a></h3>
-<p>The default follows the latest official release. To select an exact release, set <code>release_version_enabled: true</code> and enter its official tag in <code>release_version</code>. Clear <code>commit_sha</code> and turn off <code>branch_enabled</code> when returning to release builds. Set <code>auto_update</code> to enable scheduled updates while following the latest release. Exact release pins disable automatic updates; use <strong>Install configured release</strong> to apply that saved tag.</p>
+<p>On DUMB builds that support both Audiobookshelf 2.x and 3.x, <code>latest</code>
+does not authorize a major upgrade. Normal startup can reuse an accepted
+installation without looking for a newer release.</p>
+<table>
+<thead>
+<tr>
+<th>Installation</th>
+<th>What <code>latest</code> selects</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>New server with no existing data</td>
+<td>The latest supported stable release, currently 3.x</td>
+</tr>
+<tr>
+<td>Existing 2.x server</td>
+<td>A compatible 2.x release, currently <code>v2.39.0</code> when upstream's latest is 3.x</td>
+</tr>
+<tr>
+<td>Existing 3.x server</td>
+<td>A supported 3.x release, not a downgrade to 2.x</td>
+</tr>
+<tr>
+<td>Existing data but no reliable version record</td>
+<td>DUMB asks for an exact release or commit rather than guessing which major version can open the database</td>
+</tr>
+</tbody>
+</table>
+<p>Enable <code>auto_update</code> for scheduled updates within the supported release line.
+To keep a specific 2.x release, use its published tag instead of <code>latest</code>
+in the release settings below. An exact release pin disables automatic updates.</p>
+<h3 id="upgrade-from-2x-to-3x">Upgrade from 2.x to 3.x<a class="headerlink" href="#upgrade-from-2x-to-3x" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Verify a <a href="#backups-and-recovery">backup of your configuration database and metadata</a>
+   before changing versions. Keep the original media mounts and data paths.</li>
+<li>
+<p>Check whether any integrations use legacy user API tokens.
+   <a href="https://github.com/audiobookshelf/audiobookshelf/releases/tag/v3.0.0">Audiobookshelf 3.0 removed these tokens</a>.
+   If none do, continue to step 3. Otherwise:</p>
+<ul>
+<li><a href="https://github.com/audiobookshelf/audiobookshelf/releases/tag/v2.26.0">API keys were introduced in 2.26.0</a>.
+  If your server is older, first update to a compatible <strong>2.x</strong> release
+  that supports API keys, such as <code>v2.39.0</code>, using the exact release
+  controls below. Verify the library and take a new backup before
+  proceeding. Keep the original backup too.</li>
+<li>While still on 2.x, switch each affected integration to an API key
+  and test access to the intended library. If an integration cannot
+  use API keys, check its upgrade options before moving to 3.x.</li>
+</ul>
+</li>
+<li>
+<p>Open Audiobookshelf's <strong>DUMB Config</strong>, clear <code>commit_sha</code>, turn off
+   <code>branch_enabled</code>, set <code>release_version_enabled</code> to <code>true</code> and enter a
+   published 3.x tag such as <code>v3.0.1</code> in <code>release_version</code>. Select <strong>Save to File</strong>.</p>
+</li>
+<li>Select <strong>Check for updates</strong>, confirm the target and select <strong>Install
+   configured release</strong>. For an exact source build, you can instead use a
+   <a href="#branches-and-source-commits">full commit pin</a>. A moving branch is not
+   approval to change major versions.</li>
+<li>Sign in with your existing account and check the library, listening progress
+   and playback. To resume release updates on 3.x, clear any commit pin,
+   disable branch selection and set <code>release_version</code> to <code>latest</code>. Select
+   <strong>Save to File</strong>, then review the automatic update schedule.</li>
+</ol>
+<p>DUMB refuses to install 2.x over a recognized 3.x installation. Changing
+the program version cannot undo a database migration. Do not open 3.x data
+with a 2.x runtime.</p>
 <h3 id="branches-and-source-commits">Branches and source commits<a class="headerlink" href="#branches-and-source-commits" title="Permanent link">&para;</a></h3>
 <p>To use a branch, save these source settings in Audiobookshelf's <strong>DUMB Config</strong>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
@@ -6905,9 +6980,30 @@ for prerequisites, cache maintenance and accepted-target records.</p>
 <p><a href="../../../features/service-reset/">Reset / Remove</a> follows DUMB's normal service controls. <strong>Reset DUMB configuration</strong> keeps application files and data while restoring disabled defaults. <strong>Remove service files</strong> lists the managed configuration, metadata, runtime, and log paths it can clear. Review that preview: custom paths outside managed roots, shared directories, and unrecognized runtimes are retained, along with media libraries and unrelated siblings under the persistent data root.</p>
 <h3 id="known-upstream-dependency-audit">Known upstream dependency audit<a class="headerlink" href="#known-upstream-dependency-audit" title="Permanent link">&para;</a></h3>
 <p>An integration check of Audiobookshelf <strong>v2.37.1</strong> using <code>npm audit --omit=dev</code> on <strong>2026-10-14 (UTC)</strong> reported <strong>40 affected package entries</strong> in its installed production dependency graph: <strong>4 critical, 22 high, 6 moderate, and 8 low</strong>. The graph includes transitive dependencies and native-build tools retained after pruning development dependencies. Runtime exploitability was not established for every reported entry.</p>
-<p>DUMB builds the selected official release, branch, or commit with its upstream lockfiles and npm's package integrity checks, retaining upstream dependency versions. Proposed fixes for <code>axios</code>, <code>nodemailer</code>, and <code>sqlite3</code> include major-version changes that require separate compatibility work. This application audit is separate from the DUMB backend's Python dependency audit.</p>
+<p>This result covers that 2.x build, not the dependencies in every release. Proposed fixes for <code>axios</code>, <code>nodemailer</code>, and <code>sqlite3</code> include major-version changes that require separate compatibility work. This application audit is separate from the DUMB backend's Python dependency audit.</p>
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <p>DUMB captures the managed process log at <code>/log/audiobookshelf.log</code>; view it from the service page's logs. The native health endpoint is <code>http://127.0.0.1:13378/healthcheck</code> inside the DUMB container; replace <code>13378</code> with the saved service port if it changed.</p>
+<h3 id="audiobookshelf-does-not-start-after-an-update-or-container-replacement">Audiobookshelf does not start after an update or container replacement<a class="headerlink" href="#audiobookshelf-does-not-start-after-an-update-or-container-replacement" title="Permanent link">&para;</a></h3>
+<p><strong>Expected startup service is not running: Audiobookshelf</strong> reports a missing
+process, not the cause. Look earlier in DUMB's startup log for the first
+Audiobookshelf installation, build or launch error.</p>
+<ul>
+<li><strong>Missing client files or an unsupported release:</strong> check the DUMB version
+  and the selected Audiobookshelf tag, branch or commit. Older installers
+  expect the 2.x client source. Use a DUMB build that supports the selected
+  major version. Do not replace the client by hand.</li>
+<li><strong>The matching React client cannot be verified:</strong> check access to GitHub
+  releases and confirm the selected server version specifies a published
+  client with a digest. Retry the same source after resolving the error;
+  do not substitute a different client or disable verification.</li>
+<li><strong>Existing data, version unknown:</strong> if the configuration or metadata
+  directory contains files but the program and installation record cannot
+  identify a version, neither <code>latest</code> nor a branch is safe. Use the last
+  successful installation or backup records to identify the matching
+  release or commit. If you cannot establish which version used the database,
+  preserve the data and ask for help before selecting a version. Do not
+  reset the service or remove its configuration to make it appear new.</li>
+</ul>
 <h3 id="the-library-is-empty-or-files-are-missing">The library is empty or files are missing<a class="headerlink" href="#the-library-is-empty-or-files-are-missing" title="Permanent link">&para;</a></h3>
 <p>Confirm that the folder exists inside the DUMB container, then use that container path in the library settings. Check permissions for DUMB's configured user and follow the supported book folder layout. Start a library scan after adding your files.</p>
 <h3 id="the-setup-screen-appears-again-after-container-replacement">The setup screen appears again after container replacement<a class="headerlink" href="#the-setup-screen-appears-again-after-container-replacement" title="Permanent link">&para;</a></h3>
@@ -6915,11 +7011,11 @@ for prerequisites, cache maintenance and accepted-target records.</p>
 <h3 id="playback-or-live-updates-fail-through-a-reverse-proxy">Playback or live updates fail through a reverse proxy<a class="headerlink" href="#playback-or-live-updates-fail-through-a-reverse-proxy" title="Permanent link">&para;</a></h3>
 <p>Verify the proxy preserves <code>/audiobookshelf/</code> and allows WebSocket upgrades. Compare the result with direct access to the assigned service port.</p>
 <h3 id="search-does-not-ignore-accents">Search does not ignore accents<a class="headerlink" href="#search-does-not-ignore-accents" title="Permanent link">&para;</a></h3>
-<p>The optional nuSQLite search extension is not installed. Audiobookshelf uses its <a href="https://github.com/advplyr/audiobookshelf/blob/v2.37.1/server/Database.js#L985">standard SQLite search fallback</a>, so searches do not automatically remove accents. Include accents in your search when needed.</p>
+<p>On 2.x, DUMB does not install the optional nuSQLite search extension. Audiobookshelf uses its <a href="https://github.com/audiobookshelf/audiobookshelf/blob/v2.37.1/server/Database.js#L985">standard SQLite search fallback</a>, so searches do not automatically remove accents. Include accents in your search when needed.</p>
 <h2 id="resources">Resources<a class="headerlink" href="#resources" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="https://audiobookshelf.org/docs/">Audiobookshelf documentation</a></li>
-<li><a href="https://github.com/advplyr/audiobookshelf">Official source and releases</a></li>
+<li><a href="https://github.com/audiobookshelf/audiobookshelf">Official source and releases</a></li>
 <li><a href="https://audiobookshelf.org/docs/documentation/libraries/common-content/overview/">Library overview</a></li>
 </ul>
 
@@ -7003,11 +7099,11 @@ for prerequisites, cache maintenance and accepted-target records.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.83</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.83">Release notes</a>
+              <span>Documentation release 1.27.84</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.84">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7cf066a562988fa7343ee7babf1b797f36c947b2" title="Documentation source commit 7cf066a562988fa7343ee7babf1b797f36c947b2">Source 7cf066a5</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;62c43248fe29373a98c3015e9c7997f1eb0874f1" title="Documentation source commit 62c43248fe29373a98c3015e9c7997f1eb0874f1">Source 62c43248</a>
             
             
           </div>

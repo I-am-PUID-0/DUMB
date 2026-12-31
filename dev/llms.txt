@@ -2,9 +2,9 @@
 
 > Channel: dev. Canonical base: https://dumbarr.com/dev/
 
-Guide snapshot: DUMB 2.27.0. Application source: e059feeea4b6b610e4ff4484d3b4e66a16f1c54b.
+Guide snapshot: DUMB 2.27.0. Application source: 694597da408a7dc0639a068ba67560fa0260ca96.
 
-Documentation artifact: release 1.27.83. Source commit: 7cf066a562988fa7343ee7babf1b797f36c947b2. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.83.
+Documentation artifact: release 1.27.84. Source commit: 62c43248fe29373a98c3015e9c7997f1eb0874f1. Release notes: https://github.com/I-am-PUID-0/DUMB_docs/releases/tag/1.27.84.
 
 DUMB coordinates media services. Match instructions to the installed backend version. Development guides can describe features absent from the latest release.
 

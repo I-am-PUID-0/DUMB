@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.83">
+    <meta name="dumb-docs-package-version" content="1.27.84">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="7cf066a562988fa7343ee7babf1b797f36c947b2">
-    <meta name="dumb-docs-release-tag" content="1.27.83">
+    <meta name="dumb-docs-build-commit" content="62c43248fe29373a98c3015e9c7997f1eb0874f1">
+    <meta name="dumb-docs-release-tag" content="1.27.84">
   
 
     
@@ -6838,9 +6838,11 @@ already in the cache. An existing installation may first need an exact-source
 build or package download before that reusable payload is available.
 An older service-owned installation is not silently promoted into trusted cache
 authority. It can continue using its existing program. If that program is already
-missing and no trusted accepted target exists, the configured first-install pin
-or moving selector still applies; DUMB cannot recover an unknown version from
-application data. A controlled install records the target for later recreation.</p>
+missing and no trusted accepted target exists, DUMB normally uses the
+configured first-install pin or moving selector. A service may require an
+exact version instead when a new major release could migrate existing data.
+See <a href="../../services/optional/audiobookshelf/#published-releases">Audiobookshelf release selection</a>.
+A controlled install records the target for later recreation.</p>
 <p>Services whose program already lives in a persistent directory keep that layout;
 they do not need another program-volume migration. The executable-only adapters
 also cover lost-file repair without moving the surrounding state. Custom source
@@ -7225,11 +7227,11 @@ while an update is active.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.83</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.83">Release notes</a>
+              <span>Documentation release 1.27.84</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.84">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;7cf066a562988fa7343ee7babf1b797f36c947b2" title="Documentation source commit 7cf066a562988fa7343ee7babf1b797f36c947b2">Source 7cf066a5</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;62c43248fe29373a98c3015e9c7997f1eb0874f1" title="Documentation source commit 62c43248fe29373a98c3015e9c7997f1eb0874f1">Source 62c43248</a>
             
             
           </div>
