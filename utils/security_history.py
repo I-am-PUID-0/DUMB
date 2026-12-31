@@ -33,6 +33,37 @@ _EVICTION_LIMIT = 4 * _BATCH_SIZE
 _MAX_SCAN_INSERTS = 4 * MAX_ROWS * len(SECTIONS)
 
 
+def _valid_revision(value):
+    try:
+        return isinstance(value, str) and str(UUID(value, version=4)) == value
+    except ValueError:
+        return False
+
+
+def _legacy_budget(amount):
+    # Security v1 controllers originally accepted only this range on load.
+    return min(1024, max(10, amount))
+
+
+def _effective_policy(policy, revision, raw):
+    """An older controller can replace the policy but not this extension."""
+    try:
+        saved = json.loads(raw)
+        if not _valid_revision(saved["revision"]):
+            raise ValueError
+        if saved["revision"] != revision:
+            return policy
+        effective = Policy.model_validate(
+            {**policy.model_dump(), "max_mb": saved["max_mb"]}
+        )
+        if policy.max_mb == _legacy_budget(effective.max_mb):
+            return effective
+    except (KeyError, TypeError, ValueError):
+        pass
+    # Never prune at the fallback limit on a broken active extension.
+    raise sqlite3.DatabaseError("Invalid history budget metadata")
+
+
 def _oldest(sections):
     branches = " UNION ALL ".join(
         "SELECT id,last_seen FROM records INDEXED BY retention WHERE section=?"
@@ -323,13 +354,13 @@ class History:
             policy = Policy.model_validate_json(meta.get("policy", "{}"))
             # Never let missing or malformed metadata compare equal to a
             # missing consent record. Revisions are canonical, generated UUIDs.
-            try:
-                valid = (
-                    isinstance(self.revision, str)
-                    and str(UUID(self.revision, version=4)) == self.revision
+            valid = _valid_revision(self.revision)
+            if "storage_budget" in meta:
+                if not valid:
+                    raise sqlite3.DatabaseError("Invalid budget revision")
+                policy = _effective_policy(
+                    policy, self.revision, meta["storage_budget"]
                 )
-            except ValueError:
-                valid = False
             consent = (
                 policy.enabled
                 and valid
@@ -354,10 +385,19 @@ class History:
         # Older Security v1 readers reject unknown policy fields. Store consent
         # separately, bound to this revision so a policy saved by a downgraded
         # controller cannot silently opt back into guest scope or DNS lookups.
+        fallback = _legacy_budget(policy.max_mb)
+        compatible = policy.model_copy(update={"max_mb": fallback})
         db.execute(
             "INSERT OR REPLACE INTO metadata VALUES('policy',?)",
-            (policy.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
+            (compatible.model_dump_json(exclude={"lxc_guest", "provider_dns"}),),
         )
+        if fallback == policy.max_mb:
+            db.execute("DELETE FROM metadata WHERE key='storage_budget'")
+        else:
+            db.execute(
+                "INSERT OR REPLACE INTO metadata VALUES('storage_budget',?)",
+                (json.dumps({"revision": revision, "max_mb": policy.max_mb}),),
+            )
         if policy.provider_dns:
             db.execute(
                 "INSERT OR REPLACE INTO metadata VALUES('provider_dns_revision',?)",

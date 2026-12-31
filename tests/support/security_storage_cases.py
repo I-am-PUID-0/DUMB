@@ -1,6 +1,7 @@
 """Real disposable Security stores with a deterministic clock and synthetic sockets."""
 
 from contextlib import nullcontext
+import json
 from pathlib import Path
 import sqlite3
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from utils import security_storage as storage
 from utils.security_monitor import Monitor
@@ -108,6 +110,56 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(
             self.monitor.overview()["health"]["storage"]["minimum_budget_mb"], 1
         )
+
+    def test_legacy_budget_is_readable_without_losing_the_saved_target(self):
+        for amount, fallback in ((1, 10), (4096, 1024), (10**320, 1024), (67, 67)):
+            with self.subTest(amount=amount):
+                self.monitor.configure(
+                    parse_policy(dict(profile="enhanced", max_mb=amount)), "operator"
+                )
+                with self.store.transaction() as db:
+                    meta = dict(db.execute("SELECT key,value FROM metadata"))
+                saved = json.loads(meta["policy"])
+                self.assertEqual(saved["max_mb"], fallback)
+                self.assertNotIn("provider_dns", saved)
+                self.assertNotIn("lxc_guest", saved)
+                self.assertEqual("storage_budget" in meta, amount != fallback)
+                self.assertEqual(self.create().policy.max_mb, amount)
+                self.assertEqual(
+                    self.monitor.overview()["health"]["storage"]["budget_bytes"],
+                    amount * MIB,
+                )
+
+    def test_legacy_save_supersedes_extended_budget_and_failed_save_is_atomic(self):
+        self.monitor.configure(
+            parse_policy(dict(profile="standard", max_mb=4096)), "operator"
+        )
+        with self.assertRaises(RuntimeError), self.store.transaction() as db:
+            self.store.save_policy(db, PRESETS["minimal"], str(uuid4()))
+            raise RuntimeError("interrupted")
+        self.assertEqual(self.create().policy.max_mb, 4096)
+        with self.store.transaction() as db:
+            # An older writer knows only the policy and revision.
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='revision'", (str(uuid4()),)
+            )
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='policy'",
+                (json.dumps({"profile": "custom", "max_mb": 225}),),
+            )
+        self.assertEqual(self.create().policy.max_mb, 225)
+
+    def test_corrupt_active_budget_cannot_silently_truncate_history(self):
+        self.monitor.configure(
+            parse_policy(dict(profile="standard", max_mb=4096)), "operator"
+        )
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE metadata SET value=? WHERE key='storage_budget'",
+                (json.dumps({"revision": self.store.revision, "max_mb": False}),),
+            )
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.store.load()
 
     def test_enormous_budgets_keep_estimates_finite_and_serializable(self):
         with self.store.transaction() as db:
