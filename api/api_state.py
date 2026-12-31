@@ -367,6 +367,17 @@ class APIState:
                     or "The latest update check failed.",
                     "last_check_failed_at": now_ts,
                 }
+            if (
+                incoming_status in {"updated", "no_update"}
+                and update_payload.get("timing_completed_at")
+                and isinstance(notification_previous, dict)
+                and notification_previous.get("status") == "update_available"
+                and notification_previous.get("major_update_available")
+            ):
+                # A follow-up can discover a different major than preflight.
+                update_payload["preflight_major_version"] = notification_previous.get(
+                    "major_update_version"
+                )
             if update_payload.get("status") == "updated":
                 update_payload.setdefault("applied_at", now_ts)
                 if isinstance(previous, dict):
@@ -406,6 +417,8 @@ class APIState:
                     and update_payload.get("timing_completed_at")
                     and notification_previous.get("timing_completed_at")
                     == update_payload["timing_completed_at"]
+                    and notification_previous.get("preflight_major_version")
+                    == update_payload.get("major_update_version")
                 )
             )
         ) and (

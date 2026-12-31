@@ -17,7 +17,11 @@ from unittest.mock import Mock, patch
 
 from utils import node_program_runtime as installer
 from utils.install_cache import InstallCache
-from utils.major_updates import MajorUpdateRequired, major_update_scope
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    major_update_scope,
+)
 from utils.runtime_install_state import RuntimeInstallState
 
 
@@ -144,7 +148,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
     def install(self, **kwargs):
         return installer.install_node_program(
             self.service,
-            self.config,
+            kwargs.pop("config", self.config),
             downloader=self.client,
             install_state=self.state,
             cache=self.cache,
@@ -414,6 +418,100 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         with major_update_scope("v3.0.0", process_name="Fixture program"):
             self.assertEqual("built", self.install(force=True)["runtime_cache_status"])
         self.assertEqual(["a" * 40, "b" * 40], self.downloads)
+
+    def _prepare_reviewed_upgrade(self, enabled):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=enabled, release_version="latest")
+        self.tag = "v1.9.0"
+        self.packages[self.head] = "1.9.0"
+        self.install()
+        self.head = "b" * 40
+        self.packages[self.head] = "2.0.0"
+        self.client.get_latest_release.reset_mock()
+        self.client.get_latest_release.side_effect = AssertionError(
+            "a checked release must not float again"
+        )
+        self.client.get_ref_commit_sha.reset_mock()
+
+    def _verify_reviewed_upgrade(self, enabled, *, temporary_tag=False):
+        self._prepare_reviewed_upgrade(enabled)
+        selected = (
+            {**self.config, "release_version": "v2.0.0"}
+            if temporary_tag
+            else self.config
+        )
+        with major_update_scope("2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            result = self.install(force=True, config=selected)
+            self.assertEqual("v2.0.0", result["identity"]["release_tag"])
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            accepted = self.state.read(self.service, self.program)
+            self.assertEqual("v2.0.0", accepted["identity"]["release_tag"])
+            self.assertEqual("latest", self.config["release_version"])
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(config={**self.config, "repo_owner": "other"})
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(config={**self.config, "branch_enabled": True})
+            (self.program / "source-id").write_text("changed")
+            with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+                self.install()
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        if not temporary_tag:
+            self.assertEqual(
+                installer.node_program_selector(self.service, self.config),
+                accepted["selector"],
+            )
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        self.client.get_latest_release.assert_not_called()
+        self.client.get_ref_commit_sha.assert_called_once_with(
+            self.config["repo_owner"], self.config["repo_name"], "v2.0.0"
+        )
+        self.assertEqual(["a" * 40, "b" * 40], self.downloads)
+
+    def test_reviewed_node_latest_survives_followup_setup_and_cold_start(self):
+        self._verify_reviewed_upgrade(True)
+
+    def test_reviewed_node_default_survives_followup_setup_and_cold_start(self):
+        self._verify_reviewed_upgrade(False)
+
+    def test_reviewed_temporary_tag_survives_followup_moving_selector(self):
+        self._verify_reviewed_upgrade(True, temporary_tag=True)
+
+    def test_reviewed_node_release_rejects_changed_target_and_live_selector(self):
+        self._prepare_reviewed_upgrade(True)
+        before = self.state.read(self.service, self.program)
+        with major_update_scope("2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(
+                    force=True, config={**self.config, "release_version": "v2.0.1"}
+                )
+            with patch.object(
+                self.client,
+                "fetch_github_release_info",
+                return_value=({"tag_name": "v2.0.1"}, None),
+            ):
+                with self.assertRaisesRegex(
+                    installer.NodeProgramError, "not published"
+                ):
+                    self.install(force=True)
+            with self.assertRaisesRegex(installer.NodeProgramError, "changed during"):
+                self.install(
+                    force=True,
+                    before_activate=lambda: self.config.update(
+                        release_version="v2.0.1"
+                    ),
+                )
+        self.assertEqual(before, self.state.read(self.service, self.program))
+        self.assertEqual("a" * 40, (self.program / "source-id").read_text())
 
     def test_offline_unpin_reuses_and_restores_only_verified_node_bytes(self):
         self.add_data_alias()

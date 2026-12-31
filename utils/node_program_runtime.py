@@ -19,7 +19,11 @@ import time
 import tomllib
 from urllib.parse import quote
 
-from utils.major_updates import check_major_update, retain_installed_major
+from utils.major_updates import (
+    check_major_update,
+    retain_installed_major,
+    reviewed_release,
+)
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.resource_limits import available_memory_bytes
@@ -1158,9 +1162,24 @@ def _install(
     service, config, force, before_activate, downloader, state, cache, compatibility
 ):
     requested_selector = selector = node_program_selector(service, config)
+    checked = reviewed_release(config.get("process_name") or service)
+    if checked:
+        _, _, kind, ref = _selection_parts(requested_selector)
+        if kind != "release" or ref not in {"latest", checked}:
+            raise NodeProgramError(
+                "Node source selection changed during update review."
+            )
+        # Resolve the exact reviewed tag, but bind the receipt and mutation
+        # guards to the live selector (including the default release channel).
+        checked_selector = node_program_selector(
+            service,
+            {**config, "release_version_enabled": True, "release_version": checked},
+        )
     root = _safe_root(service, config, strict=False)
     state = state or runtime_install_state()
     receipt = state.read(service, root)
+    if checked and not force and not receipt:
+        raise NodeProgramError("The reviewed Node release has no accepted receipt.")
     cache = cache or InstallCache(root=install_cache_root())
     if not force and not receipt and root.exists():
         try:
@@ -1194,7 +1213,18 @@ def _install(
             receipt["identity"],
             receipt["compatibility"],
         )
-        if (
+        if checked and not force:
+            # Setup immediately after activation must reuse this operation's
+            # verified receipt, not ask a moving source to approve itself again.
+            _validate_source(
+                state,
+                service,
+                checked_selector,
+                receipt["identity"],
+                receipt["compatibility"],
+            )
+            selector = receipt["selector"]
+        elif (
             not force
             and receipt["selector"] != selector
             and _selection_parts(selector)[2:] == ("release", "latest")
@@ -1305,10 +1335,15 @@ def _install(
         else None
     )
     if identity is None:
-        identity, package_version = resolved or _resolve(service, client, selector)
+        identity, package_version = resolved or _resolve(
+            service, client, checked_selector if checked else selector
+        )
+        if checked:
+            _validate_source(state, service, checked_selector, identity, compatibility)
         if identity["source_kind"] == "release":
             check_major_update(
-                (receipt or {}).get("identity", {}).get("version"), identity["version"]
+                (receipt or {}).get("identity", {}).get("version"),
+                identity["release_tag"],
             )
         if (
             not receipt

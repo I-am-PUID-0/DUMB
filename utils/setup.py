@@ -10606,9 +10606,8 @@ def setup_profilarr(
                     )
                 if release_version.lower() == "latest":
                     return False, "Failed to resolve the latest Profilarr release."
-                if str(
-                    instance.get("release_version") or "latest"
-                ).lower() == "latest" and retain_installed_major(
+                requested = str(instance.get("release_version") or "latest").strip()
+                if requested.lower() == "latest" and retain_installed_major(
                     instance.get("process_name"), installed_marker, desired_marker
                 ):
                     release_version = desired_marker = installed_marker

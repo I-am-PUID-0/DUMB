@@ -4,6 +4,7 @@ from utils.major_updates import (
     major_update_held,
     major_update_scope,
     major_update_status,
+    reviewed_release,
 )
 from utils.lifecycle_guard import StopRefused
 from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
@@ -6499,7 +6500,16 @@ class Update:
             # channel into a pin. Frontend staging changes config_dir before
             # invoking this callback, so copy the selection at invocation time.
             def install_release():
-                selected = {**config, "release_version": release_version}
+                if key in {
+                    "phalanx_db",
+                    "riven_frontend",
+                    "riven_backend",
+                } and reviewed_release(process_name):
+                    # Node binds the reviewed tag itself and must observe any
+                    # concurrent changes to the real source or storage paths.
+                    selected = config
+                else:
+                    selected = {**config, "release_version": release_version}
                 return setup_release_version(
                     self.process_handler, selected, process_name, key
                 )

@@ -313,6 +313,23 @@ class MajorUpdateTests(unittest.TestCase):
             self.assertEqual(install.call_args.args[1]["release_version"], "v1.10.0")
             self.assertEqual(self.config["release_version"], "latest")
 
+    def test_node_install_receives_live_selection_and_reviewed_release(self):
+        self.manager.find_key_for_process.return_value = ("riven_frontend", None)
+        self.config.update(release_version_enabled=True)
+
+        def inspect(handler, selection, name, key):
+            self.assertIs(selection, self.config)
+            self.assertEqual(selection["release_version"], "latest")
+            self.assertEqual(auto_update.reviewed_release(name), "v2.0.0")
+            return True, None
+
+        self.install.side_effect = inspect
+        result = self.updater.manual_update_install(
+            "Example", confirm_major_version="v2.0.0"
+        )
+        self.assertEqual(result["status"], "updated", result)
+        self.install.assert_called_once()
+
     def test_reviewed_release_does_not_float_again_in_post_install_setup(self):
         self.config.update(release_version_enabled=True)
         with (
@@ -415,6 +432,94 @@ class MajorUpdateTests(unittest.TestCase):
             )
             self.assertEqual(result["status"], "updated")
             self.updater._scheduled_update_check_unprotected.assert_called_once()
+
+    def test_profilarr_normalizes_moving_selector_before_checking_the_major(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "versions", self.versions),
+            patch.object(setup, "_chown_recursive_if_needed"),
+            patch.object(setup, "_profilarr_sqlite_library_path", return_value=""),
+            patch(
+                "utils.profilarr_settings.detect_profilarr_layout", return_value="v2"
+            ),
+            patch(
+                "utils.profilarr_settings.validate_profilarr_layout",
+                return_value=("v2", None),
+            ),
+            patch(
+                "utils.profilarr_settings.profilarr_runtime_ready", return_value=True
+            ),
+            patch.object(setup, "downloader") as downloader,
+            patch("utils.dependencies.get_api_state") as state,
+        ):
+            raw = "  LaTeSt  "
+            instance = dict(
+                enabled=True,
+                process_name="Profiles",
+                config_dir=root,
+                release_version=raw,
+            )
+            self.manager.get.return_value = {"instances": {"Default": instance}}
+            self.versions.read_version_marker.return_value = "v1.5.0"
+            self.versions.resolve_profilarr_release_version.return_value = (
+                "v2.0.0",
+                "v2.0.0",
+            )
+            downloader.get_ref_commit_sha.return_value = ("a" * 40, None)
+            success, error = setup.setup_profilarr(
+                self.updater.process_handler, install_only=True
+            )
+            self.assertTrue(success, error)
+            downloader.download_release_version.assert_not_called()
+            self.assertEqual(
+                state.return_value.set_update_status.call_args.args[1][
+                    "major_update_version"
+                ],
+                "v2.0.0",
+            )
+            self.assertEqual(instance["release_version"], raw)
+
+    def test_followup_only_suppresses_the_major_actually_announced(self):
+        for first in ("v3.0.1", None):
+            state = object.__new__(APIState)
+            state._update_cache = {}
+            state._update_cache_lock = threading.Lock()
+            state._record_applied_update_notice = Mock()
+            with (
+                self.subTest(preflight=first),
+                patch("api.api_state.notify_event") as notify,
+            ):
+                if first:
+                    state.set_update_status(
+                        "Audiobookshelf",
+                        {
+                            "status": "update_available",
+                            "major_update_available": True,
+                            "current_version": "2.38.0",
+                            "available_version": "2.39.0",
+                            "major_update_version": first,
+                        },
+                    )
+                state.set_update_status(
+                    "Audiobookshelf",
+                    {"status": "updated", "timing_completed_at": "now"},
+                )
+                notify.reset_mock()
+                state.set_update_status(
+                    "Audiobookshelf",
+                    {
+                        "status": "blocked",
+                        "reason": "major_update_requires_selection",
+                        "major_update_available": True,
+                        "major_update_version": "v3.0.2",
+                        "current_version": "2.39.0",
+                        "available_version": "2.39.0",
+                        "timing_completed_at": "now",
+                    },
+                )
+                notify.assert_called_once()
+                self.assertEqual(notify.call_args.args[0], "update.available")
 
     def test_scheduled_patch_preserves_applied_notice_and_remaining_major(self):
         state = object.__new__(APIState)
