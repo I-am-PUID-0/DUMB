@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.87">
+    <meta name="dumb-docs-package-version" content="1.27.88">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="f114862eafa8bea204ecc2e4b1f37db3a914b631">
-    <meta name="dumb-docs-release-tag" content="1.27.87">
+    <meta name="dumb-docs-build-commit" content="27e3a15167d17cab0a5d20c3ecae813c10d0b3da">
+    <meta name="dumb-docs-release-tag" content="1.27.88">
   
 
     
@@ -6677,33 +6677,157 @@ with <code>scheduler_job: "symlink_backup"</code> and <code>next_backup_at</code
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"force"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">}</span>
 </code></pre></div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>On backends advertising <code>major_update_confirmation</code> in
+<a href="../process/#get-processcapabilities"><code>GET /process/capabilities</code></a>, a check
+result, cached <code>update_status</code>, or an available update notice can include
+these fields:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>major_update_available</code></td>
+<td><code>true</code> signals a potentially breaking upgrade that requires individual review.</td>
+</tr>
+<tr>
+<td><code>major_update_version</code></td>
+<td>Version to show and review. It may differ from <code>available_version</code>, the target for the selected source.</td>
+</tr>
+</tbody>
+</table>
+<p>Show the installed version, the eligible target and the major warning
+separately. An advisory alone is <strong>not</strong> an installable update. For example,
+Audiobookshelf on <code>latest</code> can return this <code>update_status</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"update_available"</span><span class="p">,</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"current_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2.38.0"</span><span class="p">,</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"available_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2.39.0"</span><span class="p">,</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"major_update_available"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="nt">"major_update_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"v3.0.1"</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="p">}</span>
+</code></pre></div>
+<p>Here only <code>2.39.0</code> is eligible. Once it's installed, Audiobookshelf can report
+<code>status: "blocked"</code> and <code>reason: "major_update_requires_selection"</code> until the
+operator selects a 3.x release.</p>
+<p>Older backends can omit <code>major_update_available</code>. Display the reported status;
+a missing flag proves neither compatibility nor consent. For example:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"update_available"</span><span class="p">,</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"current_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"4.1.2.3456"</span><span class="p">,</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"available_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"5.0.0.1234"</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
+</code></pre></div>
+<p>Keep the reported label (<code>4.1.2.3456</code>) visible for diagnosis. Four-part builds
+and calendar versions can be valid service versions even though DUMB can't
+compare them as SemVer. If <code>current_version</code> is absent, unknown, the <code>0.0.0</code>
+placeholder or otherwise not comparable, show <strong>Installed SemVer unknown</strong>
+alongside any raw label. Have the operator check the installed build and
+release notes for compatibility before automatic or bulk installation.
+This is client guidance, not a blanket restriction on non-SemVer services.</p>
+<p>A <strong>true</strong> flag without a usable target is different. For example, this
+incomplete status still needs review:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"update_available"</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"current_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.8.4"</span><span class="p">,</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">"available_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2.0.0"</span><span class="p">,</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">"major_update_available"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">}</span>
+</code></pre></div>
+<p>If any of the three versions is missing, invalid or inconsistent, keep the
+warning visible and mark the upgrade as unverified. Don't guess the major
+target from <code>available_version</code>. Block individual and bulk installs for that
+service, check again and review the configured source. A separate eligible
+update on the installed major, as in the Audiobookshelf example, isn't a
+conflict.</p>
+</div>
 <h3 id="post-processupdate-install"><code>POST /process/update-install</code><a class="headerlink" href="#post-processupdate-install" title="Permanent link">&para;</a></h3>
-<p>Installs an available update. <code>allow_override: true</code> temporarily ignores the
-saved release, branch, commit, or pinned-version selection and installs the
-latest stable release; DUMB restores the saved configuration afterward.
-<code>target</code> optionally supplies a supported release selector; <code>target:
-"configured"</code> applies the currently configured pinned commit/release/branch
-without clearing or bypassing it.</p>
+<p>Set <code>allow_override: true</code> without <code>target</code> to request the newest eligible
+stable release for one install. DUMB restores the saved selection afterward.
+<code>target</code> accepts supported selectors, not arbitrary release tags.
+For an exact tag, save it in the service configuration and use
+<code>target: "configured"</code> to apply that selection without overriding it.</p>
 <p>Configured-target update-check responses include
 <code>configured_target_kind</code> (<code>release</code>, <code>branch</code>, or <code>commit</code>) and
 <code>configured_target_installed</code>. Clients can use these fields to offer the
 matching configured-target installation action only when it is needed.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"InfiniDysk"</span><span class="p">,</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"allow_override"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"configured"</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"InfiniDysk"</span><span class="p">,</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nt">"allow_override"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"configured"</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">}</span>
 </code></pre></div>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<p>A source override doesn't bypass major upgrade rules. For example,
+Audiobookshelf 2.x still needs an explicit 3.x selection.</p>
+<p><strong>An install request is not a dry run.</strong> If the installed version is missing,
+unknown or not comparable as SemVer, DUMB may install without returning
+HTTP 409. Don't send an install or override request to discover the target.
+First verify the installed build, intended release and compatibility manually.
+If you can't verify them, stop.</p>
+<p><code>POST /process/update-check</code> checks the saved source without installing.
+It accepts <code>process_name</code> and optional <code>force</code>, not <code>target</code> or
+<code>allow_override</code>. It cannot preview <strong>Override + latest</strong>.</p>
+<ul>
+<li><strong>Need an exact release?</strong> Don't override. Review the release notes and,
+  if supported, save the exact tag in the service configuration. That
+  changes the saved source. Run a fresh check and use <code>target: "configured"</code>
+  only if the reported target matches the reviewed tag. If you can't select
+  and verify the tag, stop.</li>
+<li><strong>Want the latest eligible release instead?</strong> Use an override only if
+  the operator accepts a moving target. Never confirm it from a saved-source
+  check. If the install returns a major upgrade HTTP 409, use the <code>detail</code>
+  object from that response for that action only.</li>
+</ul>
+<p>Send <code>confirm_major_version</code> only when all of the following are true:</p>
+<ul>
+<li>The controller advertises <code>major_update_confirmation: true</code>.</li>
+<li>That check or 409 <code>detail</code> reports <code>major_update_available: true</code>.</li>
+<li><code>current_version</code>, <code>available_version</code> and <code>major_update_version</code> are all
+  comparable SemVer releases, not placeholders, dates or four-part builds.</li>
+<li><code>major_update_version</code> has a strictly higher major than <code>current_version</code>
+  and matches <code>available_version</code> exactly, ignoring only a leading <code>v</code> or <code>V</code>.</li>
+<li>The operator has reviewed and approved that exact version for this service.</li>
+</ul>
+<p>Copy the returned <code>major_update_version</code> unchanged. For example, if the
+configured release was checked and approved as <code>2.0.0</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Example Service"</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"target"</span><span class="p">:</span><span class="w"> </span><span class="s2">"configured"</span><span class="p">,</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">"confirm_major_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2.0.0"</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="p">}</span>
+</code></pre></div>
+<p>Never infer approval from version numbers, dates, four-part builds, branches,
+commits, or unknown versions. If a flagged target is missing or invalid, stop
+for manual review and check again. For an advisory with a different eligible
+version, follow the service's upgrade procedure and check the new selection
+first. Confirmation neither changes the source nor overrides playback
+protection. Never send it from a bulk or scheduled job.</p>
+<p>When DUMB detects a major upgrade or a changed confirmation target, it
+can stop the install with HTTP 409. Inspect <code>detail.reason</code>:
+<code>major_update_confirmation_required</code> means the major needs explicit approval;
+<code>major_update_target_changed</code> means the reviewed version no longer matches.
+Discard the previous confirmation. Apply the checks above to <code>detail</code>.
+After fresh approval, repeat the same action (including <code>allow_override</code> or
+<code>target</code>) with that exact version. If the response lacks a valid major
+target, run a new check. Never retry automatically.</p>
+</div>
 <p>A completed install response can include backend-measured timing fields when
 <code>update_timing_metrics</code> is advertised:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"updated"</span><span class="p">,</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Updated InfiniDysk to v0.10.0-rc.2."</span><span class="p">,</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"install_duration_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">97.4</span><span class="p">,</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"downtime_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.8</span><span class="p">,</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"downtime_status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">,</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nt">"timing_completed_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-08-05T12:34:56+00:00"</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"updated"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Updated InfiniDysk to v0.10.0-rc.2."</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">"install_duration_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">97.4</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">"downtime_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">21.8</span><span class="p">,</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="nt">"downtime_status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">,</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="nt">"timing_completed_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-08-05T12:34:56+00:00"</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="p">}</span>
 </code></pre></div>
 <p><code>install_duration_seconds</code> covers the complete backend update operation.
 <code>downtime_seconds</code> is the sum of observed intervals from stopping the managed
@@ -6717,9 +6841,9 @@ same fields through cached <code>update_status</code> data.</p>
 state, interval, start time, or <code>auto_update_mode</code>. The supported modes are
 <code>install</code> (the backward-compatible default) and <code>check_only</code> (record the result
 without installing or restarting the service).</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="p">{</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"AltMount"</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="p">{</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nt">"process_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"AltMount"</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="p">}</span>
 </code></pre></div>
 <p>Clients should gate manual update actions on the <code>manual_update_check</code>
 capability, configured-target installation on <code>configured_source_install</code>, and
@@ -6754,9 +6878,9 @@ limit through the normal global config update endpoint using
 <code>POST /process/install-cache/cleanup</code> accepts a non-empty <code>scopes</code> array. Valid
 values are <code>downloads</code>, <code>dependencies</code>, <code>artifacts</code>, <code>quarantine</code>, and
 <code>legacy</code>. Paths are not accepted. For example:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="p">{</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="nt">"scopes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"legacy"</span><span class="p">,</span><span class="w"> </span><span class="s2">"quarantine"</span><span class="p">]</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="p">{</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="nt">"scopes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"legacy"</span><span class="p">,</span><span class="w"> </span><span class="s2">"quarantine"</span><span class="p">]</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="p">}</span>
 </code></pre></div>
 <p>Maintenance endpoints return HTTP 409 during nonterminal startup phases or
 while DUMB's service-update lock is active.</p>
@@ -6844,11 +6968,11 @@ updates</a>.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.87</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.87">Release notes</a>
+              <span>Documentation release 1.27.88</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.88">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;f114862eafa8bea204ecc2e4b1f37db3a914b631" title="Documentation source commit f114862eafa8bea204ecc2e4b1f37db3a914b631">Source f114862e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;27e3a15167d17cab0a5d20c3ecae813c10d0b3da" title="Documentation source commit 27e3a15167d17cab0a5d20c3ecae813c10d0b3da">Source 27e3a151</a>
             
             
           </div>

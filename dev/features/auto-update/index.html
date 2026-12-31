@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.87">
+    <meta name="dumb-docs-package-version" content="1.27.88">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="f114862eafa8bea204ecc2e4b1f37db3a914b631">
-    <meta name="dumb-docs-release-tag" content="1.27.87">
+    <meta name="dumb-docs-build-commit" content="27e3a15167d17cab0a5d20c3ecae813c10d0b3da">
+    <meta name="dumb-docs-release-tag" content="1.27.88">
   
 
     
@@ -1883,6 +1883,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Check and install one update
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-a-major-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review a major update
       </span>
     </span>
   </a>
@@ -6532,6 +6543,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#review-a-major-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Review a major update
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#set-an-update-policy" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6881,14 +6903,14 @@
 </ol>
 <figure class="docs-frontend-demo">
   <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
-         poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/dark/updates.webm"
-         data-light-poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/dark/updates.webp" aria-label="See installed versions and check which updates are available.">
-    <source src="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webm" type="video/webm">
-    <p><a href="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webm">Open the recording: Check for updates</a></p>
+         poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/dark/updates.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/dark/updates.webp" aria-label="See installed versions and check which updates are available.">
+    <source src="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webm">Open the recording: Check for updates</a></p>
   </video>
   <figcaption class="docs-visual-caption">
     <span>See installed versions and check which updates are available. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
-    <a href="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/updates.webp" data-showcase-zoom aria-label="View full-size screenshot: Check for updates">View full-size screenshot <span aria-hidden="true">↗</span></a>
+    <a href="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/updates.webp" data-showcase-zoom aria-label="View full-size screenshot: Check for updates">View full-size screenshot <span aria-hidden="true">↗</span></a>
   </figcaption>
 </figure>
 
@@ -6898,6 +6920,37 @@
     Review --&gt; Install[Install update and confirm protection choices]
     Install --&gt; Verify[Check result, health, and playback]</code></pre>
 <p>The frontend can reconnect while its own update runs. Wait for the final result after reconnection before retrying an install.</p>
+<div class="docs-dev-section">
+<p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
+<h2 id="review-a-major-update">Review a major update<a class="headerlink" href="#review-a-major-update" title="Permanent link">&para;</a></h2>
+<p><strong>Major update available</strong> means the first number in a service's semantic
+version increases, for example from <code>1.8.4</code> to <code>2.0.0</code>. The new release may
+change settings, integrations, or stored data. DUMB reports it even with
+<strong>Install automatically</strong> enabled, but won't install it on a schedule or
+through <strong>Install selected</strong>.</p>
+<ol>
+<li>Open the service's <strong>Tools → Updates</strong> and select <strong>Check for updates</strong>.</li>
+<li>Read the release notes and check whether connected apps support the new
+   version. Verify that you can restore the service's configuration and data.
+   An older executable alone can't undo a database migration.</li>
+<li>If the new major is the install target, choose <strong>Review major update</strong>
+   or the matching <strong>Install configured release</strong> action for a saved tag.
+   Confirm only the version you reviewed, then handle any separate playback
+   or library protection prompt. If the target changes or is missing, check again.</li>
+<li>Verify the running version and test the service and its integrations.</li>
+</ol>
+<p>If <strong>Override + latest</strong> discovers a major release, the first attempt can
+stop for review. Read the new version and warning before choosing
+<strong>Override + latest</strong> again. This confirms one install, not a change to
+your saved source.</p>
+<p>Some services offer a compatible update alongside the major release. For
+example, on <a href="../../services/optional/audiobookshelf/#upgrade-from-2x-to-3x">Audiobookshelf 2.x</a>,
+<code>latest</code> stays on 2.x. Installing a 2.x update doesn't start the 3.x migration.
+Follow the service guide to select an exact 3.x release first.</p>
+<p>DUMB compares semantic versions, not release notes. It doesn't infer a
+major change from a branch, commit, date, four-part build number, or unknown
+version. Check compatibility even if you don't see a warning.</p>
+</div>
 <h2 id="set-an-update-policy">Set an update policy<a class="headerlink" href="#set-an-update-policy" title="Permanent link">&para;</a></h2>
 <div class="docs-dev-section">
 <p class="docs-dev-section-label">Development update · not in the released 2.26.0 docs</p>
@@ -6989,7 +7042,8 @@ flowchart TD
     E -- Yes --&gt; F
     F -- Check only --&gt; L
     L ==&gt; J
-    F -- Install automatically --&gt; M
+    F -- Eligible for automatic install --&gt; M
+    F -- Needs manual review --&gt; L
     M ==&gt; N
     N ==&gt; G
     G ==&gt; H
@@ -7005,8 +7059,8 @@ flowchart TD
 <ol>
 <li><strong>Initial check</strong> - When a service starts, DUMB checks for available updates</li>
 <li><strong>Version comparison</strong> - Current version is compared with the latest available</li>
-<li><strong>Act</strong> - In <code>check_only</code> mode, DUMB leaves the service untouched and records the pending update; in <code>install</code> mode, it downloads and applies the update</li>
-<li><strong>Dashboard</strong> - Pending check-only results appear in the dashboard <strong>Updates</strong> badge, service card, and Updates panel</li>
+<li><strong>Act</strong> - In <code>check_only</code> mode, DUMB leaves the service untouched and records the pending update; in <code>install</code> mode, it applies only updates eligible for automatic installation</li>
+<li><strong>Dashboard</strong> - Pending updates appear in the dashboard <strong>Updates</strong> badge, service card, and Updates panel</li>
 <li><strong>Notify</strong> - Configured DUMB notifications can emit the <code>update.available</code> event, while project update notices cover DUMB backend/frontend updates</li>
 <li><strong>Schedule</strong> - Future update checks are scheduled based on the configured interval</li>
 </ol>
@@ -7100,7 +7154,7 @@ schedule; an enabled auto-update toggle alone does not guarantee checks run.</p>
 <td><code>auto_update_mode</code></td>
 <td>string</td>
 <td><code>"install"</code></td>
-<td><code>check_only</code> reports pending updates; <code>install</code> applies them automatically</td>
+<td><code>check_only</code> reports pending updates; <code>install</code> applies eligible updates automatically</td>
 </tr>
 <tr>
 <td><code>auto_update_start_time</code></td>
@@ -7618,11 +7672,11 @@ The scheduler does not terminate the active installer to start another one.</p>
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.87</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.87">Release notes</a>
+              <span>Documentation release 1.27.88</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.88">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;f114862eafa8bea204ecc2e4b1f37db3a914b631" title="Documentation source commit f114862eafa8bea204ecc2e4b1f37db3a914b631">Source f114862e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;27e3a15167d17cab0a5d20c3ecae813c10d0b3da" title="Documentation source commit 27e3a15167d17cab0a5d20c3ecae813c10d0b3da">Source 27e3a151</a>
             
             
           </div>

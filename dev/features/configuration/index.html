@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.87">
+    <meta name="dumb-docs-package-version" content="1.27.88">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="f114862eafa8bea204ecc2e4b1f37db3a914b631">
-    <meta name="dumb-docs-release-tag" content="1.27.87">
+    <meta name="dumb-docs-build-commit" content="27e3a15167d17cab0a5d20c3ecae813c10d0b3da">
+    <meta name="dumb-docs-release-tag" content="1.27.88">
   
 
     
@@ -6800,14 +6800,14 @@
 </div>
 <figure class="docs-frontend-demo">
   <video class="docs-frontend-video" controls playsinline preload="none" width="1280" height="800"
-         poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/dark/configuration.webm"
-         data-light-poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
-    <source src="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webm" type="video/webm">
-    <p><a href="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
+         poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webp" data-ui-video data-light-video="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webm" data-dark-video="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/dark/configuration.webm"
+         data-light-poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webp" data-dark-poster="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/dark/configuration.webp" aria-label="Find the settings managed by DUMB and the app&#39;s own configuration.">
+    <source src="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webm" type="video/webm">
+    <p><a href="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webm">Open the recording: DUMB and application configuration</a></p>
   </video>
   <figcaption class="docs-visual-caption">
     <span>Find the settings managed by DUMB and the app&#39;s own configuration. DUMB 2.27.0 · Frontend 1.94.0 · Example data.</span>
-    <a href="../../assets/images/guides/frontend/channels/dev/694597da408a-76c5ea846139-2af979c025bd/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
+    <a href="../../assets/images/guides/frontend/channels/dev/911adaa70da9-76c5ea846139-c61837a931b9/light/configuration.webp" data-showcase-zoom aria-label="View full-size screenshot: DUMB and application configuration">View full-size screenshot <span aria-hidden="true">↗</span></a>
   </figcaption>
 </figure>
 
@@ -6869,7 +6869,12 @@
 <h3 id="check-the-settings-directory">Check the settings directory<a class="headerlink" href="#check-the-settings-directory" title="Permanent link">&para;</a></h3>
 <p>Changing only the file may not last. An application can create a replacement with different permissions inherited from its directory. Check both the current directory permissions and the default ACL for new entries. Review higher-level writable directories too.</p>
 <p>On supporting builds, DUMB can remove access for other accounts from selected, verified, service-owned settings directories before launching an app. It preserves owner and group permissions. If a simple default ACL grants other accounts read or write access, DUMB can restrict that entry only when the parent has the same simple default ACL. It does not create an ACL, rewrite named entries or recursively change the mount.</p>
-<p>Shared locations such as the SABnzbd installation root are not automatically tightened. Review custom paths, separate mounts and complex ACLs on the host. If DUMB cannot verify a change, check its warning and inspect the directory again. A stricter directory mode can remain in place even if the ACL change failed. This launch-time protection is separate from read-only Security monitoring.</p>
+<p>At launch, supporting builds also check the managed SABnzbd, pgAdmin and PostgreSQL data directories. DUMB must verify the alias and an existing settings file owned by the service.</p>
+<ul>
+<li><strong>SABnzbd:</strong> DUMB can remove write access for other accounts on the directory containing <code>sabnzbd.ini</code>. It keeps existing read and traversal permissions so clients can still reach downloads. It does not change files in the download folders.</li>
+<li><strong>pgAdmin and PostgreSQL:</strong> this check only narrows inheritance if the directory already denies access to other accounts. It does not change the directory mode.</li>
+</ul>
+<p>A change to the default ACL affects new entries in that directory, not just replacement settings. Review custom paths, separate mounts and complex ACLs on the host. If DUMB cannot verify a change, check its warning and inspect the directory again. A stricter directory mode can remain in place even if the ACL change failed. This launch-time protection is separate from read-only Security monitoring.</p>
 <details class="geek-details">
 <summary>Which files and permissions does DUMB manage?</summary>
 <p>New files created by these writers use <code>0600</code> (owner read/write). For an existing ordinary file, DUMB keeps at most the existing owner and group read/write bits. For example, <code>0644</code> becomes <code>0640</code>, while <code>0600</code> and <code>0400</code> stay as restrictive. The authentication database, controller migration backup and private AltMount credential writes allow at most <code>0600</code>.</p>
@@ -7172,11 +7177,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.87</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.87">Release notes</a>
+              <span>Documentation release 1.27.88</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.88">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;f114862eafa8bea204ecc2e4b1f37db3a914b631" title="Documentation source commit f114862eafa8bea204ecc2e4b1f37db3a914b631">Source f114862e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;27e3a15167d17cab0a5d20c3ecae813c10d0b3da" title="Documentation source commit 27e3a15167d17cab0a5d20c3ecae813c10d0b3da">Source 27e3a151</a>
             
             
           </div>

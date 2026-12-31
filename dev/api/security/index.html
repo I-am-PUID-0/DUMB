@@ -29,10 +29,10 @@
   <meta name="generator" content="zensical-0.1.7">
   
     
-    <meta name="dumb-docs-package-version" content="1.27.87">
+    <meta name="dumb-docs-package-version" content="1.27.88">
     <meta name="dumb-docs-build-kind" content="release">
-    <meta name="dumb-docs-build-commit" content="f114862eafa8bea204ecc2e4b1f37db3a914b631">
-    <meta name="dumb-docs-release-tag" content="1.27.87">
+    <meta name="dumb-docs-build-commit" content="27e3a15167d17cab0a5d20c3ecae813c10d0b3da">
+    <meta name="dumb-docs-release-tag" content="1.27.88">
   
 
     
@@ -5750,6 +5750,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#distinguish-review-totals-from-current-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Distinguish review totals from current evidence
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#check-native-guest-scope" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6472,6 +6483,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#distinguish-review-totals-from-current-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Distinguish review totals from current evidence
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#check-native-guest-scope" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -6765,6 +6787,14 @@
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span>http://localhost:3005/api/dumb-security/status
 </code></pre></div>
 <p>Check for <code>security_monitoring=true</code> and numeric <code>security_monitoring_protocol=1</code> in <a href="../process/">process capabilities</a>. On <code>/security/status</code>, check <code>version</code>, <code>available</code>, <code>enabled</code> and <code>reason</code> before requesting detail. Treat an unsupported version or missing route as unavailable, not as a healthy system with no findings. The dashboard refreshes snapshots over HTTP; security monitoring is separate from the Metrics WebSocket.</p>
+<h2 id="distinguish-review-totals-from-current-evidence">Distinguish review totals from current evidence<a class="headerlink" href="#distinguish-review-totals-from-current-evidence" title="Permanent link">&para;</a></h2>
+<p><code>GET /security/overview</code> reports <code>counts</code> by severity across <strong>all</strong> retained open and acknowledged findings. The <code>findings</code> preview contains only the latest 50. Neither is a count of currently observed conditions.</p>
+<p>On supporting controllers, <code>evidence_counts</code> reports:</p>
+<ul>
+<li><code>total</code>: all unresolved findings. <code>assessed</code> is the number classified, up to the latest 1,000. When <code>truncated</code> is true, older records are excluded from the classification.</li>
+<li><code>current</code>, <code>historical</code>, <code>event</code> and <code>unknown</code>: counts by <a href="#interpret-a-finding">evidence state</a> within that assessed set. Their sum equals <code>assessed</code>.</li>
+</ul>
+<p><code>current_findings</code> contains up to 50 current records from that set, highest severity first and most recent first within each severity. It can overlap <code>findings</code>. Use the individual record IDs for actions. If these fields are missing or the snapshot is stale, do not infer a live total from the preview.</p>
 <h2 id="check-native-guest-scope">Check native guest scope<a class="headerlink" href="#check-native-guest-scope" title="Permanent link">&para;</a></h2>
 <p>On a compatible native controller, <code>GET /security/overview</code> reports <code>lxc_guest_available</code> (current eligibility) separately from <code>settings.lxc_guest</code> (saved consent). Check both and inspect <code>coverage</code> for actual results. If the availability field is missing, omit the scope field when saving: older protocol 1 controllers do not support it.</p>
 <p>For a <a href="../../features/security/#monitor-a-dedicated-lxc">dedicated LXC</a>, opt in only after operator review and when <code>lxc_guest_available</code> is true. In the <a href="#read-and-change-settings">settings request</a>, set <code>lxc_guest</code> inside <code>settings</code> alongside an active preset or the Custom policy. For example, the policy portion alone can be <code>{"profile":"standard","lxc_guest":true}</code>. Pass the reviewed scope explicitly when saving settings. Omitting it defaults to false. For Disabled, omit it or send false to clear consent; true is invalid.</p>
@@ -6813,6 +6843,8 @@
 <li><code>expanded: true</code> adds selected application settings for the test identity. These checks follow <code>posture_sec</code>, not the file integrity schedule. Unavailable probes or unverified targets are not passes. See <a href="../../features/security/#check-who-can-access-settings">settings access checks</a>.</li>
 </ul>
 <p>With expanded targets, a separate application settings check can report <code>inheritance</code>. A parent-directory check may also carry this field. <code>permissive</code> means a simple POSIX default ACL allows read or write for other accounts and can produce a medium-severity <code>permissive-settings-inheritance</code> finding. <code>restricted</code> means those bits are clear, <code>none</code> means no default ACL was detected and <code>unknown</code> means the check was inconclusive. Missing data is not a pass. These values describe inheritance, not current file access.</p>
+<h3 id="read-collection-timing">Read collection timing<a class="headerlink" href="#read-collection-timing" title="Permanent link">&para;</a></h3>
+<p>When reported, <code>health.collection_ms</code> and <code>health.storage_ms</code> measure collection and storage work for the latest scheduled scan. <code>health.network_gap_seconds</code> measures elapsed time between consecutive committed scheduled network samples. It needs two samples. These fields can be <code>null</code>. A larger <code>health.interval_multiplier</code> indicates backoff; it is not a measurement of elapsed time.</p>
 <h3 id="read-the-retention-estimate">Read the retention estimate<a class="headerlink" href="#read-the-retention-estimate" title="Permanent link">&para;</a></h3>
 <p>The optional <code>health.storage</code> object describes one local security database:</p>
 <table>
@@ -6826,6 +6858,14 @@
 <tr>
 <td><code>used_bytes</code>, <code>budget_bytes</code></td>
 <td>Active SQLite pages and configured budget, in bytes. File length can differ.</td>
+</tr>
+<tr>
+<td><code>minimum_budget_mb</code></td>
+<td>Minimum budget in MiB. A value of <code>1</code> indicates support for independent budgets on enabled presets.</td>
+</tr>
+<tr>
+<td><code>compaction_lag_seconds</code></td>
+<td>How far the oldest pending socket record is behind the grouping cutoff. Zero means caught up, not that every row was grouped. <code>null</code> if unavailable.</td>
 </tr>
 <tr>
 <td><code>history_days</code></td>
@@ -6849,7 +6889,7 @@
 </tr>
 <tr>
 <td><code>seconds_to_budget</code></td>
-<td>Estimated time to consume the remaining budget at the measured growth rate. An integer in seconds, or <code>null</code> outside <code>estimating</code>.</td>
+<td>Estimated time to consume the remaining budget at the measured growth rate. An integer in seconds, or <code>null</code> outside <code>estimating</code> or if the projection exceeds the safe integer range for JavaScript.</td>
 </tr>
 <tr>
 <td><code>last_pressure</code></td>
@@ -6883,7 +6923,8 @@
 </tr>
 </tbody>
 </table>
-<p>Only complete scheduled samples contribute. With activity history enabled, up to 20 newly detected signals per sample can produce informational network records with <code>rule: "socket-health"</code>. These records retain the process identity. Read <code>socket_count</code> for the signal magnitude; history reserves <code>count</code> for observations. This is not a security finding or a stream of updates. <a href="../../features/security/#check-socket-health">Check socket health</a>.</p>
+<p>Turnover requires complete scheduled samples. For <code>CLOSE_WAIT</code>, a row with <code>verified_socket: true</code> can contribute positive evidence even if the overall scan is incomplete. A brief scheduler delay can preserve accrued wait time without counting the late interval. A missing socket, changed identity or longer interruption breaks continuity. When <code>operational.partial</code> is true, only individually verified waits are reported; do not infer coverage of other sockets.</p>
+<p>With activity history enabled, up to 20 newly detected signals per sample can produce informational network records with <code>rule: "socket-health"</code>. These records retain the process identity. Read <code>socket_count</code> for the signal magnitude; history reserves <code>count</code> for observations. This is not a security finding or a stream of updates. <a href="../../features/security/#check-socket-health">Check socket health</a>.</p>
 <h2 id="search-history">Search history<a class="headerlink" href="#search-history" title="Permanent link">&para;</a></h2>
 <p>To read the most recently observed connections, send this JSON body to <code>POST /security/history</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span><span class="nt">"section"</span><span class="p">:</span><span class="w"> </span><span class="s2">"network"</span><span class="p">,</span><span class="w"> </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">50</span><span class="p">,</span><span class="w"> </span><span class="nt">"offset"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">}</span>
@@ -6934,15 +6975,16 @@
 <p>The dashboard can group repeats on the visible preview or search page. The API still returns individual findings. Use each finding's own <code>id</code> for review actions, never a group label or count.</p>
 <h3 id="interpret-later-process-attribution">Interpret later process attribution<a class="headerlink" href="#interpret-later-process-attribution" title="Permanent link">&para;</a></h3>
 <p>A retained <code>unknown-process</code>, <code>unexpected-listener</code> or <code>unknown-public-peer</code> finding can gain <code>registration_service</code>, <code>registration_ownership</code> (<code>managed</code>, <code>child</code> or <code>helper</code>) and <code>registration_at</code> (Unix seconds of the later match). The original <code>service</code>, severity, timestamps, count and review status remain intact. Search the later name with <code>q</code>; the service filter still uses the original label.</p>
-<p>This is a bounded comparison of scheduled samples during service startup. It requires matching process generation, executable path identity, account and ancestry, plus a live managed registration. A reused process ID, incomplete evidence or a similar name is not sufficient. A match does not verify the safety of earlier traffic or suppress separate warnings. Missing fields do not prove a process was unrelated.</p>
+<p>This is a bounded comparison of scheduled samples during service startup. It requires matching process generation, executable path identity, account and ancestry, plus a live managed registration. For an exact TCP match, <code>registration_evidence: "same_socket"</code> can link a warning across adjacent startup samples with partial coverage. The same socket, endpoints and process identity must be verified in both samples. A reused process ID or matching port alone is insufficient. A match does not verify the safety of earlier traffic or suppress separate warnings. Missing fields do not prove a process was unrelated.</p>
 <h3 id="interpret-network-context">Interpret network context<a class="headerlink" href="#interpret-network-context" title="Permanent link">&para;</a></h3>
 <p>An observation can include a <code>context</code> string explaining the classification. A network row with <code>infinidysk_native: true</code> identifies the verified InfiniDysk 2 owner; it does <strong>not</strong> establish that every peer or listener is expected.</p>
 <ul>
 <li>A verified InfiniDysk loopback listener can report <code>ffprobe_match: "same_sample"</code> when a direct FFprobe child connected to it. An <code>unexpected-listener</code> finding can instead gain <code>previous_sample</code> or <code>next_sample</code> with <code>ffprobe_at</code> (Unix seconds). This requires the same listener socket and process generation in adjacent complete scheduled samples no more than 12 seconds apart. The original warning and review status remain intact.</li>
+<li>For an unexpected native loopback listener, <code>listener_context</code> can indicate a nearby probe (<code>probe_active</code>), no verified peer (<code>unpaired</code>) or incomplete evidence (<code>partial</code>). None of these means <code>ffprobe_match</code>.</li>
 <li>Silo compatibility ports and Traefik's separate API port are checked against the owning service's configuration. An expected port does not remove an administrative exposure warning.</li>
 </ul>
 <p>A fully matched <strong>numeric</strong> provider pool can produce an informational <code>provider-pool</code> event in network history instead of a generic finding. <a href="../../features/security/#investigate-an-infinidysk-connection-burst">InfiniDysk 2</a> compares live counts and capacity. <a href="../../features/security/#investigate-a-sabnzbd-connection-burst">SABnzbd</a> compares trusted settings and configured TLS server limits, not live counters. Like <code>infinidysk_native</code>, <code>sabnzbd_native: true</code> identifies the managed owner, not the provider.</p>
-<p>With <code>provider_dns</code> enabled, only eligible scheduled bursts can trigger bounded forward lookups of configured provider names through the system resolver. No reverse lookups of observed peers or lookups during <code>scan_network</code>. Even a DNS match adds only <code>context</code>: it neither verifies TLS nor changes a <code>connection-burst</code> into an exemption. The finding policy still applies.</p>
+<p>With <code>provider_dns</code> enabled, only eligible scheduled bursts can trigger bounded forward lookups of configured provider names through the system resolver. No reverse lookups of observed peers or lookups during <code>scan_network</code>. Even a DNS match adds only <code>context</code>: it neither verifies TLS nor changes a <code>connection-burst</code> into an exemption. The finding policy still applies. A diagnostic can describe an incomplete sample, unsettled pool, unsuitable settings permissions, timeout or lookup failure. Display <code>context</code> as an explanation, not a stable error code.</p>
 <h2 id="read-and-change-settings">Read and change settings<a class="headerlink" href="#read-and-change-settings" title="Permanent link">&para;</a></h2>
 <p>Read <code>GET /security/overview</code> before editing. Keep <code>installation_id</code> and <code>revision</code> from the same response as <code>settings</code> and <code>presets</code>. The installation ID and revision are strings. Treat the revision as an opaque value, not a sequence number.</p>
 <p>Send three fields to <code>PUT /security/settings</code>: copy <code>installation_id</code> into <code>expected_installation_id</code>, copy <code>revision</code> into <code>expected_revision</code>, and put the policy in <code>settings</code>. For example, to enable Standard <strong>for the first time</strong>, when the overview reports an empty installation ID and revision <code>initial</code>, send:</p>
@@ -6952,7 +6994,10 @@
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"settings"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"profile"</span><span class="p">:</span><span class="w"> </span><span class="s2">"standard"</span><span class="p">}</span>
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
 </code></pre></div>
-<p>Do not reuse these initial values for an existing installation. Use an explicit <code>profile</code> for every update. For a preset, the profile alone is sufficient <strong>inside</strong> <code>settings</code>. For individual changes, copy the full current policy into <code>settings</code>, set its <code>profile</code> to <code>custom</code> and edit the intended keys. This is not a partial update.</p>
+<p>Do not reuse these initial values for an existing installation. Use an explicit <code>profile</code> for every update. For a preset, the profile alone selects its defaults <strong>inside</strong> <code>settings</code>. For other collection or retention changes, copy the full current policy into <code>settings</code>, set its <code>profile</code> to <code>custom</code> and edit the intended keys. This is not a partial update.</p>
+<p>On supporting controllers, set <code>max_mb</code> alongside an enabled preset to change only its <a href="../../features/security/#set-a-storage-budget">storage budget</a>. For example, <code>{"profile":"enhanced","max_mb":2048}</code> selects Enhanced with a 2 GiB target. Omitting <code>max_mb</code> on an enabled preset selects that preset's default. To retain an edited or Custom budget when changing presets, include the value explicitly. Disabled preserves the previous limits.</p>
+<p>Use a positive whole number of MiB that your client can transmit exactly. Storage is not preallocated. Large reductions can take multiple cleanup passes. If <code>health.storage.minimum_budget_mb</code> is absent, support is unknown: older controllers can require Custom and restrict values to 10–1,024 MiB.</p>
+<p>Supporting controllers persist the exact accepted <code>max_mb</code>. On downgrade, a controller limited to 10–1,024 MiB reads <code>10</code> below the minimum or <code>1024</code> above the maximum. This fallback can immediately expire records even when monitoring is disabled. <a href="../../features/security/#before-downgrading-dumb">Preserve history before downgrading</a>. On re-upgrade the original value returns unless the older controller saved a new Security policy. Re-read the effective settings after changing versions.</p>
 <p>Check for a boolean <code>settings.provider_dns</code> before offering <a href="../../features/security/#compare-provider-hostnames-with-dns">provider hostname checks</a>. Omit the field on older controllers. On supporting controllers, omission defaults to false. To opt in, send <code>"provider_dns": true</code> alongside <code>"profile": "standard"</code> or <code>"profile": "enhanced"</code>, or in a Custom policy with <code>network_sec</code> greater than zero. True is invalid for Minimal or Disabled. Consent is tied to the saved revision; include the reviewed choice on each update.</p>
 <p>The response is the effective policy. Re-read the overview for the current installation ID and revision before another change. Changing profiles can shorten retention or switch off external event ingestion.</p>
 <table>
@@ -6997,7 +7042,7 @@
 </tr>
 <tr>
 <td><code>max_mb</code></td>
-<td>10–1024 MiB.</td>
+<td>Positive whole MiB; not a hard disk quota.</td>
 </tr>
 </tbody>
 </table>
@@ -7225,11 +7270,11 @@
           
           <div class="docs-build-identity" aria-label="Documentation release and build" data-docs-build-kind="release">
             
-              <span>Documentation release 1.27.87</span>
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.87">Release notes</a>
+              <span>Documentation release 1.27.88</span>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;releases&#x2f;tag&#x2f;1.27.88">Release notes</a>
             
             
-              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;f114862eafa8bea204ecc2e4b1f37db3a914b631" title="Documentation source commit f114862eafa8bea204ecc2e4b1f37db3a914b631">Source f114862e</a>
+              <a href="https:&#x2f;&#x2f;github.com&#x2f;I-am-PUID-0&#x2f;DUMB_docs&#x2f;commit&#x2f;27e3a15167d17cab0a5d20c3ecae813c10d0b3da" title="Documentation source commit 27e3a15167d17cab0a5d20c3ecae813c10d0b3da">Source 27e3a151</a>
             
             
           </div>
