@@ -8,6 +8,40 @@ from pathlib import Path
 import subprocess
 import sys
 
+from utils.security_provider_probe import ProbeStatus
+
+
+class ConsentLost(PermissionError):
+    """The scheduled lookup is no longer authorized."""
+
+
+_FAILURES = {
+    ProbeStatus.SETTINGS: "Provider settings are unavailable, unsupported or inconsistent. Check the service configuration.",
+    ProbeStatus.IDENTITY: "Reader or listener identity could not be verified. Check the service account and current process.",
+    ProbeStatus.STALE: "Live provider evidence was stale or settings changed. Compare again after the service settles.",
+    ProbeStatus.CONNECTING: "The provider pool is still connecting. Wait for it to settle before comparing counts.",
+    ProbeStatus.DNS: "Provider DNS lookup failed or returned unusable answers. Check the system resolver.",
+    ProbeStatus.TIMEOUT: "The provider check timed out. Check service and resolver responsiveness.",
+    ProbeStatus.UNAVAILABLE: "Provider evidence is unavailable. Verify destinations independently.",
+}
+
+
+def failure_context(error):
+    """Use fixed categories only, never the message, command or response."""
+    if isinstance(error, ConsentLost):
+        return "DNS checks stopped because consent, scope or sample freshness changed."
+    if isinstance(error, subprocess.CalledProcessError):
+        status = error.returncode
+    elif isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        status = ProbeStatus.TIMEOUT
+    elif isinstance(error, PermissionError):
+        status = ProbeStatus.IDENTITY
+    elif isinstance(error, (ValueError, KeyError, TypeError)):
+        status = ProbeStatus.SETTINGS
+    else:
+        status = ProbeStatus.UNAVAILABLE
+    return _FAILURES.get(status, _FAILURES[ProbeStatus.UNAVAILABLE])
+
 
 def run_reader(config, request):
     uid, gid = config["puid"], config["pgid"]
@@ -22,7 +56,7 @@ def run_reader(config, request):
     if "names" in request or request.get("resolve"):
         permitted = config.get("_dns_permitted")
         if not callable(permitted) or permitted() is not True:
-            raise PermissionError
+            raise ConsentLost
     # Do not hold the monitor lock or a DB transaction across native I/O.
     proc = subprocess.run(
         [

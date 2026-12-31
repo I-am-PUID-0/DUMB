@@ -726,6 +726,123 @@ class MonitoringTests(unittest.TestCase):
             self.probe_sample(False)
             self.assertNotIn("ffprobe_match", m.overview()["findings"][0])
 
+    def test_partial_registration_requires_two_positive_socket_samples(self):
+        for change in (
+            "same",
+            "peer",
+            "user",
+            "parent",
+            "missing",
+            "unverified",
+            "reused",
+            "late",
+        ):
+            with self.subTest(change=change):
+                self.configure(history_days=0)
+                self.monitor.action("purge", "operator")
+                stamp, register, _, _ = self.startup_samples()
+                listener = self.data["network"][0]
+                listener.update(
+                    local_address="0.0.0.0",
+                    local_port=8080,
+                    state="LISTEN",
+                    verified_socket=True,
+                )
+                collect = self.collector.collect.side_effect
+
+                def partial(*args):
+                    result = collect(*args)
+                    result["_complete"].update(processes=False, network=False)
+                    return result
+
+                self.collector.collect.side_effect = partial
+                with patch(
+                    "utils.security_monitor.time.time", return_value=stamp
+                ) as clock:
+                    self.scan()
+                    register()
+                    current = self.data["network"][0]
+                    current["managed_socket"] = True
+                    if change == "peer":
+                        current["port"] += 1
+                    if change == "user":
+                        current["user"] = 0
+                    if change == "parent":
+                        self.data["processes"][1]["parent"] = 1
+                    if change == "missing":
+                        self.data["network"] = []
+                    if change == "unverified":
+                        current.pop("verified_socket")
+                    if change == "reused":
+                        current["key"] = "1000:3:40:TCP:789"
+                    clock.return_value += 40 if change == "late" else 2
+                    self.scan()
+                    [item] = self.monitor.history(
+                        rule="unexpected-listener", section="findings"
+                    )["items"]
+                    self.assertEqual(item["service"], "Unrecognized")
+                    self.assertEqual(item["status"], "open")
+                    if change == "same":
+                        self.assertEqual(item["registration_service"], "Example")
+                        self.assertEqual(item["registration_evidence"], "same_socket")
+                    else:
+                        self.assertNotIn("registration_service", item)
+
+    def test_evidence_totals_do_not_extrapolate_from_the_preview(self):
+        self.configure()
+        m = self.monitor
+        self.data["network"][0].update(rule="administrative-bind", severity="high")
+        self.scan()
+        with m.store.transaction() as db:
+            for i in range(65):
+                m.store.add(
+                    db,
+                    "findings",
+                    sample(str(i), severity="medium", rule="connection-burst"),
+                    int(time.time()),
+                    "open",
+                )
+        view = m.overview()
+        self.assertEqual(len(view["findings"]), 50)
+        self.assertTrue(
+            all(r["observation_state"] == "event" for r in view["findings"])
+        )
+        [current] = view["current_findings"]
+        self.assertEqual(current["rule"], "administrative-bind")
+        self.assertEqual(
+            view["evidence_counts"],
+            dict(
+                current=1,
+                historical=0,
+                event=65,
+                unknown=0,
+                total=66,
+                assessed=66,
+                truncated=False,
+            ),
+        )
+        m.action("acknowledge", "operator", current["id"])
+        self.assertEqual(m.overview()["current_findings"][0]["status"], "acknowledged")
+        self.data["network"] = []
+        self.scan()
+        view = m.overview()
+        self.assertEqual(view["current_findings"], [])
+        self.assertEqual(view["evidence_counts"]["historical"], 1)
+        with m.store.transaction() as db:
+            for i in range(1000):
+                m.store.add(
+                    db,
+                    "findings",
+                    sample(str(i), severity="medium", rule="other"),
+                    int(time.time()),
+                    "open",
+                )
+        counts = m.overview()["evidence_counts"]
+        self.assertEqual(counts["total"], 1066)
+        self.assertEqual(counts["assessed"], 1000)
+        self.assertEqual(counts["unknown"], 1000)
+        self.assertTrue(counts["truncated"])
+
     def test_registration_annotates_not_rewrites_or_clears_findings(self):
         self.configure(sensitivity="strict", notify="medium")
         m = self.monitor
@@ -1369,6 +1486,50 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(
             m.overview()["operational"], {"state": "unavailable", "items": []}
         )
+
+    def test_verified_wait_survives_unrelated_partial_coverage_and_a_late_wake(self):
+        self.configure(network_sec=2)
+        m = self.monitor
+        socket = sample(
+            "1:20:30:TCP:40",
+            pid=20,
+            start_ticks=30,
+            user=1000,
+            protocol="TCP",
+            local_address="127.0.0.1",
+            local_port=21000,
+            endpoint="192.0.2.10",
+            port=443,
+            state="CLOSE_WAIT",
+            verified_socket=True,
+        )
+
+        def scan(at, complete=True):
+            self.collector.collect.side_effect = lambda *_: {
+                "network": [socket],
+                "_complete": {"network": complete},
+            }
+            with patch("time.monotonic", return_value=at):
+                self.scan()
+                return m.overview()["operational"]
+
+        for t in range(0, 300, 2):
+            self.assertFalse(scan(t, t % 60 != 0)["items"])
+        # Miss the deadline by one second. Neither count the gap nor lose
+        # the previously credited duration of this exact socket.
+        self.assertFalse(scan(303)["items"])
+        for t in range(305, 605, 2):
+            self.assertFalse(scan(t, t % 60 != 5)["items"])
+        result = scan(605, False)
+        self.assertTrue(result["partial"])
+        self.assertFalse(result["churn_available"])
+        self.assertEqual(result["items"][0]["seconds"], 600)
+        self.assertEqual(scan(607)["items"][0]["seconds"], 602)
+        self.assertEqual(m.history(section="network", rule="socket-health")["total"], 1)
+        socket["state"] = "ESTABLISHED"
+        self.assertFalse(scan(609)["items"])
+        socket["state"] = "CLOSE_WAIT"
+        self.assertFalse(scan(611)["items"])
 
     def test_recovery_from_partial_network_is_not_a_burst_from_zero(self):
         self.configure(notify="medium")

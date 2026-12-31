@@ -100,6 +100,40 @@ class SocketConditions(unittest.TestCase):
             )
             self.assertNotIn("192.0.2.", repr(signals))
 
+    def test_wait_continues_with_positive_evidence_but_churn_needs_complete_samples(
+        self,
+    ):
+        stuck = row(10, state="CLOSE_WAIT")
+        stuck["verified_socket"] = True
+        current = None
+        for t in range(0, 602, 2):
+            current = sample(current, [stuck], t, complete=t % 120 != 0)
+        self.assertTrue(report(current)["partial"])
+        self.assertFalse(report(current)["churn_available"])
+        [signal] = report(current)["items"]
+        self.assertEqual(signal["seconds"], 600)
+        self.assertFalse(list(onsets(sample(current, [stuck], 602), current)))
+        for changed in (
+            [],
+            [row(10, state="CLOSE_WAIT")],
+            [dict(stuck, port=80)],
+            [dict(stuck, user=10)],
+        ):
+            with self.subTest(rows=changed):
+                incomplete = sample(current, changed, 602, complete=False)
+                self.assertFalse(incomplete.signals)
+                self.assertFalse(sample(incomplete, [stuck], 604).signals)
+
+    def test_late_poll_pauses_instead_of_counting_time_across_a_gap(self):
+        stuck = dict(row(10, state="CLOSE_WAIT"), verified_socket=True)
+        current = sample(None, [stuck], 1)
+        current = sample(current, [stuck], 600)
+        paused = sample(current, [stuck], 605, timely=False)
+        self.assertFalse(paused.signals)
+        [item] = report(sample(paused, [stuck], 607))["items"]
+        self.assertEqual(item["seconds"], 601)
+        self.assertFalse(sample(paused, [stuck], 900, timely=False).signals)
+
     def test_many_processes_keep_the_preview_and_history_bounded(self):
         rows = [row(10, pid=pid, state="CLOSE_WAIT") for pid in range(1, 33)]
         previous = sample(None, rows, 0)

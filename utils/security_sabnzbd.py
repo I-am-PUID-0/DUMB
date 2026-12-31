@@ -148,12 +148,24 @@ def _limits(config, app):
                 raise ValueError
         capacity, unresolved = _servers(raw)
         # Never reduce a finding based on settings replaceable by other users.
-        trusted = (
-            parent.st_uid in {0, uid}
-            and parent.st_ctime_ns == os.fstat(directory).st_ctime_ns
-            and not (info.st_mode | parent.st_mode) & 0o022
-        )
-    return capacity, unresolved, trusted
+        if (
+            parent.st_uid not in {0, uid}
+            or parent.st_ctime_ns != os.fstat(directory).st_ctime_ns
+        ):
+            refusal = "The settings directory changed or has an unexpected owner."
+        elif (info.st_mode | parent.st_mode) & 0o022:
+            writable = " and ".join(
+                name
+                for name, entry in (
+                    ("settings file", info),
+                    ("parent directory", parent),
+                )
+                if entry.st_mode & 0o022
+            )
+            refusal = f"Review group or other write permissions on the {writable}."
+        else:
+            refusal = None
+    return capacity, unresolved, refusal
 
 
 def explain(config, rows, public, complete):
@@ -184,7 +196,7 @@ def explain(config, rows, public, complete):
         r for r in rows if r.get("direction") == "listener" and r.get("port") == port
     ]
     if len(listeners) != 1:
-        raise ValueError
+        return False, "The managed SABnzbd listener is missing or ambiguous."
     listener = listeners[0]
     if (
         listener["state"] != "LISTEN"
@@ -205,16 +217,22 @@ def explain(config, rows, public, complete):
         )
     ):
         return False, "Not all public sockets match the managed SABnzbd outbound pool."
-    limits, unresolved, trusted = _limits(config, app)
+    try:
+        limits, unresolved, refusal = _limits(config, app)
+    except (OSError, ValueError, TypeError, LookupError):
+        return (
+            False,
+            "SABnzbd settings could not be verified. Check the managed configuration path, owner and enabled TLS servers.",
+        )
     total = sum(limits.values()) + sum(limit for _, _, limit in unresolved)
     context = f"SABnzbd: {len(public)} observed sockets; {total} configured TLS connections maximum."
     actual = Counter(
         (str(ipaddress.ip_address(r["endpoint"])), r["port"]) for r in public
     )
-    if not trusted:
-        context += " Settings permissions do not establish trust."
+    if refusal:
+        return False, f"{context} {refusal} No DNS lookup was made."
     if unresolved:
-        if trusted and config.get("_security_provider_dns") is True:
+        if config.get("_security_provider_dns") is True:
             answers = run_reader(config, {"names": [name for name, _, _ in unresolved]})
             pools = [(ip, port, limit, None) for (ip, port), limit in limits.items()]
             pools.extend(
@@ -227,9 +245,11 @@ def explain(config, rows, public, complete):
             for _, port, limit in unresolved
         ):
             context += " The count equals one server limit on this port."
-        return False, context + " Provider hostnames are not resolved by Security."
-    if not trusted:
-        return False, context
+        return (
+            False,
+            context
+            + " Provider hostnames were not checked. DNS requires opt-in and a fresh scheduled sample.",
+        )
     if any(count > limits.get(peer, 0) for peer, count in actual.items()):
         return False, context + " Destination or per-server limit mismatch."
     return (

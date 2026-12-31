@@ -27,20 +27,29 @@ def _process(owner):
     return fields
 
 
-def sample(previous, rows, stamp):
-    """Only consecutive, complete scheduled snapshots may be compared.
+def sample(previous, rows, stamp, *, complete=True, timely=True):
+    """Waits need positive socket evidence; turnover also needs evidence of absence.
 
-    A process generation owns a set of exact TCP sockets. Never treat a state
-    transition on one socket as a new connection, or a new process as churn.
+    A late poll cannot contribute its elapsed interval. Keep accumulated time
+    through brief scheduler jitter only, never through a missing socket.
     """
-    if previous and stamp <= previous.stamp:
+    if previous and (
+        stamp <= previous.stamp or (not timely and stamp - previous.stamp > WINDOW)
+    ):
         previous = None
+    turnover_prior = (
+        previous if complete and timely and previous and previous.recent else None
+    )
     sockets = defaultdict(set)
     waiting = {}
     stalled = defaultdict(list)
     changes, signals = {}, {}
     for row in rows:
         if row.get("protocol") not in {"TCP", "TCP6"}:
+            continue
+        if not complete and (
+            row.get("state") != "CLOSE_WAIT" or row.get("verified_socket") is not True
+        ):
             continue
         parts = row["key"].split(":")
         if (
@@ -75,10 +84,14 @@ def sample(previous, rows, stamp):
         sockets[owner].add(socket)
         if row.get("state") == "CLOSE_WAIT":
             key = owner, socket
-            since = previous.waiting.get(key, stamp) if previous else stamp
-            waiting[key] = since
-            if stamp - since >= CLOSE_WAIT_SECONDS:
-                stalled[owner].append(int(stamp - since))
+            elapsed = 0
+            if previous and key in previous.waiting:
+                elapsed = previous.waiting[key]
+                if timely:
+                    elapsed += stamp - previous.stamp
+            waiting[key] = elapsed
+            if elapsed >= CLOSE_WAIT_SECONDS:
+                stalled[owner].append(int(elapsed))
 
     for owner, durations in stalled.items():
         signals[owner, "close_wait"] = dict(
@@ -90,7 +103,7 @@ def sample(previous, rows, stamp):
         )
 
     for owner, current in sockets.items():
-        if not previous or owner not in previous.sockets:
+        if not turnover_prior or owner not in previous.sockets:
             continue
         old = previous.sockets[owner]
         # At most 30 scheduled intervals at the fastest supported cadence.
@@ -110,16 +123,21 @@ def sample(previous, rows, stamp):
             )
     # The configured interval alone cannot establish actual coverage: backoff
     # or a slow poll can make three intervals within a minute impossible.
-    recent = (*previous.recent[-3:], stamp) if previous else (stamp,)
+    recent = (*turnover_prior.recent[-3:], stamp) if turnover_prior else (stamp,)
+    if not complete:
+        recent = ()
     return Sample(stamp, dict(sockets), waiting, changes, signals, recent)
 
 
 def report(current):
-    if current is None:
+    if current is None or (not current.recent and not current.signals):
         return {"state": "unavailable", "items": []}
     items = sorted(current.signals.values(), key=lambda item: -item["count"])
     return {
-        "state": "monitoring" if len(current.recent) > 1 else "warming_up",
+        "state": (
+            "monitoring" if current.signals or len(current.recent) > 1 else "warming_up"
+        ),
+        "partial": not current.recent,
         "churn_available": len(current.recent) == 4
         and current.stamp - current.recent[0] <= WINDOW,
         "items": items[:MAX_ITEMS],

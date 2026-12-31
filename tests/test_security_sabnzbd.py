@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -165,6 +166,31 @@ class SABnzbdBursts(unittest.TestCase):
             self.actual.chmod(0o777)
             self.assertIn("permissions", self.warning()["context"])
             check.assert_not_called()
+
+    def test_rejected_settings_or_lookup_explain_why_verification_stopped(self):
+        self.write(server(host="news.invalid"))
+        self.config["_security_provider_dns"] = True
+        with (
+            patch("utils.security_pool.os.getgroups", return_value=[]),
+            patch("utils.security_pool.subprocess.run") as invoke,
+        ):
+            self.assertIn("consent", self.warning()["context"])
+            invoke.assert_not_called()
+            self.config["_dns_permitted"] = lambda: True
+            invoke.side_effect = subprocess.TimeoutExpired(["ignored-field"], 1)
+            self.assertIn("timed out", self.warning()["context"])
+            invoke.assert_called_once()
+            self.actual.chmod(0o777)
+            self.assertIn("parent directory", self.warning()["context"])
+            self.actual.chmod(0o700)
+            self.ini.chmod(0o660)
+            self.assertIn("settings file", self.warning()["context"])
+            self.assertNotIn("parent directory", self.warning()["context"])
+            invoke.assert_called_once()
+        self.actual.chmod(0o700)
+        self.write(server(tls=0))
+        self.assertIn("settings", self.warning()["context"])
+        self.assertIn("listener", self.warning(sample()[1:])["context"])
 
     def test_preserves_detection_without_complete_ownership_evidence(self):
         self.warning(complete=False)

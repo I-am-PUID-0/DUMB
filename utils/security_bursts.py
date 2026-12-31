@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 
 from utils import security_sabnzbd
-from utils.security_pool import compare_answers, run_reader
+from utils.security_pool import compare_answers, failure_context, run_reader
 
 
 def _pool(config, owner):
@@ -54,7 +54,7 @@ def _explain(config, rows, public, complete):
         r for r in rows if r.get("direction") == "listener" and r.get("port") == port
     ]
     if len(listeners) != 1:
-        raise ValueError
+        return False, "The managed InfiniDysk listener is missing or ambiguous."
     listener = listeners[0]
     if (
         not listener.get("infinidysk_native")
@@ -63,7 +63,7 @@ def _explain(config, rows, public, complete):
         or listener["protocol"] != "TCP"
         or listener["endpoint"] not in {"0.0.0.0", "127.0.0.1"}
     ):
-        raise ValueError
+        raise PermissionError
     if not complete:
         return False, "Incomplete socket sample; InfiniDysk pool not verified."
     pools = _pool(config, listener)
@@ -85,7 +85,7 @@ def _explain(config, rows, public, complete):
         return (
             False,
             context
-            + " Provider hostnames are not resolved by Security; verify destinations.",
+            + " Provider hostnames were not checked. DNS requires opt-in and a fresh scheduled sample.",
         )
     if not expected or actual != expected:
         return False, context + " Destination or connection counts do not match."
@@ -135,14 +135,12 @@ def burst_events(config, previous, rows, complete):
                 OSError,
                 ValueError,
                 TypeError,
-                KeyError,
-                IndexError,
+                LookupError,
+                AttributeError,
+                OverflowError,
                 subprocess.SubprocessError,
-            ):
-                matched, context = (
-                    False,
-                    f"{provider} provider evidence unavailable; verify destinations.",
-                )
+            ) as error:
+                matched, context = False, f"{provider}: {failure_context(error)}"
             event["context"] = context
             if matched:
                 event.update(

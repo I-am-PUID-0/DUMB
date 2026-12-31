@@ -128,7 +128,7 @@ def _registered(row, processes, managed, names, stamp, now):
     return False
 
 
-def _annotate(db, key, candidate, row, now):
+def _annotate(db, key, candidate, row, now, *, same_socket=False):
     # Only revisit the last exact finding from the captured sample. Do not
     # change original subjects, times, review state, counts or notifications.
     record = db.execute(
@@ -147,6 +147,8 @@ def _annotate(db, key, candidate, row, now):
         return
     label = row["service"]
     message = f"Later matched to {label} after service registration. Original observation retained; this does not establish safety."
+    if same_socket:
+        payload["registration_evidence"] = "same_socket"
     payload.update(
         registration_service=label,
         registration_ownership=row["ownership"],
@@ -242,3 +244,115 @@ def reconcile(db, pending, result, complete, config, managed, now, clock):
                         now,
                     )
     return waiting
+
+
+def _socket(row, process):
+    """Positive identity for one TCP descriptor; never a guess from a port."""
+    if not row or not process or row.get("verified_socket") is not True:
+        return None
+    key = row["key"]
+    proto = row.get("protocol")
+    inode = key.rpartition(":")[2]
+    if (
+        proto not in ("TCP", "TCP6")
+        or not inode.isdecimal()
+        or int(inode) <= 0
+        or key != f"{process['key']}:{proto}:{inode}"
+        or "guest_process" in row
+        or any(
+            row.get(k) != process.get(k)
+            for k in ("service", "pid", "start_ticks", "user")
+        )
+        or any(
+            type(row.get(k)) is not int or not 1 <= row[k] <= 65535
+            for k in ("port", "local_port")
+        )
+        or not row.get("local_address")
+        or not row.get("endpoint")
+    ):
+        return None
+    return (key, row["local_address"], row["local_port"], row["endpoint"], row["port"])
+
+
+def match_socket(db, previous, samples, result, complete, config, managed, now, clock):
+    """A partial inventory can still prove the same exact socket at registration.
+
+    Unlike full-sample reconciliation, never carry a candidate over a missing
+    observation. Require consecutive co-sampled process and network evidence.
+    """
+    network, processes = samples.get("network"), samples.get("processes")
+    if not network or not processes or network[0] != processes[0]:
+        return
+    stamp = network[0]
+    if not 0 < now - stamp <= 12 or clock >= min(network[1], processes[1]):
+        return
+    if (
+        network[2]
+        and processes[2]
+        and complete.get("network")
+        and complete.get("processes")
+    ):
+        return  # handled by the normal registration lease
+    identity = config.get("puid"), config.get("pgid")
+    if any(type(n) is not int or n <= 0 for n in identity):
+        return
+    old_rows = previous.get("network", ())
+    if not any(
+        r.get("service") == "Unrecognized" and r.get("verified_socket")
+        for r in old_rows
+    ):
+        return
+    indexes = []
+    for batch in (previous, result):
+        for section, field in (("network", "key"), ("processes", "pid")):
+            rows = batch.get(section, ())
+            idx = {r.get(field): r for r in rows}
+            if not idx or len(idx) != len(rows):
+                return
+            indexes.append(idx)
+    before, old_processes, after, new_processes = indexes
+    names = Counter(
+        name
+        for name, (_, settings) in services(config)
+        if settings.get("enabled") is True
+    )
+    checked = 0
+    for k, old in before.items():
+        if old.get("service") != "Unrecognized" or old.get("rule") not in {
+            "unexpected-listener",
+            "unknown-public-peer",
+        }:
+            continue
+        pid = old.get("pid")
+        proc, current = old_processes.get(pid), new_processes.get(pid)
+        new = after.get(k)
+        socket = _socket(old, proc)
+        if (
+            not socket
+            or socket != _socket(new, current)
+            or new.get("managed_socket") is not True
+            or proc.get("ownership") != "unrecognized"
+            or proc.get("rule") != "unknown-process"
+            or current.get("ownership") != "managed"
+            or type(proc.get("started")) not in (int, float)
+            or not -1 <= stamp - proc["started"] <= _LAUNCH_AGE
+        ):
+            continue
+        chain = _lineage(proc, old_processes, identity)
+        if not chain or chain != _lineage(current, new_processes, identity):
+            continue
+        if not _registered(current, new_processes, managed, names, stamp, now):
+            continue
+        key = finding_key(old)
+        record = db.execute(
+            "SELECT id FROM records WHERE section='findings' AND key=? AND last_seen=? ORDER BY id DESC LIMIT 1",
+            (key, stamp),
+        ).fetchone()
+        if record:
+            match = _Pending(
+                pid, chain, stamp, clock, "network", record["id"], k, stamp
+            )
+            _annotate(db, key, match, current, now, same_socket=True)
+        checked += 1
+        if checked >= _LIMIT:
+            break
