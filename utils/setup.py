@@ -1853,7 +1853,13 @@ def setup_release_version(
         from utils.node_program_runtime import install_node_program
 
         try:
-            install_node_program(key, config, force=True, downloader=downloader)
+            install_node_program(
+                key,
+                config,
+                force=True,
+                downloader=downloader,
+                resolved_release=resolved_release,
+            )
             return True, None
         except (RuntimeError, OSError, ValueError) as error:
             return False, str(error)

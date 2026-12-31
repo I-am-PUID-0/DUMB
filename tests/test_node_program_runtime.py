@@ -474,6 +474,35 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(["a" * 40, "b" * 40], self.downloads)
 
+    def test_non_semver_checked_tag_does_not_float_at_install(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.client.get_latest_release.side_effect = AssertionError(
+            "second channel lookup"
+        )
+        with major_update_scope(process_name=self.config["process_name"]):
+            check_major_update("v0.49", "v0.50")
+            result = self.install(force=True, resolved_release="v0.50")
+            self.assertEqual("v0.50", result["identity"]["release_tag"])
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            self.assertEqual("latest", self.config["release_version"])
+            self.assertEqual(
+                installer.node_program_selector(self.service, self.config),
+                self.state.read(self.service, self.program)["selector"],
+            )
+        self.client.get_latest_release.assert_not_called()
+        self.client.get_ref_commit_sha.assert_called_once_with(
+            self.config["repo_owner"], self.config["repo_name"], "v0.50"
+        )
+
+    def test_bound_node_tag_cannot_replace_a_reviewed_major(self):
+        self._prepare_reviewed_upgrade(True)
+        with major_update_scope("v2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            with self.assertRaisesRegex(installer.NodeProgramError, "changed"):
+                self.install(force=True, resolved_release="v2.0.1")
+            self.client.get_ref_commit_sha.assert_not_called()
+
     def test_reviewed_node_latest_survives_followup_setup_and_cold_start(self):
         self._verify_reviewed_upgrade(True)
 
@@ -979,6 +1008,20 @@ class NodeProgramSetupRoutingTests(unittest.TestCase):
                             function(object(), config, "Fixture", key), (True, None)
                         )
                         self.assertTrue(install.call_args.kwargs["force"])
+                with patch.object(installer, "install_node_program") as install:
+                    release = self.function(
+                        "setup_release_version", {"downloader": client}
+                    )
+                    self.assertEqual(
+                        release(
+                            object(), config, "Fixture", key, resolved_release="v0.50"
+                        ),
+                        (True, None),
+                    )
+                    self.assertIs(install.call_args.args[1], config)
+                    self.assertEqual(
+                        "v0.50", install.call_args.kwargs["resolved_release"]
+                    )
 
 
 if __name__ == "__main__":

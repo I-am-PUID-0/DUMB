@@ -1140,6 +1140,7 @@ def install_node_program(
     config,
     *,
     force=False,
+    resolved_release=None,
     before_activate=None,
     downloader=None,
     install_state=None,
@@ -1156,14 +1157,29 @@ def install_node_program(
             install_state,
             cache,
             compatibility,
+            resolved_release=resolved_release,
         )
 
 
 def _install(
-    service, config, force, before_activate, downloader, state, cache, compatibility
+    service,
+    config,
+    force,
+    before_activate,
+    downloader,
+    state,
+    cache,
+    compatibility,
+    *,
+    resolved_release=None,
 ):
     requested_selector = selector = node_program_selector(service, config)
-    checked = reviewed_release(config.get("process_name") or service)
+    reviewed = reviewed_release(config.get("process_name") or service)
+    if reviewed and resolved_release and reviewed != resolved_release:
+        raise NodeProgramError("The checked Node release changed after review.")
+    # Tag binding is independent of SemVer classification. A short tag such
+    # as v0.50 also needs to survive a moving channel changing after a check.
+    checked = reviewed or resolved_release
     if checked:
         _, _, kind, ref = _selection_parts(requested_selector)
         if kind != "release" or ref not in {"latest", checked}:
