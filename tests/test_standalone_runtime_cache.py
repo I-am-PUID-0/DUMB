@@ -588,6 +588,79 @@ class StandaloneRuntimeCacheTests(unittest.TestCase):
                 artifact = self.cache.artifacts / service / first["cache_key"] / "files"
                 self.assertEqual([service], [path.name for path in artifact.iterdir()])
 
+    def test_bound_native_release_reuses_live_channel_on_followup_setup(self):
+        for service in ("decypharr", "zurg"):
+            with self.subTest(service=service):
+                config = {"release_version_enabled": True, "release_version": "latest"}
+                self.client.get_latest_release.side_effect = AssertionError(
+                    "tag must not move"
+                )
+                binary, saved = self.named(
+                    service, config=config, force=True, resolved_release=self.version
+                )
+                self.assertEqual(json.loads(saved["selector"])["release"], "latest")
+                _, reused = self.named(service, config=config)
+                self.assertEqual(reused["runtime_cache_status"], "reused")
+                self.assertEqual(saved["identity"], reused["identity"])
+                self.assertEqual(
+                    binary.read_bytes(), f"qualified:{service}:{self.version}".encode()
+                )
+
+    def test_bound_release_keeps_activation_guard_on_the_live_config(self):
+        for service in ("decypharr", "zurg", "altmount", "cloudflared", "authelia"):
+            for field, value in (
+                ("release_version", "v1.4.0"),
+                ("config_dir", str(self.root / "later")),
+            ):
+                with self.subTest(service=service, field=field):
+                    root = self.root / ("guard-" + service + "-" + field)
+                    root.mkdir()
+                    config = dict(
+                        process_name="Example",
+                        config_dir=str(root),
+                        install_dir=str(root),
+                        release_version_enabled=True,
+                        release_version="latest",
+                    )
+
+                    def change(*args, **kwargs):
+                        self.probe(*args, **kwargs)
+                        config[field] = value
+
+                    with (
+                        patch(
+                            "utils.prebuilt_runtime.runtime_install_state",
+                            return_value=self.state,
+                        ),
+                        patch(
+                            "utils.prebuilt_runtime.InstallCache",
+                            return_value=self.cache,
+                        ),
+                        patch(
+                            "utils.prebuilt_runtime.install_cache_root",
+                            return_value=self.cache.root,
+                        ),
+                        patch.object(
+                            standalone_runtime,
+                            "probe_native_version",
+                            side_effect=change,
+                        ),
+                        patch.object(setup, "additional_setup") as after,
+                    ):
+                        success, error = setup.setup_release_version(
+                            Mock(),
+                            config,
+                            "Example",
+                            service,
+                            resolved_release=self.version,
+                        )
+                    self.assertFalse(success, error)
+                    self.assertIn("changed during preparation", error)
+                    self.assertEqual(config[field], value)
+                    self.assertFalse((root / service).exists())
+                    self.assertIsNone(self.state.read(service, root / service))
+                    after.assert_not_called()
+
     def test_unpin_advisory_uses_actual_provider_instance_and_restores_offline(self):
         config = {"process_name": "Zurg Family"}
         binary, old = self.named("zurg", config=config, selector=self.version)

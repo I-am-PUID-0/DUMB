@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from utils.major_updates import (
     check_major_update,
+    hold_automatic_major,
     retain_installed_major,
     reviewed_release,
 )
@@ -1232,17 +1233,29 @@ def _install(
             try:
                 resolved = _resolve(service, client, selector)
             except (_ReleaseUnavailable, ConnectionError, TimeoutError):
-                # An unavailable channel cannot authorize switching repositories.
-                if (
-                    _selection_parts(receipt["selector"])[:2]
-                    != _selection_parts(selector)[:2]
-                ):
-                    raise
-            if resolved is None or retain_installed_major(
-                config.get("process_name") or service,
-                receipt["identity"]["version"],
-                resolved[0]["version"],
+                resolved = None
+            process_name = config.get("process_name") or service
+            current = receipt["identity"]["version"]
+            if resolved is None or hold_automatic_major(
+                process_name, current, resolved[0]["version"]
             ):
+                # Both offline recovery and online holds are release-to-release
+                # only. Never present a switch to a fork as a version update.
+                if (
+                    _selection_parts(receipt["selector"])[:3]
+                    != _selection_parts(selector)[:3]
+                ):
+                    raise NodeProgramError(
+                        "Cannot retain the existing Node program: the repository or source kind changed. Select an exact release or restore the previous source."
+                    )
+                if node_program_selector(service, config) != requested_selector:
+                    raise NodeProgramError(
+                        "Node source changed during release discovery."
+                    )
+                if resolved is not None:
+                    retain_installed_major(
+                        process_name, current, resolved[0]["version"]
+                    )
                 # Reuse or reconstruct the accepted source under its original
                 # authority. The guards still watch the live moving selection.
                 selector = receipt["selector"]

@@ -412,17 +412,22 @@ def download_altmount_binary(
     target_bin: str,
     *,
     force=False,
+    resolved_release=None,
     install_state=None,
     cache=None,
     compatibility=None,
 ) -> tuple[bool, str | None]:
-    requested = versions.normalize_release_version(config.get("pinned_version"))
+    requested = versions.normalize_release_version(
+        resolved_release or config.get("pinned_version")
+    )
     owner, repository = config.get("repo_owner", "javi11"), config.get(
         "repo_name", "altmount"
     )
     architecture = downloader.get_architecture()
     captured = (
-        requested,
+        versions.normalize_release_version(config.get("pinned_version")),
+        config.get("release_version_enabled"),
+        config.get("release_version"),
         owner,
         repository,
         os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
@@ -436,6 +441,8 @@ def download_altmount_binary(
     def guard():
         current = (
             versions.normalize_release_version(config.get("pinned_version")),
+            config.get("release_version_enabled"),
+            config.get("release_version"),
             config.get("repo_owner", "javi11"),
             config.get("repo_name", "altmount"),
             os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),

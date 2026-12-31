@@ -1,6 +1,7 @@
 """Active native updates remain separate from pinned migration qualification."""
 
 from contextlib import contextmanager
+import gzip
 import hashlib
 import importlib
 import io
@@ -78,7 +79,12 @@ class NativeReleaseTests(unittest.TestCase):
             "version.txt": (version or self.tag).encode(),
             "commit.txt": (commit or self.commit).encode(),
         }
-        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        # Metadata and the download may be constructed on different clock
+        # ticks. The same release must always have the same archive digest.
+        with (
+            gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as compressed,
+            tarfile.open(fileobj=compressed, mode="w") as archive,
+        ):
             for name, data in files.items():
                 member = tarfile.TarInfo(f"{prefix}/{name}")
                 member.size = len(data)

@@ -547,7 +547,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
             self.install()
         self.config["repo_name"] = "other"
         self.client.get_latest_release.side_effect = lambda *_: (None, "offline")
-        with self.assertRaisesRegex(installer.NodeProgramError, "offline"):
+        with self.assertRaisesRegex(installer.NodeProgramError, "repository"):
             self.install()
         self.config["repo_name"] = "phalanx_db_hyperswarm"
 
@@ -559,6 +559,49 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(installer.NodeProgramError, "changed during"):
             self.install()
         self.assertEqual(["a" * 40], self.downloads)
+
+    def _assert_cross_source_unpin_refused(self, previous, requested):
+        self.add_data_alias()
+        self.config.update(previous)
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config.update(
+            release_version_enabled=True,
+            release_version="latest",
+            branch_enabled=False,
+            commit_sha="",
+        )
+        self.config.update(requested)
+        self.head = "b" * 40
+        self.client.get_latest_release.side_effect = None
+        for discovery in (("v3.0.0", None), (None, "offline")):
+            with (
+                self.subTest(discovery=discovery),
+                patch("utils.dependencies.get_api_state") as api,
+            ):
+                self.client.get_latest_release.return_value = discovery
+                with self.assertRaisesRegex(
+                    installer.NodeProgramError, "repository or source kind"
+                ):
+                    self.install()
+                api.return_value.set_update_status.assert_not_called()
+                self.assertEqual(saved, self.state.read(self.service, self.program))
+                self.assertEqual("a" * 40, (self.program / "source-id").read_text())
+                self.assertEqual(["a" * 40], self.downloads)
+
+    def test_major_hold_cannot_retain_a_different_node_repository(self):
+        self._assert_cross_source_unpin_refused(
+            {"release_version_enabled": True, "release_version": "v2.0.0"},
+            {"repo_owner": "other"},
+        )
+
+    def test_major_hold_cannot_retain_a_node_branch_as_a_release(self):
+        self._assert_cross_source_unpin_refused(
+            {"branch_enabled": True, "branch": "main"}, {}
+        )
+
+    def test_major_hold_cannot_retain_a_node_commit_as_a_release(self):
+        self._assert_cross_source_unpin_refused({"commit_sha": self.head}, {})
 
     def test_cache_manifest_forgery_cannot_execute_modified_bytes(self):
         self.add_data_alias()

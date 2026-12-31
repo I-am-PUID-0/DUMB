@@ -30,6 +30,11 @@ def _major(value):
     return major
 
 
+def is_semver_release(value):
+    """Can this installed marker identify a release for major-version review?"""
+    return _major(value) is not None
+
+
 def major_update_version(current, candidate):
     before, after = _major(current), _major(candidate)
     if before is not None and after is not None and after > before:

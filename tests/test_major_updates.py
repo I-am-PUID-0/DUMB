@@ -18,6 +18,7 @@ from utils.major_updates import (
     major_update_scope,
     major_update_status,
     major_update_version,
+    reviewed_release,
 )
 
 
@@ -225,8 +226,9 @@ class MajorUpdateTests(unittest.TestCase):
         self.config.update(release_version_enabled=True)
         original = dict(self.config)
 
-        def inspect_download(handler, selection, name, key):
-            self.assertEqual(selection["release_version"], "v2.0.0")
+        def inspect_download(handler, selection, name, key, *, resolved_release):
+            self.assertIs(selection, self.config)
+            self.assertEqual(resolved_release, "v2.0.0")
             self.assertEqual(self.config, original)
             return True, None
 
@@ -310,17 +312,54 @@ class MajorUpdateTests(unittest.TestCase):
             setup._setup_project_inner(
                 self.updater.process_handler, "Example", True, False
             )
-            self.assertEqual(install.call_args.args[1]["release_version"], "v1.10.0")
+            self.assertIs(install.call_args.args[1], self.config)
+            self.assertEqual(install.call_args.kwargs["resolved_release"], "v1.10.0")
             self.assertEqual(self.config["release_version"], "latest")
+
+    def test_moving_setup_compares_the_release_not_a_saved_branch_marker(self):
+        for key in ("decypharr", "maintainerr", "neutarr"):
+            config = {
+                **self.config,
+                "branch_enabled": True,
+                "release_version_enabled": True,
+            }
+            self.manager.find_key_for_process.return_value = (key, None)
+            self.manager.get_instance.return_value = config
+
+            def compare(*args, source_config=None, **kwargs):
+                self.assertIsNotNone(source_config)
+                self.assertFalse(source_config["branch_enabled"])
+                return True, {"current_version": "1.0.0", "latest_version": "v1.1.0"}
+
+            self.versions.compare_versions.side_effect = compare
+            with (
+                self.subTest(key=key),
+                patch.object(setup, "CONFIG_MANAGER", self.manager),
+                patch.object(setup, "versions", self.versions),
+                patch.object(
+                    setup,
+                    "setup_release_version",
+                    return_value=(False, "stop after selection"),
+                ) as install,
+            ):
+                result = setup._setup_project_inner(
+                    self.updater.process_handler, "Example", True, False
+                )
+                self.assertEqual(result, (False, "stop after selection"))
+                self.assertEqual(install.call_args.kwargs["resolved_release"], "v1.1.0")
+                self.assertIs(install.call_args.args[1], config)
+                self.assertTrue(config["branch_enabled"])
+                self.assertEqual(config["release_version"], "latest")
 
     def test_node_install_receives_live_selection_and_reviewed_release(self):
         self.manager.find_key_for_process.return_value = ("riven_frontend", None)
         self.config.update(release_version_enabled=True)
 
-        def inspect(handler, selection, name, key):
+        def inspect(handler, selection, name, key, *, resolved_release):
             self.assertIs(selection, self.config)
+            self.assertEqual(resolved_release, "v2.0.0")
             self.assertEqual(selection["release_version"], "latest")
-            self.assertEqual(auto_update.reviewed_release(name), "v2.0.0")
+            self.assertEqual(reviewed_release(name), "v2.0.0")
             return True, None
 
         self.install.side_effect = inspect

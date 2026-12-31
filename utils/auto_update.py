@@ -4,7 +4,6 @@ from utils.major_updates import (
     major_update_held,
     major_update_scope,
     major_update_status,
-    reviewed_release,
 )
 from utils.lifecycle_guard import StopRefused
 from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
@@ -6496,22 +6495,15 @@ class Update:
             )
             release_version = f"{update_info.get('latest_version')}"
 
-            # Bind the reviewed release without converting a saved moving
-            # channel into a pin. Frontend staging changes config_dir before
-            # invoking this callback, so copy the selection at invocation time.
+            # Bind the checked tag separately. Native installers must observe
+            # the live source and path through their final activation guard.
             def install_release():
-                if key in {
-                    "phalanx_db",
-                    "riven_frontend",
-                    "riven_backend",
-                } and reviewed_release(process_name):
-                    # Node binds the reviewed tag itself and must observe any
-                    # concurrent changes to the real source or storage paths.
-                    selected = config
-                else:
-                    selected = {**config, "release_version": release_version}
                 return setup_release_version(
-                    self.process_handler, selected, process_name, key
+                    self.process_handler,
+                    config,
+                    process_name,
+                    key,
+                    resolved_release=release_version,
                 )
 
             if key in {"dumb_frontend", "traefik_proxy_admin"}:

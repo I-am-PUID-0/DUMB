@@ -18,7 +18,11 @@ import subprocess
 import sys
 import tempfile
 
-from utils.major_updates import check_major_update, retain_installed_major
+from utils.major_updates import (
+    check_major_update,
+    hold_automatic_major,
+    retain_installed_major,
+)
 from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
@@ -72,6 +76,14 @@ class _ReleaseUnavailable(ImageRuntimeOverrideError):
     """A moving release could not be looked up, not a failed local trust check."""
 
 
+def _canonical_repository(service, repository):
+    if service == "dumb_frontend":
+        return canonical_frontend_repository(repository)
+    if service == "cli_debrid" and repository.casefold() == "godver3/cli_debrid":
+        return "godver3/clyde"
+    return repository
+
+
 def _selector(service, config):
     owner = str(
         config.get("repo_owner")
@@ -87,17 +99,14 @@ def _selector(service, config):
             service
         ]
     )
-    if owner.lower() == "godver3" and repository.lower() == "cli_debrid":
-        repository = "clyde"
     if any(
         not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", item)
         for item in (owner, repository)
     ):
         raise ImageRuntimeOverrideError("Invalid image-runtime repository selection.")
-    if service == "dumb_frontend":
-        owner, repository = canonical_frontend_repository(
-            f"{owner}/{repository}"
-        ).split("/", 1)
+    owner, repository = _canonical_repository(service, f"{owner}/{repository}").split(
+        "/", 1
+    )
     commit = str(config.get("commit_sha") or "").strip().lower()
     if commit:
         if not _SHA.fullmatch(commit):
@@ -199,7 +208,7 @@ def _baked_satisfies(selector, origin):
     selected, baked = json.loads(selector), origin["identity"]
     if (
         f"{selected['owner']}/{selected['repository']}".casefold()
-        != canonical_frontend_repository(baked["repository"]).casefold()
+        != _canonical_repository(baked["service_key"], baked["repository"]).casefold()
     ):
         return False
     kind, ref = selected["kind"], selected["ref"]
@@ -1009,23 +1018,31 @@ def ensure_image_runtime_override(
             try:
                 resolved = _resolve(client, service, selector, origin)
             except (_ReleaseUnavailable, ConnectionError, TimeoutError):
-                # Offline unpinning may retain the same repository's program.
-                # Do not adopt an unrelated fork or suppress local integrity errors.
-                if use_baked:
-                    previous = origin["identity"]["repository"]
-                else:
-                    approved = receipt["identity"]
-                    previous = f"{approved.get('repo_owner', '')}/{approved.get('repo_name', '')}"
-                requested = f"{source['owner']}/{source['repository']}"
-                if (
-                    canonical_frontend_repository(previous).casefold()
-                    != requested.casefold()
-                ):
-                    raise
-            if resolved is None or retain_installed_major(
-                config.get("process_name") or service, current, resolved["version"]
+                resolved = None
+            process_name = config.get("process_name") or service
+            if resolved is None or hold_automatic_major(
+                process_name, current, resolved["version"]
             ):
                 guard()
+                # A release hold cannot silently keep a fork, branch or commit.
+                # Check the actual retained authority before publishing a notice.
+                approved = origin["identity"] if use_baked else receipt["identity"]
+                previous = (
+                    approved["repository"]
+                    if use_baked
+                    else f"{approved.get('repo_owner', '')}/{approved.get('repo_name', '')}"
+                )
+                requested = f"{source['owner']}/{source['repository']}"
+                if (
+                    approved.get("source_kind") != "release"
+                    or _canonical_repository(service, previous).casefold()
+                    != requested.casefold()
+                ):
+                    raise ImageRuntimeOverrideError(
+                        "Cannot retain the existing image program: the repository or source kind changed. Select an exact release or restore the previous source."
+                    )
+                if resolved is not None:
+                    retain_installed_major(process_name, current, resolved["version"])
                 if use_baked:
                     if (
                         not runtime.exists()

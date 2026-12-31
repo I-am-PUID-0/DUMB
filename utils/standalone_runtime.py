@@ -118,7 +118,8 @@ def read_native_marker(
     )
 
 
-def read_native_version_marker(marker):
+def read_program_version_marker(marker):
+    """Read bounded marker text, including legacy non-release markers, without following links."""
     try:
         descriptor = os.open(
             marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
@@ -147,8 +148,16 @@ def read_native_version_marker(marker):
                 after.st_size,
             ):
                 return None
-        return _version(raw.decode("utf-8").strip())
-    except (OSError, UnicodeError, StandaloneRuntimeError):
+        return raw.decode("utf-8").strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def read_native_version_marker(marker):
+    raw = read_program_version_marker(marker)
+    try:
+        return _version(raw) if raw is not None else None
+    except StandaloneRuntimeError:
         return None
 
 
@@ -468,6 +477,7 @@ def install_named_native_release(
     config,
     *,
     selector=None,
+    resolved_release=None,
     force=False,
     downloader=None,
     install_state=None,
@@ -503,31 +513,36 @@ def install_named_native_release(
         sort_keys=True,
         separators=(",", ":"),
     )
-    captured = (
-        config.get("repo_owner"),
-        config.get("repo_name"),
-        config.get("release_version_enabled"),
-        config.get("release_version"),
-        os.path.realpath(config["config_dir"]),
-    )
-    published = {}
 
-    def guard():
-        current = (
+    def selection():
+        return (
             config.get("repo_owner"),
             config.get("repo_name"),
             config.get("release_version_enabled"),
             config.get("release_version"),
+            config.get("pinned_version"),
+            config.get("branch_enabled"),
+            config.get("branch"),
+            config.get("commit_sha"),
             os.path.realpath(config["config_dir"]),
         )
-        if current != captured:
+
+    captured = selection()
+    published = {}
+
+    def guard():
+        if selection() != captured:
             raise StandaloneRuntimeError(
                 "The native release selection or configuration path changed during preparation."
             )
 
     def resolve():
-        tag = selected
-        if tag == "latest" or service == "zurg" and "nightly" in tag.lower():
+        # The receipt describes the operator's channel. The tag is bound
+        # by the check, even if a nightly tag includes the word nightly.
+        tag = resolved_release or selected
+        if not resolved_release and (
+            tag == "latest" or service == "zurg" and "nightly" in tag.lower()
+        ):
             tag, error = client.get_latest_release(
                 owner,
                 repository,
@@ -541,6 +556,10 @@ def install_named_native_release(
         if error or not release:
             raise NativeReleaseUnavailable(
                 error or "The native release metadata is unavailable."
+            )
+        if resolved_release and release.get("tag_name") != resolved_release:
+            raise StandaloneRuntimeError(
+                "The native release changed after the update check."
             )
         arch = (
             architecture.replace("-", "_")
