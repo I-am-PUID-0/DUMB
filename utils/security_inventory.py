@@ -749,11 +749,12 @@ class Inventory:
         """Verify the live launch and image, not a service label or port alone."""
         owners = {}
         children = {}
-        candidates = {record[0] for record in sockets}
+        socket_pids = {record[0] for record in sockets}
         listener_pids = {record[0] for record in sockets if record[3] == "0A"}
         # A child may be alive before its first connection. Verify its actual
         # executable and parent, but never infer that it used a particular port.
-        candidates.update(
+        # If this optional child exits, no observed socket loses its owner.
+        candidates = socket_pids.union(
             pid
             for pid, item in self.rows.items()
             if item.get("ownership") == "child"
@@ -832,7 +833,8 @@ class Inventory:
                     or row.get("image_id")
                     != hashlib.sha256(os.fsencode(image)).hexdigest()[:16]
                 ):
-                    self.partial.add("listener identity changed during sample")
+                    if pid in socket_pids:
+                        self.partial.add("listener identity changed during sample")
                     continue
                 if image not in expected and not (
                     kind == "traefik"
@@ -842,7 +844,8 @@ class Inventory:
                 ):
                     continue
             except _ERRORS:
-                self.partial.add("listener image unavailable")
+                if pid in socket_pids:
+                    self.partial.add("listener image unavailable")
                 continue
             if row["ownership"] == "managed":
                 owners[pid] = kind

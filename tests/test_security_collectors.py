@@ -897,6 +897,23 @@ class Processes(unittest.TestCase):
         [other] = self.native().network()
         self.assertNotEqual(other.get("listener_context"), "probe_active")
 
+    def test_socketless_child_exit_drops_only_the_optional_listener_note(self):
+        child = self.mount_probe()
+        (child / "fd/101").unlink()
+        source = self.native()
+        (child / "exe").unlink()
+        [listener] = source.network()
+        self.assertTrue(source.complete)
+        self.assertEqual(listener["listener_context"], "unpaired")
+        self.assertEqual(listener["rule"], "unexpected-listener")
+        self.assertNotIn("ffprobe_match", listener)
+        (child / "exe").symlink_to("/usr/bin/ffprobe")
+        source = self.native()
+        (child / "stat").write_text("4 (changed) S 3 " + "0 " * 17 + "99999")
+        [listener] = source.network()
+        self.assertTrue(source.complete)
+        self.assertEqual(listener["listener_context"], "unpaired")
+
     def test_socket_proof_does_not_expire_just_because_process_ages(self):
         self.process(3, 2, "Sonarr", service="TV")
         self.endpoint(3, 10)
