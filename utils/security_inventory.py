@@ -749,7 +749,18 @@ class Inventory:
         """Verify the live launch and image, not a service label or port alone."""
         owners = {}
         children = {}
-        for pid in {record[0] for record in sockets}:
+        candidates = {record[0] for record in sockets}
+        listener_pids = {record[0] for record in sockets if record[3] == "0A"}
+        # A child may be alive before its first connection. Verify its actual
+        # executable and parent, but never infer that it used a particular port.
+        candidates.update(
+            pid
+            for pid, item in self.rows.items()
+            if item.get("ownership") == "child"
+            and item.get("executable") == "ffprobe"
+            and item.get("parent") in listener_pids
+        )
+        for pid in candidates:
             row = self.rows[pid]
             name = self.service_names.get(pid)
             kind, app = self.profiles.get(name, ("", {}))
@@ -884,6 +895,7 @@ class Inventory:
             if remote[1]
         }
         results = {}
+        probe_parents = set(children.values())
         resolver_configured = None
         for pid, inode, proto, status, local, remote in sockets:
             process = self.rows[pid]
@@ -940,6 +952,12 @@ class Inventory:
                 summary=f"{proto} {state} {endpoint} port {port}",
                 severity="info",
             )
+            # _owned_sockets rechecks descriptor and generation. A partial
+            # inventory can still provide positive evidence for this handle.
+            # Keep this independent of launch age: aging alone must not
+            # produce a socket transition or prevent later compaction.
+            if tcp and len(self.fds[inode]) == 1:
+                row["verified_socket"] = True
             if "guest_process" in process:
                 row["guest_process"] = process["guest_process"]
             if "launch_origin" in process:
@@ -987,6 +1005,13 @@ class Inventory:
                         row["ffprobe_match"] = "same_sample"
                     elif (pid, inode) in unpaired:
                         row["listener_unpaired"] = True
+                        row["listener_context"] = (
+                            "probe_active" if pid in probe_parents else "unpaired"
+                        )
+                    elif (
+                        not self.complete and ipaddress.ip_address(endpoint).is_loopback
+                    ):
+                        row["listener_context"] = "partial"
                 if process["ownership"] in {
                     "unrecognized",
                     "guest",

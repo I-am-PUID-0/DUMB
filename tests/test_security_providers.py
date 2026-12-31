@@ -141,6 +141,24 @@ class Bursts(unittest.TestCase):
             self.assertEqual(event["rule"], "connection-burst")
             self.assertNotIn("private details", json.dumps(event))
 
+    def test_reader_diagnostics_are_bounded_and_preserve_the_burst(self):
+        for error, reason in (
+            (subprocess.TimeoutExpired(["private"], 1), "timed out"),
+            (PermissionError("private"), "identity"),
+            (ValueError("private"), "settings"),
+            (OSError("private"), "unavailable"),
+            (subprocess.CalledProcessError(99, ["private"]), "unavailable"),
+        ):
+            with self.subTest(reason=reason):
+                self.fetch.side_effect = error
+                event = self.event(sample(50))
+                self.assertEqual(
+                    (event["rule"], event["severity"]), ("connection-burst", "medium")
+                )
+                self.assertIn(reason, event["context"])
+                self.assertNotIn("private", json.dumps(event))
+                self.assertIn("remediation", event)
+
     def test_guest_generation_is_still_the_burst_subject(self):
         def guest(generation, count):
             return [
@@ -258,6 +276,43 @@ class PoolProjection(unittest.TestCase):
                     self.assertRaises((KeyError, ValueError)),
                 ):
                     probe._project(self.settings, self.live, 11000)
+
+    def test_failed_projection_exits_do_not_emit_native_data(self):
+        for target, change, expected in (
+            (self.live, {"at": 1}, "stale"),
+            (self.pool, {"connecting": 1}, "connecting"),
+            (self.provider, {"hostname": "news.example"}, "DNS lookup failed"),
+            (self.settings, {"restart_required": True}, "settings"),
+        ):
+            with (
+                self.subTest(expected=expected),
+                patch.dict(target, change),
+                patch.object(probe.os, "geteuid", return_value=1000),
+                patch.object(probe.os, "getegid", return_value=1000),
+                patch.object(probe.os, "getgroups", return_value=[]),
+                patch.object(probe.time, "time", return_value=11),
+                patch.object(
+                    probe, "_get", side_effect=[self.settings, self.live, self.settings]
+                ),
+                patch.object(
+                    probe.socket, "getaddrinfo", side_effect=OSError("private host")
+                ),
+                patch.object(probe.json, "load", return_value={"resolve": True}),
+                patch.object(probe.json, "dump") as publish,
+            ):
+                code = probe.main()
+                self.assertNotEqual(code, 0)
+                publish.assert_not_called()
+                with patch.object(
+                    security_pool.subprocess,
+                    "run",
+                    side_effect=subprocess.CalledProcessError(int(code), ["private"]),
+                ):
+                    [event] = bursts.burst_events(CONFIG, sample(10), sample(50), True)
+                self.assertIn(expected, event["context"])
+                self.assertEqual(event["rule"], "connection-burst")
+                self.assertNotIn("private", json.dumps(event))
+                self.assertNotIn("news.example", json.dumps(event))
 
     def test_reader_runs_without_controller_environment_or_secrets_in_arguments(self):
         with (

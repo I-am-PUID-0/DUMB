@@ -577,15 +577,21 @@ class Monitor:
                 references = {}
                 operational = self.socket_health
                 if "network" in due:
-                    prior = self._current_socket_health(started)
+                    # Keep a short grace period for late wakeups, but never
+                    # count an overdue interval as observed time.
+                    prior = (
+                        self.socket_health
+                        if network_sample and started < network_sample[1] + 2
+                        else None
+                    )
                     operational = None
-                    if (
-                        policy.network_sec
-                        and complete.get("network")
-                        and "network" in result
-                    ):
+                    if policy.network_sec and "network" in result:
                         operational = security_socket_health.sample(
-                            prior, result["network"], started
+                            prior,
+                            result["network"],
+                            started,
+                            complete=complete.get("network") is True,
+                            timely=bool(network_sample and started < network_sample[1]),
                         )
                         if policy.history_days:
                             for event in security_socket_health.onsets(
@@ -640,6 +646,18 @@ class Monitor:
                         network_sample,
                         now,
                         time.monotonic(),
+                    )
+                if "network" in due and "processes" in due:
+                    security_registration.match_socket(
+                        db,
+                        self.inventory,
+                        self.samples,
+                        result,
+                        complete,
+                        config,
+                        managed,
+                        now,
+                        started,
                     )
                 registrations = self.registrations
                 if "network" in due and registrations:
@@ -901,7 +919,6 @@ class Monitor:
             and not self.suspended
             and not self.stop.is_set()
             and network
-            and network[2]
             and now < network[1]
         ):
             return self.socket_health
@@ -934,7 +951,7 @@ class Monitor:
                     findings = [
                         self.store.row(r)
                         for r in db.execute(
-                            "SELECT * FROM records WHERE section='findings' AND status!='resolved' ORDER BY last_seen DESC,id DESC LIMIT 50"
+                            "SELECT * FROM records WHERE section='findings' AND status!='resolved' ORDER BY last_seen DESC,id DESC LIMIT 1000"
                         )
                     ]
                     baseline = dict(
@@ -942,7 +959,21 @@ class Monitor:
                             "SELECT coalesce(min(first_seen),0) AS since,count(*) AS count FROM records WHERE section='baseline'"
                         ).fetchone()
                     )
+            # Separate unresolved review totals from the condition now. Bound
+            # both the classification work and the rows sent to older clients.
             self._annotate_findings(findings)
+            total = sum(counts.values())
+            evidence = dict(current=0, historical=0, event=0, unknown=0)
+            current = []
+            for row in findings:
+                state = row["observation_state"]
+                evidence[state] += 1
+                if state == "current":
+                    current.append(row)
+            current.sort(key=lambda row: -RANK.get(row["severity"], 0))
+            evidence.update(
+                total=total, assessed=len(findings), truncated=total > len(findings)
+            )
             health["evicted"] = self.store.evicted
             health["storage_sync_pending"] = self.store.sync_pending
             if self.store.sync_pending:
@@ -972,7 +1003,9 @@ class Monitor:
                     else dict(self.coverage)
                 ),
                 inventory={} if expired else dict(self.inventory),
-                findings=findings,
+                findings=findings[:50],
+                current_findings=current[:50],
+                evidence_counts=evidence,
                 baseline=baseline,
                 installation_id=self.installation_id or "",
                 revision=self.store.revision,

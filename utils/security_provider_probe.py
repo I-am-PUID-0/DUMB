@@ -5,6 +5,7 @@ and no redirects. The only output is numeric endpoints (never hostnames), port,
 limit and pool size. Neither credentials nor native response bodies leave here.
 """
 
+from enum import IntEnum
 import http.client
 import ipaddress
 import json
@@ -15,6 +16,24 @@ from pathlib import Path
 import stat
 import sys
 import time
+
+
+class ProbeStatus(IntEnum):
+    """Only these fixed exit codes cross the reader boundary on failure."""
+
+    UNAVAILABLE = 1
+    SETTINGS = 20
+    IDENTITY = 21
+    STALE = 22
+    CONNECTING = 23
+    DNS = 24
+    TIMEOUT = 25
+
+
+class _ProbeFailure(ValueError):
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
 
 
 def _key(directory):
@@ -107,7 +126,7 @@ def _get(request, path):
         )
         response = connection.getresponse()
         if response.status != 200:
-            raise ValueError
+            raise _ProbeFailure(ProbeStatus.UNAVAILABLE)
         data = response.read(262145)
         if len(data) > 262144:
             raise ValueError
@@ -140,14 +159,19 @@ def _resolve(names):
         canonical.append(host + ".")
     answers = {}
     for host in dict.fromkeys(canonical):
-        addresses = sorted(
-            {
-                str(ipaddress.ip_address(item[4][0]))
-                for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-            }
-        )
+        try:
+            addresses = sorted(
+                {
+                    str(ipaddress.ip_address(item[4][0]))
+                    for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+                }
+            )
+        except TimeoutError:
+            raise
+        except (OSError, ValueError, IndexError, TypeError):
+            raise _ProbeFailure(ProbeStatus.DNS) from None
         if not 1 <= len(addresses) <= 32:
-            raise ValueError
+            raise _ProbeFailure(ProbeStatus.DNS)
         answers[host] = addresses
     return [answers[name] for name in canonical]
 
@@ -163,7 +187,7 @@ def _project(config, live, now, *, resolve=False):
         raise ValueError
     at = live["at"]
     if type(at) is not int or not 0 <= now - at <= 6000:
-        raise ValueError
+        raise _ProbeFailure(ProbeStatus.STALE)
     providers = settings["providers"]
     pools = live["providers"]
     if (
@@ -198,9 +222,11 @@ def _project(config, live, now, *, resolve=False):
             or type(count) is not int
             or not 0 <= count <= limit
             or type(pool["connecting"]) is not int
-            or pool["connecting"] != 0
+            or pool["connecting"] < 0
         ):
             raise ValueError
+        if pool["connecting"]:
+            raise _ProbeFailure(ProbeStatus.CONNECTING)
         host = provider["hostname"]
         if not isinstance(host, str) or not host or "%" in host:
             raise ValueError
@@ -228,15 +254,28 @@ def project(request):
     live = _get(request, "/api/v1/live")
     last = _get(request, "/api/v1/settings")
     if not first["revision"] or first["revision"] != last["revision"]:
-        raise ValueError
+        raise _ProbeFailure(ProbeStatus.STALE)
     return _project(
         last, live, int(time.time() * 1000), resolve=request.get("resolve") is True
     )
 
 
-if __name__ == "__main__":
+def main():
+    """Never transmit upstream responses, exception text, paths or auth material."""
     try:
         json.dump(project(json.load(sys.stdin)), sys.stdout)
+        return 0
+    except _ProbeFailure as error:
+        return error.status
+    except TimeoutError:
+        return ProbeStatus.TIMEOUT
+    except PermissionError:
+        return ProbeStatus.IDENTITY
+    except (ValueError, KeyError, TypeError):
+        return ProbeStatus.SETTINGS
     except Exception:
-        # No exceptions containing upstream responses, paths or auth material.
-        sys.exit(1)
+        return ProbeStatus.UNAVAILABLE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

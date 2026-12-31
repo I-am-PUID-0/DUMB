@@ -884,6 +884,43 @@ class Processes(unittest.TestCase):
         (self.proc / "3/fd/100").unlink()
         unexpected()
 
+    def test_unpaired_probe_activity_is_not_a_match(self):
+        self.mount_probe()
+        (self.proc / "4/fd/101").unlink()
+        [row] = self.native().network()
+        self.assertEqual(row["listener_context"], "probe_active")
+        self.assertEqual(row["rule"], "unexpected-listener")
+        self.assertNotIn("ffprobe_match", row)
+        self.assertNotIn("context", row)
+        (self.proc / "4/exe").unlink()
+        (self.proc / "4/exe").symlink_to("/tmp/ffprobe")
+        [other] = self.native().network()
+        self.assertNotEqual(other.get("listener_context"), "probe_active")
+
+    def test_socket_proof_does_not_expire_just_because_process_ages(self):
+        self.process(3, 2, "Sonarr", service="TV")
+        self.endpoint(3, 10)
+        inventory = self.inventory()
+        inventory.scan(True, {})
+        [original] = inventory.network()
+        self.assertTrue(original["verified_socket"])
+        inventory.rows[3]["started"] = 0
+        self.assertEqual(inventory.network(), [original])
+
+    def test_verified_wait_socket_needs_unique_descriptor(self):
+        self.process(3, 2, "Sonarr", service="TV")
+        self.endpoint(3, 10, status="08")
+        inventory = self.inventory()
+        inventory.scan(True, {})
+        inventory.partial.add("unrelated process exited")
+        [wait] = inventory.network()
+        self.assertTrue(wait["verified_socket"])
+        (self.proc / "3/fd/11").symlink_to("socket:[10]")
+        inventory = self.inventory()
+        inventory.scan(True, {})
+        [shared] = inventory.network()
+        self.assertNotIn("verified_socket", shared)
+
     def test_probe_does_not_hide_a_listener_after_losing_socket_evidence(self):
         self.mount_probe()
         other = self.launch(5, "/usr/bin/ffprobe", parent=1)
@@ -894,6 +931,7 @@ class Processes(unittest.TestCase):
         self.assertFalse(source.complete)
         self.assertEqual(listener["rule"], "unexpected-listener")
         self.assertNotIn("context", listener)
+        self.assertEqual(listener["listener_context"], "partial")
 
     def test_probe_needs_established_loopback_child_connection(self):
         self.mount_probe()
