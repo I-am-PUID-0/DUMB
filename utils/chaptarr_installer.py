@@ -19,6 +19,7 @@ from urllib.error import URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
+from utils.major_updates import accepted_release_for_startup, check_major_update
 from utils.download import Downloader
 from utils.install_cache import (
     InstallCache,
@@ -1085,7 +1086,7 @@ def install_chaptarr_runtime(
     except (RuntimeInstallStateError, OSError, ValueError) as error:
         raise ChaptarrInstallError(str(error)) from None
     client = downloader or Downloader()
-    if not force and receipt and receipt["selector"] == selector:
+    if accepted_release_for_startup(receipt, selector, force):
         release = dict(receipt["identity"])
     elif (
         not force
@@ -1095,6 +1096,10 @@ def install_chaptarr_runtime(
         release = _runtime_identity(_metadata(runtime))
     else:
         release = _resolve_target(client, selector)
+        if release["source_kind"] == "release":
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"), release["version"]
+            )
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Chaptarr"
     )

@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+from utils.major_updates import check_major_update, retain_installed_major
 from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
@@ -853,7 +854,7 @@ def ensure_image_runtime_override(
         if str(runtime) != origin["runtime_dir"]:
             return None
         _validate_private_locations(service, config, runtime)
-        selector = _selector(service, config)
+        requested_selector = selector = _selector(service, config)
         state = install_state or runtime_install_state()
         receipt = state.read(service, runtime)
         origin_changed = bool(
@@ -971,7 +972,7 @@ def ensure_image_runtime_override(
             current = {key: config.get(key) for key in watched}
             if (
                 current != watched
-                or _selector(service, config) != selector
+                or _selector(service, config) != requested_selector
                 or runtime.is_symlink()
                 or (runtime.exists() and _hash(service, runtime) != initial)
                 or _opaque(service, runtime) != private
@@ -980,6 +981,38 @@ def ensure_image_runtime_override(
                     "Image-runtime source, program or private-input namespace changed during preparation."
                 )
 
+        client = downloader or Downloader()
+        resolved = None
+        source = json.loads(selector)
+        moving = source["kind"] == "default" or (
+            source["kind"] == "release"
+            and source["ref"] in {"latest", "nightly", "prerelease"}
+        )
+        current = (
+            origin["identity"].get("package_version")
+            if baked and (not receipt or origin_changed)
+            else (receipt or {}).get("identity", {}).get("version")
+        )
+        if moving and not force and not accepted_target:
+            resolved = _resolve(client, service, selector, origin)
+            if resolved["source_kind"] == "release" and retain_installed_major(
+                config.get("process_name") or service, current, resolved["version"]
+            ):
+                guard()
+                if baked and (not receipt or origin_changed):
+                    if (
+                        not runtime.exists()
+                        or initial != origin["baked_manifest_sha256"]
+                    ):
+                        raise ImageRuntimeOverrideError(
+                            "The baked program changed during review."
+                        )
+                    return {"runtime_cache_status": "baked", "identity": None}
+                # Keep the original receipt and all its runtime integrity checks.
+                # The live source selection remains unchanged and guarded.
+                selector = receipt["selector"]
+                accepted_target = True
+                selected = not origin_changed
         if (
             selected
             and runtime.exists()
@@ -1014,15 +1047,15 @@ def ensure_image_runtime_override(
         transaction = _ProgramTransaction(service, runtime, before_digest=initial)
         candidate = Path(transaction.prepare())
         candidate.chmod(0o700)
-        client = downloader or Downloader()
         restored = False
         try:
             transaction.mark_building()
-            identity = (
-                dict(receipt["identity"])
-                if accepted_target and not force
-                else _resolve(client, service, selector, origin)
-            )
+            if accepted_target and not force:
+                identity = dict(receipt["identity"])
+            else:
+                identity = resolved or _resolve(client, service, selector, origin)
+                if identity.get("source_kind") == "release":
+                    check_major_update(current, identity.get("version"))
             state.validate_target(service, selector, identity, profile)
             package_sha = (
                 receipt.get("package_sha256")

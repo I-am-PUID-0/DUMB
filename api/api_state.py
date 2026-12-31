@@ -111,6 +111,8 @@ class APIState:
             "current_version",
             "previous_version",
             "available_version",
+            "major_update_available",
+            "major_update_version",
             "releases_behind",
             "configured_target_kind",
             "configured_target_installed",
@@ -318,7 +320,13 @@ class APIState:
                     update_payload["status"] = previous["status"]
                     update_payload["message"] = previous.get("message")
             if (
-                self._is_project_update_process(process_name)
+                (
+                    self._is_project_update_process(process_name)
+                    or (
+                        isinstance(previous, dict)
+                        and previous.get("major_update_available")
+                    )
+                )
                 and (
                     incoming_status == "scheduled"
                     or (
@@ -385,9 +393,14 @@ class APIState:
                 or f"{process_name} was updated successfully.",
                 service_name=process_name,
             )
-        elif update_payload.get("status") == "update_available" and (
+        elif (
+            update_payload.get("status") == "update_available"
+            or update_payload.get("reason") == "major_update_requires_selection"
+        ) and (
             not isinstance(notification_previous, dict)
-            or notification_previous.get("status") != "update_available"
+            or notification_previous.get("status") != update_payload.get("status")
+            or notification_previous.get("major_update_version")
+            != update_payload.get("major_update_version")
             or notification_previous.get("available_version")
             != update_payload.get("available_version")
         ):

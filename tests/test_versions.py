@@ -165,6 +165,30 @@ class VersionsHelperTests(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual("dev-a797e3cc", version)
 
+    def test_override_preview_compares_release_instead_of_saved_branch(self):
+        versions = Versions()
+        versions.downloader.get_latest_release = lambda *args, **kwargs: (
+            "v2.0.0",
+            None,
+        )
+        versions.version_check = lambda *args, **kwargs: ("1.8.0", None)
+        with patch.object(
+            versions,
+            "_get_service_config_for_compare",
+            return_value={"branch_enabled": True},
+        ) as saved:
+            needed, info = versions.compare_versions(
+                "Example",
+                "example",
+                "service",
+                None,
+                "profilarr",
+                source_config={"branch_enabled": False},
+            )
+        saved.assert_not_called()
+        self.assertTrue(needed)
+        self.assertEqual(info["latest_version"], "v2.0.0")
+
     def test_control_plane_comparison_includes_release_distance(self):
         versions = Versions()
         versions.downloader.get_latest_release = lambda *args, **kwargs: (

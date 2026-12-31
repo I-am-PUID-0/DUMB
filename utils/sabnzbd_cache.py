@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 
+from utils.major_updates import accepted_release_for_startup, check_major_update
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.python_runtime_cache import python_compatibility, prepare_python_payload
 from utils.runtime_artifacts import (
@@ -178,7 +179,7 @@ def install_cached_sabnzbd(
                 ),
             }
     client = downloader or api.Downloader()
-    if not force and receipt and receipt["selector"] == selector:
+    if accepted_release_for_startup(receipt, selector, force):
         target = dict(receipt["identity"])
     elif (
         not force
@@ -188,6 +189,10 @@ def install_cached_sabnzbd(
         target = _identity(api._metadata(runtime))
     else:
         target = api._resolve_target(client, selector)
+        if target["source_kind"] == "release":
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"), target["version"]
+            )
     identity = _identity(target)
     RuntimeInstallState.validate_target("sabnzbd", selector, identity, compatibility)
     source_sha = (

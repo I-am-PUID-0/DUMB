@@ -1,0 +1,432 @@
+"""Major upgrade review is independent of release selection and media protection."""
+
+import asyncio
+import threading
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from api.api_state import APIState
+from api.routers import process
+from utils import auto_update, setup
+from utils.auto_update import Update
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    hold_automatic_major,
+    major_update_scope,
+    major_update_status,
+    major_update_version,
+)
+
+
+class MajorPolicyTests(unittest.TestCase):
+    def test_only_higher_semver_majors(self):
+        for current, candidate in [
+            ("v1.20.0", "v2.0.0"),
+            ("0.9.1", "1.0.0-rc.2+linux-x86"),
+            ("v1.10.2+build.9", "10.0.0"),
+            ("2.0.0-alpha.1", "V3.1.0"),
+        ]:
+            with self.subTest(current=current, candidate=candidate):
+                self.assertEqual(major_update_version(current, candidate), candidate)
+
+        for current, candidate in [
+            ("1.0.0", "1.99.1"),
+            ("2.0.0", "1.0.0"),
+            ("0.0.0", "1.0.0"),
+            ("0.1.0", "0.2.0"),
+            ("2025.9.1", "2026.1.1"),
+            ("1.1.2", "2026.1.3"),
+            ("1.2", "2.0.0"),
+            ("v1.0.0", "2.0.0.1"),
+            ("1.0.0", "v02.0.0"),
+            ("1.2.3", "2.0.0-01"),
+            ("1.2.3", "2.0.0-"),
+            ("1.2.3", "2.0.0+"),
+            ("1.0.0", "latest@aabbcc"),
+            ("main-abcdef12", "2.0.0"),
+            ("unknown", "2.0.0"),
+            ("1.2.3", None),
+            (None, "2.0.0"),
+        ]:
+            with self.subTest(current=current, candidate=candidate):
+                self.assertIsNone(major_update_version(current, candidate))
+
+    def test_opaque_selections_and_failed_checks_are_not_release_offers(self):
+        for details in [
+            {"configured_target_kind": "branch"},
+            {"configured_target_kind": "commit"},
+            {"status": "error"},
+            {"status": "no_update"},
+        ]:
+            row = dict(
+                status="blocked", current_version="1.2.3", available_version="2.0.0"
+            )
+            row.update(details)
+            self.assertIs(major_update_status(row), row)
+
+    def test_confirmation_is_exact_scoped_and_not_a_sibling_setup_override(self):
+        with major_update_scope("v2.0.0", process_name="One"):
+            check_major_update("1.0.0", "2.0.0")
+            self.assertFalse(hold_automatic_major("One", "1.0.0", "2.0.0"))
+            self.assertTrue(hold_automatic_major("Two", "1.0.0", "2.0.0"))
+            for changed in ("2.0.1", "2.0.0-rc.1", "1.1.0", "latest"):
+                with (
+                    self.subTest(changed=changed),
+                    self.assertRaises(MajorUpdateRequired),
+                ):
+                    check_major_update("1.0.0", changed)
+            with major_update_scope(), self.assertRaises(MajorUpdateRequired):
+                check_major_update("1.0.0", "2.0.0")
+            check_major_update("1.0.0", "2.0.0")
+        self.assertTrue(hold_automatic_major("One", "1.0.0", "2.0.0"))
+
+
+class MajorUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.updater = object.__new__(Update)
+        self.updater.logger = Mock()
+        self.updater.updating = threading.Lock()
+        self.updater._write_update_status = Mock()
+        self.updater._rollback_snapshots = {}
+        self.updater._active_install_operation = None
+        self.updater._stop_service_for_update = Mock(return_value=None)
+        self.updater.start_process = Mock(return_value=("started", None))
+        self.updater.process_handler = Mock(
+            setup_tracker=set(), setup_tracker_lock=threading.Lock(), process_names={}
+        )
+        self.config = {
+            "repo_owner": "example",
+            "repo_name": "service",
+            "auto_update": True,
+            "auto_update_mode": "install",
+            "release_version_enabled": False,
+            "release_version": "latest",
+            "pinned_version": "",
+            "commit_sha": "",
+            "branch_enabled": False,
+            "branch": "main",
+        }
+        self.manager = self.enterContext(patch.object(auto_update, "CONFIG_MANAGER"))
+        self.manager.get_instance.return_value = self.config
+        self.manager.find_key_for_process.return_value = ("example", None)
+        self.versions = self.enterContext(
+            patch.object(auto_update, "Versions")
+        ).return_value
+        self.versions.version_check.return_value = ("1.9.0", None)
+        self.compare("v2.0.0")
+        self.install = self.enterContext(
+            patch.object(
+                auto_update, "setup_release_version", return_value=(True, None)
+            )
+        )
+        self.setup = self.enterContext(
+            patch.object(auto_update, "setup_project", return_value=(True, None))
+        )
+        self.configure = self.enterContext(
+            patch.object(auto_update, "configure_project", return_value=(True, None))
+        )
+        self.enterContext(patch.object(auto_update, "INSTALL_CACHE"))
+
+    def compare(self, target):
+        self.versions.compare_versions.return_value = (
+            True,
+            {
+                "current_version": "1.9.0",
+                "latest_version": target,
+                "message": "Update available",
+            },
+        )
+
+    def test_generic_discovery_and_due_schedule_keep_the_major_visible(self):
+        status = self.updater.manual_update_check("Example")
+        self.assertEqual(status["major_update_version"], "v2.0.0")
+        self.assertTrue(status["major_update_available"])
+        self.assertEqual(status["status"], "update_available")
+        self.updater.media_protection_manager = Mock()
+        self.updater._scheduled_update_check_unprotected = Mock()
+        with patch.object(Update, "_next_check_at", {"Example": 1}):
+            self.updater._run_scheduled_update_if_due(
+                "Example", self.config, "example", None
+            )
+        final = self.updater._write_update_status.call_args.args[1]
+        self.assertEqual(final["major_update_version"], "v2.0.0")
+        self.assertEqual(final["status"], "update_available")
+        self.assertGreater(final["next_check_at"], 1)
+        self.updater.media_protection_manager.begin_planned.assert_not_called()
+        self.updater._scheduled_update_check_unprotected.assert_not_called()
+
+    def test_only_reviewed_manual_target_installs_even_with_override(self):
+        original = dict(self.config)
+        for approval, reason in [
+            (None, "major_update_confirmation_required"),
+            ("2.0.1", "major_update_target_changed"),
+        ]:
+            with self.subTest(approval=approval):
+                payload = self.updater.manual_update_install(
+                    "Example",
+                    allow_override=True,
+                    protection_override="stop_now",
+                    confirm_major_version=approval,
+                )
+                self.assertEqual(payload["reason"], reason)
+                self.assertEqual(payload["major_update_version"], "v2.0.0")
+                self.assertEqual(self.config, original)
+        self.updater._stop_service_for_update.assert_not_called()
+        self.install.assert_not_called()
+        result = self.updater.manual_update_install(
+            "Example", confirm_major_version="v2.0.0"
+        )
+        self.assertEqual(result["status"], "updated", result)
+        self.install.assert_called_once()
+        self.assertEqual(self.config, original)
+
+    def test_configured_pin_and_latest_override_require_separate_review(self):
+        self.config.update(release_version_enabled=True, release_version="v3.0.0")
+        original = dict(self.config)
+        self.updater.media_protection_manager = Mock()
+        checked = self.updater.manual_update_check("Example")
+        self.assertEqual(checked["configured_target_kind"], "release")
+        self.assertEqual(checked["major_update_version"], "v3.0.0")
+        for target, expected in [("configured", "v3.0.0"), ("latest", "v2.0.0")]:
+            result = self.updater.manual_update_install(
+                "Example", allow_override=target == "latest", target=target
+            )
+            self.assertEqual(result["major_update_version"], expected)
+            self.assertEqual(result["reason"], "major_update_confirmation_required")
+        self.updater.media_protection_manager.begin_planned.assert_not_called()
+        self.updater._stop_service_for_update.assert_not_called()
+        self.assertEqual(self.config, original)
+
+    def test_target_can_change_after_review_or_after_scheduled_preflight(self):
+        self.updater.media_protection_manager = Mock()
+        self.updater.media_protection_manager.begin_planned.return_value = {
+            "status": "not_applicable"
+        }
+        self.versions.compare_versions.side_effect = [
+            (True, {"current_version": "1.9.0", "latest_version": target})
+            for target in ("2.0.0", "2.0.1", "1.9.1", "2.0.1")
+        ]
+        rejected = self.updater.manual_update_install(
+            "Example", confirm_major_version="2.0.0"
+        )
+        self.assertEqual(rejected["reason"], "major_update_target_changed")
+        held = self.updater.scheduled_update_check(
+            "Example", self.config, "example", None
+        )
+        self.assertEqual(held["status"], "update_available")
+        self.assertEqual(held["major_update_version"], "2.0.1")
+        self.updater._stop_service_for_update.assert_not_called()
+        self.install.assert_not_called()
+
+    def test_latest_stays_a_moving_channel_during_reviewed_install_and_setup(self):
+        self.config.update(release_version_enabled=True)
+        original = dict(self.config)
+
+        def inspect_download(handler, selection, name, key):
+            self.assertEqual(selection["release_version"], "v2.0.0")
+            self.assertEqual(self.config, original)
+            return True, None
+
+        self.install.side_effect = inspect_download
+        result = self.updater.manual_update_install(
+            "Example", confirm_major_version="v2.0.0"
+        )
+        self.assertEqual(result["status"], "updated")
+        self.install.assert_called_once()
+        self.assertEqual(self.config, original)
+        self.manager.save_config.assert_not_called()
+
+    def test_configured_update_does_not_invent_source_fields(self):
+        for field in ("branch", "branch_enabled", "commit_sha", "pinned_version"):
+            self.config.pop(field)
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        original = dict(self.config)
+        result = self.updater.manual_update_install("Example", target="configured")
+        self.assertEqual(result["reason"], "major_update_confirmation_required")
+        self.assertEqual(self.config, original)
+        self.manager.save_config.assert_not_called()
+        self.install.assert_not_called()
+
+    def test_failed_preview_does_not_begin_media_interruption(self):
+        self.updater.media_protection_manager = Mock()
+        self.versions.compare_versions.return_value = (False, "Cannot resolve release")
+        result = self.updater.manual_update_install(
+            "Example", protection_override="stop_now"
+        )
+        self.assertEqual(result["reason"], "version_check_failed")
+        self.updater.media_protection_manager.begin_planned.assert_not_called()
+        self.install.assert_not_called()
+
+    def test_same_major_updates_remain_automatic(self):
+        self.compare("1.10.0")
+        status = self.updater.manual_update_check("Example")
+        self.assertNotIn("major_update_version", status)
+        result = self.updater.scheduled_update_check(
+            "Example", self.config, "example", None
+        )
+        self.assertEqual(result["status"], "updated", result)
+        self.install.assert_called_once()
+
+    def test_initial_auto_update_runs_current_program_without_upgrading(self):
+        result = self.updater.initial_update_check(
+            "Example", self.config, "example", None
+        )
+        self.assertEqual(("started", None), result)
+        self.configure.assert_called_once()
+        self.install.assert_not_called()
+        self.updater._stop_service_for_update.assert_not_called()
+        self.assertTrue(
+            self.updater._write_update_status.call_args.args[1][
+                "major_update_available"
+            ]
+        )
+
+    def test_startup_channel_keeps_installed_major_and_does_not_save_a_pin(self):
+        self.config.update(release_version_enabled=True)
+        with (
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "versions", self.versions),
+            patch.object(
+                setup, "setup_release_version", return_value=(True, None)
+            ) as install,
+            patch("utils.dependencies.get_api_state") as state,
+        ):
+            self.assertTrue(
+                setup._setup_project_inner(
+                    self.updater.process_handler, "Example", True, False
+                )[0]
+            )
+            install.assert_not_called()
+            self.assertEqual(
+                state.return_value.set_update_status.call_args.args[1][
+                    "major_update_version"
+                ],
+                "v2.0.0",
+            )
+            self.compare("v1.10.0")
+            setup._setup_project_inner(
+                self.updater.process_handler, "Example", True, False
+            )
+            self.assertEqual(install.call_args.args[1]["release_version"], "v1.10.0")
+            self.assertEqual(self.config["release_version"], "latest")
+
+    def test_abs_fallback_is_not_an_install_target_or_an_invisible_no_update(self):
+        target = {
+            "installed": True,
+            "current_version": "2.39.0",
+            "available_version": "2.39.0",
+            "major_update_version": "v3.0.1",
+            "commit_sha": "a" * 40,
+        }
+        self.manager.find_key_for_process.return_value = ("audiobookshelf", None)
+        with patch.object(
+            auto_update, "audiobookshelf_target_status", return_value=target
+        ):
+            status = self.updater.manual_update_check("Audiobookshelf")
+            self.assertEqual(status["status"], "blocked")
+            self.assertEqual(status["reason"], "major_update_requires_selection")
+            self.assertTrue(status["major_update_available"])
+            self.assertEqual(status["major_update_version"], "v3.0.1")
+            self.assertEqual(status["available_version"], "2.39.0")
+            target.update(installed=False, current_version="2.38.0")
+            self.updater._scheduled_update_check_unprotected = Mock(
+                return_value={"status": "updated"}
+            )
+            result = self.updater.scheduled_update_check(
+                "Audiobookshelf", self.config, "audiobookshelf", None
+            )
+            self.assertEqual(result["status"], "updated")
+            self.updater._scheduled_update_check_unprotected.assert_called_once()
+
+    def test_startup_schedule_cannot_erase_an_abs_advisory(self):
+        state = object.__new__(APIState)
+        state._update_cache = {}
+        state._update_cache_lock = threading.Lock()
+        target = {
+            "installed": True,
+            "current_version": "2.39.0",
+            "available_version": "2.39.0",
+            "major_update_version": "v3.0.1",
+            "commit_sha": "a" * 40,
+        }
+        self.updater._write_update_status.side_effect = state.set_update_status
+        with (
+            patch.object(
+                auto_update, "audiobookshelf_target_status", return_value=target
+            ),
+            patch.object(auto_update, "_audiobookshelf_launch_configuration"),
+            patch("api.api_state.notify_event") as notify,
+        ):
+            result = self.updater.initial_update_check(
+                "Audiobookshelf", self.config, "audiobookshelf", None
+            )
+            self.assertEqual(result, ("started", None))
+            state.set_update_status(
+                "Audiobookshelf", {"status": "scheduled", "next_check_at": 123}
+            )
+            status = state.get_update_status("Audiobookshelf")
+            self.assertEqual(status["major_update_version"], "v3.0.1")
+            self.assertEqual(status["status"], "blocked")
+            self.assertEqual(status["next_check_at"], 123)
+            notify.assert_called_once()
+            state.set_update_status("Audiobookshelf", {"status": "no_update"})
+            self.assertNotIn(
+                "major_update_version", state.get_update_status("Audiobookshelf")
+            )
+
+    def test_notice_identity_and_notifications_track_the_advertised_major(self):
+        state = object.__new__(APIState)
+        state._update_cache = {}
+        state._update_cache_lock = threading.Lock()
+        row = {
+            "status": "blocked",
+            "process_name": "Audiobookshelf",
+            "reason": "major_update_requires_selection",
+            "current_version": "2.39.0",
+            "available_version": "2.39.0",
+            "major_update_available": True,
+        }
+        notices = []
+        with patch("api.api_state.notify_event") as notify:
+            for major in ("v3.0.1", "v3.0.1", "v3.0.2"):
+                payload = {**row, "major_update_version": major}
+                state.set_update_status("Audiobookshelf", payload)
+                notice = process._build_update_notice_entry(
+                    payload, {"repo_url": "https://github.com/example/service"}
+                )
+                self.assertTrue(notice["major_update_available"])
+                self.assertEqual(notice["major_update_version"], major)
+                self.assertTrue(notice["release_url"].endswith("/" + major))
+                notices.append(notice["preference_key"])
+        self.assertEqual(notify.call_count, 2)
+        self.assertEqual(notices[0], notices[1])
+        self.assertNotEqual(notices[1], notices[2])
+
+    def test_old_client_gets_structured_conflict_then_confirmed_request_succeeds(self):
+        request = SimpleNamespace(
+            process_name="Example",
+            allow_override=False,
+            target=None,
+            protection_override=None,
+        )
+        with (
+            patch.object(
+                process,
+                "_run_migration_lifecycle_admitted",
+                side_effect=lambda name, action, fn: fn(),
+            ),
+            patch.object(process, "record_diagnostic_event"),
+        ):
+            with self.assertRaises(process.HTTPException) as conflict:
+                asyncio.run(process.update_install(request, self.updater, Mock(), None))
+            self.assertEqual(conflict.exception.status_code, 409)
+            self.assertEqual(
+                conflict.exception.detail["major_update_version"], "v2.0.0"
+            )
+            request.confirm_major_version = "v2.0.0"
+            result = asyncio.run(
+                process.update_install(request, self.updater, Mock(), None)
+            )
+            self.assertEqual(result["status"], "updated")

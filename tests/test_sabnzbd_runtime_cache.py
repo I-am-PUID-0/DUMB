@@ -104,6 +104,18 @@ class SABnzbdRuntimeCacheTests(unittest.TestCase):
         self.build.assert_not_called()
         self.fixture.client.download_and_extract.assert_not_called()
 
+    def test_removed_release_pin_rebuilds_prior_release_without_moving_major(self):
+        self.config.update(release_version_enabled=True, release_version="5.1.3")
+        self.install()
+        shutil.rmtree(self.runtime)
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.fixture.client.get_latest_release.side_effect = AssertionError(
+            "unreviewed release"
+        )
+        self.install()
+        self.assertEqual(self.receipt()["identity"]["version"], "5.1.3")
+        self.assertEqual(self.receipt()["selector"], "latest")
+
     def test_same_release_pin_is_recorded_without_rebuilding_and_restores_offline(self):
         self.install()
         self.config.update(release_version_enabled=True, release_version="5.1.3")

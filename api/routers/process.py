@@ -126,6 +126,9 @@ class UpdateInstallRequest(BaseModel):
     allow_override: Optional[bool] = False
     target: Optional[str] = None
     protection_override: Optional[str] = None
+    confirm_major_version: Optional[str] = Field(
+        default=None, min_length=1, max_length=160
+    )
 
 
 class RescheduleAutoUpdateRequest(BaseModel):
@@ -3442,11 +3445,15 @@ def _build_update_notice_entry(status: dict, process_entry: dict | None = None) 
     process_name = status.get("process_name") or process_entry.get("process_name")
     display_name = process_entry.get("name") or process_name
     available_version = status.get("available_version") or status.get("current_version")
+    notice_version = status.get("major_update_version") or available_version
+    release_tag = status.get("release_tag")
+    if release_tag == f"v{notice_version}":
+        notice_version = release_tag
     repo_url = process_entry.get("repo_url")
     notes_url, notes_label = _update_notes_target(
         repo_url,
         status.get("previous_version") or status.get("current_version"),
-        available_version,
+        notice_version,
     )
     dev_build_notice = notes_label == "View dev build"
     release_url = (
@@ -3457,7 +3464,7 @@ def _build_update_notice_entry(status: dict, process_entry: dict | None = None) 
     )
     entry = {
         "id": status.get("id")
-        or f"{process_name}:{status.get('status')}:{available_version or status.get('checked_at')}",
+        or f"{process_name}:{status.get('status')}:{notice_version or status.get('checked_at')}",
         "preference_key": update_notice_preference_key(status, process_entry),
         "type": status.get("type")
         or (
@@ -3473,6 +3480,8 @@ def _build_update_notice_entry(status: dict, process_entry: dict | None = None) 
         "current_version": status.get("current_version"),
         "previous_version": status.get("previous_version"),
         "available_version": available_version,
+        "major_update_available": bool(status.get("major_update_available")),
+        "major_update_version": status.get("major_update_version"),
         "releases_behind": status.get("releases_behind"),
         "configured_target_kind": status.get("configured_target_kind"),
         "configured_target_installed": status.get("configured_target_installed"),
@@ -3590,8 +3599,18 @@ async def update_install(
             bool(request.allow_override),
             request.target,
             request.protection_override,
+            **(
+                {"confirm_major_version": request.confirm_major_version}
+                if getattr(request, "confirm_major_version", None)
+                else {}
+            ),
         ),
     )
+    if payload.get("reason") in {
+        "major_update_confirmation_required",
+        "major_update_target_changed",
+    }:
+        raise HTTPException(status_code=409, detail=payload)
     record_diagnostic_event(
         "update_install",
         "Manual update install completed through the DUMB API",
@@ -7537,6 +7556,7 @@ async def get_capabilities(current_user: str = Depends(get_optional_current_user
         "remote_agents": True,
         "remote_agents_protocol": 1,
         "manual_update_check": True,
+        "major_update_confirmation": True,
         "dashboard_bulk_updates": True,
         "update_timing_metrics": True,
         "transactional_service_installs": True,

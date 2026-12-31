@@ -11,6 +11,7 @@ from tests import test_audiobookshelf_runtime_cache as fixtures
 from utils import audiobookshelf_client as react
 from utils import audiobookshelf_installer as installer
 from utils.audiobookshelf_settings import audiobookshelf_launch_config
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallStateError
 
 
@@ -465,7 +466,9 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
 
     def test_fresh_three_uses_paired_runtime_and_offline_cache(self):
         self.fresh()
-        self.assertEqual("3.0.1", self.status()["available_version"])
+        status = self.status()
+        self.assertEqual("3.0.1", status["available_version"])
+        self.assertNotIn("major_update_version", status)
         result = self.fixture.install()
         self.assertEqual("built", result["runtime_cache_status"])
         self.assertEqual([self.url], self.archives)
@@ -577,16 +580,89 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
         self.client.get_ref_commit_sha.return_value = (installer._LAST_V2_COMMIT, None)
         self.client.get_ref_commit_sha.side_effect = None
         self.fixture.versions[installer._LAST_V2_COMMIT] = "2.39.0"
-        self.assertEqual("2.39.0", self.status()["available_version"])
-        installed = self.fixture.install(force=True)
+        status = self.status()
+        self.assertEqual("2.39.0", status["available_version"])
+        self.assertEqual("v3.0.1", status["major_update_version"])
+        self.client.get_latest_release.assert_called_once()
+        self.client.fetch_github_release_info.assert_called_once_with(
+            "audiobookshelf", "audiobookshelf", "v2.39.0"
+        )
+        self.client.fetch_with_retries.assert_not_called()
+        with major_update_scope():
+            installed = self.fixture.install(force=True)
         self.assertEqual("2.39.0", installed["version"])
         self.assertEqual("latest", self.fixture.receipt()["selector"])
-        self.assertTrue(self.status()["installed"])
+        self.assertNotIn("major_update_version", self.fixture.receipt()["identity"])
+        self.assertNotIn("major_update_version", installer._metadata(self.runtime))
+        status = self.status()
+        self.assertTrue(status["installed"])
+        self.assertEqual("v3.0.1", status["major_update_version"])
         self.assertFalse(self.archives)
         self.fixture.recreate()
         self.client.get_ref_commit_sha.return_value = ("f" * 40, None)
         with self.assertRaisesRegex(installer.AudiobookshelfInstallError, "commit"):
             self.fixture.install(force=True)
+
+    def test_latest_advisory_only_suggests_supported_stable_three(self):
+        self.client.get_ref_commit_sha.side_effect = None
+        self.client.get_ref_commit_sha.return_value = (installer._LAST_V2_COMMIT, None)
+        for version in ("2.39.0", "3.0.1-rc.1", "3.01.0", "4.0.0"):
+            with self.subTest(version=version):
+                self.fixture.advance(version=version)
+                status = self.status()
+                self.assertEqual("2.39.0", status["available_version"])
+                self.assertNotIn("major_update_version", status)
+
+    def test_returning_a_pin_to_latest_retains_accepted_two_offline(self):
+        self.fixture.advance(commit=installer._LAST_V2_COMMIT, version="2.39.0")
+        self.config.update(release_version_enabled=True, release_version="v2.39.0")
+        self.fixture.install()
+        accepted = self.fixture.receipt()["identity"]
+        self.assertNotIn("major_update_version", self.status())
+        self.client.get_latest_release.assert_not_called()
+
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.fixture.advance(version="3.0.1")
+        self.client.get_ref_commit_sha.side_effect = None
+        self.client.get_ref_commit_sha.return_value = (installer._LAST_V2_COMMIT, None)
+        self.fixture.remember()
+        status = self.status()
+        self.assertTrue(status["installed"])
+        self.assertEqual("2.39.0", status["available_version"])
+        self.assertEqual("v3.0.1", status["major_update_version"])
+        self.assertEqual("latest", self.fixture.receipt()["selector"])
+        self.assertEqual(accepted, self.fixture.receipt()["identity"])
+        self.fixture.recreate()
+        self.fixture.offline()
+        restored = self.fixture.install()
+        self.assertEqual("restored", restored["runtime_cache_status"])
+        self.assertEqual("2.39.0", restored["version"])
+        self.assertEqual(accepted, self.fixture.receipt()["identity"])
+
+    def test_forced_release_review_uses_the_accepted_version_before_staging(self):
+        accepted = self.accepted_two()
+        self.fixture.recreate()
+        self.fixture.advance(version="3.0.1")
+        self.config.update(release_version_enabled=True, release_version="v3.0.1")
+        status = self.status()
+        self.assertFalse(status["installed"])
+        self.assertEqual("2.37.1", status["current_package_version"])
+        self.assertNotIn("major_update_version", status)
+        before = Mock()
+        for confirmed in (None, "3.0.0"):
+            with self.subTest(confirmed=confirmed), major_update_scope(confirmed):
+                with self.assertRaises(MajorUpdateRequired) as raised:
+                    self.fixture.install(force=True, before_activate=before)
+                self.assertEqual("2.37.1", raised.exception.payload["current_version"])
+                self.assertEqual("3.0.1", raised.exception.payload["available_version"])
+                before.assert_not_called()
+                self.assertFalse(self.fixture.downloads)
+                self.assertFalse(self.runtime.exists())
+                self.assertEqual(accepted, self.fixture.receipt())
+        with major_update_scope("v3.0.1"):
+            installed = self.fixture.install(force=True, before_activate=before)
+        self.assertEqual("3.0.1", installed["version"])
+        before.assert_called_once()
 
     def test_tag_or_commit_can_opt_in_but_moving_branch_cannot(self):
         self.config.update(branch_enabled=True, branch="master")
@@ -596,7 +672,8 @@ class AudiobookshelfGenerationsTests(unittest.TestCase):
             self.fixture.install(force=True)
         self.assertFalse(self.fixture.downloads)
         self.config.update(commit_sha=self.fixture.head)
-        self.assertEqual("3.0.1", self.fixture.install()["version"])
+        with major_update_scope():
+            self.assertEqual("3.0.1", self.fixture.install()["version"])
         self.assertEqual("commit", self.fixture.receipt()["identity"]["source_kind"])
         self.config.update(commit_sha="")
         self.assertEqual("3.0.1", self.fixture.install(force=True)["version"])

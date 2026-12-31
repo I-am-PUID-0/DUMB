@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from utils import prebuilt_runtime as runtime
 from utils.install_cache import InstallCache
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallState, RuntimeInstallStateError
 
 
@@ -230,6 +231,40 @@ class PrebuiltRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(runtime.PrebuiltRuntimeError, "symbolic link"):
             self.install(True)
         self.assertEqual("preserve", target.read_text())
+
+    def test_removing_pin_cannot_advance_a_cold_start_to_another_major(self):
+        self.install(selector="v1.2.3")
+        receipt = self.record()
+        self.remove(False)
+        self.version = "2.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            result = self.install()
+        self.assertEqual(result["runtime_cache_status"], "restored")
+        self.assertEqual(self.record()["identity"], receipt["identity"])
+        self.assertEqual(self.record()["selector"], "v1.2.3")
+        self.assertEqual(
+            api.return_value.set_update_status.call_args.args[1][
+                "major_update_version"
+            ],
+            "2.0.0",
+        )
+        self.assertEqual(self.downloads, [])
+
+    def test_forced_resolution_rechecks_before_replacing_an_accepted_program(self):
+        self.install()
+        receipt = self.record()
+        self.downloads.clear()
+        self.version = "2.1.0"
+        activate = Mock()
+        with major_update_scope("v2.0.0"), self.assertRaises(MajorUpdateRequired):
+            self.install(force=True, before_activate=activate)
+        activate.assert_not_called()
+        self.assertFalse(self.downloads)
+        self.assertEqual(receipt, self.record())
+        with major_update_scope("v2.1.0"):
+            self.install(force=True, before_activate=activate)
+        activate.assert_called_once()
+        self.assertEqual(self.record()["identity"]["version"], "2.1.0")
 
     def test_explicit_new_selector_is_not_misclassified_as_unknown_legacy(self):
         self.install(True)

@@ -22,6 +22,7 @@ from utils import download
 from utils import image_runtime_overrides as overrides
 from utils import runtime_origins as origins
 from utils.install_cache import InstallCache
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallState, RuntimeInstallStateError
 
 
@@ -1294,6 +1295,60 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
                 self.assertIsNone(self.state.read(service, self.paths[service]))
         self.client.get_ref_commit_sha.assert_not_called()
         self.assertEqual([], self.built)
+
+    def test_moving_major_keeps_verified_baked_program_until_exact_review(self):
+        service = "dumb_frontend"
+        self.configs[service].update(
+            process_name="Frontend",
+            release_version_enabled=True,
+            release_version="latest",
+        )
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        before = Mock()
+        with patch("utils.dependencies.get_api_state") as api:
+            result = self.install(service, before_activate=before)
+        self.assertEqual("baked", result["runtime_cache_status"])
+        status = api.return_value.set_update_status.call_args.args
+        self.assertEqual("Frontend", status[0])
+        self.assertEqual("v2.0.0", status[1]["major_update_version"])
+        self.assertIsNone(self.state.read(service, self.paths[service]))
+        self.assertEqual([], self.built)
+        with major_update_scope(), self.assertRaises(MajorUpdateRequired):
+            self.install(service, force=True, before_activate=before)
+        before.assert_not_called()
+        with major_update_scope("v2.0.0", process_name="Frontend"):
+            self.assertEqual(
+                "built", self.install(service, force=True)["runtime_cache_status"]
+            )
+        self.recreate(service, "A")
+        with major_update_scope():
+            self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+
+    def test_unpinning_image_override_retains_exact_qualified_program(self):
+        service = "dumb_frontend"
+        self.configs[service].update(
+            release_version_enabled=True, release_version="v1.2.3"
+        )
+        self.install(service)
+        accepted = self.state.read(service, self.paths[service])
+        self.configs[service]["release_version"] = "latest"
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        self.client.get_ref_commit_sha.return_value = ("c" * 40, None)
+        with patch("utils.dependencies.get_api_state"):
+            self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+            (Path(self.paths[service]) / "source-proof.txt").write_text("changed")
+            with self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "accepted bytes"
+            ):
+                self.install(service)
+            self.recreate(service, "A")
+            self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+        self.assertEqual(
+            accepted["identity"],
+            self.state.read(service, self.paths[service])["identity"],
+        )
+        self.assertEqual("latest", self.configs[service]["release_version"])
+        self.assertEqual([(service, "a" * 40)], self.built)
 
     def test_all_three_restore_exact_override_on_same_origin_fresh_baked_image_offline(
         self,

@@ -17,6 +17,7 @@ import time
 
 import requests
 
+from utils.major_updates import accepted_release_for_startup, check_major_update
 from utils.cleanuparr_runtime import cleanuparr_paths
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_root, install_cache_enabled
@@ -739,7 +740,7 @@ def install_cleanuparr_runtime(
     client = downloader or Downloader()
     receipt = state.read("cleanuparr", runtime)
     accepted = (
-        receipt if not force and receipt and receipt["selector"] == selector else None
+        receipt if accepted_release_for_startup(receipt, selector, force) else None
     )
     if accepted:
         identity = accepted["identity"]
@@ -760,6 +761,10 @@ def install_cleanuparr_runtime(
         metadata = dict(identity)
     else:
         metadata, asset = _resolve_target(client, selector)
+        if metadata["source_kind"] == "release":
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"), metadata["version"]
+            )
     transaction = DirectoryReleaseTransaction(
         str(runtime), config.get("process_name") or "Cleanuparr"
     )

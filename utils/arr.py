@@ -1,4 +1,5 @@
 from utils.global_logger import logger
+from utils.major_updates import MajorUpdateRequired
 import platform, subprocess, os, re, requests, json, time, shutil, tarfile, stat
 from utils.download import Downloader
 from utils.transactional_install import DirectoryReleaseTransaction
@@ -1137,6 +1138,8 @@ class ArrInstaller:
                 compatibility=self.compatibility,
             )
             return True, None
+        except MajorUpdateRequired:
+            raise
         except Exception as error:
             self.logger.error("Failed to install %s: %s", self.app_name_cap, error)
             return False, str(error)

@@ -19,6 +19,7 @@ import time
 import tomllib
 from urllib.parse import quote
 
+from utils.major_updates import check_major_update, retain_installed_major
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.resource_limits import available_memory_bytes
@@ -1144,7 +1145,7 @@ def install_node_program(
 def _install(
     service, config, force, before_activate, downloader, state, cache, compatibility
 ):
-    selector = node_program_selector(service, config)
+    requested_selector = selector = node_program_selector(service, config)
     root = _safe_root(service, config, strict=False)
     state = state or runtime_install_state()
     receipt = state.read(service, root)
@@ -1171,6 +1172,8 @@ def _install(
     root = _safe_root(service, config)
     compatibility = compatibility or program_compatibility(service, config, root)
     metadata = _metadata(root, service) if root.exists() else None
+    client = downloader or Downloader()
+    resolved = None
     if receipt:
         _validate_source(
             state,
@@ -1179,6 +1182,20 @@ def _install(
             receipt["identity"],
             receipt["compatibility"],
         )
+        if (
+            not force
+            and receipt["selector"] != selector
+            and _selection_parts(selector)[2:] == ("release", "latest")
+        ):
+            resolved = _resolve(service, client, selector)
+            if retain_installed_major(
+                config.get("process_name") or service,
+                receipt["identity"]["version"],
+                resolved[0]["version"],
+            ):
+                # Reuse or reconstruct the accepted source under its original
+                # authority. The guards still watch the live moving selection.
+                selector = receipt["selector"]
     if (
         not force
         and metadata
@@ -1211,7 +1228,7 @@ def _install(
                 _guard(
                     service,
                     config,
-                    selector,
+                    requested_selector,
                     root,
                     observation,
                     private,
@@ -1233,7 +1250,13 @@ def _install(
                 digest,
             )
             _guard(
-                service, config, selector, root, observation, private, replacing=False
+                service,
+                config,
+                requested_selector,
+                root,
+                observation,
+                private,
+                replacing=False,
             )
             state.write(
                 service,
@@ -1250,7 +1273,6 @@ def _install(
                 "runtime_dir": str(root),
                 "runtime_cache_status": "reused",
             }
-    client = downloader or Downloader()
     source_sha = receipt.get("package_sha256") if receipt else None
     identity = (
         dict(receipt["identity"])
@@ -1263,7 +1285,11 @@ def _install(
         else None
     )
     if identity is None:
-        identity, package_version = _resolve(service, client, selector)
+        identity, package_version = resolved or _resolve(service, client, selector)
+        if identity["source_kind"] == "release":
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"), identity["version"]
+            )
         if (
             not receipt
             or receipt["identity"].get("commit_sha") != identity["commit_sha"]
@@ -1405,12 +1431,12 @@ def _install(
         key = _cache(
             service, cache, candidate, selector, identity, compatibility, digest
         )
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         if before_activate is not None:
             before_activate()
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         _private_inputs(service, root, candidate)
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         candidate.chmod(0o755)
         transaction.activate()
         state.write(

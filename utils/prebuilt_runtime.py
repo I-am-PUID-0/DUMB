@@ -5,6 +5,7 @@ replace only their executable, and native probes always run a private copy.
 """
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -16,6 +17,11 @@ import stat
 import sysconfig
 import tempfile
 
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    retain_installed_major,
+)
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.runtime_artifacts import (
     artifact_key,
@@ -383,6 +389,21 @@ def _cache_payload(cache, service, root, selector, identity, compatibility):
     return key, digest
 
 
+def _moving_release(selector):
+    # Native, Arr and Bazarr selectors may include repository and profile data.
+    if not isinstance(selector, str):
+        return False
+    if selector.startswith("{"):
+        try:
+            selected = json.loads(selector)
+        except ValueError:
+            return False
+        if not isinstance(selected, dict) or selected.get("pin"):
+            return False
+        selector = selected.get("release")
+    return selector in {"latest", "prerelease", "nightly", ""}
+
+
 def install_prebuilt_runtime(
     service_key,
     runtime_path,
@@ -414,6 +435,16 @@ def install_prebuilt_runtime(
     compatibility = compatibility or prebuilt_compatibility()
     receipt = state.read(service_key, target)
     selected = receipt is not None and receipt["selector"] == selector
+    resolved = None
+    if receipt and not force and not selected and _moving_release(selector):
+        resolved = dict(resolve())
+        if retain_installed_major(
+            service_key, receipt["identity"].get("version"), resolved.get("version")
+        ):
+            # Use the original selector for all integrity checks and cache keys.
+            # The caller's configuration guard still watches the requested one.
+            selector = receipt["selector"]
+            selected = True
     name = filename or target.name
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
         raise PrebuiltRuntimeError("Invalid runtime executable name.")
@@ -564,8 +595,15 @@ def install_prebuilt_runtime(
             shutil.rmtree(candidate)
             candidate.mkdir(mode=0o700)
         identity = (
-            dict(receipt["identity"]) if selected and not force else dict(resolve())
+            dict(receipt["identity"])
+            if selected and not force
+            else resolved or dict(resolve())
         )
+        if force:
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"),
+                identity.get("version"),
+            )
         RuntimeInstallState.validate_target(
             service_key, selector, identity, compatibility
         )
@@ -678,7 +716,7 @@ def install_prebuilt_runtime(
             raise PrebuiltRuntimeError(
                 "Runtime activation failed and rollback is incomplete; preserve recovery files."
             ) from error
-        if isinstance(error, PrebuiltRuntimeError):
+        if isinstance(error, (PrebuiltRuntimeError, MajorUpdateRequired)):
             raise
         raise PrebuiltRuntimeError(str(error)) from error
     finally:

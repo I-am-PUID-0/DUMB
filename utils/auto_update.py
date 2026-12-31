@@ -1,3 +1,10 @@
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    major_update_held,
+    major_update_scope,
+    major_update_status,
+)
 from utils.lifecycle_guard import StopRefused
 from utils.service_lifecycle import ServiceLifecycleBusy, service_start_admission
 from utils.whisparr_settings import (
@@ -1023,6 +1030,10 @@ class Update:
         self._dispatch_scheduled_work("api", process_name, initial_check)
 
     def _manual_update_check_internal(self, process_name, config, key, instance_name):
+        payload = self._check_service_target(process_name, config, key, instance_name)
+        return major_update_status(payload)
+
+    def _check_service_target(self, process_name, config, key, instance_name):
         block_reason = self._get_update_block_reason(config, key)
         checked_at = int(time.time())
         auto_update_enabled = bool(config.get("auto_update"))
@@ -1494,7 +1505,8 @@ class Update:
                 if installed
                 else "Configured Audiobookshelf source is ready to install"
             ),
-            "current_version": target["current_version"] or "unknown",
+            "current_version": self._audiobookshelf_current_version(target)
+            or "unknown",
             "available_version": target["available_version"],
             "current_commit_sha": target.get("current_commit_sha") or "",
             "available_commit_sha": target["commit_sha"],
@@ -1504,12 +1516,25 @@ class Update:
             "auto_update_start_time": start_time,
             "next_check_at": None if block_reason else next_check_at,
         }
+        if target.get("major_update_version"):
+            payload["major_update_version"] = target["major_update_version"]
+        elif target.get("source_kind") == "release" and target.get("release_tag"):
+            # The displayed package version can omit the tag's leading v.
+            payload["release_tag"] = target["release_tag"]
         if block_reason:
             payload.update(
                 configured_target_kind=block_reason,
                 configured_target_installed=installed,
             )
         return payload
+
+    @staticmethod
+    def _audiobookshelf_current_version(target):
+        if target.get("source_kind") == "release":
+            return target.get("current_package_version") or target.get(
+                "current_version"
+            )
+        return target.get("current_version")
 
     def _update_audiobookshelf(
         self,
@@ -1523,6 +1548,24 @@ class Update:
         try:
             _audiobookshelf_launch_configuration(config)
             target = audiobookshelf_target_status(config)
+            check_major_update(
+                self._audiobookshelf_current_version(target),
+                target.get("available_version"),
+            )
+            if target["installed"] and target.get("major_update_version"):
+                self._safe_record_update_status(
+                    process_name,
+                    major_update_status(
+                        {
+                            "status": "no_update",
+                            "current_version": self._audiobookshelf_current_version(
+                                target
+                            ),
+                            "available_version": target["available_version"],
+                            "major_update_version": target["major_update_version"],
+                        }
+                    ),
+                )
             if not force and (
                 target["installed"]
                 or audiobookshelf_install_selector(config) != "latest"
@@ -1621,6 +1664,9 @@ class Update:
         try:
             _chaptarr_launch_configuration(config)
             target = chaptarr_target_status(config)
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
+            )
             if not force and (
                 target["installed"] or chaptarr_install_selector(config) != "latest"
             ):
@@ -1775,6 +1821,9 @@ class Update:
         try:
             cleanuparr_launch_config(config)
             target = cleanuparr_target_status(config)
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
+            )
             if not force and (
                 target["installed"] or cleanuparr_install_selector(config) != "latest"
             ):
@@ -1928,6 +1977,9 @@ class Update:
         try:
             sabnzbd_launch_config(config)
             target = sabnzbd_target_status(config)
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
+            )
             if not force and (
                 target["installed"] or sabnzbd_install_selector(config) != "latest"
             ):
@@ -2273,6 +2325,7 @@ class Update:
             key,
             nightly=nightly,
             prerelease=prerelease,
+            source_config=config,
         )
         if isinstance(update_info, str):
             return {
@@ -2445,6 +2498,9 @@ class Update:
                 raise WhisparrConfigurationError(
                     error or "Failed to resolve Whisparr release."
                 )
+            check_major_update(
+                self._whisparr_current_version(config, installer), target
+            )
             if not force and self._whisparr_target_is_active(config, installer, target):
                 return False, f"No updates available for {process_name}."
         except WhisparrConfigurationError as error:
@@ -2617,6 +2673,9 @@ class Update:
                 music_folder=launch["music_folder"],
             )
             target = navidrome_target_status(config)
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
+            )
             if not force and (
                 target["installed"] or navidrome_install_selector(config) != "latest"
             ):
@@ -2714,6 +2773,9 @@ class Update:
                 config,
                 service_uid=CONFIG_MANAGER.get("puid"),
                 service_gid=CONFIG_MANAGER.get("pgid"),
+            )
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
             )
             if not force and (
                 target["installed"] or kavita_install_selector(config) != "latest"
@@ -2953,6 +3015,7 @@ class Update:
         allow_override=False,
         target=None,
         protection_override=None,
+        confirm_major_version=None,
     ):
         if not hasattr(self, "_manual_update_request_lock"):
             self._manual_update_request_lock = threading.Lock()
@@ -2962,6 +3025,7 @@ class Update:
             bool(allow_override),
             str(target or "").strip().lower(),
             str(protection_override or "").strip().lower(),
+            confirm_major_version,
         )
         request = None
         with self._manual_update_request_lock:
@@ -2999,12 +3063,17 @@ class Update:
 
         payload = None
         try:
-            payload = self._manual_update_install_once(
-                process_name,
-                allow_override=allow_override,
-                target=target,
-                protection_override=protection_override,
-            )
+            with major_update_scope(confirm_major_version, process_name=process_name):
+                payload = self._manual_update_install_once(
+                    process_name,
+                    allow_override=allow_override,
+                    target=target,
+                    protection_override=protection_override,
+                )
+            return payload
+        except MajorUpdateRequired as error:
+            payload = error.payload
+            self._safe_record_update_status(process_name, payload)
             return payload
         finally:
             with self._manual_update_request_lock:
@@ -3168,6 +3237,36 @@ class Update:
         protection = None
         manager = getattr(self, "media_protection_manager", None)
         if manager is not None:
+            # Protection may stop dependent media servers. Review the effective
+            # target first, without changing the live source selection.
+            if not native and key not in {"silo", "mediastorm", "aiostreams"}:
+                selected = dict(config)
+                if allow_override and requested_target != "configured":
+                    selected.update(
+                        pinned_version="",
+                        commit_sha="",
+                        branch_enabled=False,
+                        release_version_enabled=False,
+                        release_version="latest",
+                    )
+                if requested_target in {"prerelease", "nightly"}:
+                    selected.update(
+                        release_version_enabled=True, release_version=requested_target
+                    )
+                preview = self._manual_update_check_internal(
+                    process_name, selected, key, instance_name
+                )
+                if preview.get("status") == "error":
+                    self._safe_record_update_status(process_name, preview)
+                    return preview
+                if preview.get("status") in {
+                    "update_available",
+                    "blocked",
+                    "no_update",
+                }:
+                    check_major_update(
+                        preview.get("current_version"), preview.get("available_version")
+                    )
             protection = manager.begin_planned(
                 process_name, "update", protection_override
             )
@@ -3186,9 +3285,13 @@ class Update:
         payload = None
         try:
             INSTALL_CACHE.update_operation(operation_id, stage="preflight")
-            payload = self._manual_update_install_unprotected(
-                process_name, allow_override, target
-            )
+            try:
+                payload = self._manual_update_install_unprotected(
+                    process_name, allow_override, target
+                )
+            except MajorUpdateRequired as error:
+                payload = error.payload
+                self._safe_record_update_status(process_name, payload)
             success = payload.get("status") in {"updated", "no_update"}
             INSTALL_CACHE.update_operation(
                 operation_id,
@@ -3299,25 +3402,15 @@ class Update:
                 "branch": config.get("branch"),
             }
             original_fields = set(config)
-            temporary_source_guard = {
-                source_key: config.get(source_key)
-                for source_key in (
-                    "pinned_version",
-                    "commit_sha",
-                    "release_version_enabled",
-                    "branch_enabled",
-                    "branch",
-                )
-            }
+            temporary_source_guard = original.copy()
+            temporary_selection = not apply_configured_target and (
+                allow_override or requested_target in {"prerelease", "nightly"}
+            )
             native_override = (
                 key in {"navidrome", "kavita"}
                 and allow_override
                 and not apply_configured_target
             )
-            if native_override:
-                temporary_source_guard["release_version"] = config.get(
-                    "release_version"
-                )
             try:
                 if apply_configured_target:
                     success, message = self._install_configured_target(
@@ -3351,6 +3444,7 @@ class Update:
                             config["release_version_enabled"] = True
                             config["release_version"] = target_value
                             temporary_source_guard["release_version_enabled"] = True
+                            temporary_source_guard["release_version"] = target_value
 
                     success, message = self.update_check(
                         process_name, config, key, instance_name
@@ -3387,21 +3481,18 @@ class Update:
                         process_name,
                     )
                 else:
-                    config["pinned_version"] = original.get("pinned_version")
-                    config["commit_sha"] = original.get("commit_sha")
-                    config["release_version_enabled"] = original.get(
-                        "release_version_enabled"
-                    )
-                    config["release_version"] = original.get("release_version")
-                    config["branch_enabled"] = original.get("branch_enabled")
-                    config["branch"] = original.get("branch")
-                    if native_override:
-                        # configure_project writes the temporary selector to disk.
-                        # Restore the saved pin too, unless a newer selection won.
-                        for field in original.keys() - original_fields:
+                    for field, value in original.items():
+                        if field in original_fields:
+                            config[field] = value
+                        else:
                             config.pop(field, None)
-                        if CONFIG_MANAGER.get_instance(instance_name, key) is config:
-                            CONFIG_MANAGER.save_config(process_name)
+                    # Setup can save a temporary override during configuration.
+                    # Restore the original selection only on the same live object.
+                    if (
+                        temporary_selection
+                        and CONFIG_MANAGER.get_instance(instance_name, key) is config
+                    ):
+                        CONFIG_MANAGER.save_config(process_name)
 
     def _install_configured_target(
         self,
@@ -3474,6 +3565,19 @@ class Update:
             return self._update_cleanuparr(
                 process_name, config, key, instance_name, force=True
             )
+
+        if block_reason in {"release", "pinned_version"} and key not in {
+            "infinidysk",
+            "aiostreams",
+            "mediastorm",
+        }:
+            current, _ = Versions().version_check(process_name, instance_name, key)
+            selected = config.get(
+                "pinned_version"
+                if block_reason == "pinned_version"
+                else "release_version"
+            )
+            check_major_update(current, selected)
 
         def install_selected_source():
             # Manual fixed-release installs must bypass the scheduled-update
@@ -4887,8 +4991,9 @@ class Update:
         }
         if isinstance(update_status, dict):
             schedule_status["last_run_status"] = update_status.get("status")
-        if self.auto_update_mode(latest_config) == "check_only" and isinstance(
-            update_status, dict
+        if isinstance(update_status, dict) and (
+            self.auto_update_mode(latest_config) == "check_only"
+            or update_status.get("major_update_available")
         ):
             schedule_status = {**update_status, **schedule_status}
             schedule_status["status"] = update_status.get("status", "scheduled")
@@ -5791,7 +5896,17 @@ class Update:
                     return None, f"Failed to configure {process_name}: {error}"
                 return self.start_process(process_name, config, key, instance_name)
 
-            success, error = self.update_check(process_name, config, key, instance_name)
+            try:
+                with major_update_scope(process_name=process_name):
+                    success, error = self.update_check(
+                        process_name, config, key, instance_name
+                    )
+            except MajorUpdateRequired as review:
+                self._safe_record_update_status(process_name, review.available_status())
+                success, error = configure_project(self.process_handler, process_name)
+                if not success:
+                    return None, f"Failed to configure {process_name}: {error}"
+                return self.start_process(process_name, config, key, instance_name)
             if not success:
                 if "No updates available" in error:
                     self.logger.info(error)
@@ -5889,6 +6004,7 @@ class Update:
             if (
                 update_status.get("status") != "update_available"
                 or self.auto_update_mode(config) == "check_only"
+                or major_update_held(update_status)
             ):
                 return update_status
         except Exception as error:
@@ -5971,9 +6087,21 @@ class Update:
                     )
                     self._safe_record_update_status(process_name, payload)
                     return payload
-                success, error = self.update_check(
-                    process_name, config, key, instance_name
-                )
+                try:
+                    with major_update_scope(process_name=process_name):
+                        success, error = self.update_check(
+                            process_name, config, key, instance_name
+                        )
+                except MajorUpdateRequired as review:
+                    payload = review.available_status()
+                    INSTALL_CACHE.update_operation(
+                        operation_id,
+                        stage="complete",
+                        status="completed",
+                        message=str(review),
+                    )
+                    self._safe_record_update_status(process_name, payload)
+                    return payload
                 if not success:
                     if "No updates available" in error:
                         self.logger.info(error)
@@ -6331,6 +6459,9 @@ class Update:
                     f"Failed to check updates for {process_name}: "
                     f"{update_info or 'unknown version comparison error'}",
                 )
+            check_major_update(
+                update_info.get("current_version"), update_info.get("latest_version")
+            )
             if not update_needed:
                 return False, f"{update_info.get('message')} for {process_name}."
 
@@ -6338,15 +6469,16 @@ class Update:
                 f"Updating {process_name} from {update_info.get('current_version')} to {update_info.get('latest_version')}."
             )
             release_version = f"{update_info.get('latest_version')}"
-            if (
-                not prerelease
-                and not nightly
-                and not (key == "profilarr" and release_value == "latest")
-            ):
-                config["release_version"] = release_version
-                self.logger.info(
-                    f"Updating {process_name} config to {release_version}."
+
+            # Bind the reviewed release without converting a saved moving
+            # channel into a pin. Frontend staging changes config_dir before
+            # invoking this callback, so copy the selection at invocation time.
+            def install_release():
+                selected = {**config, "release_version": release_version}
+                return setup_release_version(
+                    self.process_handler, selected, process_name, key
                 )
+
             if key in {"dumb_frontend", "traefik_proxy_admin"}:
                 if key == "dumb_frontend":
                     return self._transactional_frontend_update(
@@ -6355,9 +6487,7 @@ class Update:
                         key,
                         instance_name,
                         release_version,
-                        lambda: setup_release_version(
-                            self.process_handler, config, process_name, key
-                        ),
+                        install_release,
                     )
                 return self._transactional_tpa_update(
                     process_name,
@@ -6374,9 +6504,7 @@ class Update:
                 if process_name in self.process_handler.setup_tracker:
                     self.process_handler.setup_tracker.remove(process_name)
             if key != "profilarr":
-                success, error = setup_release_version(
-                    self.process_handler, config, process_name, key
-                )
+                success, error = install_release()
                 if not success:
                     return (
                         False,
@@ -6395,6 +6523,8 @@ class Update:
                 return False, f"Failed to start {process_name}: {start_error}"
             return True, f"Updated {process_name} to {release_version}."
 
+        except MajorUpdateRequired:
+            raise
         except Exception as e:
             return False, f"Update check failed for {process_name}: {e}"
 
@@ -6536,6 +6666,7 @@ class Update:
         self.logger.info(
             f"{process_name} pinned version: {target_version} (current: {current_version or 'unknown'})."
         )
+        check_major_update(current_version, target_version)
         if current_version == target_version:
             return False, f"No updates available for {process_name}."
         if not current_version:
@@ -6599,6 +6730,7 @@ class Update:
         self.logger.info(
             f"Jellyfin latest version: {latest_version} (current: {current_version or 'unknown'})."
         )
+        check_major_update(current_version, latest_version)
         if current_version == latest_version:
             return False, f"No updates available for {process_name}."
 
@@ -6667,6 +6799,7 @@ class Update:
         self.logger.info(
             f"Emby latest version: {latest_version} (current: {current_version or 'unknown'})."
         )
+        check_major_update(current_version, latest_version)
         if current_version == latest_version:
             return False, f"No updates available for {process_name}."
 
@@ -6744,6 +6877,9 @@ class Update:
                 target = image_runtime_override_target_status(key, config)
                 if target is None:
                     return None
+                check_major_update(
+                    target.get("current_version"), target.get("available_version")
+                )
                 if not force and config.get("commit_sha"):
                     return (
                         False,
@@ -6811,6 +6947,9 @@ class Update:
 
         try:
             target = bazarr_target_status(config)
+            check_major_update(
+                target.get("current_version"), target.get("available_version")
+            )
             if not force and target["installed"]:
                 return False, f"No updates available for {process_name}."
             with _get_install_lock("bazarr"):
@@ -6875,6 +7014,7 @@ class Update:
         self.logger.info(
             f"{key.capitalize()} latest version: {latest_version} (current: {current_version or 'unknown'})."
         )
+        check_major_update(current_version, latest_version)
         if not force and current_version == latest_version:
             return False, f"No updates available for {process_name}."
 
@@ -6990,6 +7130,10 @@ class Update:
         update_needed, update_info = installer.check_for_update(
             process_name, instance_name
         )
+        if isinstance(update_info, dict):
+            check_major_update(
+                update_info.get("current_version"), update_info.get("latest_version")
+            )
         if not update_needed:
             return False, f"{update_info} for {process_name}."
 
@@ -7013,7 +7157,9 @@ class Update:
             if process_name in self.process_handler.setup_tracker:
                 self.process_handler.setup_tracker.remove(process_name)
 
-        success, error = installer.install_plex_media_server()
+        success, error = installer.install_plex_media_server(
+            version=update_info["latest_version"]
+        )
         if not success:
             return (
                 False,

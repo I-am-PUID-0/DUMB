@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 
 from utils import node_program_runtime as installer
 from utils.install_cache import InstallCache
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallState
 
 
@@ -383,6 +384,36 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         files = self.cache.artifacts / self.service / accepted["cache_key"] / "files"
         self.assertFalse((files / "data").exists())
         self.assertFalse((files / ".env").exists())
+
+    def test_moving_release_retains_accepted_node_major_during_boot_and_recovery(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.head, self.tag = "b" * 40, "v3.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            status = api.return_value.set_update_status.call_args.args
+            self.assertEqual("Fixture program", status[0])
+            self.assertEqual("3.0.0", status[1]["major_update_version"])
+            (self.program / "source-id").write_text("changed")
+            with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+                self.install()
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        self.assertEqual(
+            saved["identity"], self.state.read(self.service, self.program)["identity"]
+        )
+        self.assertEqual("latest", self.config["release_version"])
+        self.assertEqual(["a" * 40], self.downloads)
+        before = Mock()
+        with major_update_scope(), self.assertRaises(MajorUpdateRequired):
+            self.install(force=True, before_activate=before)
+        before.assert_not_called()
+        with major_update_scope("v3.0.0", process_name="Fixture program"):
+            self.assertEqual("built", self.install(force=True)["runtime_cache_status"])
+        self.assertEqual(["a" * 40, "b" * 40], self.downloads)
 
     def test_cache_manifest_forgery_cannot_execute_modified_bytes(self):
         self.add_data_alias()

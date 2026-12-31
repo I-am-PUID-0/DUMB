@@ -1,3 +1,4 @@
+from utils.major_updates import retain_installed_major, reviewed_release
 from utils.service_lifecycle import (
     ServiceLifecycleBusy,
     service_start_admission,
@@ -3286,6 +3287,16 @@ def _setup_project_inner(
                                 )
                                 if not success:
                                     return False, error
+                        elif update_needed and retain_installed_major(
+                            process_name,
+                            update_info.get("current_version"),
+                            update_info.get("latest_version"),
+                        ):
+                            if not cli_debrid_source_valid:
+                                return (
+                                    False,
+                                    "Repair the current CLI Debrid release before upgrading.",
+                                )
                         elif update_needed or not cli_debrid_source_valid:
                             if update_needed:
                                 logger.info(
@@ -3298,8 +3309,14 @@ def _setup_project_inner(
                                     requested_version,
                                     process_name,
                                 )
+                            # Bind the download to the release we just compared,
+                            # without turning the moving selector into a saved pin.
+                            resolved = update_info.get("latest_version")
+                            selection = config
+                            if resolved and key != "infinidysk":
+                                selection = {**config, "release_version": resolved}
                             success, error = setup_release_version(
-                                process_handler, config, process_name, key
+                                process_handler, selection, process_name, key
                             )
                             if not success:
                                 return False, error
@@ -8037,7 +8054,9 @@ def setup_traefik_proxy_admin(
                 f"{branch}-{branch_sha[:8]}" if branch_sha else f"branch:{branch}"
             )
         else:
-            release_version = config.get("release_version", "latest")
+            release_version = reviewed_release(
+                config.get("process_name")
+            ) or config.get("release_version", "latest")
             version_value = release_version
             if str(release_version).lower() == "latest":
                 latest_version, latest_error = downloader.get_latest_release(
@@ -10558,11 +10577,21 @@ def setup_profilarr(
                 )
                 download_details = ("archive", source_url, zip_folder_name)
             else:
-                release_version, desired_marker = (
-                    versions.resolve_profilarr_release_version(instance)
-                )
+                checked = reviewed_release(instance.get("process_name"))
+                if checked:
+                    release_version = desired_marker = checked
+                else:
+                    release_version, desired_marker = (
+                        versions.resolve_profilarr_release_version(instance)
+                    )
                 if release_version.lower() == "latest":
                     return False, "Failed to resolve the latest Profilarr release."
+                if str(
+                    instance.get("release_version") or "latest"
+                ).lower() == "latest" and retain_installed_major(
+                    instance.get("process_name"), installed_marker, desired_marker
+                ):
+                    release_version = desired_marker = installed_marker
                 source_commit, _ = downloader.get_ref_commit_sha(
                     instance.get("repo_owner"),
                     instance.get("repo_name"),
