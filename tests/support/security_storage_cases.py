@@ -11,9 +11,11 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from pydantic import ConfigDict, Field, ValidationError, create_model
+
 from utils import security_storage as storage
 from utils.security_monitor import Monitor
-from utils.security_policy import PRESETS, parse_policy
+from utils.security_policy import PRESETS, Policy, parse_policy
 
 MIB = 1024 * 1024
 
@@ -112,6 +114,21 @@ class StorageTests(unittest.TestCase):
         )
 
     def test_legacy_budget_is_readable_without_losing_the_saved_target(self):
+        # Freeze the v1 reader's field list, reusing only unchanged field types.
+        legacy_fields = (
+            "profile processes_sec network_sec accounts_sec posture_sec integrity_sec "
+            "files_sec integrity_hour expanded audit baseline sensors sensitivity "
+            "notify cooldown_min history_days audit_days findings_days"
+        ).split()
+        LegacyPolicy = create_model(
+            "LegacyPolicy",
+            __config__=ConfigDict(strict=True, extra="forbid"),
+            max_mb=(int, Field(ge=10, le=1024)),
+            **{
+                name: (Policy.model_fields[name].rebuild_annotation(), ...)
+                for name in legacy_fields
+            },
+        )
         for amount, fallback in ((1, 10), (4096, 1024), (10**320, 1024), (67, 67)):
             with self.subTest(amount=amount):
                 self.monitor.configure(
@@ -119,10 +136,13 @@ class StorageTests(unittest.TestCase):
                 )
                 with self.store.transaction() as db:
                     meta = dict(db.execute("SELECT key,value FROM metadata"))
-                saved = json.loads(meta["policy"])
-                self.assertEqual(saved["max_mb"], fallback)
-                self.assertNotIn("provider_dns", saved)
-                self.assertNotIn("lxc_guest", saved)
+                saved = LegacyPolicy.model_validate_json(meta["policy"])
+                self.assertEqual(saved.max_mb, fallback)
+                if amount != fallback:
+                    with self.assertRaises(ValidationError):
+                        LegacyPolicy.model_validate_json(
+                            json.dumps({**saved.model_dump(), "max_mb": amount})
+                        )
                 self.assertEqual("storage_budget" in meta, amount != fallback)
                 self.assertEqual(self.create().policy.max_mb, amount)
                 self.assertEqual(
