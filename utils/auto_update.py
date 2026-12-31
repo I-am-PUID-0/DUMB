@@ -723,6 +723,15 @@ class Update:
         if isinstance(final_payload, dict):
             final_payload.update(metrics)
             self._write_update_status(process_name, final_payload)
+            # Record the completed patch as applied, then expose the separate
+            # major offer against the newly verified version. Schedule metadata
+            # must not make the completed patch appear installable again.
+            if final_payload.get("status") in {"updated", "no_update"} and timing.get(
+                "remaining_major"
+            ):
+                self._write_update_status(
+                    process_name, {**metrics, **timing["remaining_major"]}
+                )
         return metrics
 
     def _write_update_status(self, process_name, payload):
@@ -1536,6 +1545,27 @@ class Update:
             )
         return target.get("current_version")
 
+    def _record_remaining_major(self, process_name, installed, major):
+        if not major:
+            return
+        advisory = major_update_status(
+            {
+                "status": "no_update",
+                "current_version": installed,
+                "available_version": installed,
+                "major_update_version": major,
+            }
+        )
+        if not advisory.get("major_update_available"):
+            return
+        self._ensure_update_timing_state()
+        with self._update_timing_lock:
+            timing = self._update_timings.get(process_name)
+            if timing is not None:
+                timing["remaining_major"] = advisory
+                return
+        self._safe_record_update_status(process_name, advisory)
+
     def _update_audiobookshelf(
         self,
         process_name,
@@ -1552,19 +1582,11 @@ class Update:
                 self._audiobookshelf_current_version(target),
                 target.get("available_version"),
             )
-            if target["installed"] and target.get("major_update_version"):
-                self._safe_record_update_status(
+            if target["installed"]:
+                self._record_remaining_major(
                     process_name,
-                    major_update_status(
-                        {
-                            "status": "no_update",
-                            "current_version": self._audiobookshelf_current_version(
-                                target
-                            ),
-                            "available_version": target["available_version"],
-                            "major_update_version": target["major_update_version"],
-                        }
-                    ),
+                    self._audiobookshelf_current_version(target),
+                    target.get("major_update_version"),
                 )
             if not force and (
                 target["installed"]
@@ -1593,6 +1615,9 @@ class Update:
         process, error = self.start_process(process_name, config, key, instance_name)
         if not process:
             return False, f"Failed to start {process_name}: {error}"
+        self._record_remaining_major(
+            process_name, result["version"], target.get("major_update_version")
+        )
         version = result.get("display_version", result["version"])
         return True, f"Updated {process_name} to {version}."
 

@@ -1,6 +1,7 @@
 """Major upgrade review is independent of release selection and media protection."""
 
 import asyncio
+import tempfile
 import threading
 import unittest
 from types import SimpleNamespace
@@ -312,6 +313,81 @@ class MajorUpdateTests(unittest.TestCase):
             self.assertEqual(install.call_args.args[1]["release_version"], "v1.10.0")
             self.assertEqual(self.config["release_version"], "latest")
 
+    def test_reviewed_release_does_not_float_again_in_post_install_setup(self):
+        self.config.update(release_version_enabled=True)
+        with (
+            major_update_scope("v2.0.0", process_name="Example"),
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "versions", self.versions),
+            patch.object(setup, "setup_release_version") as install,
+        ):
+            check_major_update("1.9.0", "v2.0.0")
+            self.compare("v2.0.1")
+            success, error = setup._setup_project_inner(
+                self.updater.process_handler, "Example", True, False
+            )
+            self.assertTrue(success, error)
+        self.versions.compare_versions.assert_not_called()
+        install.assert_not_called()
+        self.assertEqual(self.config["release_version"], "latest")
+
+    def test_authelia_override_preserves_original_release_and_real_operator_edits(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.object(setup, "CONFIG_MANAGER", self.manager),
+            patch.object(setup, "_ensure_traefik_enabled", return_value=False),
+            patch.object(setup, "_ensure_postgres_enabled", return_value=False),
+            patch.object(setup, "_ensure_postgres_database_config", return_value=False),
+            patch.object(
+                setup,
+                "_initialize_postgres_databases_if_running",
+                return_value=(True, None),
+            ),
+            patch.object(
+                setup, "install_authelia_release", return_value="v2.0.0"
+            ) as install,
+            patch("utils.standalone_runtime.write_native_marker") as marker,
+            patch.object(setup.os, "makedirs"),
+        ):
+            self.config.update(
+                enabled=True,
+                process_name="Authelia",
+                config_dir=root,
+                install_dir=root,
+                release_version_enabled=True,
+                release_version="v1.9.0",
+                branch_enabled=True,
+            )
+            self.manager.find_key_for_process.return_value = ("authelia", None)
+            self.manager.get.return_value = self.config
+            original = dict(self.config)
+
+            def finish(handler, name):
+                return setup.setup_authelia(handler, install_only=True)
+
+            self.setup.side_effect = finish
+            result = self.updater.manual_update_install(
+                "Authelia", allow_override=True, confirm_major_version="v2.0.0"
+            )
+            self.assertEqual(result["status"], "updated", result)
+            self.assertEqual(self.config, original)
+            self.assertEqual(install.call_args.args[1], "v2.0.0")
+            self.assertEqual(marker.call_args.args[1], "v2.0.0")
+            self.manager.save_config.assert_called_once_with("Authelia")
+
+            def edited(*args, **kwargs):
+                self.config.update(
+                    release_version="v1.10.0", release_version_enabled=True
+                )
+                return "v2.0.0"
+
+            install.side_effect = edited
+            self.updater.manual_update_install(
+                "Authelia", allow_override=True, confirm_major_version="v2.0.0"
+            )
+            self.assertEqual(self.config["release_version"], "v1.10.0")
+            self.assertTrue(self.config["release_version_enabled"])
+
     def test_abs_fallback_is_not_an_install_target_or_an_invisible_no_update(self):
         target = {
             "installed": True,
@@ -339,6 +415,48 @@ class MajorUpdateTests(unittest.TestCase):
             )
             self.assertEqual(result["status"], "updated")
             self.updater._scheduled_update_check_unprotected.assert_called_once()
+
+    def test_scheduled_patch_preserves_applied_notice_and_remaining_major(self):
+        state = object.__new__(APIState)
+        state._update_cache = {}
+        state._update_cache_lock = threading.Lock()
+        state._record_applied_update_notice = Mock()
+        self.updater._write_update_status.side_effect = state.set_update_status
+        target = {
+            "installed": False,
+            "current_version": "2.38.0",
+            "available_version": "2.39.0",
+            "major_update_version": "v3.0.1",
+            "commit_sha": "a" * 40,
+        }
+        self.config.update(repo_owner="audiobookshelf", repo_name="audiobookshelf")
+        with (
+            patch.object(
+                auto_update, "audiobookshelf_target_status", return_value=target
+            ),
+            patch.object(auto_update, "_audiobookshelf_launch_configuration"),
+            patch.object(
+                auto_update,
+                "install_audiobookshelf_runtime",
+                return_value={"version": "2.39.0"},
+            ),
+            patch.object(Update, "_next_check_at", {"Audiobookshelf": 1}),
+            patch("api.api_state.notify_event") as notify,
+        ):
+            self.updater._run_scheduled_update_if_due(
+                "Audiobookshelf", self.config, "audiobookshelf", None
+            )
+            status = state.get_update_status("Audiobookshelf")
+            self.assertEqual(status["status"], "blocked")
+            self.assertEqual(status["major_update_version"], "v3.0.1")
+            self.assertEqual(status["current_version"], "2.39.0")
+            self.assertEqual(status["available_version"], "2.39.0")
+            self.assertGreater(status["next_check_at"], 1)
+            state._record_applied_update_notice.assert_called_once()
+            self.assertEqual(
+                [c.args[0] for c in notify.call_args_list],
+                ["update.available", "update.succeeded"],
+            )
 
     def test_startup_schedule_cannot_erase_an_abs_advisory(self):
         state = object.__new__(APIState)

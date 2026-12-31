@@ -4,6 +4,7 @@ from utils.download import Downloader
 from utils.global_logger import logger
 from utils.versions import Versions
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -777,7 +778,7 @@ def ensure_traefik_binary(
                 "traefik", "traefik", nightly=False
             )
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve the Traefik release."
                 )
         url = override_url
@@ -786,7 +787,7 @@ def ensure_traefik_binary(
                 "traefik", "traefik", tag
             )
             if error or not release:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to fetch Traefik release info."
                 )
             asset = _select_traefik_asset(
@@ -823,6 +824,7 @@ def ensure_traefik_binary(
     record = install_native_release(
         "traefik",
         traefik_bin,
+        process_name=_get_traefik_config().get("process_name") or "Traefik",
         selector=source_selector,
         resolve=resolve,
         filename="traefik",

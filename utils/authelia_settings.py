@@ -23,6 +23,7 @@ from passlib.hash import pbkdf2_sha512
 from utils.auth import get_password_hash
 from utils.private_files import atomic_write_private_text
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -423,6 +424,7 @@ def install_release(
     install_dir: str,
     version: str,
     *,
+    process_name="Authelia",
     force=False,
     install_state=None,
     cache=None,
@@ -452,7 +454,7 @@ def install_release(
                 "authelia", "authelia", nightly=False
             )
             if not tag:
-                raise AutheliaSetupError(
+                raise NativeReleaseUnavailable(
                     error or "Unable to resolve the Authelia release."
                 )
         identity = _identity("authelia", tag, architecture, package_url(tag))
@@ -460,10 +462,12 @@ def install_release(
         response = client.fetch_with_retries(
             checksum_url, client.get_headers(), accepted_statuses=(200,)
         )
+        if response is None or response.status_code != 200:
+            raise NativeReleaseUnavailable(
+                "Failed to obtain authoritative Authelia release checksums."
+            )
         if (
-            response is None
-            or response.status_code != 200
-            or not str(response.url).startswith("https://")
+            not str(response.url).startswith("https://")
             or len(response.content) > 2 * 1024 * 1024
         ):
             raise AutheliaSetupError(
@@ -496,6 +500,7 @@ def install_release(
         record = install_native_release(
             "authelia",
             Path(install_dir) / "authelia",
+            process_name=process_name,
             selector=selected,
             resolve=resolve,
             filename="authelia",

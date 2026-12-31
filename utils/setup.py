@@ -1903,8 +1903,8 @@ def setup_release_version(process_handler, config, process_name, key):
                 config.get("install_dir") or "/authelia",
                 str(config.get("release_version") or "latest"),
                 force=True,
+                process_name=process_name,
             )
-            config["release_version"] = installed
             versions.version_write(
                 process_name,
                 key,
@@ -3246,7 +3246,17 @@ def _setup_project_inner(
                     is_latest = requested_lower == "latest"
                     nightly = "nightly" in requested_lower
                     prerelease = requested_lower == "prerelease"
-                    if is_latest or nightly or prerelease:
+                    if (is_latest or nightly or prerelease) and reviewed_release(
+                        process_name
+                    ):
+                        # The updater already installed the exact release (or
+                        # bound it for dedicated setup). A second lookup here
+                        # could install a different patch after review.
+                        logger.info(
+                            "Keeping the reviewed release for %s during setup.",
+                            process_name,
+                        )
+                    elif is_latest or nightly or prerelease:
                         update_needed, update_info = versions.compare_versions(
                             process_name,
                             repo_owner,
@@ -8188,9 +8198,11 @@ def setup_authelia(
     if configure_only and not os.path.isfile(binary):
         return False, "Authelia is not installed."
     if not configure_only:
-        selected = str(config.get("release_version") or "latest")
+        name = config.get("process_name") or "Authelia"
+        requested = str(config.get("release_version") or "latest")
+        selected = reviewed_release(name) or requested
         captured = (
-            selected,
+            requested,
             os.path.realpath(install_dir),
             os.path.realpath(config_dir),
         )
@@ -8208,13 +8220,15 @@ def setup_authelia(
 
         try:
             installed = install_authelia_release(
-                install_dir, selected, configuration_guard=guard_authelia_selection
+                install_dir,
+                selected,
+                configuration_guard=guard_authelia_selection,
+                process_name=name,
             )
         except (AutheliaSetupError, requests.RequestException) as exc:
             return False, str(exc)
-        if installed and config.get("release_version") != installed:
-            config["release_version"] = installed
-            changed = True
+        # Installed identity belongs in the native marker, not the source
+        # selector. Rewriting it here would defeat temporary override cleanup.
         if installed:
             from utils.standalone_runtime import write_native_marker
 
@@ -8514,6 +8528,7 @@ def _download_cloudflared_binary(
     compatibility=None,
 ) -> tuple[bool, str | None]:
     from utils.standalone_runtime import (
+        NativeReleaseUnavailable,
         StandaloneRuntimeError,
         _identity,
         install_native_release,
@@ -8547,12 +8562,16 @@ def _download_cloudflared_binary(
                 "cloudflare", "cloudflared", nightly=False
             )
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve latest cloudflared release."
                 )
         release, error = downloader.fetch_github_release_info(
             "cloudflare", "cloudflared", tag
         )
+        if release is None:
+            raise NativeReleaseUnavailable(
+                error or "Failed to fetch cloudflared release information."
+            )
         if error or not release:
             raise StandaloneRuntimeError(
                 error or "Failed to fetch cloudflared release information."
@@ -8591,6 +8610,7 @@ def _download_cloudflared_binary(
             selector=requested,
             resolve=resolve,
             filename="cloudflared",
+            process_name=config.get("process_name") or "Cloudflared",
             allowed_names=lambda name: name in {"cloudflared", expected_asset},
             arguments=("--version",),
             legacy_identity=legacy,

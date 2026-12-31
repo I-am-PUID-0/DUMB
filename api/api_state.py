@@ -395,7 +395,19 @@ class APIState:
             )
         elif (
             update_payload.get("status") == "update_available"
-            or update_payload.get("reason") == "major_update_requires_selection"
+            or (
+                update_payload.get("reason") == "major_update_requires_selection"
+                # A compatible patch may have just completed. Its preflight
+                # already advertised the major; the follow-up only refreshes
+                # the installed version in the cache.
+                and not (
+                    isinstance(notification_previous, dict)
+                    and notification_previous.get("status") in {"updated", "no_update"}
+                    and update_payload.get("timing_completed_at")
+                    and notification_previous.get("timing_completed_at")
+                    == update_payload["timing_completed_at"]
+                )
+            )
         ) and (
             not isinstance(notification_previous, dict)
             or notification_previous.get("status") != update_payload.get("status")

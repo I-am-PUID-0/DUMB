@@ -61,6 +61,10 @@ class NodeProgramError(RuntimeError):
         self.build_output = build_output
 
 
+class _ReleaseUnavailable(NodeProgramError):
+    """Remote release metadata is unavailable, not invalid."""
+
+
 def _stamp(info):
     return (
         info.st_dev,
@@ -220,10 +224,14 @@ def _resolve(service, client, selector):
         if tag == "latest":
             tag, error = client.get_latest_release(owner, repo)
             if not tag:
-                raise NodeProgramError(
+                raise _ReleaseUnavailable(
                     error or "Cannot resolve the selected Node release."
                 )
         release, error = client.fetch_github_release_info(owner, repo, tag)
+        if release is None:
+            raise _ReleaseUnavailable(
+                error or "Cannot look up the selected Node release."
+            )
         if (
             not release
             or release.get("tag_name") != tag
@@ -235,6 +243,8 @@ def _resolve(service, client, selector):
             )
         ref = tag
     commit = ref if kind == "commit" else client.get_ref_commit_sha(owner, repo, ref)[0]
+    if kind == "release" and commit is None:
+        raise _ReleaseUnavailable("Cannot resolve the selected Node release commit.")
     if not isinstance(commit, str) or not _SHA.fullmatch(commit):
         raise NodeProgramError(
             "The Node source does not resolve to one immutable commit."
@@ -244,6 +254,8 @@ def _resolve(service, client, selector):
         f"https://api.github.com/repos/{owner}/{repo}/contents/{manifest}?ref={quote(commit, safe='')}",
         client.get_headers(),
     )
+    if kind == "release" and response is None:
+        raise _ReleaseUnavailable("Cannot retrieve the selected Node release manifest.")
     try:
         value = response.json()
         encoded = value.get("content", "")
@@ -1187,8 +1199,16 @@ def _install(
             and receipt["selector"] != selector
             and _selection_parts(selector)[2:] == ("release", "latest")
         ):
-            resolved = _resolve(service, client, selector)
-            if retain_installed_major(
+            try:
+                resolved = _resolve(service, client, selector)
+            except (_ReleaseUnavailable, ConnectionError, TimeoutError):
+                # An unavailable channel cannot authorize switching repositories.
+                if (
+                    _selection_parts(receipt["selector"])[:2]
+                    != _selection_parts(selector)[:2]
+                ):
+                    raise
+            if resolved is None or retain_installed_major(
                 config.get("process_name") or service,
                 receipt["identity"]["version"],
                 resolved[0]["version"],

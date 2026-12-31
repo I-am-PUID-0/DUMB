@@ -226,6 +226,36 @@ class StandaloneRuntimeCacheTests(unittest.TestCase):
         if not success:
             raise standalone_runtime.StandaloneRuntimeError(error)
 
+    def test_unpin_and_recreate_offline_preserves_all_four_accepted_binaries(self):
+        for service, config in self.configs.items():
+            with self.subTest(service=service):
+                config.update(
+                    pinned_version=self.version,
+                    release_version=self.version,
+                    version=self.version,
+                )
+                self.install(service)
+                binary = self.binary(service)
+                accepted = binary.read_bytes()
+                binary.unlink()
+                config.update(
+                    pinned_version="latest", release_version="latest", version="latest"
+                )
+                with (
+                    patch.object(
+                        self.client,
+                        "get_latest_release",
+                        return_value=(None, "offline"),
+                    ),
+                    patch.object(
+                        self.client,
+                        "fetch_with_retries",
+                        side_effect=AssertionError("no download"),
+                    ),
+                ):
+                    self.install(service)
+                self.assertEqual(accepted, binary.read_bytes())
+
     def test_all_four_recreate_offline_exact_binary_without_mixed_state(self):
         for service in self.configs:
             with self.subTest(service=service):
@@ -557,6 +587,23 @@ class StandaloneRuntimeCacheTests(unittest.TestCase):
                 )
                 artifact = self.cache.artifacts / service / first["cache_key"] / "files"
                 self.assertEqual([service], [path.name for path in artifact.iterdir()])
+
+    def test_unpin_advisory_uses_actual_provider_instance_and_restores_offline(self):
+        config = {"process_name": "Zurg Family"}
+        binary, old = self.named("zurg", config=config, selector=self.version)
+        self.version = "v2.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            self.named("zurg", config=config)
+        name, status = api.return_value.set_update_status.call_args.args
+        self.assertEqual("Zurg Family", name)
+        self.assertEqual(self.version, status["major_update_version"])
+        binary.unlink()
+        self.client.get_latest_release.side_effect = lambda *a, **kw: (None, "offline")
+        self.client.fetch_with_retries.side_effect = AssertionError("no download")
+        _, restored = self.named("zurg", config=config)
+        self.assertEqual("restored", restored["runtime_cache_status"])
+        self.assertEqual(old["identity"], restored["identity"])
+        self.assertEqual(old["selector"], restored["selector"])
 
     def test_zurg_nightly_and_provider_runtime_identities_stay_separate(self):
         config = {"release_version_enabled": True, "release_version": "nightly"}

@@ -37,6 +37,7 @@ from utils.integration_ownership import fingerprint, read_ownership, write_owner
 from utils.url_security import safe_request, safe_urlopen
 from utils.versions import Versions
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -452,12 +453,12 @@ def download_altmount_binary(
         if tag == "latest":
             tag, error = downloader.get_latest_release(owner, repository, nightly=False)
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve latest AltMount release."
                 )
         release, error = downloader.fetch_github_release_info(owner, repository, tag)
         if error or not release:
-            raise StandaloneRuntimeError(
+            raise NativeReleaseUnavailable(
                 error or "Failed to fetch AltMount release information."
             )
         tag = release.get("tag_name") or tag
@@ -500,6 +501,7 @@ def download_altmount_binary(
         record = install_native_release(
             "altmount",
             target_bin,
+            process_name=config.get("process_name") or "AltMount",
             selector=source_selector,
             resolve=resolve,
             filename="altmount",

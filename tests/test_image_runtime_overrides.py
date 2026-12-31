@@ -1350,6 +1350,57 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
         self.assertEqual("latest", self.configs[service]["release_version"])
         self.assertEqual([(service, "a" * 40)], self.built)
 
+    def test_offline_unpin_reuses_and_restores_only_verified_image_bytes(self):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="v1.2.3")
+        self.install(service)
+        accepted = self.state.read(service, self.paths[service])
+        config["release_version"] = "latest"
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+        with self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "offline"):
+            self.install(service, force=True)
+        (Path(self.paths[service]) / "source-proof.txt").write_text("changed")
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "accepted bytes"
+        ):
+            self.install(service)
+        self.recreate(service, "A")
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        self.client.get_ref_commit_sha.return_value = (None, "offline")
+        self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+        receipt = self.state.read(service, self.paths[service])
+        self.assertEqual(accepted["identity"], receipt["identity"])
+        self.assertEqual(accepted["selector"], receipt["selector"])
+        self.assertEqual("latest", config["release_version"])
+        self.assertEqual([(service, "a" * 40)], self.built)
+
+    def test_offline_image_discovery_preserves_baked_origin_but_not_changed_sources(
+        self,
+    ):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="latest")
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("baked", self.install(service)["runtime_cache_status"])
+        self.assertIsNone(self.state.read(service, self.paths[service]))
+        config["repo_owner"] = "different"
+        with self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "offline"):
+            self.install(service)
+        config["repo_owner"] = "I-am-PUID-0"
+
+        def changed(*args, **kwargs):
+            config["release_version"] = "v1.0.1"
+            return None, "offline"
+
+        self.client.get_latest_release.side_effect = changed
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "changed during"
+        ):
+            self.install(service)
+        self.assertEqual([], self.built)
+
     def test_all_three_restore_exact_override_on_same_origin_fresh_baked_image_offline(
         self,
     ):

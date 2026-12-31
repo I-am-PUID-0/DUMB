@@ -5,6 +5,7 @@ from utils.download import Downloader
 from utils.transactional_install import DirectoryReleaseTransaction
 from utils.prebuilt_runtime import (
     install_prebuilt_runtime,
+    PrebuiltReleaseUnavailable,
     PrebuiltRuntimeError,
     runtime_install_state,
 )
@@ -22,6 +23,12 @@ from utils.whisparr_settings import (
     whisparr_release_selector,
     whisparr_repository,
 )
+
+
+class _WhisparrReleaseUnavailable(
+    WhisparrConfigurationError, PrebuiltReleaseUnavailable
+):
+    """Preserve Whisparr's public lookup error on a missing release."""
 
 
 class ArrInstaller:
@@ -103,7 +110,7 @@ class ArrInstaller:
                     owner, repo, prerelease=selector == "prerelease"
                 )
                 if not tag:
-                    raise WhisparrConfigurationError(
+                    raise _WhisparrReleaseUnavailable(
                         error or "Failed to resolve the selected Whisparr release."
                     )
             else:
@@ -866,14 +873,16 @@ class ArrInstaller:
                     prerelease=tag == "prerelease",
                 )
                 if not tag:
-                    raise PrebuiltRuntimeError(
+                    raise PrebuiltReleaseUnavailable(
                         error or "Cannot resolve the Arr release."
                     )
             info, error = client.fetch_github_release_info(
                 self.repo_owner, self.repo_name, tag
             )
             if not info:
-                raise PrebuiltRuntimeError(error or "Cannot read the Arr release.")
+                raise PrebuiltReleaseUnavailable(
+                    error or "Cannot read the Arr release."
+                )
             arch = {
                 "x86_64": "x64",
                 "amd64": "x64",
@@ -898,7 +907,9 @@ class ArrInstaller:
         else:
             version, error = self.get_latest_version()
             if not version:
-                raise PrebuiltRuntimeError(error or "Cannot resolve the Arr version.")
+                raise PrebuiltReleaseUnavailable(
+                    error or "Cannot resolve the Arr version."
+                )
         # Store a version-qualified official endpoint, not a moving selector.
         original = self.version
         try:
@@ -1125,6 +1136,8 @@ class ArrInstaller:
             install_prebuilt_runtime(
                 self.app_name,
                 self._runtime_program_path(state),
+                process_name=(source_config or {}).get("process_name")
+                or self.app_name_cap,
                 selector=selector,
                 resolve=self._resolve_runtime_release,
                 download=self._download_runtime_release,

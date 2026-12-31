@@ -415,6 +415,53 @@ class NodeProgramRuntimeTests(unittest.TestCase):
             self.assertEqual("built", self.install(force=True)["runtime_cache_status"])
         self.assertEqual(["a" * 40, "b" * 40], self.downloads)
 
+    def test_offline_unpin_reuses_and_restores_only_verified_node_bytes(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config["release_version"] = "latest"
+        self.client.get_latest_release.side_effect = None
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("reused", self.install()["runtime_cache_status"])
+        with self.assertRaisesRegex(installer.NodeProgramError, "offline"):
+            self.install(force=True)
+        (self.program / "source-id").write_text("changed")
+        with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+            self.install()
+        self.recreate()
+        self.client.get_latest_release.return_value = ("v3.0.0", None)
+        self.client.fetch_with_retries.return_value = None
+        self.assertEqual("restored", self.install()["runtime_cache_status"])
+        receipt = self.state.read(self.service, self.program)
+        self.assertEqual(saved["identity"], receipt["identity"])
+        self.assertEqual(saved["selector"], receipt["selector"])
+        self.assertEqual("latest", self.config["release_version"])
+        self.assertEqual(["a" * 40], self.downloads)
+
+    def test_unpin_does_not_hide_invalid_release_or_changed_node_source(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        self.config["release_version"] = "latest"
+        self.client.get_ref_commit_sha.side_effect = lambda *_: ("invalid", None)
+        with self.assertRaisesRegex(installer.NodeProgramError, "immutable commit"):
+            self.install()
+        self.config["repo_name"] = "other"
+        self.client.get_latest_release.side_effect = lambda *_: (None, "offline")
+        with self.assertRaisesRegex(installer.NodeProgramError, "offline"):
+            self.install()
+        self.config["repo_name"] = "phalanx_db_hyperswarm"
+
+        def changed(*args):
+            self.config["release_version"] = "v3.0.0"
+            return None, "offline"
+
+        self.client.get_latest_release.side_effect = changed
+        with self.assertRaisesRegex(installer.NodeProgramError, "changed during"):
+            self.install()
+        self.assertEqual(["a" * 40], self.downloads)
+
     def test_cache_manifest_forgery_cannot_execute_modified_bytes(self):
         self.add_data_alias()
         self.install()

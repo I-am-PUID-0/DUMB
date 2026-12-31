@@ -68,6 +68,10 @@ class ImageRuntimeOverrideError(RuntimeError):
     """An override could not be safely prepared; baked/private state is retained."""
 
 
+class _ReleaseUnavailable(ImageRuntimeOverrideError):
+    """A moving release could not be looked up, not a failed local trust check."""
+
+
 def _selector(service, config):
     owner = str(
         config.get("repo_owner")
@@ -159,10 +163,14 @@ def _resolve(client, service, selector, origin):
                 prerelease=ref == "prerelease",
             )
             if not ref:
-                raise ImageRuntimeOverrideError(
+                raise _ReleaseUnavailable(
                     error or "Cannot resolve the selected image-runtime release."
                 )
         commit, error = client.get_ref_commit_sha(owner, repository, "refs/tags/" + ref)
+        if commit is None:
+            raise _ReleaseUnavailable(
+                error or "Cannot verify the image-runtime source commit."
+            )
     elif kind == "branch":
         commit, error = client.get_ref_commit_sha(
             owner, repository, "refs/heads/" + ref
@@ -984,22 +992,41 @@ def ensure_image_runtime_override(
         client = downloader or Downloader()
         resolved = None
         source = json.loads(selector)
-        moving = source["kind"] == "default" or (
+        moving = (
+            source["kind"] == "default"
+            and origin["identity"]["source_kind"] != "branch"
+        ) or (
             source["kind"] == "release"
             and source["ref"] in {"latest", "nightly", "prerelease"}
         )
+        use_baked = baked and (not receipt or origin_changed)
         current = (
             origin["identity"].get("package_version")
-            if baked and (not receipt or origin_changed)
+            if use_baked
             else (receipt or {}).get("identity", {}).get("version")
         )
         if moving and not force and not accepted_target:
-            resolved = _resolve(client, service, selector, origin)
-            if resolved["source_kind"] == "release" and retain_installed_major(
+            try:
+                resolved = _resolve(client, service, selector, origin)
+            except (_ReleaseUnavailable, ConnectionError, TimeoutError):
+                # Offline unpinning may retain the same repository's program.
+                # Do not adopt an unrelated fork or suppress local integrity errors.
+                if use_baked:
+                    previous = origin["identity"]["repository"]
+                else:
+                    approved = receipt["identity"]
+                    previous = f"{approved.get('repo_owner', '')}/{approved.get('repo_name', '')}"
+                requested = f"{source['owner']}/{source['repository']}"
+                if (
+                    canonical_frontend_repository(previous).casefold()
+                    != requested.casefold()
+                ):
+                    raise
+            if resolved is None or retain_installed_major(
                 config.get("process_name") or service, current, resolved["version"]
             ):
                 guard()
-                if baked and (not receipt or origin_changed):
+                if use_baked:
                     if (
                         not runtime.exists()
                         or initial != origin["baked_manifest_sha256"]

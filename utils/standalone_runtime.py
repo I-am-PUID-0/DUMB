@@ -19,10 +19,15 @@ import requests
 
 from utils.download import Downloader
 from utils.private_files import atomic_write_private_text
+from utils.prebuilt_runtime import PrebuiltReleaseUnavailable
 
 
 class StandaloneRuntimeError(RuntimeError):
     """A standalone executable could not be safely qualified or activated."""
+
+
+class NativeReleaseUnavailable(StandaloneRuntimeError, PrebuiltReleaseUnavailable):
+    """A standalone release could not be looked up for this channel."""
 
 
 def _https_url(value):
@@ -273,6 +278,7 @@ def install_native_release(
     filename,
     allowed_names,
     arguments,
+    process_name=None,
     legacy_identity=None,
     configuration_guard=None,
     force=False,
@@ -290,6 +296,7 @@ def install_native_release(
     return install_prebuilt_runtime(
         service,
         binary,
+        process_name=process_name,
         selector=selector,
         resolve=resolve,
         download=lambda candidate, identity, expected, observed: download_native(
@@ -527,12 +534,12 @@ def install_named_native_release(
                 nightly=service == "zurg" and "nightly" in selected.lower(),
             )
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "The native release could not be resolved."
                 )
         release, error = client.fetch_github_release_info(owner, repository, tag)
         if error or not release:
-            raise StandaloneRuntimeError(
+            raise NativeReleaseUnavailable(
                 error or "The native release metadata is unavailable."
             )
         arch = (
@@ -606,6 +613,7 @@ def install_named_native_release(
     record = install_native_release(
         service,
         binary,
+        process_name=config.get("process_name") or service.capitalize(),
         selector=source_selector,
         resolve=resolve,
         filename=service,
