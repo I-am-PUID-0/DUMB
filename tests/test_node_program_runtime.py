@@ -17,6 +17,11 @@ from unittest.mock import Mock, patch
 
 from utils import node_program_runtime as installer
 from utils.install_cache import InstallCache
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    major_update_scope,
+)
 from utils.runtime_install_state import RuntimeInstallState
 
 
@@ -143,7 +148,7 @@ class NodeProgramRuntimeTests(unittest.TestCase):
     def install(self, **kwargs):
         return installer.install_node_program(
             self.service,
-            self.config,
+            kwargs.pop("config", self.config),
             downloader=self.client,
             install_state=self.state,
             cache=self.cache,
@@ -383,6 +388,249 @@ class NodeProgramRuntimeTests(unittest.TestCase):
         files = self.cache.artifacts / self.service / accepted["cache_key"] / "files"
         self.assertFalse((files / "data").exists())
         self.assertFalse((files / ".env").exists())
+
+    def test_moving_release_retains_accepted_node_major_during_boot_and_recovery(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.head, self.tag = "b" * 40, "v3.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            status = api.return_value.set_update_status.call_args.args
+            self.assertEqual("Fixture program", status[0])
+            self.assertEqual("3.0.0", status[1]["major_update_version"])
+            (self.program / "source-id").write_text("changed")
+            with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+                self.install()
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        self.assertEqual(
+            saved["identity"], self.state.read(self.service, self.program)["identity"]
+        )
+        self.assertEqual("latest", self.config["release_version"])
+        self.assertEqual(["a" * 40], self.downloads)
+        before = Mock()
+        with major_update_scope(), self.assertRaises(MajorUpdateRequired):
+            self.install(force=True, before_activate=before)
+        before.assert_not_called()
+        with major_update_scope("v3.0.0", process_name="Fixture program"):
+            self.assertEqual("built", self.install(force=True)["runtime_cache_status"])
+        self.assertEqual(["a" * 40, "b" * 40], self.downloads)
+
+    def _prepare_reviewed_upgrade(self, enabled):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=enabled, release_version="latest")
+        self.tag = "v1.9.0"
+        self.packages[self.head] = "1.9.0"
+        self.install()
+        self.head = "b" * 40
+        self.packages[self.head] = "2.0.0"
+        self.client.get_latest_release.reset_mock()
+        self.client.get_latest_release.side_effect = AssertionError(
+            "a checked release must not float again"
+        )
+        self.client.get_ref_commit_sha.reset_mock()
+
+    def _verify_reviewed_upgrade(self, enabled, *, temporary_tag=False):
+        self._prepare_reviewed_upgrade(enabled)
+        selected = (
+            {**self.config, "release_version": "v2.0.0"}
+            if temporary_tag
+            else self.config
+        )
+        with major_update_scope("2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            result = self.install(force=True, config=selected)
+            self.assertEqual("v2.0.0", result["identity"]["release_tag"])
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            accepted = self.state.read(self.service, self.program)
+            self.assertEqual("v2.0.0", accepted["identity"]["release_tag"])
+            self.assertEqual("latest", self.config["release_version"])
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(config={**self.config, "repo_owner": "other"})
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(config={**self.config, "branch_enabled": True})
+            (self.program / "source-id").write_text("changed")
+            with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+                self.install()
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        if not temporary_tag:
+            self.assertEqual(
+                installer.node_program_selector(self.service, self.config),
+                accepted["selector"],
+            )
+            self.recreate()
+            self.assertEqual("restored", self.install()["runtime_cache_status"])
+        self.client.get_latest_release.assert_not_called()
+        self.client.get_ref_commit_sha.assert_called_once_with(
+            self.config["repo_owner"], self.config["repo_name"], "v2.0.0"
+        )
+        self.assertEqual(["a" * 40, "b" * 40], self.downloads)
+
+    def test_non_semver_checked_tag_does_not_float_at_install(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.client.get_latest_release.side_effect = AssertionError(
+            "second channel lookup"
+        )
+        with major_update_scope(process_name=self.config["process_name"]):
+            check_major_update("v0.49", "v0.50")
+            result = self.install(force=True, resolved_release="v0.50")
+            self.assertEqual("v0.50", result["identity"]["release_tag"])
+            self.assertEqual("reused", self.install()["runtime_cache_status"])
+            self.assertEqual("latest", self.config["release_version"])
+            self.assertEqual(
+                installer.node_program_selector(self.service, self.config),
+                self.state.read(self.service, self.program)["selector"],
+            )
+        self.client.get_latest_release.assert_not_called()
+        self.client.get_ref_commit_sha.assert_called_once_with(
+            self.config["repo_owner"], self.config["repo_name"], "v0.50"
+        )
+
+    def test_bound_node_tag_cannot_replace_a_reviewed_major(self):
+        self._prepare_reviewed_upgrade(True)
+        with major_update_scope("v2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            with self.assertRaisesRegex(installer.NodeProgramError, "changed"):
+                self.install(force=True, resolved_release="v2.0.1")
+            self.client.get_ref_commit_sha.assert_not_called()
+
+    def test_reviewed_node_latest_survives_followup_setup_and_cold_start(self):
+        self._verify_reviewed_upgrade(True)
+
+    def test_reviewed_node_default_survives_followup_setup_and_cold_start(self):
+        self._verify_reviewed_upgrade(False)
+
+    def test_reviewed_temporary_tag_survives_followup_moving_selector(self):
+        self._verify_reviewed_upgrade(True, temporary_tag=True)
+
+    def test_reviewed_node_release_rejects_changed_target_and_live_selector(self):
+        self._prepare_reviewed_upgrade(True)
+        before = self.state.read(self.service, self.program)
+        with major_update_scope("2.0.0", process_name=self.config["process_name"]):
+            check_major_update("1.9.0", "v2.0.0")
+            with self.assertRaisesRegex(
+                installer.NodeProgramError, "changed|contradicts"
+            ):
+                self.install(
+                    force=True, config={**self.config, "release_version": "v2.0.1"}
+                )
+            with patch.object(
+                self.client,
+                "fetch_github_release_info",
+                return_value=({"tag_name": "v2.0.1"}, None),
+            ):
+                with self.assertRaisesRegex(
+                    installer.NodeProgramError, "not published"
+                ):
+                    self.install(force=True)
+            with self.assertRaisesRegex(installer.NodeProgramError, "changed during"):
+                self.install(
+                    force=True,
+                    before_activate=lambda: self.config.update(
+                        release_version="v2.0.1"
+                    ),
+                )
+        self.assertEqual(before, self.state.read(self.service, self.program))
+        self.assertEqual("a" * 40, (self.program / "source-id").read_text())
+
+    def test_offline_unpin_reuses_and_restores_only_verified_node_bytes(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config["release_version"] = "latest"
+        self.client.get_latest_release.side_effect = None
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("reused", self.install()["runtime_cache_status"])
+        with self.assertRaisesRegex(installer.NodeProgramError, "offline"):
+            self.install(force=True)
+        (self.program / "source-id").write_text("changed")
+        with self.assertRaisesRegex(installer.NodeProgramError, "bytes changed"):
+            self.install()
+        self.recreate()
+        self.client.get_latest_release.return_value = ("v3.0.0", None)
+        self.client.fetch_with_retries.return_value = None
+        self.assertEqual("restored", self.install()["runtime_cache_status"])
+        receipt = self.state.read(self.service, self.program)
+        self.assertEqual(saved["identity"], receipt["identity"])
+        self.assertEqual(saved["selector"], receipt["selector"])
+        self.assertEqual("latest", self.config["release_version"])
+        self.assertEqual(["a" * 40], self.downloads)
+
+    def test_unpin_does_not_hide_invalid_release_or_changed_node_source(self):
+        self.add_data_alias()
+        self.config.update(release_version_enabled=True, release_version="v2.0.0")
+        self.install()
+        self.config["release_version"] = "latest"
+        self.client.get_ref_commit_sha.side_effect = lambda *_: ("invalid", None)
+        with self.assertRaisesRegex(installer.NodeProgramError, "immutable commit"):
+            self.install()
+        self.config["repo_name"] = "other"
+        self.client.get_latest_release.side_effect = lambda *_: (None, "offline")
+        with self.assertRaisesRegex(installer.NodeProgramError, "repository"):
+            self.install()
+        self.config["repo_name"] = "phalanx_db_hyperswarm"
+
+        def changed(*args):
+            self.config["release_version"] = "v3.0.0"
+            return None, "offline"
+
+        self.client.get_latest_release.side_effect = changed
+        with self.assertRaisesRegex(installer.NodeProgramError, "changed during"):
+            self.install()
+        self.assertEqual(["a" * 40], self.downloads)
+
+    def _assert_cross_source_unpin_refused(self, previous, requested):
+        self.add_data_alias()
+        self.config.update(previous)
+        self.install()
+        saved = self.state.read(self.service, self.program)
+        self.config.update(
+            release_version_enabled=True,
+            release_version="latest",
+            branch_enabled=False,
+            commit_sha="",
+        )
+        self.config.update(requested)
+        self.head = "b" * 40
+        self.client.get_latest_release.side_effect = None
+        for discovery in (("v3.0.0", None), (None, "offline")):
+            with (
+                self.subTest(discovery=discovery),
+                patch("utils.dependencies.get_api_state") as api,
+            ):
+                self.client.get_latest_release.return_value = discovery
+                with self.assertRaisesRegex(
+                    installer.NodeProgramError, "repository or source kind"
+                ):
+                    self.install()
+                api.return_value.set_update_status.assert_not_called()
+                self.assertEqual(saved, self.state.read(self.service, self.program))
+                self.assertEqual("a" * 40, (self.program / "source-id").read_text())
+                self.assertEqual(["a" * 40], self.downloads)
+
+    def test_major_hold_cannot_retain_a_different_node_repository(self):
+        self._assert_cross_source_unpin_refused(
+            {"release_version_enabled": True, "release_version": "v2.0.0"},
+            {"repo_owner": "other"},
+        )
+
+    def test_major_hold_cannot_retain_a_node_branch_as_a_release(self):
+        self._assert_cross_source_unpin_refused(
+            {"branch_enabled": True, "branch": "main"}, {}
+        )
+
+    def test_major_hold_cannot_retain_a_node_commit_as_a_release(self):
+        self._assert_cross_source_unpin_refused({"commit_sha": self.head}, {})
 
     def test_cache_manifest_forgery_cannot_execute_modified_bytes(self):
         self.add_data_alias()
@@ -760,6 +1008,20 @@ class NodeProgramSetupRoutingTests(unittest.TestCase):
                             function(object(), config, "Fixture", key), (True, None)
                         )
                         self.assertTrue(install.call_args.kwargs["force"])
+                with patch.object(installer, "install_node_program") as install:
+                    release = self.function(
+                        "setup_release_version", {"downloader": client}
+                    )
+                    self.assertEqual(
+                        release(
+                            object(), config, "Fixture", key, resolved_release="v0.50"
+                        ),
+                        (True, None),
+                    )
+                    self.assertIs(install.call_args.args[1], config)
+                    self.assertEqual(
+                        "v0.50", install.call_args.kwargs["resolved_release"]
+                    )
 
 
 if __name__ == "__main__":

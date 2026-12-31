@@ -33,6 +33,7 @@ from utils.install_cache import (
     install_cache_enabled,
     sha256_file,
 )
+from utils.major_updates import check_major_update, major_update_version
 from utils.runtime_install_state import RuntimeInstallStateError
 from utils.runtime_artifacts import (
     artifact_key as runtime_artifact_key,
@@ -300,7 +301,9 @@ def audiobookshelf_runtime_matches_selection(
     return bool(match and _version(root) == match.group(1))
 
 
-def _resolve_release(downloader: Downloader, selector: str, current_major=None) -> dict:
+def _resolve_release(
+    downloader: Downloader, selector: str, current_major=None, *, advisory=None
+) -> dict:
     tag = selector
     if selector == "latest":
         tag, error = downloader.get_latest_release(
@@ -319,6 +322,9 @@ def _resolve_release(downloader: Downloader, selector: str, current_major=None) 
     fallback = (
         selector == "latest" and current_major == "2" and not version.startswith("2.")
     )
+    # Report the upstream tag separately: it is not the eligible install target
+    # and must never become part of the accepted source or its cache identity.
+    upstream = tag if version.startswith("3.") and "-" not in version else None
     if fallback:
         tag, version = _LAST_V2, _LAST_V2.removeprefix("v")
     release, error = downloader.fetch_github_release_info(
@@ -344,6 +350,10 @@ def _resolve_release(downloader: Downloader, selector: str, current_major=None) 
         raise AudiobookshelfInstallError(
             error or "Cannot resolve the Audiobookshelf release commit."
         )
+    if fallback and upstream and advisory is not None:
+        suggested = major_update_version(version, upstream)
+        if suggested:
+            advisory["major_update_version"] = suggested
     return {
         "source_kind": "release",
         "release_tag": tag,
@@ -383,7 +393,9 @@ def _source_package(downloader: Downloader, commit: str) -> dict:
     return package
 
 
-def _resolve_target(downloader: Downloader, selector: str, current_major=None) -> dict:
+def _resolve_target(
+    downloader: Downloader, selector: str, current_major=None, *, advisory=None
+) -> dict:
     if selector.startswith("commit:"):
         kind = "commit"
         branch = ""
@@ -394,7 +406,9 @@ def _resolve_target(downloader: Downloader, selector: str, current_major=None) -
         # A tag with the same name must never satisfy a requested branch.
         ref = f"refs/heads/{branch}"
     else:
-        release = _resolve_release(downloader, selector, current_major)
+        release = _resolve_release(
+            downloader, selector, current_major, advisory=advisory
+        )
         return _qualify_target(downloader, release, current_major)
     commit, error = downloader.get_ref_commit_sha(
         AUDIOBOOKSHELF_REPO_OWNER, AUDIOBOOKSHELF_REPO_NAME, ref
@@ -442,19 +456,18 @@ def _qualify_target(downloader, target, current_major, package=None):
     return target
 
 
-def _installed_major(config, runtime, receipt, selector):
+def _installed_version(config, runtime, receipt, selector):
     """A missing disposable program is not proof of an empty installation."""
-    versions = set()
-    if receipt:
-        versions.add(receipt["identity"]["version"].split(".")[0])
+    accepted = receipt["identity"]["version"] if receipt else None
     if _recognized_runtime(runtime):
-        versions.add(_metadata(runtime)["version"].split(".")[0])
-    if len(versions) > 1:
-        raise AudiobookshelfInstallError(
-            "Audiobookshelf program and accepted generation disagree. Preserve both for review."
-        )
-    if versions:
-        return versions.pop()
+        version = _metadata(runtime)["version"]
+        if accepted and version.split(".")[0] != accepted.split(".")[0]:
+            raise AudiobookshelfInstallError(
+                "Audiobookshelf program and accepted generation disagree. Preserve both for review."
+            )
+        return version
+    if accepted:
+        return accepted
     if selector == "latest" or selector.startswith("branch:"):
         for field, fallback in (
             ("config_dir", "/audiobookshelf/config"),
@@ -493,23 +506,28 @@ def audiobookshelf_target_status(
     try:
         receipt = runtime_install_state().read(_SERVICE, runtime)
         _accepted_source(receipt)
-        major = _installed_major(config, runtime, receipt, selector)
+        version = _installed_version(config, runtime, receipt, selector)
+        major = version.split(".")[0] if version else None
     except (OSError, ValueError) as error:
         raise AudiobookshelfInstallError(
             "Cannot verify the previous Audiobookshelf installation. Preserve its data and check the installation record."
         ) from error
-    target = _resolve_target(downloader or Downloader(), selector, major)
+    advisory = {}
+    target = _resolve_target(
+        downloader or Downloader(), selector, major, advisory=advisory
+    )
     _check_client_binding(target, receipt)
     ready = audiobookshelf_runtime_ready(runtime)
     current = _metadata(runtime) if ready else {}
     return {
+        **advisory,
         "selector": selector,
         "source_kind": target["source_kind"],
         "branch": target.get("branch", ""),
         "current_source_kind": _source_kind(current) if ready else "",
         "current_version": _display_version(current) if ready else "",
         "available_version": _display_version(target),
-        "current_package_version": current.get("version", ""),
+        "current_package_version": version or "",
         "available_package_version": target["version"],
         "current_commit_sha": current.get("commit_sha", ""),
         "installed": bool(
@@ -1044,7 +1062,7 @@ def _reuse_runtime(
 ):
     if not audiobookshelf_runtime_matches_selection(runtime, selector):
         return None
-    _installed_major(config, runtime, receipt, selector)
+    _installed_version(config, runtime, receipt, selector)
     data_paths = tuple(
         os.path.realpath(config.get(key) or default)
         for key, default in (
@@ -1196,7 +1214,8 @@ def install_audiobookshelf_runtime(
         cache = cache or InstallCache(root=install_cache_root())
         keep_active = _recover_program_swap(runtime, receipt, cache)
         _check_node(env)
-        current_major = _installed_major(config, runtime, receipt, selector)
+        current_version = _installed_version(config, runtime, receipt, selector)
+        current_major = current_version.split(".")[0] if current_version else None
         compatibility = compatibility or audiobookshelf_compatibility()
         if not force:
             reused = _reuse_runtime(
@@ -1223,6 +1242,8 @@ def install_audiobookshelf_runtime(
     else:
         release = _resolve_target(client, selector, current_major)
     _check_client_binding(release, receipt)
+    if _source_kind(release) == "release":
+        check_major_update(current_version, release["version"])
     compatibility = _build_profile(compatibility, release)
     source_sha = (
         receipt.get("package_sha256")
@@ -1343,14 +1364,14 @@ def install_audiobookshelf_runtime(
             config, selector, runtime, data_paths, runtime_observation, cache
         )
         if current_major is None:
-            _installed_major(config, runtime, receipt, selector)
+            _installed_version(config, runtime, receipt, selector)
         if before_activate is not None:
             before_activate()
         _assert_prepared_selection(
             config, selector, runtime, data_paths, runtime_observation, cache
         )
         if current_major is None:
-            _installed_major(config, runtime, receipt, selector)
+            _installed_version(config, runtime, receipt, selector)
         transaction.activate()
         state.write(
             _SERVICE,

@@ -19,6 +19,12 @@ import time
 import tomllib
 from urllib.parse import quote
 
+from utils.major_updates import (
+    check_major_update,
+    hold_automatic_major,
+    retain_installed_major,
+    reviewed_release,
+)
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.resource_limits import available_memory_bytes
@@ -58,6 +64,10 @@ class NodeProgramError(RuntimeError):
         super().__init__(message)
         # Private test/operator diagnostics; never included in the public message.
         self.build_output = build_output
+
+
+class _ReleaseUnavailable(NodeProgramError):
+    """Remote release metadata is unavailable, not invalid."""
 
 
 def _stamp(info):
@@ -219,10 +229,14 @@ def _resolve(service, client, selector):
         if tag == "latest":
             tag, error = client.get_latest_release(owner, repo)
             if not tag:
-                raise NodeProgramError(
+                raise _ReleaseUnavailable(
                     error or "Cannot resolve the selected Node release."
                 )
         release, error = client.fetch_github_release_info(owner, repo, tag)
+        if release is None:
+            raise _ReleaseUnavailable(
+                error or "Cannot look up the selected Node release."
+            )
         if (
             not release
             or release.get("tag_name") != tag
@@ -234,6 +248,8 @@ def _resolve(service, client, selector):
             )
         ref = tag
     commit = ref if kind == "commit" else client.get_ref_commit_sha(owner, repo, ref)[0]
+    if kind == "release" and commit is None:
+        raise _ReleaseUnavailable("Cannot resolve the selected Node release commit.")
     if not isinstance(commit, str) or not _SHA.fullmatch(commit):
         raise NodeProgramError(
             "The Node source does not resolve to one immutable commit."
@@ -243,6 +259,8 @@ def _resolve(service, client, selector):
         f"https://api.github.com/repos/{owner}/{repo}/contents/{manifest}?ref={quote(commit, safe='')}",
         client.get_headers(),
     )
+    if kind == "release" and response is None:
+        raise _ReleaseUnavailable("Cannot retrieve the selected Node release manifest.")
     try:
         value = response.json()
         encoded = value.get("content", "")
@@ -1122,6 +1140,7 @@ def install_node_program(
     config,
     *,
     force=False,
+    resolved_release=None,
     before_activate=None,
     downloader=None,
     install_state=None,
@@ -1138,16 +1157,46 @@ def install_node_program(
             install_state,
             cache,
             compatibility,
+            resolved_release=resolved_release,
         )
 
 
 def _install(
-    service, config, force, before_activate, downloader, state, cache, compatibility
+    service,
+    config,
+    force,
+    before_activate,
+    downloader,
+    state,
+    cache,
+    compatibility,
+    *,
+    resolved_release=None,
 ):
-    selector = node_program_selector(service, config)
+    requested_selector = selector = node_program_selector(service, config)
+    reviewed = reviewed_release(config.get("process_name") or service)
+    if reviewed and resolved_release and reviewed != resolved_release:
+        raise NodeProgramError("The checked Node release changed after review.")
+    # Tag binding is independent of SemVer classification. A short tag such
+    # as v0.50 also needs to survive a moving channel changing after a check.
+    checked = reviewed or resolved_release
+    if checked:
+        _, _, kind, ref = _selection_parts(requested_selector)
+        if kind != "release" or ref not in {"latest", checked}:
+            raise NodeProgramError(
+                "Node source selection changed during update review."
+            )
+        # Resolve the exact reviewed tag, but bind the receipt and mutation
+        # guards to the live selector (including the default release channel).
+        checked_selector = node_program_selector(
+            service,
+            {**config, "release_version_enabled": True, "release_version": checked},
+        )
     root = _safe_root(service, config, strict=False)
     state = state or runtime_install_state()
     receipt = state.read(service, root)
+    if checked and not force and not receipt:
+        raise NodeProgramError("The reviewed Node release has no accepted receipt.")
     cache = cache or InstallCache(root=install_cache_root())
     if not force and not receipt and root.exists():
         try:
@@ -1171,6 +1220,8 @@ def _install(
     root = _safe_root(service, config)
     compatibility = compatibility or program_compatibility(service, config, root)
     metadata = _metadata(root, service) if root.exists() else None
+    client = downloader or Downloader()
+    resolved = None
     if receipt:
         _validate_source(
             state,
@@ -1179,6 +1230,51 @@ def _install(
             receipt["identity"],
             receipt["compatibility"],
         )
+        if checked and not force:
+            # Setup immediately after activation must reuse this operation's
+            # verified receipt, not ask a moving source to approve itself again.
+            _validate_source(
+                state,
+                service,
+                checked_selector,
+                receipt["identity"],
+                receipt["compatibility"],
+            )
+            selector = receipt["selector"]
+        elif (
+            not force
+            and receipt["selector"] != selector
+            and _selection_parts(selector)[2:] == ("release", "latest")
+        ):
+            try:
+                resolved = _resolve(service, client, selector)
+            except (_ReleaseUnavailable, ConnectionError, TimeoutError):
+                resolved = None
+            process_name = config.get("process_name") or service
+            current = receipt["identity"]["version"]
+            if resolved is None or hold_automatic_major(
+                process_name, current, resolved[0]["version"]
+            ):
+                # Both offline recovery and online holds are release-to-release
+                # only. Never present a switch to a fork as a version update.
+                if (
+                    _selection_parts(receipt["selector"])[:3]
+                    != _selection_parts(selector)[:3]
+                ):
+                    raise NodeProgramError(
+                        "Cannot retain the existing Node program: the repository or source kind changed. Select an exact release or restore the previous source."
+                    )
+                if node_program_selector(service, config) != requested_selector:
+                    raise NodeProgramError(
+                        "Node source changed during release discovery."
+                    )
+                if resolved is not None:
+                    retain_installed_major(
+                        process_name, current, resolved[0]["version"]
+                    )
+                # Reuse or reconstruct the accepted source under its original
+                # authority. The guards still watch the live moving selection.
+                selector = receipt["selector"]
     if (
         not force
         and metadata
@@ -1211,7 +1307,7 @@ def _install(
                 _guard(
                     service,
                     config,
-                    selector,
+                    requested_selector,
                     root,
                     observation,
                     private,
@@ -1233,7 +1329,13 @@ def _install(
                 digest,
             )
             _guard(
-                service, config, selector, root, observation, private, replacing=False
+                service,
+                config,
+                requested_selector,
+                root,
+                observation,
+                private,
+                replacing=False,
             )
             state.write(
                 service,
@@ -1250,7 +1352,6 @@ def _install(
                 "runtime_dir": str(root),
                 "runtime_cache_status": "reused",
             }
-    client = downloader or Downloader()
     source_sha = receipt.get("package_sha256") if receipt else None
     identity = (
         dict(receipt["identity"])
@@ -1263,7 +1364,16 @@ def _install(
         else None
     )
     if identity is None:
-        identity, package_version = _resolve(service, client, selector)
+        identity, package_version = resolved or _resolve(
+            service, client, checked_selector if checked else selector
+        )
+        if checked:
+            _validate_source(state, service, checked_selector, identity, compatibility)
+        if identity["source_kind"] == "release":
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"),
+                identity["release_tag"],
+            )
         if (
             not receipt
             or receipt["identity"].get("commit_sha") != identity["commit_sha"]
@@ -1405,12 +1515,12 @@ def _install(
         key = _cache(
             service, cache, candidate, selector, identity, compatibility, digest
         )
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         if before_activate is not None:
             before_activate()
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         _private_inputs(service, root, candidate)
-        _guard(service, config, selector, root, observation, private)
+        _guard(service, config, requested_selector, root, observation, private)
         candidate.chmod(0o755)
         transaction.activate()
         state.write(

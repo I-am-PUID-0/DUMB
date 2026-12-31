@@ -7,6 +7,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from utils.major_updates import check_major_update
+
 
 class PlexRuntimeRestoreStartupTests(unittest.TestCase):
     def setUp(self):
@@ -25,6 +27,7 @@ class PlexRuntimeRestoreStartupTests(unittest.TestCase):
         namespace = {
             "PlexInstaller": lambda: self.installer,
             "setup_project": self.setup,
+            "check_major_update": check_major_update,
         }
         exec(  # noqa: S102 - isolated trusted production method, no runtime imports
             compile(ast.Module(body=[method], type_ignores=[]), str(source), "exec"),
@@ -79,7 +82,9 @@ class PlexRuntimeRestoreStartupTests(unittest.TestCase):
             {"current_version": "1.2.3-old", "latest_version": "1.2.4-new"},
         )
         self.assertTrue(self.invoke()[0])
-        self.installer.install_plex_media_server.assert_called_once_with()
+        self.installer.install_plex_media_server.assert_called_once_with(
+            version="1.2.4-new"
+        )
 
 
 if __name__ == "__main__":

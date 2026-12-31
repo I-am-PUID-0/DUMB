@@ -111,6 +111,8 @@ class APIState:
             "current_version",
             "previous_version",
             "available_version",
+            "major_update_available",
+            "major_update_version",
             "releases_behind",
             "configured_target_kind",
             "configured_target_installed",
@@ -271,7 +273,13 @@ class APIState:
             previous = self._update_cache.get(normalized)
             if not hasattr(self, "_scheduler_previous_update_statuses"):
                 self._scheduler_previous_update_statuses = {}
-            if payload.get("scheduler_state") in {"running", "deferred"}:
+            if payload.get("scheduler_state") in {
+                "running",
+                "deferred",
+            } or incoming_status in {"installing", "protection_required"}:
+                # Manual progress, like a scheduler heartbeat, is not a new
+                # release check. Retain the last announced offer until the
+                # next actual result, including across a protection prompt.
                 self._scheduler_previous_update_statuses.setdefault(
                     normalized, previous
                 )
@@ -318,7 +326,13 @@ class APIState:
                     update_payload["status"] = previous["status"]
                     update_payload["message"] = previous.get("message")
             if (
-                self._is_project_update_process(process_name)
+                (
+                    self._is_project_update_process(process_name)
+                    or (
+                        isinstance(previous, dict)
+                        and previous.get("major_update_available")
+                    )
+                )
                 and (
                     incoming_status == "scheduled"
                     or (
@@ -359,6 +373,21 @@ class APIState:
                     or "The latest update check failed.",
                     "last_check_failed_at": now_ts,
                 }
+            if (
+                incoming_status in {"updated", "no_update"}
+                and update_payload.get("timing_completed_at")
+                and isinstance(notification_previous, dict)
+                and (
+                    notification_previous.get("status") == "update_available"
+                    or notification_previous.get("reason")
+                    == "major_update_requires_selection"
+                )
+                and notification_previous.get("major_update_available")
+            ):
+                # A follow-up can discover a different major than preflight.
+                update_payload["preflight_major_version"] = notification_previous.get(
+                    "major_update_version"
+                )
             if update_payload.get("status") == "updated":
                 update_payload.setdefault("applied_at", now_ts)
                 if isinstance(previous, dict):
@@ -385,9 +414,29 @@ class APIState:
                 or f"{process_name} was updated successfully.",
                 service_name=process_name,
             )
-        elif update_payload.get("status") == "update_available" and (
+        elif (
+            update_payload.get("status") == "update_available"
+            or (
+                update_payload.get("status") == "blocked"
+                and update_payload.get("reason") == "major_update_requires_selection"
+                # A compatible patch may have just completed. Its preflight
+                # already advertised the major; the follow-up only refreshes
+                # the installed version in the cache.
+                and not (
+                    isinstance(notification_previous, dict)
+                    and notification_previous.get("status") in {"updated", "no_update"}
+                    and update_payload.get("timing_completed_at")
+                    and notification_previous.get("timing_completed_at")
+                    == update_payload["timing_completed_at"]
+                    and notification_previous.get("preflight_major_version")
+                    == update_payload.get("major_update_version")
+                )
+            )
+        ) and (
             not isinstance(notification_previous, dict)
-            or notification_previous.get("status") != "update_available"
+            or notification_previous.get("status") != update_payload.get("status")
+            or notification_previous.get("major_update_version")
+            != update_payload.get("major_update_version")
             or notification_previous.get("available_version")
             != update_payload.get("available_version")
         ):

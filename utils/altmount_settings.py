@@ -37,6 +37,7 @@ from utils.integration_ownership import fingerprint, read_ownership, write_owner
 from utils.url_security import safe_request, safe_urlopen
 from utils.versions import Versions
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -411,17 +412,22 @@ def download_altmount_binary(
     target_bin: str,
     *,
     force=False,
+    resolved_release=None,
     install_state=None,
     cache=None,
     compatibility=None,
 ) -> tuple[bool, str | None]:
-    requested = versions.normalize_release_version(config.get("pinned_version"))
+    requested = versions.normalize_release_version(
+        resolved_release or config.get("pinned_version")
+    )
     owner, repository = config.get("repo_owner", "javi11"), config.get(
         "repo_name", "altmount"
     )
     architecture = downloader.get_architecture()
     captured = (
-        requested,
+        versions.normalize_release_version(config.get("pinned_version")),
+        config.get("release_version_enabled"),
+        config.get("release_version"),
         owner,
         repository,
         os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
@@ -435,6 +441,8 @@ def download_altmount_binary(
     def guard():
         current = (
             versions.normalize_release_version(config.get("pinned_version")),
+            config.get("release_version_enabled"),
+            config.get("release_version"),
             config.get("repo_owner", "javi11"),
             config.get("repo_name", "altmount"),
             os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
@@ -452,12 +460,12 @@ def download_altmount_binary(
         if tag == "latest":
             tag, error = downloader.get_latest_release(owner, repository, nightly=False)
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve latest AltMount release."
                 )
         release, error = downloader.fetch_github_release_info(owner, repository, tag)
         if error or not release:
-            raise StandaloneRuntimeError(
+            raise NativeReleaseUnavailable(
                 error or "Failed to fetch AltMount release information."
             )
         tag = release.get("tag_name") or tag
@@ -500,6 +508,7 @@ def download_altmount_binary(
         record = install_native_release(
             "altmount",
             target_bin,
+            process_name=config.get("process_name") or "AltMount",
             selector=source_selector,
             resolve=resolve,
             filename="altmount",

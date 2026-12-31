@@ -82,8 +82,12 @@ class DumbFrontendBootstrapTests(unittest.TestCase):
             process_handler.setup_tracker_lock = threading.Lock()
             requested_versions = []
 
-            def install_release(_handler, release_config, _process_name, _key):
-                requested_versions.append(release_config["release_version"])
+            def install_release(
+                _handler, release_config, _process_name, _key, *, resolved_release
+            ):
+                self.assertIs(release_config, config)
+                self.assertEqual(release_config["release_version"], "v1.2.0")
+                requested_versions.append(resolved_release)
                 return True, None
 
             with (
