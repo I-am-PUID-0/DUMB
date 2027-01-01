@@ -418,6 +418,166 @@ class ProcessNotificationTests(unittest.TestCase):
         with self.assertRaises(ChildProcessError):
             os.waitpid(child.pid, os.WNOHANG)
 
+    def _real_exit_fixture(self, *, code=7):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        handler._get_auto_restart_config = Mock(return_value={"enabled": False})
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        child = subprocess.Popen([sys.executable, "-c", f"raise SystemExit({code})"])
+        self.addCleanup(child.wait)
+        name = "Fixture"
+        info = {
+            "name": name,
+            "internal_name": name,
+            "process_obj": child,
+            "managed_service": True,
+        }
+        handler.processes[child.pid] = info
+        handler.process_names[name] = child
+        child_logger = Mock()
+        handler.subprocess_loggers[name] = child_logger
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        return handler, child, name, info, child_logger
+
+    @patch("utils.installation_backup.installation_backup_blocker", return_value=None)
+    def test_real_child_exit_both_observation_orders_without_restart(self, _):
+        for order in ("observer-first", "reaper-first"):
+            with self.subTest(order=order):
+                handler, child, name, _, child_logger = self._real_exit_fixture()
+                if order == "observer-first":
+                    self.assertEqual(child.poll(), 7)
+                with patch("utils.processes.notify_event") as notification:
+                    handler._reap_tracked_children()
+                    handler._reap_tracked_children()
+                self.assertEqual(child.returncode, 7)
+                self.assertNotIn(child.pid, handler.processes)
+                self.assertNotIn(name, handler.process_names)
+                self.assertNotIn(name, handler.subprocess_loggers)
+                child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+                child_logger.stop_monitoring_stderr.assert_called_once_with(timeout=0)
+                notification.assert_called_once()
+                self.assertEqual(
+                    notification.call_args.args[0], "service.stopped.unexpectedly"
+                )
+                self.assertEqual(
+                    notification.call_args.kwargs["metadata"], {"exit_code": 7}
+                )
+                self.assertFalse(handler._get_restart_state(name)["pending"])
+                self.assertEqual(
+                    handler._get_restart_state(name)["restart_attempts"], 0
+                )
+
+    @patch("utils.processes.notify_event")
+    def test_real_child_observed_during_intentional_stop_or_replacement(
+        self, notification
+    ):
+        handler, child, name, _, child_logger = self._real_exit_fixture()
+        handler._intentional_stop_pids.add(child.pid)
+        self.assertEqual(child.poll(), 7)
+        handler._reap_tracked_children()
+        handler._reap_tracked_children()
+        self.assertNotIn(child.pid, handler.processes)
+        self.assertNotIn(name, handler.process_names)
+        child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+        notification.assert_not_called()
+
+        handler, child, name, info, child_logger = self._real_exit_fixture()
+        self.assertEqual(child.poll(), 7)
+        replacement = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        self.addCleanup(replacement.wait)
+        self.addCleanup(
+            lambda: replacement.kill() if replacement.poll() is None else None
+        )
+        replacement_info = dict(info, process_obj=replacement)
+        replacement_logger = Mock()
+        with handler._process_registry_lock:
+            handler.processes[replacement.pid] = replacement_info
+            handler.process_names[name] = replacement
+            handler.subprocess_loggers[name] = replacement_logger
+        handler._reap_tracked_children()
+        handler._reap_tracked_children()
+        self.assertNotIn(child.pid, handler.processes)
+        self.assertIs(handler.processes[replacement.pid], replacement_info)
+        self.assertIs(handler.process_names[name], replacement)
+        self.assertIs(handler.subprocess_loggers[name], replacement_logger)
+        replacement_logger.stop_logging_stdout.assert_not_called()
+        notification.assert_not_called()
+
+    @patch("utils.installation_backup.installation_backup_blocker", return_value=None)
+    @patch("utils.processes.notify_event")
+    def test_reaper_defers_missing_wait_result_until_concurrent_poll_records_it(
+        self, notification, _
+    ):
+        handler, child, name, _, child_logger = self._real_exit_fixture()
+        reaped = threading.Event()
+        release = threading.Event()
+        missing = threading.Event()
+        real_waitpid = os.waitpid
+        real_waitid = os.waitid
+        real_handle_exitstatus = child._handle_exitstatus
+        observer = threading.Thread(target=child.poll)
+
+        def held_exitstatus(status):
+            # Popen has collected the OS result but has not recorded returncode.
+            if threading.current_thread() is observer:
+                reaped.set()
+                if not release.wait(5):
+                    raise RuntimeError("held observer not released")
+            return real_handle_exitstatus(status)
+
+        def observed_waitpid(pid, options):
+            try:
+                return real_waitpid(pid, options)
+            except ChildProcessError:
+                if pid == child.pid:
+                    missing.set()
+                raise
+
+        def observed_waitid(idtype, ident, options):
+            try:
+                return real_waitid(idtype, ident, options)
+            except ChildProcessError:
+                if ident == child.pid:
+                    missing.set()
+                raise
+
+        handler._start_child_reaper()
+        self.addCleanup(handler._stop_child_reaper)
+        with (
+            patch.object(child, "_handle_exitstatus", side_effect=held_exitstatus),
+            patch("utils.processes.os.waitpid", side_effect=observed_waitpid),
+            patch("utils.processes.os.waitid", side_effect=observed_waitid),
+        ):
+            observer.start()
+            try:
+                self.assertTrue(reaped.wait(2))
+                self.assertIsNone(child.returncode)
+                handler.reap_zombies(signal.SIGCHLD, None)
+                self.assertTrue(missing.wait(2))
+                self.assertIn(child.pid, handler.processes)
+                notification.assert_not_called()
+            finally:
+                release.set()
+                observer.join(timeout=3)
+            deadline = time.monotonic() + 4
+            while (
+                child.pid in handler.processes
+                or not child_logger.stop_logging_stdout.called
+            ) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(child.returncode, 7)
+            self.assertNotIn(child.pid, handler.processes)
+            self.assertNotIn(name, handler.process_names)
+            child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+            notification.assert_called_once()
+            self.assertEqual(
+                notification.call_args.kwargs["metadata"], {"exit_code": 7}
+            )
+            self.assertFalse(handler._get_restart_state(name)["pending"])
+
     @patch("utils.processes.notify_event")
     def test_retired_pid_entry_cannot_remove_its_replacement(self, notify_event):
         handler = self._handler_with_process()
@@ -538,8 +698,7 @@ class ProcessNotificationTests(unittest.TestCase):
         handler = self._handler_with_process()
         handler._intentional_stop_pids.add(1234)
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_not_called()
         handler._maybe_schedule_restart.assert_not_called()
@@ -549,8 +708,7 @@ class ProcessNotificationTests(unittest.TestCase):
     def test_unplanned_exit_still_reports_and_considers_restart(self, notify_event):
         handler = self._handler_with_process()
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_called_once()
         self.assertEqual(notify_event.call_args.args[0], "service.stopped.unexpectedly")
@@ -563,8 +721,7 @@ class ProcessNotificationTests(unittest.TestCase):
         )
         handler.processes[1234]["process_obj"].returncode = 0
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_not_called()
         handler._maybe_schedule_restart.assert_not_called()
@@ -573,10 +730,13 @@ class ProcessNotificationTests(unittest.TestCase):
     def test_reaper_does_not_harvest_untracked_helper_children(self, notify_event):
         handler = self._handler_with_process()
 
-        with patch("utils.processes.os.waitpid", return_value=(0, 0)) as waitpid:
+        handler.processes[1234]["process_obj"].returncode = None
+        with patch("utils.processes.os.waitid", return_value=None) as waitid:
             handler.reap_zombies(None, None)
 
-        waitpid.assert_called_once_with(1234, os.WNOHANG)
+        waitid.assert_called_once_with(
+            os.P_PID, 1234, os.WEXITED | os.WNOHANG | os.WNOWAIT
+        )
         notify_event.assert_not_called()
         self.assertIn(1234, handler.processes)
 

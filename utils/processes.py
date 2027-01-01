@@ -2329,7 +2329,19 @@ class ProcessHandler:
             return
 
         def run():
-            while self._child_reap_requests.get():
+            retry_pending = False
+            while True:
+                try:
+                    requested = self._child_reap_requests.get(
+                        timeout=1 if retry_pending else None
+                    )
+                except Empty:
+                    # A different Popen observer collected the exit but may
+                    # not have recorded its return code yet. Retry even when
+                    # the automatic restart monitor is disabled.
+                    requested = True
+                if not requested:
+                    return
                 # Coalesce bursts while still bounding work per sweep. SIGCHLD
                 # may arrive for a short-lived helper owned by another caller.
                 stop_after_sweep = False
@@ -2341,7 +2353,7 @@ class ProcessHandler:
                     except Empty:
                         break
                 try:
-                    self._reap_tracked_children()
+                    retry_pending = self._reap_tracked_children()
                 except Exception as error:
                     self.logger.error(
                         "Tracked child reaping failed (%s)", type(error).__name__
@@ -2371,39 +2383,56 @@ class ProcessHandler:
         self._reap_tracked_children()
 
     def _reap_tracked_children(self):
-        # Only reap children launched and tracked by ProcessHandler.  Other
-        # helpers (for example pg_isready during startup stabilization) are
-        # owned by subprocess.run()/Popen() callers elsewhere in DUMB.  A
-        # process-wide waitpid(-1) steals those children from their owners,
-        # produces misleading "Unknown" reaper logs, and can turn a completed
-        # readiness probe into ChildProcessError for the waiting caller.
+        # Observe only children launched and tracked by this controller. A raw
+        # waitpid races with Popen.wait()/poll() and can steal their exit status.
+        # WNOWAIT observes an exit without consuming it; Popen owns collection.
+        # If another observer collected it, only the recorded returncode is
+        # evidence of exit. Retry a pending observation without depending on
+        # watchdog/restart eligibility or interpreting ECHILD as an exit code.
+        retry_pending = False
         with self._process_registry_lock:
-            tracked = list(self.processes.items())
-        for tracked_pid, identity in tracked:
-            try:
-                with self._process_registry_lock:
-                    if self.processes.get(tracked_pid) is not identity:
-                        continue
-                    pid, wait_status = os.waitpid(tracked_pid, os.WNOHANG)
-                    if pid == 0:
-                        continue
-                    process_obj = identity.get("process_obj")
-                    if (
-                        self.processes.get(tracked_pid) is identity
-                        and process_obj is not None
-                        and process_obj.returncode is None
-                    ):
-                        process_obj.returncode = os.waitstatus_to_exitcode(wait_status)
-                self._retire_child(pid, expected_info=identity)
-            except ChildProcessError:
-                # Another Popen owner may already have observed this exit.
+            tracked = [
+                (pid, identity, identity.get("process_obj"))
+                for pid, identity in self.processes.items()
+            ]
+        for pid, identity, process_obj in tracked:
+            if process_obj is None:
                 continue
+            with self._process_registry_lock:
+                if (
+                    self.processes.get(pid) is not identity
+                    or identity.get("process_obj") is not process_obj
+                ):
+                    continue
+                if process_obj.returncode is None:
+                    try:
+                        observed = os.waitid(
+                            os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT
+                        )
+                    except ChildProcessError:
+                        # Another waiter may hold the Popen wait lock after
+                        # reaping but before recording the return code.
+                        retry_pending |= process_obj.returncode is None
+                    else:
+                        if observed is not None:
+                            process_obj.poll()
+                            retry_pending |= process_obj.returncode is None
+                if process_obj.returncode is None:
+                    continue
+            self._retire_child(
+                pid, expected_info=identity, expected_process=process_obj
+            )
+        return retry_pending
 
-    def _retire_child(self, pid, *, expected_info=None):
+    def _retire_child(self, pid, *, expected_info=None, expected_process=None):
         with self._process_registry_lock:
-            if (
-                expected_info is not None
-                and self.processes.get(pid) is not expected_info
+            current_info = self.processes.get(pid)
+            if (expected_info is not None and current_info is not expected_info) or (
+                expected_process is not None
+                and (
+                    current_info is None
+                    or current_info.get("process_obj") is not expected_process
+                )
             ):
                 return
             process_info = self.processes.pop(pid, None)
@@ -3331,7 +3360,11 @@ class ProcessHandler:
                                     and info.get("process_obj") is process
                                 )
                             if current:
-                                self._retire_child(process.pid, expected_info=info)
+                                self._retire_child(
+                                    process.pid,
+                                    expected_info=info,
+                                    expected_process=process,
+                                )
                             continue
                         if not policy.get("restart_on_unhealthy", True):
                             continue
