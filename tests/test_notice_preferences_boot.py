@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import Mock
 
 from tests import test_installation_recovery_boot as boot_fixtures
+from utils import controller_storage
 from utils.notice_preferences import NoticePreferencesStore, NoticePrincipal, ROOT_NAME
 
 
@@ -36,6 +37,7 @@ def ownership_namespace():
         type_ignores=[],
     )
     namespace = {
+        "controller_storage": controller_storage,
         "os": os,
         "Path": Path,
         "stat": stat,

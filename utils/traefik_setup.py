@@ -1,8 +1,10 @@
 from utils.config_loader import CONFIG_MANAGER
+from utils.managed_config_files import config_writer, ensure_config_directory
 from utils.download import Downloader
 from utils.global_logger import logger
 from utils.versions import Versions
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -13,7 +15,7 @@ from utils.standalone_runtime import (
 )
 from typing import Any, Dict, List, Optional, Tuple
 from pathlib import Path
-import copy, os, re, shlex, shutil, tempfile, threading, yaml
+import copy, os, re, shlex, threading, yaml
 import hashlib
 import json
 from urllib.parse import urlparse
@@ -242,48 +244,15 @@ def _prepare_entrypoints(configured: object) -> Dict[str, Any]:
     return entrypoints
 
 
+def _traefik_owner():
+    uid, gid = CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
+    return (uid, gid) if uid is not None and gid is not None else None
+
+
 def ensure_traefik_config() -> None:
-    """Ensure the Traefik config directories exist."""
-    get_traefik_config_dir().mkdir(parents=True, exist_ok=True)
-    get_traefik_dynamic_config_dir().mkdir(parents=True, exist_ok=True)
-
-
-def _ensure_traefik_tree_accessible(*paths: str) -> None:
-    uid = CONFIG_MANAGER.get("puid")
-    gid = CONFIG_MANAGER.get("pgid")
-    if uid is None or gid is None:
-        return
-    for raw_path in paths:
-        if not raw_path:
-            continue
-        root = Path(raw_path)
-        if not root.exists():
-            continue
-        try:
-            os.chown(root, uid, gid)
-            if root.is_dir():
-                root.chmod(root.stat().st_mode | 0o700)
-        except OSError as exc:
-            logger.debug("Skipping ownership update for %s: %s", root, exc)
-        if not root.is_dir():
-            continue
-        for current_root, dirs, files in os.walk(root):
-            current = Path(current_root)
-            try:
-                os.chown(current, uid, gid)
-                current.chmod(current.stat().st_mode | 0o700)
-            except OSError as exc:
-                logger.debug("Skipping ownership update for %s: %s", current, exc)
-            for name in dirs + files:
-                item = current / name
-                try:
-                    os.chown(item, uid, gid)
-                    if item.is_dir():
-                        item.chmod(item.stat().st_mode | 0o700)
-                    else:
-                        item.chmod(item.stat().st_mode | 0o644)
-                except OSError as exc:
-                    logger.debug("Skipping ownership update for %s: %s", item, exc)
+    """Only create the two managed directories; leave unrelated files untouched."""
+    ensure_config_directory(get_traefik_config_dir(), _traefik_owner())
+    ensure_config_directory(get_traefik_dynamic_config_dir(), _traefik_owner())
 
 
 def _resolve_ui_service(service_def: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -629,30 +598,10 @@ def generate_traefik_config(services: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 def write_traefik_config(path: Path, config: Dict[str, Any]) -> None:
     """Write Traefik config atomically to avoid empty/partial reads."""
-    path.parent.mkdir(parents=True, exist_ok=True)
     yaml_safe = YAML(typ="safe")
     yaml_safe.default_flow_style = False
-    fd, temp_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent), text=True
-    )
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(fd, "w") as file:
-            yaml_safe.dump(config, file)
-            file.flush()
-            os.fsync(file.fileno())
-        uid = CONFIG_MANAGER.get("puid")
-        gid = CONFIG_MANAGER.get("pgid")
-        if uid is not None and gid is not None:
-            os.chown(temp_path, uid, gid)
-        os.chmod(temp_path, 0o644)
-        os.replace(temp_path, path)
-        if uid is not None and gid is not None:
-            os.chown(path, uid, gid)
-        os.chmod(path, 0o644)
-    finally:
-        if temp_path.exists():
-            temp_path.unlink()
+    with config_writer(path, owner=_traefik_owner(), create_parent=True) as file:
+        yaml_safe.dump(config, file)
 
 
 def ensure_ui_services_config(config_dir: str) -> List[Dict[str, Any]]:
@@ -829,7 +778,7 @@ def ensure_traefik_binary(
                 "traefik", "traefik", nightly=False
             )
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve the Traefik release."
                 )
         url = override_url
@@ -838,7 +787,7 @@ def ensure_traefik_binary(
                 "traefik", "traefik", tag
             )
             if error or not release:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to fetch Traefik release info."
                 )
             asset = _select_traefik_asset(
@@ -875,6 +824,7 @@ def ensure_traefik_binary(
     record = install_native_release(
         "traefik",
         traefik_bin,
+        process_name=_get_traefik_config().get("process_name") or "Traefik",
         selector=source_selector,
         resolve=resolve,
         filename="traefik",
@@ -945,9 +895,7 @@ def _setup_traefik_locked(
 
     config_dir = str(get_traefik_config_dir())
     dynamic_config_dir = str(get_traefik_dynamic_config_dir())
-    os.makedirs(config_dir, exist_ok=True)
-    os.makedirs(dynamic_config_dir, exist_ok=True)
-    _ensure_traefik_tree_accessible(config_dir, dynamic_config_dir)
+    ensure_traefik_config()
 
     logger.info("Setting up Traefik configuration in %s", config_dir)
 
@@ -1031,7 +979,7 @@ def _setup_traefik_locked(
         )
 
     static_config_path = str(get_traefik_config_file())
-    with open(static_config_path, "w") as file:
+    with config_writer(static_config_path, owner=_traefik_owner()) as file:
         yaml.dump(static_config, file, default_flow_style=False)
 
     logger.info("Generated Traefik static config: %s", static_config_path)
@@ -1069,13 +1017,12 @@ def _setup_traefik_locked(
         os.remove(legacy_dynamic_config_path)
     dynamic_config_path = os.path.join(dynamic_config_dir, "dynamic_config.yml")
     if has_dynamic:
-        with open(dynamic_config_path, "w") as file:
+        with config_writer(dynamic_config_path, owner=_traefik_owner()) as file:
             yaml.dump(dynamic_config, file, default_flow_style=False)
         logger.info("Generated Traefik dynamic config: %s", dynamic_config_path)
     elif os.path.exists(dynamic_config_path):
         os.remove(dynamic_config_path)
 
     ensure_ui_services_config(config_dir)
-    _ensure_traefik_tree_accessible(config_dir, dynamic_config_dir)
 
     return True, None

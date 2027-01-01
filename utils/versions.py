@@ -903,9 +903,17 @@ class Versions:
         key,
         nightly=False,
         prerelease=False,
+        *,
+        source_config=None,
     ):
         try:
-            config = self._get_service_config_for_compare(key, instance_name)
+            # An override preview must compare the requested channel rather
+            # than re-reading a saved branch from the configuration manager.
+            config = (
+                source_config
+                if source_config is not None
+                else self._get_service_config_for_compare(key, instance_name)
+            )
             if key == "infinidysk" and is_v2(config):
                 from utils.infinidysk_v2_runtime import (
                     compare_v2_releases,

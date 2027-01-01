@@ -295,6 +295,10 @@ class ArrangementRuntime:
         # Discovery is read-only and only attempted for an already running app;
         # a fresh installation must not block on APIs that do not exist yet.
         cfg = resource_config(config, resource["id"])
+        if resource["service_key"] == "chaptarr":
+            from utils.chaptarr_library import schema_fields as book_fields
+
+            fields += book_fields(resource, cfg)
         if (
             resource.get("external")
             or self.api_state.get_status(cfg.get("process_name", "")) == "running"
@@ -406,6 +410,15 @@ class ArrangementRuntime:
                     "direct_prowlarr_settings": False,
                     "related_checks": "prowlarr_arr_connections",
                 },
+            )
+        if action.get("service_key") == "chaptarr" and action.get("action") not in {
+            "runtime",
+            "consumer_paths",
+        }:
+            from utils.chaptarr_connections import reconcile
+
+            return reconcile(
+                action, self.manager.config, proposed, payload, read_only=read_only
             )
         if uses_legacy_adapter(action, proposed, payload):
             return manual_outcome()

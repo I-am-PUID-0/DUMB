@@ -158,12 +158,7 @@ class DevVersionWorkflowTests(unittest.TestCase):
     def _run_version_exports(self, branch, core, display):
         setup = self.image["jobs"]["setup"]
         script = step_by_id(setup, "setup_env_vars")["run"]
-        for expression, value in (
-            ("github.repository_owner", "Example"),
-            ("github.repository", "Example/DUMB"),
-            ("github.ref_name", branch),
-        ):
-            script = script.replace("${{ " + expression + " }}", value)
+        self.assertNotIn("${{", script)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             root.joinpath("pyproject.toml").write_text(
@@ -175,6 +170,9 @@ class DevVersionWorkflowTests(unittest.TestCase):
                 cwd=root,
                 env={
                     **os.environ,
+                    "GITHUB_REPOSITORY_OWNER": "Example",
+                    "GITHUB_REPOSITORY": "Example/DUMB",
+                    "GITHUB_REF_NAME": branch,
                     "CALCULATED_VERSION": core,
                     "CALCULATED_DEV_VERSION": display,
                     "GITHUB_OUTPUT": str(output),
@@ -201,6 +199,35 @@ class DevVersionWorkflowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(values["VERSION"], "2.23.0")
         self.assertEqual(values["DEV_VERSION"], "")
+
+    def test_image_exports_treat_branch_names_as_data(self):
+        code, values = self._run_version_exports("feature/release-$USER", "", "")
+        self.assertEqual(code, 0)
+        self.assertEqual(values["BRANCH_NAME"], "feature-release-$USER")
+        self.assertEqual(values["REPO_OWNER_LOWER"], "example")
+        self.assertEqual(values["REPO_NAME"], "dumb")
+
+    def test_publishing_jobs_disable_automatic_node_package_caches(self):
+        for job in (self.sync["jobs"]["sync"], self.image["jobs"]["setup"]):
+            node = action_step(job, "actions/setup-node")
+            self.assertIs(node["with"]["package-manager-cache"], False)
+
+    def test_integration_branch_authentication_is_limited_to_the_push_step(self):
+        workflow = load_workflow("test-all-dependabot.yml")
+        job = workflow["jobs"]["test-combined-dependabot"]
+        checkout = action_step(job, "actions/checkout")
+        self.assertIs(checkout["with"]["persist-credentials"], False)
+        pushes = [s for s in job["steps"] if "git push" in s.get("run", "")]
+        self.assertEqual(len(pushes), 1)
+        env = pushes[0]["env"]
+        self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(
+            env["GIT_CONFIG_KEY_0"], "credential.https://github.com.helper"
+        )
+        self.assertEqual(env["GIT_CONFIG_VALUE_0"], "!gh auth git-credential")
+        for step in job["steps"]:
+            if step is not pushes[0]:
+                self.assertNotIn("GIT_CONFIG_VALUE_0", step.get("env", {}))
 
     def test_actual_shell_refuses_missing_calculated_core_or_display(self):
         for core, display in (("", "2.24.0-dev.37"), ("2.24.0", ""), ("", "")):
@@ -322,22 +349,55 @@ class DevVersionWorkflowTests(unittest.TestCase):
     def test_ci_checks_pinned_node_calculator_and_metadata_only_changes(self):
         events = workflow_events(self.ci)
         # Required PR checks must report even on documentation-only changes.
-        self.assertEqual(events["pull_request"], {"branches": ["dev", "master"]})
-        paths = events["push"]["paths"]
-        self.assertIn(".github/.release-please-manifest.json", paths)
-        self.assertIn(".github/release-please-config.json", paths)
-        self.assertIn("scripts/**", paths)
+        self.assertEqual(events["pull_request"]["branches"], ["dev", "master"])
+        self.assertNotIn("paths", events["pull_request"])
+        self.assertNotIn("paths-ignore", events["pull_request"])
+        self.assertEqual(
+            set(events["pull_request"]["types"]),
+            {"opened", "synchronize", "reopened", "ready_for_review", "labeled"},
+        )
+        self.assertEqual(events["push"], {"branches": ["dev", "master"]})
+        self.assertIn("workflow_dispatch", events)
         job = self.ci["jobs"]["dev-version-checks"]
         self.assertEqual(
             str(action_step(job, "actions/setup-node")["with"]["node-version"]), "24"
         )
         runs = [step.get("run", "") for step in job["steps"]]
         self.assertIn("npm ci --prefix scripts/dev-version --ignore-scripts", runs)
-        self.assertIn("node --test scripts/issue-lifecycle.test.mjs", runs)
+        for suite in ("ci-routing", "issue-lifecycle", "delivery-board", "community"):
+            self.assertIn(f"node --test scripts/{suite}.test.mjs", runs)
         self.assertIn("npm test --prefix scripts/dev-version", runs)
         self.assertIn(
             "npm audit --prefix scripts/dev-version --audit-level=moderate", runs
         )
+
+    def test_ci_only_gates_runtime_steps_and_preserves_security_and_matrix(self):
+        job = self.ci["jobs"]["python-checks"]
+        self.assertEqual(job["strategy"]["matrix"]["python-version"], ["3.11", "3.12"])
+        self.assertEqual(job["name"], "Python ${{ matrix.python-version }}")
+        self.assertEqual(job["steps"][0]["name"], "Validate coverage plan")
+        conditional = {
+            step["name"]: step["if"] for step in job["steps"] if "if" in step
+        }
+        self.assertEqual(
+            conditional,
+            {
+                name: "needs.route.outputs.profile != 'quick'"
+                for name in (
+                    "Install test system dependencies",
+                    "PHP conversion compatibility",
+                    "Unit tests",
+                    "Root Audiobookshelf build ownership regressions",
+                )
+            },
+        )
+        runs = [step.get("run") for step in job["steps"]]
+        for command in (
+            "make security",
+            "poetry run python scripts/verify_project.py",
+            "poetry run python -m unittest discover -s tests",
+        ):
+            self.assertIn(command, runs)
 
 
 if __name__ == "__main__":

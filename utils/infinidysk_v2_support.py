@@ -9,7 +9,8 @@ import re
 
 API_MINIMUM = "2.24.0"
 MIGRATION_PROTOCOL = 1
-V2_RELEASE = "v2.0.0-beta.6"
+V2_RELEASE = "v2.4.0"
+LEGACY_IMPORTER = "v2.0.0-beta.6"
 _STABLE_VERSION = re.compile(
     r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
     r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
@@ -45,6 +46,8 @@ def versioned_capabilities(version):
         "infinidysk_v2_reviewed_skips": supported,
         "infinidysk_v2_queue_omission": supported,
         "infinidysk_v2_cancel": supported,
+        "infinidysk_v2_setup_checks": supported,
+        "infinidysk_v2_setup_checks_protocol": 1,
         "infinidysk_v2_rclone_optimizer": False,
         "infinidysk_v2_minimum_api_version": API_MINIMUM,
         "infinidysk_v2_mount_backends": ["rclone", "fuse"],

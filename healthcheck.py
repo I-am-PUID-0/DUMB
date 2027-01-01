@@ -5,6 +5,7 @@ import socket
 import sys
 import time
 
+from utils.security_healthcheck import mark
 from utils.startup_readiness import (
     CURRENT_READINESS_MAX_AGE_SECONDS,
     startup_failure_fingerprint,
@@ -12,6 +13,9 @@ from utils.startup_readiness import (
     roster_proof_matches,
     valid_expected_services,
 )
+
+# Keep the optional marker live through configuration loading and readiness.
+_HEALTHCHECK_MARKER = mark(__file__) if __name__ == "__main__" else None
 
 try:
     from utils.config_loader import CONFIG_MANAGER

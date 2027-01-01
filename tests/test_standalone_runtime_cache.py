@@ -226,6 +226,36 @@ class StandaloneRuntimeCacheTests(unittest.TestCase):
         if not success:
             raise standalone_runtime.StandaloneRuntimeError(error)
 
+    def test_unpin_and_recreate_offline_preserves_all_four_accepted_binaries(self):
+        for service, config in self.configs.items():
+            with self.subTest(service=service):
+                config.update(
+                    pinned_version=self.version,
+                    release_version=self.version,
+                    version=self.version,
+                )
+                self.install(service)
+                binary = self.binary(service)
+                accepted = binary.read_bytes()
+                binary.unlink()
+                config.update(
+                    pinned_version="latest", release_version="latest", version="latest"
+                )
+                with (
+                    patch.object(
+                        self.client,
+                        "get_latest_release",
+                        return_value=(None, "offline"),
+                    ),
+                    patch.object(
+                        self.client,
+                        "fetch_with_retries",
+                        side_effect=AssertionError("no download"),
+                    ),
+                ):
+                    self.install(service)
+                self.assertEqual(accepted, binary.read_bytes())
+
     def test_all_four_recreate_offline_exact_binary_without_mixed_state(self):
         for service in self.configs:
             with self.subTest(service=service):
@@ -557,6 +587,96 @@ class StandaloneRuntimeCacheTests(unittest.TestCase):
                 )
                 artifact = self.cache.artifacts / service / first["cache_key"] / "files"
                 self.assertEqual([service], [path.name for path in artifact.iterdir()])
+
+    def test_bound_native_release_reuses_live_channel_on_followup_setup(self):
+        for service in ("decypharr", "zurg"):
+            with self.subTest(service=service):
+                config = {"release_version_enabled": True, "release_version": "latest"}
+                self.client.get_latest_release.side_effect = AssertionError(
+                    "tag must not move"
+                )
+                binary, saved = self.named(
+                    service, config=config, force=True, resolved_release=self.version
+                )
+                self.assertEqual(json.loads(saved["selector"])["release"], "latest")
+                _, reused = self.named(service, config=config)
+                self.assertEqual(reused["runtime_cache_status"], "reused")
+                self.assertEqual(saved["identity"], reused["identity"])
+                self.assertEqual(
+                    binary.read_bytes(), f"qualified:{service}:{self.version}".encode()
+                )
+
+    def test_bound_release_keeps_activation_guard_on_the_live_config(self):
+        for service in ("decypharr", "zurg", "altmount", "cloudflared", "authelia"):
+            for field, value in (
+                ("release_version", "v1.4.0"),
+                ("config_dir", str(self.root / "later")),
+            ):
+                with self.subTest(service=service, field=field):
+                    root = self.root / ("guard-" + service + "-" + field)
+                    root.mkdir()
+                    config = dict(
+                        process_name="Example",
+                        config_dir=str(root),
+                        install_dir=str(root),
+                        release_version_enabled=True,
+                        release_version="latest",
+                    )
+
+                    def change(*args, **kwargs):
+                        self.probe(*args, **kwargs)
+                        config[field] = value
+
+                    with (
+                        patch(
+                            "utils.prebuilt_runtime.runtime_install_state",
+                            return_value=self.state,
+                        ),
+                        patch(
+                            "utils.prebuilt_runtime.InstallCache",
+                            return_value=self.cache,
+                        ),
+                        patch(
+                            "utils.prebuilt_runtime.install_cache_root",
+                            return_value=self.cache.root,
+                        ),
+                        patch.object(
+                            standalone_runtime,
+                            "probe_native_version",
+                            side_effect=change,
+                        ),
+                        patch.object(setup, "additional_setup") as after,
+                    ):
+                        success, error = setup.setup_release_version(
+                            Mock(),
+                            config,
+                            "Example",
+                            service,
+                            resolved_release=self.version,
+                        )
+                    self.assertFalse(success, error)
+                    self.assertIn("changed during preparation", error)
+                    self.assertEqual(config[field], value)
+                    self.assertFalse((root / service).exists())
+                    self.assertIsNone(self.state.read(service, root / service))
+                    after.assert_not_called()
+
+    def test_unpin_advisory_uses_actual_provider_instance_and_restores_offline(self):
+        config = {"process_name": "Zurg Family"}
+        binary, old = self.named("zurg", config=config, selector=self.version)
+        self.version = "v2.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            self.named("zurg", config=config)
+        name, status = api.return_value.set_update_status.call_args.args
+        self.assertEqual("Zurg Family", name)
+        self.assertEqual(self.version, status["major_update_version"])
+        binary.unlink()
+        self.client.get_latest_release.side_effect = lambda *a, **kw: (None, "offline")
+        self.client.fetch_with_retries.side_effect = AssertionError("no download")
+        _, restored = self.named("zurg", config=config)
+        self.assertEqual("restored", restored["runtime_cache_status"])
+        self.assertEqual(old["identity"], restored["identity"])
+        self.assertEqual(old["selector"], restored["selector"])
 
     def test_zurg_nightly_and_provider_runtime_identities_stay_separate(self):
         config = {"release_version_enabled": True, "release_version": "nightly"}

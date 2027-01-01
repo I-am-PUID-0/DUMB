@@ -17,6 +17,7 @@ import time
 from urllib.parse import quote
 import uuid
 
+from utils.infinidysk_v2_importer import has_history_links
 from utils.infinidysk_v2_pg_snapshot import (
     LEGACY_TABLES,
     _connect_default,
@@ -287,7 +288,12 @@ def _inspect_sqlite(plan, *, captured, check, scratch_root=None):
             sqlite3.connect(f"file:{quote(str(database))}?mode=ro", uri=True)
         ) as connection:
             connection.execute("PRAGMA query_only=ON")
-            return sqlite_queue(connection, identities=captured, check=check)
+            result = sqlite_queue(connection, identities=captured, check=check)
+            if not captured:
+                # Reuse the WAL-aware private copy; do not open a live database
+                # or make a second full copy to inspect the converter contract.
+                result["history_links"] = has_history_links(connection)
+            return result
 
 
 def inspect_queue(plan, *, captured=False, check=None, connect=None, scratch_root=None):

@@ -75,6 +75,15 @@
         120
       ],
       "grace_period_seconds": 30,
+      "pressure": {
+        "enabled": true,
+        "enter_percent": 15,
+        "exit_percent": 5,
+        "max_defer_seconds": 180,
+        "startup_budget_seconds": 180,
+        "defer_updates": true,
+        "sabnzbd_limit_kib": 0
+      },
       "services": []
     },
     "ai": {
@@ -126,7 +135,7 @@
       "repo_name": "dmbdb",
       "release_version_enabled": false,
       "release_version": "v1.94.0",
-      "commit_sha": "93a7c113be7fe4fbada907cd703e5395ccb1a0fa",
+      "commit_sha": "af72489533ffde66e1be046abbf1024c23ca21a1",
       "branch_enabled": false,
       "branch": "main",
       "suppress_logging": false,
@@ -1622,6 +1631,13 @@
   "chaptarr": {
     "enabled": false,
     "process_name": "Chaptarr",
+    "core_service": "",
+    "audiobook_category": "chaptarr",
+    "ebook_category": "chaptarr-ebooks",
+    "audiobook_root": "",
+    "ebook_root": "",
+    "use_audiobookshelf": false,
+    "use_prowlarr": false,
     "repo_owner": "Chaptarr",
     "repo_name": "chaptarr",
     "release_version_enabled": false,

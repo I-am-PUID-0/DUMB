@@ -271,7 +271,7 @@ def _import_tail(lines):
 
 
 def parse_import_report(report):
-    """Parse the verified beta.6 display contract without guessing unknown text."""
+    """Parse the qualified beta.6 and 2.4.0 display contract, never unknown text."""
     if not isinstance(report, str) or len(report.encode()) > MAX_REPORT_BYTES:
         raise ImportReportError("The native import report is missing or too large.")
     lines = _import_tail(report.splitlines())
@@ -364,6 +364,7 @@ _MEDIA_FIELDS = (
     "GeneratedStrmPath",
     "GeneratedSymlinkPath",
     "ArrDownloadId",
+    "HistoryItemId",
 )
 _HISTORY_FIELDS = (
     "Id",

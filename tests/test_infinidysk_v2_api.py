@@ -103,6 +103,11 @@ class NativeMigrationAPITests(unittest.TestCase):
                  patch.object(router.INFINIDYSK_V2_POSTGRES_MANAGER, 'has_blocking_job', return_value=False):
                 client = Client()
                 assert client.get('/process/infinidysk-v2/status').status_code == 401
+                checks_path = '/process/infinidysk-v2/setup-checks'
+                refresh_path = '/process/infinidysk-v2/rclone-refresh'
+                opt_in = {'enable': True, 'review': 'c' * 64}
+                assert client.get(checks_path).status_code == 401
+                assert client.post(refresh_path, json=opt_in).status_code == 401
                 assert client.get('/process/infinidysk-v2/postgres/status').status_code == 401
                 assert client.post('/process/infinidysk-v2/preview/start', json={}).status_code == 401
                 assert client.get('/process/infinidysk-v2/preview/task').status_code == 401
@@ -129,6 +134,14 @@ class NativeMigrationAPITests(unittest.TestCase):
                     client.headers['Authorization'] = 'Bearer fixture'
                     status = client.get('/process/infinidysk-v2/status')
                     assert status.json()['protocol'] == 1
+                    with patch('utils.infinidysk_v2_setup_checks.setup_checks', return_value={'protocol': 1}) as checks:
+                        for payload in ({}, dict(opt_in, enable=1), dict(opt_in, review=None), dict(opt_in, url='invalid')):
+                            assert client.post(refresh_path, json=payload).status_code == 422
+                        checks.assert_not_called()
+                        assert client.get(checks_path).headers['cache-control'] == 'no-store, private'
+                        checks.assert_called_once_with(None, router.CONFIG_MANAGER, review=None)
+                        assert client.post(refresh_path, json=opt_in).status_code == 200
+                        checks.assert_called_with(None, router.CONFIG_MANAGER, review='c' * 64)
                     task_responses = [
                         status,
                         client.get('/process/infinidysk-v2/postgres/status'),
@@ -162,6 +175,7 @@ class NativeMigrationAPITests(unittest.TestCase):
                     assert capabilities['infinidysk_v2_postgres_prepare_target'] is True
                     assert capabilities['infinidysk_v2_postgres_prepare_target_protocol'] == 1
                     with patch.object(router, 'get_project_version', return_value='2.23.9'):
+                        assert client.post(refresh_path, json=opt_in).status_code == 426
                         assert client.post('/process/infinidysk-v2/preview', json={}).status_code == 426
                         assert client.post('/process/infinidysk-v2/prepare', json={}).status_code == 426
                         assert client.post('/process/infinidysk-v2/activate', json={}).status_code == 426

@@ -876,7 +876,12 @@ class MediaProtectionManager:
         }
 
     def begin_planned(
-        self, process_name: str, action: str, override: str | None = None
+        self,
+        process_name: str,
+        action: str,
+        override: str | None = None,
+        *,
+        validate_preflight=None,
     ) -> dict:
         with INFINIDYSK_MIGRATION_ADMISSION_LOCK:
             if infinidysk_namespace_migration_active():
@@ -895,15 +900,29 @@ class MediaProtectionManager:
                         "blocker": ACTIVE_NAMESPACE_MIGRATION_BLOCKER,
                     },
                 }
-            return self._begin_planned_admitted(process_name, action, override)
+            return self._begin_planned_admitted(
+                process_name, action, override, validate_preflight=validate_preflight
+            )
 
     def _begin_planned_admitted(
-        self, process_name: str, action: str, override: str | None = None
+        self,
+        process_name: str,
+        action: str,
+        override: str | None = None,
+        *,
+        validate_preflight=None,
     ) -> dict:
         override = str(override or "safe").strip().lower()
         if override not in {"safe", "keep_running", "stop_now"}:
             override = "safe"
+        if action == "native_postgres" and override != "safe":
+            if override != "stop_now" or validate_preflight is None:
+                raise ValueError("Review library protection before PostgreSQL cutover.")
         preflight = self.preflight(process_name, action)
+        if validate_preflight is not None:
+            # Check the exact observation used for the stops under the same
+            # admission lock, before creating an incident or touching a server.
+            validate_preflight(preflight)
         if not preflight["protected"]:
             return {"status": "not_applicable", "token": None, "preflight": preflight}
         if preflight["blocked"] and override == "safe":

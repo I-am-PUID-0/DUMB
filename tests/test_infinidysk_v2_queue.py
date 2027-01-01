@@ -343,6 +343,7 @@ class QueueManagerTests(unittest.TestCase):
             "terminal_migration": "20260824160000_Ready",
             "session_timezone": "UTC",
             "database_size_bytes": 1024,
+            "tables": {"public.DavItems": {"columns": [["Id", "uuid"]]}},
         }
         fixture.executor.preflight = lambda plan: {
             "blockers": [],

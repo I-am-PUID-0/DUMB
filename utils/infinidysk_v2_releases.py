@@ -6,7 +6,9 @@ installed runtime; the lifecycle owner publishes a staged directory separately.
 """
 
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -17,6 +19,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 from urllib.parse import quote, urlsplit
 
@@ -56,6 +59,10 @@ _MARKER_FIELDS = {
 
 class NativeReleaseError(ValueError):
     """A bounded, credential-free explanation of refused native release work."""
+
+
+class GitHubRateLimitError(NativeReleaseError):
+    """Safe to report alongside the install or restoration outcome."""
 
 
 def release_tag(value):
@@ -128,7 +135,46 @@ def architecture():
     return result
 
 
+def _github_api_url(url):
+    parsed = urlsplit(url)
+    return parsed.scheme == "https" and parsed.netloc == "api.github.com"
+
+
+def _rate_limit_message(error):
+    if error.code not in (403, 429) or not _github_api_url(error.geturl()):
+        return None
+    headers = {
+        key.lower(): value.strip() for key, value in (error.headers or {}).items()
+    }
+    remaining = headers.get("x-ratelimit-remaining")
+    retry = headers.get("retry-after", "")
+    retry_seconds = re.fullmatch(r"[0-9]{1,9}", retry)
+    # Ordinary permission errors can carry a quota reset header too. Secondary
+    # limits sometimes have only a message, never suitable for display verbatim.
+    if error.code == 403 and remaining != "0" and not retry_seconds:
+        try:
+            body = error.read(4096).lower()
+        except (OSError, HTTPException):
+            return None
+        if (
+            b"secondary rate limit" not in body
+            and b"api rate limit exceeded" not in body
+        ):
+            return None
+
+    message = "GitHub API rate limit reached while checking InfiniDysk releases."
+    if retry_seconds:
+        return f"{message} Retry after {int(retry)} seconds."
+    reset = headers.get("x-ratelimit-reset", "")
+    if remaining in (None, "0") and re.fullmatch(r"[0-9]{1,10}", reset):
+        when = datetime.fromtimestamp(int(reset), timezone.utc)
+        return f"{message} Retry after {when:%Y-%m-%d %H:%M:%S} UTC."
+    return f"{message} Retry later."
+
+
 def _json(path):
+    from utils.config_loader import CONFIG_MANAGER
+
     # Paths are constructed only from validated v2 tags or hexadecimal object IDs.
     url = API + path
     request = urllib.request.Request(  # noqa: S310 - fixed official HTTPS API
@@ -138,12 +184,13 @@ def _json(path):
             "User-Agent": "DUMB-native-release",
         },
     )
+    token = (CONFIG_MANAGER.get("dumb") or {}).get("github_token")
+    if isinstance(token, str) and token.strip() and _github_api_url(url):
+        # urllib copies ordinary headers across redirects, even to other hosts.
+        request.add_unredirected_header("Authorization", f"token {token.strip()}")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310
-            if (
-                urlsplit(response.geturl()).scheme != "https"
-                or urlsplit(response.geturl()).netloc != "api.github.com"
-            ):
+            if not _github_api_url(response.geturl()):
                 raise NativeReleaseError("Official release metadata changed origin.")
             raw = response.read(MAX_JSON + 1)
             if len(raw) > MAX_JSON:
@@ -151,7 +198,12 @@ def _json(path):
                     "Official release metadata exceeds its supported size."
                 )
             return json.loads(raw)
-    except (OSError, ValueError):
+    except (OSError, ValueError, HTTPException) as error:
+        if isinstance(error, urllib.error.HTTPError):
+            with error:
+                message = _rate_limit_message(error)
+            if message:
+                raise GitHubRateLimitError(message) from None
         raise NativeReleaseError(
             "Official InfiniDysk release metadata is unavailable or invalid."
         ) from None

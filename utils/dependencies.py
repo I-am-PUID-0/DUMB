@@ -208,6 +208,9 @@ def get_optional_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    from utils.security_audit import annotate
+
+    annotate(actor=payload.sub, provider=getattr(payload, "provider", None) or "local")
     return payload.sub
 
 

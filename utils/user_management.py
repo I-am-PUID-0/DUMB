@@ -1,6 +1,14 @@
 from utils.config_loader import CONFIG_MANAGER as config
 from utils.global_logger import logger
+from utils import controller_storage
+from utils.managed_data_aliases import managed_data_aliases
 from utils.setup_storage import block_setup_storage
+from utils.security_storage_marker import (
+    SECURITY_MARKER,
+    PENDING_MARKER,
+    has_security_marker,
+    note_relocated,
+)
 from utils.resource_limits import available_cpu_count
 from utils.infinidysk_v2_state_permissions import repair_infinidysk_v2_state
 from utils.runtime_install_state import validate_runtime_installations
@@ -37,24 +45,9 @@ NETWORK_FILESYSTEM_TYPES = {
 NETWORK_FILESYSTEM_WORKER_LIMIT = 16
 MANAGED_CONFIG_MAX_ENTRIES = 100000
 MANAGED_CONFIG_MAX_DEPTH = 64
-PRIVATE_CONTROLLER_CONFIG_ENTRIES = frozenset(
-    {
-        ".dumb-setup",
-        "installation-backups",
-        "backup-storage",
-        "silo-updates",
-        "notice-preferences",
-        "startup-notice-preferences",
-        "cleanuparr-notice-preferences",
-        "cleanuparr-native-signin-preferences",
-    }
-)
-STRICT_CONTROLLER_CONFIG_ENTRIES = frozenset({"runtime-installations"})
-CONTROLLER_OWNED_CONFIG_ENTRIES = (
-    frozenset({"arr-postgres-migration", "migrations"})
-    | PRIVATE_CONTROLLER_CONFIG_ENTRIES
-    | STRICT_CONTROLLER_CONFIG_ENTRIES
-)
+PRIVATE_CONTROLLER_CONFIG_ENTRIES = controller_storage.PRIVATE_CONTROLLER_CONFIG_ENTRIES
+STRICT_CONTROLLER_CONFIG_ENTRIES = controller_storage.STRICT_CONTROLLER_CONFIG_ENTRIES
+CONTROLLER_OWNED_CONFIG_ENTRIES = controller_storage.CONTROLLER_OWNED_CONFIG_ENTRIES
 
 
 def _controller_state_mount_id(descriptor):
@@ -175,6 +168,8 @@ def _repair_private_controller_tree(
     Only the controller or the exact configured service identity is eligible
     for legacy ownership repair; receipt bytes and recovery holds are retained.
     """
+    from utils.security_storage_marker import has_security_marker, note_relocated
+
     root_fd = -1
     parent_fd = -1
     rows = []
@@ -253,6 +248,11 @@ def _repair_private_controller_tree(
     def walk(descriptor, relative, depth, mount_id):
         if depth > 64 or len(rows) >= 10000:
             raise ValueError("Private state exceeds the supported traversal bound.")
+        # Boot preflight also invokes this walker before the normal ownership
+        # dispatcher. Never interpret relocated evidence as another tool's state.
+        if has_security_marker(descriptor):
+            note_relocated(descriptor)
+            return
         info = inspect(descriptor, mount_id, relative)
         if silo_receipts and relative:
             _validate_silo_receipt_record(descriptor, relative)
@@ -303,6 +303,8 @@ def _repair_private_controller_tree(
         mount_id = _controller_state_mount_id(parent_fd)
         root_identity = os.fstat(root_fd)
         walk(root_fd, (), 0, mount_id)
+        if not rows:  # The marked root was deliberately left untouched.
+            return True, None
         # No ownership changes occur until every entry has passed preflight.
         for relative, expected in rows:
             descriptor = open_relative(relative, mount_id)
@@ -407,14 +409,50 @@ def _set_user_password(username, hashed_password):
     subprocess.run(["usermod", "-p", hashed_password, username], check=True)
 
 
+def _preserve_monitor_storage(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_PATH)
+    try:
+        if has_security_marker(fd):
+            note_relocated(fd)
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
 def chown_single(path, user_id, group_id):
     try:
         stat_info = os.stat(path, follow_symlinks=False)
         if stat_info.st_uid == user_id and stat_info.st_gid == group_id:
             return True, None
+        if (
+            stat.S_ISDIR(stat_info.st_mode)
+            and not stat_info.st_mode & 0o077
+            and _preserve_monitor_storage(path)
+        ):
+            return True, None
         if stat.S_ISREG(stat_info.st_mode) and stat_info.st_nlink > 1:
             raise ValueError(f"Refusing to change shared file ownership: {path}")
-        os.chown(path, user_id, group_id, follow_symlinks=False)
+        # Pin even a symlink *itself*. Neither a final-component swap nor
+        # replacing an ancestor may redirect this transfer onto private state.
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            anchor = f"/proc/self/fd/{fd}"
+            current = os.fstat(fd)
+            if (
+                not os.path.samestat(stat_info, current)
+                or stat_info.st_ctime_ns != current.st_ctime_ns
+                or stat.S_ISREG(current.st_mode)
+                and current.st_nlink != 1
+                or controller_storage.protected_path(os.readlink(anchor))
+            ):
+                return (
+                    False,
+                    "Application ownership target changed or is controller-reserved.",
+                )
+            os.chown(anchor, user_id, group_id)
+        finally:
+            os.close(fd)
         updated_stat = os.stat(path, follow_symlinks=False)
         if (
             not os.path.samestat(stat_info, updated_stat)
@@ -510,6 +548,8 @@ def chown_recursive(
 ):
     """Repair descendants, optionally beneath a root mount checked by the caller."""
     try:
+        if controller_storage.protected_path(directory):
+            return False, "Application ownership cannot include controller settings."
         try:
             root_stat = os.lstat(directory)
         except FileNotFoundError:
@@ -567,6 +607,11 @@ def chown_recursive(
                 if root_abs in mounted_paths and not (
                     allow_mounted_root_descendants and root_abs == root_path
                 ):
+                    dirs[:] = []
+                    continue
+                if (
+                    SECURITY_MARKER in files or PENDING_MARKER in files
+                ) and _preserve_monitor_storage(root):
                     dirs[:] = []
                     continue
                 safe_dirs = []
@@ -743,6 +788,19 @@ def _reconcile_managed_config_tree(directory, user_id, group_id, config_mount_id
         ):
             if _controller_state_mount_id(directory_fd) != config_mount_id:
                 raise ValueError("Config mount changed during ownership repair.")
+            # A service owning the configuration parent can rename a private
+            # directory. Check the opened object before changing any ownership.
+            if has_security_marker(directory_fd):
+                if note_relocated(directory_fd):
+                    logger.error(
+                        "Relocated private security state was preserved. Review the monitoring store before restarting."
+                    )
+                else:
+                    logger.warning(
+                        "An interrupted security initialization was preserved; it does not supersede the active policy."
+                    )
+                directories[:] = []
+                continue
             relative_root = os.path.relpath(current_root, directory)
             depth = 0 if relative_root == "." else relative_root.count(os.sep) + 1
             if depth > MANAGED_CONFIG_MAX_DEPTH:
@@ -890,6 +948,8 @@ def _repair_controller_owned_tree(directory, owner_uid, owner_gid):
                     f"Controller-owned tree '{directory}' contains an unsafe link or mount.",
                 )
             if stat.S_ISDIR(current_stat.st_mode):
+                if _preserve_monitor_storage(current):
+                    continue
                 with os.scandir(current) as entries:
                     pending.extend(entry.path for entry in entries)
             elif not stat.S_ISREG(current_stat.st_mode):
@@ -924,9 +984,16 @@ def chown_startup_directory(
     """Verify and repair managed config ownership, including nested entries."""
     try:
         os.makedirs(directory, exist_ok=True)
-        root_owned, ownership_error = chown_single(directory, user_id, group_id)
-        if not root_owned:
-            return False, ownership_error
+        reserved = frozenset()
+        if Path(directory).absolute() == controller_storage.CONFIG_ROOT:
+            controller_storage.prepare_controller_storage(user_id, group_id)
+            reserved = controller_storage.reserved_entries(
+                controller_storage.CONFIG_ROOT
+            )
+        else:
+            root_owned, ownership_error = chown_single(directory, user_id, group_id)
+            if not root_owned:
+                return False, ownership_error
         config_fd = os.open(
             directory,
             os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
@@ -943,7 +1010,22 @@ def chown_startup_directory(
         mounted_paths = _mounted_paths()
         with os.scandir(directory) as entries:
             for entry in entries:
+                if entry.name in reserved:
+                    skipped += 1
+                    continue
                 if entry.name in controller_owned_entries:
+                    if entry.name == ".dumb-security":
+                        # Optional, controller-private evidence. Never adopt an
+                        # untrusted tree or block startup; its store checks access.
+                        skipped += 1
+                        continue
+                    # The parent owner can also rename a security store to an
+                    # unused controller entry. Check before *any* special repair.
+                    if entry.is_dir(
+                        follow_symlinks=False
+                    ) and _preserve_monitor_storage(entry.path):
+                        skipped += 1
+                        continue
                     if entry.name in STRICT_CONTROLLER_CONFIG_ENTRIES:
                         # Executable authority is never eligible for legacy
                         # service-user adoption or generic ownership repair.
@@ -1242,47 +1324,7 @@ def migrate_symlinks():
             _prepare_managed_cli_runtime()
             cleanup_broken_symlinks(data_root)
 
-            symlink_map = [
-                ("/zurg/RD", os.path.join(data_root, "zurg_RD")),
-                ("/riven/backend/data", os.path.join(data_root, "riven")),
-                ("/postgres_data", os.path.join(data_root, "postgres")),
-                ("/pgadmin/data", os.path.join(data_root, "pgadmin")),
-                ("/zilean/app/data", os.path.join(data_root, "zilean")),
-                ("/phalanx_db/data", os.path.join(data_root, "phalanx_db")),
-                ("/decypharr", os.path.join(data_root, "decypharr")),
-                ("/plex", os.path.join(data_root, "plex")),
-                ("/tautulli", os.path.join(data_root, "tautulli")),
-                ("/bazarr", os.path.join(data_root, "bazarr")),
-                ("/seerr", os.path.join(data_root, "seerr")),
-                ("/jellyfin", os.path.join(data_root, "jellyfin")),
-                ("/silo", os.path.join(data_root, "silo")),
-                ("/emby", os.path.join(data_root, "emby")),
-                ("/sonarr", os.path.join(data_root, "sonarr")),
-                ("/radarr", os.path.join(data_root, "radarr")),
-                ("/sportarr", os.path.join(data_root, "sportarr")),
-                ("/lidarr", os.path.join(data_root, "lidarr")),
-                ("/prowlarr", os.path.join(data_root, "prowlarr")),
-                ("/readarr", os.path.join(data_root, "readarr")),
-                ("/whisparr", os.path.join(data_root, "whisparr")),
-                ("/traefik", os.path.join(data_root, "traefik")),
-                (
-                    "/traefik-proxy-admin",
-                    os.path.join(data_root, "traefik_proxy_admin"),
-                ),
-                ("/cloudflared", os.path.join(data_root, "cloudflared")),
-                ("/neutarr", os.path.join(data_root, "neutarr")),
-                ("/cleanuparr", os.path.join(data_root, "cleanuparr")),
-                ("/profilarr", os.path.join(data_root, "profilarr")),
-                ("/pulsarr", os.path.join(data_root, "pulsarr")),
-                ("/maintainerr", os.path.join(data_root, "maintainerr")),
-                ("/kometa", os.path.join(data_root, "kometa")),
-                ("/aiostreams", os.path.join(data_root, "aiostreams")),
-                ("/audiobookshelf", os.path.join(data_root, "audiobookshelf")),
-                ("/chaptarr", os.path.join(data_root, "chaptarr")),
-                ("/sabnzbd", os.path.join(data_root, "sabnzbd")),
-                ("/mediastorm", os.path.join(data_root, "mediastorm")),
-                ("/altmount", os.path.join(data_root, "altmount")),
-            ]
+            symlink_map = managed_data_aliases(data_root)
 
             legacy_nzbdav_data = os.path.join(data_root, "nzbdav")
             infinidysk_config = config.get("infinidysk") or {}

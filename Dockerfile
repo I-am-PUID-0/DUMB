@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
-ARG RCLONE_TAG=latest
+# Keep manual builds reproducible. CI resolves and passes the current release.
+ARG RCLONE_TAG=1.76.1
 ARG GO_VERSION=1.27.5
 ARG DUMB_DOCS_REF=master
 
@@ -11,11 +12,16 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0-noble AS dotnet-sdk
 ####################################################################################################################################################
 # Stage 0: base (Ubuntu 26.04 with common tooling)
 ####################################################################################################################################################
+FROM scratch AS node-tar-source
+ADD --checksum=sha256:ec9d0170c69c3818bb0b3216105076fb4d74bf53de0bc7706b2b31d25d028b76 \
+    https://registry.npmjs.org/tar/-/tar-8.2.1.tgz /node-tar.tgz
+COPY scripts/install_node_tar.cjs scripts/node_tar_compat.cjs /
+
 FROM ubuntu:26.04 AS base
 
 ARG APT_REFRESH=manual
-ARG NPM_VERSION=12.2.0
-ARG PNPM_VERSION=10.34.6
+ARG NPM_VERSION=12.2.3
+ARG PNPM_VERSION=10.34.10
 
 # ---- Environment ---------------------------------------------------------------------------------------------------------------------------------
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -30,7 +36,8 @@ COPY --from=dotnet-runtime /usr/share/dotnet /usr/share/dotnet
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/root/.npm,sharing=locked \
     echo "Refreshing APT metadata for ${APT_REFRESH}" && \
-    rm -f /etc/apt/apt.conf.d/docker-clean && \
+    # The Ubuntu rock includes an unowned Go supervisor. DUMB runs tini, not Pebble.
+    rm -f /usr/bin/pebble /etc/apt/apt.conf.d/docker-clean && \
     # Ubuntu 26.04's minimal image has the HTTPS method but not the
     # ca-certificates package. Point APT at the bootstrapped bundle explicitly
     # until the current Ubuntu package is installed during this layer.
@@ -85,6 +92,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     node -e "const version = process.versions.node; const match = /^24\.(\d+)\.\d+$/.exec(version); if (!match || Number(match[1]) < 15) { console.error('DUMB requires Node.js >=24.15.0 <25; found ' + process.version); process.exit(1); }" && \
     npm --version && pnpm --version
 
+# npm 12 and pnpm 10 still bundle tar 7. Use the verified upstream v8
+# parser and adapt only their legacy CommonJS stream interfaces.
+RUN --mount=type=bind,from=node-tar-source,target=/tmp/node-tar-source \
+    mkdir /tmp/node-tar-8 && \
+    tar -xzf /tmp/node-tar-source/node-tar.tgz --no-same-owner --strip-components=1 -C /tmp/node-tar-8 && \
+    node /tmp/node-tar-source/install_node_tar.cjs /tmp/node-tar-8 "$(npm root -g)" && \
+    rm -rf /tmp/node-tar-8 && npm --version && pnpm --version
+
 # Keep login shells and setup subprocesses on a UTF-8 locale. PostgreSQL
 # initialization also pins its locale and encoding explicitly below.
 ENV LANG=C.UTF-8 \
@@ -115,7 +130,7 @@ FROM base AS pgadmin-builder
 COPY scripts/prepare_pgadmin_assets.py /tmp/pgadmin-build/scripts/prepare_pgadmin_assets.py
 COPY utils/__init__.py utils/artifact_verification.py /tmp/pgadmin-build/utils/
 COPY utils/signing_keys/pgadmin.asc /tmp/pgadmin-build/utils/signing_keys/pgadmin.asc
-ARG PGADMIN_VERSION=9.19
+ARG PGADMIN_VERSION=9.20
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     python3.11 -m venv /pgadmin/venv && \
     /pgadmin/venv/bin/python -m pip install --upgrade pip setuptools wheel && \
@@ -170,6 +185,10 @@ COPY --from=dotnet-sdk /usr/share/dotnet /usr/share/dotnet
 FROM dotnet-build-base AS zilean-builder
 ARG TARGETARCH
 ARG ZILEAN_TAG
+# This stage runs before the controller venv is available. Use the same
+# pure-Python XML parser wheel and hash as poetry.lock, only in the builder.
+ADD --checksum=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61 \
+    https://files.pythonhosted.org/packages/07/6c/aa3f2f849e01cb6a001cd8554a88d4c77c5c1a31c95bdf1cf9301e6d9ef4/defusedxml-0.7.1-py2.py3-none-any.whl /tmp/defusedxml.whl
 COPY utils/zilean_dotnet.py /tmp/zilean_dotnet.py
 WORKDIR /tmp
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
@@ -177,7 +196,7 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     curl -L https://github.com/iPromKnight/zilean/archive/refs/tags/${ZILEAN_TAG}.zip -o zilean.zip && \
     unzip zilean.zip && mv zilean-* /zilean && echo ${ZILEAN_TAG} > /zilean/version.txt && \
     # Use the same compatibility transform as runtime release/branch installs.
-    python3 /tmp/zilean_dotnet.py /zilean && \
+    PYTHONPATH=/tmp/defusedxml.whl python3.11 -S /tmp/zilean_dotnet.py /zilean && \
     cd /zilean && dotnet restore -a ${TARGETARCH} && \
     cd /zilean/src/Zilean.ApiService && dotnet publish -c Release --no-restore -a ${TARGETARCH} -o /zilean/app/ && \
     cd /zilean/src/Zilean.Scraper && dotnet publish -c Release --no-restore -a ${TARGETARCH} -o /zilean/app/ && \
@@ -270,11 +289,13 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
     find /cli_debrid/venv/lib/python3.11/site-packages -type d \
       \( -name tests -o -name test \) -prune -exec rm -rf '{}' + && \
     rm -rf /cli_debrid/tests /cli_debrid/windows_build.spec /cli_debrid/windows_wrapper.py
+COPY utils/build_mount_helper.sh /tmp/build_mount_helper.sh
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=shared \
     --mount=type=cache,target=/root/.cache/go-build,sharing=shared \
     if [ -f /cli_debrid/engine/go.mod ]; then \
-      mkdir -p /cli_debrid/bin && cd /cli_debrid/engine && \
-      CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /cli_debrid/bin/clid-engine ./cmd/clid-engine; \
+      mkdir -p /cli_debrid/bin && \
+      GOMODCACHE=/go/pkg/mod bash /tmp/build_mount_helper.sh clyde /cli_debrid/engine \
+        -o /cli_debrid/bin/clid-engine ./cmd/clid-engine; \
     fi
 
 ####################################################################################################################################################
@@ -311,25 +332,87 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=shared \
 ####################################################################################################################################################
 FROM base AS dumb-docs-builder
 ARG DUMB_DOCS_REF
-RUN test -n "${DUMB_DOCS_REF}" && \
-    mkdir -p /tmp/dumb-docs-source /dumb-docs && \
-    curl --fail --silent --show-error --location \
-      --retry 3 --retry-all-errors \
-      "https://github.com/I-am-PUID-0/DUMB_docs/archive/${DUMB_DOCS_REF}.zip" \
-      -o /tmp/dumb-docs.zip && \
-    unzip -q /tmp/dumb-docs.zip -d /tmp/dumb-docs-source && \
-    DOCS_SOURCE="$(find /tmp/dumb-docs-source -mindepth 2 -maxdepth 2 -type d -name docs -print -quit)" && \
-    test -n "${DOCS_SOURCE}" && \
-    cd "${DOCS_SOURCE}" && \
-    find . -type f -name '*.md' -print0 | tar --null -T - -cf - | tar -C /dumb-docs -xf - && \
-    test -s /dumb-docs/index.md && \
-    test -z "$(find /dumb-docs -type f ! -name '*.md' -print -quit)" && \
-    rm -rf /tmp/dumb-docs.zip /tmp/dumb-docs-source
+# Only the Markdown is shipped. Bound scratch space even if the server
+# ignores the partial-clone filter; never unpack the guide media archive.
+RUN --mount=type=tmpfs,target=/tmp/docs-source,size=64m <<'EXPORT_DOCS'
+#!/bin/bash
+set -euo pipefail
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+export GIT_ALLOW_PROTOCOL=https GIT_LFS_SKIP_SMUDGE=1 GIT_ATTR_NOSYSTEM=1
+
+retry_git() {
+    for attempt in 1 2 3; do
+        if timeout -k 5s 120s git "$@"; then return 0; fi
+        if [[ $attempt == 3 ]]; then return 1; fi
+        sleep "$attempt"
+    done
+}
+
+# Both CI architectures pass an exact commit. Keep manual branch/tag builds.
+[[ "$DUMB_DOCS_REF" != -* ]]
+git check-ref-format "refs/heads/$DUMB_DOCS_REF"
+cd /tmp/docs-source
+git init --quiet --template= .
+git config core.hooksPath /dev/null
+git remote add origin https://github.com/I-am-PUID-0/DUMB_docs.git
+git config remote.origin.promisor true
+git config remote.origin.partialclonefilter blob:none
+git sparse-checkout set --no-cone '/docs/**/*.md'
+# Repository attributes must not transform blobs or invoke filters.
+printf '%s\n' '* -text -eol -ident -filter -working-tree-encoding' > .git/info/attributes
+# Git can silently select a tag over a same-named branch. Resolve short
+# names to one exact namespace, never as user-supplied fetch refspecs.
+ref=$DUMB_DOCS_REF
+if [[ "$ref" != HEAD && "$ref" != refs/* && ! "$ref" =~ ^[a-fA-F0-9]{40}$ ]]; then
+    branch="refs/heads/$ref"
+    tag="refs/tags/$ref"
+    matches=$(retry_git ls-remote --refs origin "$branch" "$tag" | cut -f2 | sort -u)
+    if [[ "$matches" != "$branch" && "$matches" != "$tag" ]]; then
+        echo 'Missing or ambiguous documentation ref; use refs/heads/ or refs/tags/.' >&2
+        exit 1
+    fi
+    ref=$matches
+fi
+retry_git fetch --quiet --depth=1 --filter=blob:none --no-tags --no-recurse-submodules origin "$ref"
+commit=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+if [[ "$DUMB_DOCS_REF" =~ ^[a-fA-F0-9]{40}$ ]]; then
+    [[ "$commit" == "${DUMB_DOCS_REF,,}" ]]
+fi
+retry_git checkout --quiet --detach --no-recurse-submodules "$commit"
+printf 'Bundling documentation from %s\n' "$commit"
+
+[[ -d docs && ! -L docs ]]
+mkdir -p /dumb-docs
+# Drive the export from the pinned tree, not just the files that happened
+# to materialize. Reject links, omissions and any changed checkout bytes.
+git ls-tree -r -z "$commit" -- docs | while IFS= read -r -d '' entry; do
+    path=${entry#*$'\t'}
+    metadata=${entry%%$'\t'*}
+    [[ "$metadata" =~ ^100(644|755)[[:space:]]blob[[:space:]]([0-9a-f]{40})$ ]]
+    [[ "$path" == *.md ]] || continue
+    expected=${BASH_REMATCH[2]}
+    [[ ! -L "$path" && -f "$path" ]]
+    relative=${path#docs/}
+    (cd docs && cp --parents -t /dumb-docs -- "$relative")
+    [[ "$(git hash-object --no-filters -- "/dumb-docs/$relative")" == "$expected" ]]
+done
+test -s /dumb-docs/index.md
+test -s /dumb-docs/features/ai-assistant.md
+test -z "$(find /dumb-docs ! -type d ! -name '*.md' -print -quit)"
+EXPORT_DOCS
 
 ####################################################################################################################################################
 # Stage 8: final-stage
 ####################################################################################################################################################
-FROM rclone/rclone:${RCLONE_TAG} AS rclone-binary
+FROM go-runtime AS rclone-binary
+ARG RCLONE_TAG
+COPY utils/build_mount_helper.sh /tmp/build_mount_helper.sh
+RUN --mount=type=cache,target=/go/pkg/mod,sharing=shared \
+    --mount=type=cache,target=/root/.cache/go-build,sharing=shared \
+    bash /tmp/build_mount_helper.sh rclone "${RCLONE_TAG}" -o /usr/local/bin/rclone . && \
+    /usr/local/bin/rclone version && \
+    /usr/local/bin/rclone mount --help >/dev/null && \
+    /usr/local/bin/rclone rc --help >/dev/null
 
 FROM base AS final-stage
 ARG TARGETARCH
@@ -416,7 +499,8 @@ COPY . /./
 # A dev build derives this once from its stable baseline and requested source.
 # The SDK and its dependencies are not installed in the runtime image.
 RUN if [ -n "$DUMB_API_VERSION" ]; then \
-      python3 /scripts/sync_dev_version.py --root / --stamp-image --version "$DUMB_API_VERSION"; \
+      python3 /scripts/sync_dev_version.py --root / --stamp-image --version "$DUMB_API_VERSION" && \
+      PYTHONPATH=/ python3 -B /scripts/resolve_frontend_build.py --stamp-dev-image; \
     fi
 
 # Stamp only fresh image programs, never a persistent/runtime override tree.

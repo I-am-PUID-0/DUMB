@@ -81,7 +81,13 @@ class OsPackageSetupRestoreTests(unittest.TestCase):
         installer.ensure_installed.return_value = (True, None)
         getattr(installer, "install_" + service + "_server").return_value = (True, None)
         setup = Mock(return_value=(True, None))
-        namespace = {"JellyfinInstaller": lambda: installer, "setup_project": setup}
+        from utils.major_updates import check_major_update
+
+        namespace = {
+            "JellyfinInstaller": lambda: installer,
+            "setup_project": setup,
+            "check_major_update": check_major_update,
+        }
         invoke = method(
             "auto_update.py", "update_check_" + service + "_latest", namespace
         )

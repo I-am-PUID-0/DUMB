@@ -1294,7 +1294,9 @@ def _patch_prowlarr_apps(
             continue
         if selected is not None:
             for unknown in set(selected) - all_ids:
-                if unknown.startswith("external_arr."):
+                # Chaptarr is an explicit setup-only edge, not a legacy
+                # auto-discovered Arr. Its own adapter owns writes and retirement.
+                if unknown == "chaptarr" or unknown.startswith("external_arr."):
                     continue
                 if target_ids is not None and unknown not in target_ids:
                     continue
@@ -1378,8 +1380,10 @@ def _patch_prowlarr_apps(
             )
             if selected is not None:
                 for identity, owned_id in ownership["applications"].items():
-                    if identity in selected_ids or (
-                        target_ids is not None and identity not in target_ids
+                    if (
+                        identity == "chaptarr"
+                        or identity in selected_ids
+                        or (target_ids is not None and identity not in target_ids)
                     ):
                         continue
                     owned = next(

@@ -19,6 +19,9 @@ from utils.processes import (
 
 
 class ProcessNotificationTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(ProcessHandler, "_write_startup_state"))
+
     def test_running_process_status_file_is_atomically_replaced(self):
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "running_processes.json")
@@ -962,10 +965,20 @@ class ProcessNotificationTests(unittest.TestCase):
             }
         )
 
-        healthy, reason = handler._check_process_health("InfiniDysk", 1234)
-
-        self.assertIsNone(healthy)
-        self.assertIn("migrating", reason)
+        handler.init_attributes(Mock())
+        with patch(
+            "utils.processes.CONFIG_MANAGER.find_key_for_process",
+            return_value=("infinidysk", None),
+        ):
+            self.assertFalse(
+                handler._evaluate_observation(
+                    "InfiniDysk",
+                    Mock(),
+                    {},
+                    handler.get_process_health("InfiniDysk", 1234),
+                )
+            )
+        self.assertEqual(handler._get_restart_state("InfiniDysk")["unhealthy_count"], 0)
 
     @patch("utils.processes.notify_event")
     @patch("utils.silo_lifecycle.mark_silo_healthy")
@@ -987,12 +1000,17 @@ class ProcessNotificationTests(unittest.TestCase):
         state = handler._get_restart_state("Silo")
         state["awaiting_recovery"] = True
 
-        health_status, reason = handler._check_process_health("Silo", 1234)
-        should_restart = handler._record_healthcheck_result(
-            "Silo", health_status, reason, {"unhealthy_threshold": 3}
-        )
+        with patch(
+            "utils.processes.CONFIG_MANAGER.find_key_for_process",
+            return_value=("silo", None),
+        ):
+            should_restart = handler._evaluate_observation(
+                "Silo",
+                Mock(),
+                {"unhealthy_threshold": 3},
+                handler.get_process_health("Silo", 1234),
+            )
 
-        self.assertIsNone(health_status)
         self.assertFalse(should_restart)
         self.assertTrue(state["awaiting_recovery"])
         self.assertEqual(state["restart_successes"], 0)
@@ -1008,10 +1026,16 @@ class ProcessNotificationTests(unittest.TestCase):
             "reason": None,
             "details": {"probe": "Silo native readiness"},
         }
-        health_status, reason = handler._check_process_health("Silo", 1234)
-        should_restart = handler._record_healthcheck_result(
-            "Silo", health_status, reason, {"unhealthy_threshold": 3}
-        )
+        with patch(
+            "utils.processes.CONFIG_MANAGER.find_key_for_process",
+            return_value=("silo", None),
+        ):
+            should_restart = handler._evaluate_observation(
+                "Silo",
+                Mock(),
+                {"unhealthy_threshold": 3},
+                handler.get_process_health("Silo", 1234),
+            )
 
         self.assertFalse(should_restart)
         self.assertFalse(state["awaiting_recovery"])
@@ -1129,6 +1153,10 @@ class ProcessNotificationTests(unittest.TestCase):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
         handler.process_names["Example"] = Mock()
+        handler.get_process_health = Mock(
+            return_value={"status": "unhealthy", "reason": "not responding"}
+        )
+        handler._blocked_in_io = Mock(return_value=False)
         handler.startup_complete_event.set()
         handler._is_restart_disabled = Mock(return_value=False)
         handler._migration_blocks_auto_restart = Mock(return_value=False)
@@ -1154,7 +1182,9 @@ class ProcessNotificationTests(unittest.TestCase):
                 self.target()
 
         with patch("utils.processes.threading.Thread", ImmediateThread):
-            handler._maybe_schedule_restart("Example", "unexpected exit")
+            handler._maybe_schedule_restart(
+                "Example", "unhealthy", expected=handler.process_names["Example"]
+            )
 
         handler.start_process.assert_not_called()
         state = handler._get_restart_state("Example")
@@ -1222,8 +1252,11 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._is_restart_disabled = Mock(return_value=False)
         handler._is_ready_for_healthcheck = Mock(return_value=True)
         handler._is_healthcheck_due = Mock(return_value=True)
-        handler._check_process_health = Mock(
-            side_effect=[RuntimeError("private probe detail"), (True, None)]
+        handler.get_process_health = Mock(
+            side_effect=[
+                RuntimeError("private probe detail"),
+                {"status": "healthy", "reason": None},
+            ]
         )
         handler._record_healthcheck_result = Mock(return_value=False)
         handler._set_last_healthcheck_time = Mock()
@@ -1238,7 +1271,7 @@ class ProcessNotificationTests(unittest.TestCase):
 
         self.assertFalse(handler.auto_restart_thread.is_alive())
         self.assertEqual(
-            handler._check_process_health.call_args_list,
+            handler.get_process_health.call_args_list,
             [call("Broken", 111), call("Healthy", 222)],
         )
         handler._record_healthcheck_result.assert_called_once_with(

@@ -19,7 +19,6 @@ CATEGORIES = {
     "perf": "Performance",
     "security": "Security",
 }
-MAX_MESSAGE_UTF16_BYTES = 4000
 
 
 def git(*args):
@@ -121,26 +120,36 @@ def lines(env, base, previous):
 
 
 def messages(rows, role):
-    """Keep links atomic and count astral characters as two UTF-16 units."""
+    """Keep links atomic and count the final serialized UTF-16 content."""
     if not re.fullmatch(r"\d{1,20}", role):
         raise ValueError("Invalid announcement role")
-    mention = f"<@&{role}> "
-    parts = [mention]
+
+    def fits(content):
+        return len(content.rstrip().encode("utf-16-le")) <= 4000
+
+    parts = []
+    part = f"<@&{role}> "
+    has_row = False
     for row in rows:
-        row_with_newline = row + "\n"
-        if len(row_with_newline.encode("utf-16-le")) > MAX_MESSAGE_UTF16_BYTES:
+        if not isinstance(row, str) or not row.strip():
+            raise ValueError("Empty or invalid announcement line")
+        if not fits(row):
             raise ValueError("Oversized announcement line")
-        if (
-            len((parts[-1] + row_with_newline).encode("utf-16-le"))
-            > MAX_MESSAGE_UTF16_BYTES
-        ):
-            if parts[-1] == mention:
+        candidate = part + ("\n" if has_row else "") + row
+        if not fits(candidate):
+            if not has_row:
                 raise ValueError("Announcement line does not fit with role mention")
-            parts.append("")
-        parts[-1] += row_with_newline
+            parts.append(part.rstrip())
+            part = row
+        else:
+            part = candidate
+        has_row = True
+    if not has_row:
+        raise ValueError("Empty announcement")
+    parts.append(part.rstrip())
     return [
         {
-            "content": part.rstrip(),
+            "content": part,
             "flags": 4,
             "allowed_mentions": {"parse": [], "roles": [role] if index == 0 else []},
         }

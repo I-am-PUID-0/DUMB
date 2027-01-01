@@ -43,6 +43,8 @@ def audiobookshelf_paths(config):
 
 
 def audiobookshelf_launch_config(config):
+    from utils.audiobookshelf_installer import audiobookshelf_react_path
+
     paths = audiobookshelf_paths(config)
     try:
         port = config.get("port", 13378)
@@ -73,6 +75,8 @@ def audiobookshelf_launch_config(config):
             "CONFIG_PATH": paths["config_dir"],
             "METADATA_PATH": paths["metadata_dir"],
             "ROUTER_BASE_PATH": "/audiobookshelf",
+            # An empty value also masks inherited experimental client paths on v2.
+            "REACT_CLIENT_PATH": audiobookshelf_react_path(paths["runtime_dir"]),
             "ALLOW_IFRAME": "1",
             # Use the image's maintained FFmpeg binaries and standard SQLite.
             # Upstream's startup downloader must not alter the managed runtime.

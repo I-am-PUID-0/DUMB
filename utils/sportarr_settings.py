@@ -1,12 +1,12 @@
 """Sportarr's writable API uses flat resources, not Servarr v3 field arrays."""
 
-import os
 import secrets
 import threading
 
 import defusedxml.ElementTree as ET
 
 from utils.integration_result import arr_action_result, request_failure
+from utils.managed_config_files import read_config, write_config
 from utils.infinidysk_v2_arr_clients import _request, ArrClientReconciliationError
 
 _LOCK = threading.RLock()
@@ -17,8 +17,7 @@ SYMLINK = 3
 
 def prepare_config(path):
     """Persist the generated key before Prowlarr and downloaders read it."""
-    tree = ET.parse(path)
-    root = tree.getroot()
+    root = ET.fromstring(read_config(path))
     if root.tag != "Config":
         raise ValueError("Invalid Sportarr configuration")
     if (root.findtext("ApiKey") or "").strip():
@@ -28,8 +27,9 @@ def prepare_config(path):
         node = root.makeelement("ApiKey", {})
         root.append(node)
     node.text = secrets.token_hex(16)
-    os.chmod(path, 0o600)
-    tree.write(path, encoding="utf-8", xml_declaration=True)
+    write_config(
+        path, ET.tostring(root, encoding="utf-8", xml_declaration=True), private=True
+    )
 
 
 def provision(

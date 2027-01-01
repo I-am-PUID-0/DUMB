@@ -18,10 +18,20 @@ import subprocess
 import sys
 import tempfile
 
+from utils.major_updates import (
+    check_major_update,
+    hold_automatic_major,
+    retain_installed_major,
+)
 from utils.frontend_source import canonical_frontend_repository
 from utils.download import Downloader
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
-from utils.node_program_runtime import _PrivateBuildHandler, _env, _run
+from utils.node_program_runtime import (
+    _PrivateBuildHandler,
+    _node_build_env,
+    _private_env,
+    _run,
+)
 from utils.prebuilt_runtime import PrebuiltRuntimeError
 from utils.python_runtime_cache import python_compatibility, prepare_python_payload
 from utils.runtime_artifacts import (
@@ -62,6 +72,18 @@ class ImageRuntimeOverrideError(RuntimeError):
     """An override could not be safely prepared; baked/private state is retained."""
 
 
+class _ReleaseUnavailable(ImageRuntimeOverrideError):
+    """A moving release could not be looked up, not a failed local trust check."""
+
+
+def _canonical_repository(service, repository):
+    if service == "dumb_frontend":
+        return canonical_frontend_repository(repository)
+    if service == "cli_debrid" and repository.casefold() == "godver3/cli_debrid":
+        return "godver3/clyde"
+    return repository
+
+
 def _selector(service, config):
     owner = str(
         config.get("repo_owner")
@@ -77,17 +99,14 @@ def _selector(service, config):
             service
         ]
     )
-    if owner.lower() == "godver3" and repository.lower() == "cli_debrid":
-        repository = "clyde"
     if any(
         not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", item)
         for item in (owner, repository)
     ):
         raise ImageRuntimeOverrideError("Invalid image-runtime repository selection.")
-    if service == "dumb_frontend":
-        owner, repository = canonical_frontend_repository(
-            f"{owner}/{repository}"
-        ).split("/", 1)
+    owner, repository = _canonical_repository(service, f"{owner}/{repository}").split(
+        "/", 1
+    )
     commit = str(config.get("commit_sha") or "").strip().lower()
     if commit:
         if not _SHA.fullmatch(commit):
@@ -153,10 +172,14 @@ def _resolve(client, service, selector, origin):
                 prerelease=ref == "prerelease",
             )
             if not ref:
-                raise ImageRuntimeOverrideError(
+                raise _ReleaseUnavailable(
                     error or "Cannot resolve the selected image-runtime release."
                 )
         commit, error = client.get_ref_commit_sha(owner, repository, "refs/tags/" + ref)
+        if commit is None:
+            raise _ReleaseUnavailable(
+                error or "Cannot verify the image-runtime source commit."
+            )
     elif kind == "branch":
         commit, error = client.get_ref_commit_sha(
             owner, repository, "refs/heads/" + ref
@@ -185,7 +208,7 @@ def _baked_satisfies(selector, origin):
     selected, baked = json.loads(selector), origin["identity"]
     if (
         f"{selected['owner']}/{selected['repository']}".casefold()
-        != canonical_frontend_repository(baked["repository"]).casefold()
+        != _canonical_repository(baked["service_key"], baked["repository"]).casefold()
     ):
         return False
     kind, ref = selected["kind"], selected["ref"]
@@ -342,7 +365,11 @@ def _build(service, source, runtime, identity, cache):
     )
 
     with tempfile.TemporaryDirectory(prefix="dumb-image-build-home-") as temporary:
-        environment = _env(cache, temporary)
+        environment = (
+            _node_build_env(cache, temporary)
+            if service == "dumb_frontend"
+            else _private_env(temporary)
+        )
         environment.update(PIP_CONFIG_FILE="/dev/null", PYTHONDONTWRITEBYTECODE="1")
         handler = _PrivateHandler(environment)
         if service == "dumb_frontend":
@@ -350,11 +377,21 @@ def _build(service, source, runtime, identity, cache):
         else:
             success, error = setup_python_environment(handler, service, str(source))
             if success and service == "zilean":
-                from utils.chaptarr_installer import _prepare_build_tools
+                from utils.chaptarr_installer import _prepare_dotnet_sdk
 
+                cache.ensure()
                 tools = cache.root / "dependencies/image-runtime-dotnet"
-                tools.mkdir(mode=0o700, parents=True, exist_ok=True)
-                dotnet, _unused = _prepare_build_tools(tools, environment)
+                tools.mkdir(mode=0o700, exist_ok=True)
+                if (
+                    not _program_immutable(
+                        tools.lstat(), directory=True, trusted_uid=os.geteuid()
+                    )
+                    or tools.is_mount()
+                ):
+                    raise ImageRuntimeOverrideError(
+                        "Zilean requires a private .NET build cache."
+                    )
+                dotnet, _version = _prepare_dotnet_sdk(tools, environment)
                 environment["DUMB_DOTNET_BIN"] = dotnet
                 handler.base_env.update(environment)
                 success, error = setup_dotnet_environment(
@@ -370,7 +407,7 @@ def _build(service, source, runtime, identity, cache):
 
 def _probe(service, candidate, identity, cache):
     with tempfile.TemporaryDirectory(prefix="dumb-image-probe-") as temporary:
-        environment = _env(cache, temporary)
+        environment = _private_env(temporary)
         environment.update(NO_UPDATE="true", PYTHONDONTWRITEBYTECODE="1")
         if service == "dumb_frontend":
             entry = candidate / ".output/server/index.mjs"
@@ -834,7 +871,7 @@ def ensure_image_runtime_override(
         if str(runtime) != origin["runtime_dir"]:
             return None
         _validate_private_locations(service, config, runtime)
-        selector = _selector(service, config)
+        requested_selector = selector = _selector(service, config)
         state = install_state or runtime_install_state()
         receipt = state.read(service, runtime)
         origin_changed = bool(
@@ -952,7 +989,7 @@ def ensure_image_runtime_override(
             current = {key: config.get(key) for key in watched}
             if (
                 current != watched
-                or _selector(service, config) != selector
+                or _selector(service, config) != requested_selector
                 or runtime.is_symlink()
                 or (runtime.exists() and _hash(service, runtime) != initial)
                 or _opaque(service, runtime) != private
@@ -961,6 +998,65 @@ def ensure_image_runtime_override(
                     "Image-runtime source, program or private-input namespace changed during preparation."
                 )
 
+        client = downloader or Downloader()
+        resolved = None
+        source = json.loads(selector)
+        moving = (
+            source["kind"] == "default"
+            and origin["identity"]["source_kind"] != "branch"
+        ) or (
+            source["kind"] == "release"
+            and source["ref"] in {"latest", "nightly", "prerelease"}
+        )
+        use_baked = baked and (not receipt or origin_changed)
+        current = (
+            origin["identity"].get("package_version")
+            if use_baked
+            else (receipt or {}).get("identity", {}).get("version")
+        )
+        if moving and not force and not accepted_target:
+            try:
+                resolved = _resolve(client, service, selector, origin)
+            except (_ReleaseUnavailable, ConnectionError, TimeoutError):
+                resolved = None
+            process_name = config.get("process_name") or service
+            if resolved is None or hold_automatic_major(
+                process_name, current, resolved["version"]
+            ):
+                guard()
+                # A release hold cannot silently keep a fork, branch or commit.
+                # Check the actual retained authority before publishing a notice.
+                approved = origin["identity"] if use_baked else receipt["identity"]
+                previous = (
+                    approved["repository"]
+                    if use_baked
+                    else f"{approved.get('repo_owner', '')}/{approved.get('repo_name', '')}"
+                )
+                requested = f"{source['owner']}/{source['repository']}"
+                if (
+                    approved.get("source_kind") != "release"
+                    or _canonical_repository(service, previous).casefold()
+                    != requested.casefold()
+                ):
+                    raise ImageRuntimeOverrideError(
+                        "Cannot retain the existing image program: the repository or source kind changed. Select an exact release or restore the previous source."
+                    )
+                if resolved is not None:
+                    retain_installed_major(process_name, current, resolved["version"])
+                if use_baked:
+                    if (
+                        not runtime.exists()
+                        or initial != origin["baked_manifest_sha256"]
+                    ):
+                        raise ImageRuntimeOverrideError(
+                            "The baked program changed during review."
+                        )
+                    return {"runtime_cache_status": "baked", "identity": None}
+                # Keep the original receipt and all its runtime integrity checks.
+                # The live source selection remains unchanged and guarded.
+                selector = receipt["selector"]
+                accepted_target = True
+                selected = not origin_changed
         if (
             selected
             and runtime.exists()
@@ -995,15 +1091,15 @@ def ensure_image_runtime_override(
         transaction = _ProgramTransaction(service, runtime, before_digest=initial)
         candidate = Path(transaction.prepare())
         candidate.chmod(0o700)
-        client = downloader or Downloader()
         restored = False
         try:
             transaction.mark_building()
-            identity = (
-                dict(receipt["identity"])
-                if accepted_target and not force
-                else _resolve(client, service, selector, origin)
-            )
+            if accepted_target and not force:
+                identity = dict(receipt["identity"])
+            else:
+                identity = resolved or _resolve(client, service, selector, origin)
+                if identity.get("source_kind") == "release":
+                    check_major_update(current, identity.get("version"))
             state.validate_target(service, selector, identity, profile)
             package_sha = (
                 receipt.get("package_sha256")

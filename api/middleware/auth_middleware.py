@@ -2,10 +2,10 @@ from fastapi import Request, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from typing import Optional
 from utils.auth import decode_token
-from utils.auth_config import AuthConfigManager
+from utils.auth_config import RouterAuthConfig
 
 security = HTTPBearer(auto_error=False)
-auth_config = AuthConfigManager()
+auth_config = RouterAuthConfig()
 
 
 async def get_current_user(

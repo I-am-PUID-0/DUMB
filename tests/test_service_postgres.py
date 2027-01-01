@@ -234,7 +234,8 @@ class ServicePostgresTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             config_file = Path(temp_dir) / "config.yaml"
             config_file.write_text(
-                "database:\n  type: sqlite\n  path: /data/original.db\n",
+                "database:\n  type: sqlite\n  path: /data/original.db\n"
+                "providers:\n  - last_speed_test_time: 2025-03-04T05:06:07.987654321Z\n",
                 encoding="utf-8",
             )
             service = {
@@ -259,6 +260,12 @@ class ServicePostgresTests(unittest.TestCase):
             ]
             self.assertEqual(database["type"], "sqlite")
             self.assertNotIn("dsn", database)
+            self.assertEqual(
+                yaml.safe_load(config_file.read_text())["providers"][0][
+                    "last_speed_test_time"
+                ],
+                "2025-03-04T05:06:07.987654321Z",
+            )
 
     def test_altmount_does_not_create_an_incomplete_first_run_config(self):
         with tempfile.TemporaryDirectory() as temp_dir:

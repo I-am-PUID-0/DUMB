@@ -312,7 +312,10 @@ arrs:
             generic_download.assert_not_called()
             binary_download.assert_called_once()
             release_config, downloaded_path = binary_download.call_args.args
-            self.assertEqual("v0.3.2", release_config["pinned_version"])
+            self.assertIs(config, release_config)
+            self.assertEqual(
+                "v0.3.2", binary_download.call_args.kwargs["resolved_release"]
+            )
             self.assertEqual(str(target_bin), downloaded_path)
             self.assertEqual("latest", config["pinned_version"])
 

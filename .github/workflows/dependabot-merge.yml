@@ -1,0 +1,78 @@
+name: Dependabot maintenance
+
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview decisions or perform one eligible action
+        type: choice
+        options: [preview, apply]
+        default: preview
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+  pull-requests: read
+  security-events: read
+  statuses: read
+
+concurrency:
+  group: dependabot-maintenance
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: >-
+      github.repository == 'I-am-PUID-0/DUMB' && github.ref == 'refs/heads/dev' &&
+      github.event.repository.default_branch == 'dev' && github.run_attempt == 1 &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'schedule' && vars.DEPENDABOT_MERGE_ENABLED == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+    steps:
+      - name: Fetch trusted policy only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/dependabot_policy/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Inspect immutable changes and current CI
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B -m scripts.dependabot_policy plan
+
+  apply:
+    needs: plan
+    if: >-
+      github.run_attempt == 1 && github.triggering_actor == github.repository_owner &&
+      needs.plan.outputs.decision != '' && vars.DEPENDABOT_MERGE_ENABLED == 'true' &&
+      (github.event_name == 'schedule' || inputs.mode == 'apply')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A fresh runner, without any candidate files, dependencies or caches.
+      - name: Fetch trusted policy only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /scripts/dependabot_policy/
+      - name: Recheck exact revisions and execute one decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDABOT_MERGE_TOKEN: ${{ secrets.DEPENDABOT_MERGE_TOKEN }}
+          DECISION: ${{ needs.plan.outputs.decision }}
+        run: python3 -BS -m scripts.dependabot_policy apply
