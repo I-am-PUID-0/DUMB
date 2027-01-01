@@ -1057,9 +1057,14 @@ class ProcessHandler:
                 if details.get("state") != "ready" and name not in launch_failures
             }
             if status.get("scan_confirmed") is False and not last_pending:
-                last_pending["DUMB"] = (
-                    "Current startup readiness could not be verified before the readiness deadline."
-                )
+                reason = "Startup readiness could not be verified before the deadline."
+                last_pending = {
+                    name: reason
+                    for name in status["services"]
+                    if name not in launch_failures
+                }
+                if not last_pending and not launch_failures:
+                    last_pending["DUMB"] = reason
             if not last_pending:
                 stable_since = stable_since or time.monotonic()
                 now = time.monotonic()
@@ -1071,8 +1076,16 @@ class ProcessHandler:
                 stable_since = None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return {**launch_failures, **last_pending} or {
-                    "DUMB": "Current startup readiness could not be verified before the readiness deadline."
+                if launch_failures or last_pending:
+                    return {**launch_failures, **last_pending}
+                # A late ready result still needs the configured stability window.
+                # Attribute the missed window to the actual services so fresh
+                # observations can subsequently clear the degraded state.
+                return {
+                    name: "Startup readiness did not stabilize before the deadline."
+                    for name in status["services"]
+                } or {
+                    "DUMB": "Startup readiness could not be verified before the deadline."
                 }
             time.sleep(min(max(0.1, float(poll_interval_seconds)), remaining))
         return {"DUMB": "Shutdown requested before startup readiness completed."}
@@ -1416,6 +1429,7 @@ class ProcessHandler:
         native_child = None
         compatibility_proxy = None
         subprocess_logger = None
+        logging_child = None
         registered = False
         retained_rclone = None
 
@@ -2147,6 +2161,7 @@ class ProcessHandler:
             # _check_immediate_exit_and_log reads it, leaving setup callers
             # with an empty error message.
             if enable_subprocess_logging:
+                logging_child = process
                 subprocess_logger = SubprocessLogger(
                     self.logger,
                     f"{process_description}",
@@ -2215,9 +2230,13 @@ class ProcessHandler:
             return True, None
 
         except Exception as e:
-            if native_child is not None:
+            # Also own the pre-registration child if attaching its log readers failed.
+            rollback_child = native_child
+            if rollback_child is None and not registered:
+                rollback_child = logging_child
+            if rollback_child is not None:
                 with self._process_registry_lock:
-                    if self.process_names.get(internal_name) is native_child:
+                    if self.process_names.get(internal_name) is rollback_child:
                         self.process_names.pop(internal_name, None)
                         proxy = self._native_compatibility_proxies.pop(
                             internal_name, None
@@ -2226,26 +2245,38 @@ class ProcessHandler:
                     else:
                         proxy = compatibility_proxy if not registered else None
                         native_logger = subprocess_logger if not registered else None
-                    info = self.processes.get(native_child.pid)
-                    if info is not None and info.get("process_obj") is native_child:
-                        self.processes.pop(native_child.pid, None)
-                if proxy is not None:
-                    proxy.close()
-                if native_logger is not None:
-                    native_logger.stop_logging_stdout(timeout=0)
-                    native_logger.stop_monitoring_stderr(timeout=0)
+                    info = self.processes.get(rollback_child.pid)
+                    if info is not None and info.get("process_obj") is rollback_child:
+                        self.processes.pop(rollback_child.pid, None)
+                # Reap first: log readers may be blocked waiting for the child's pipes.
                 try:
-                    if native_child.poll() is None:
-                        self._signal_process_group(native_child, signal.SIGTERM)
+                    if rollback_child.poll() is None:
+                        self._signal_process_group(rollback_child, signal.SIGTERM)
                         try:
-                            native_child.wait(timeout=5)
+                            rollback_child.wait(timeout=5)
                         except subprocess.TimeoutExpired:
-                            self._signal_process_group(native_child, signal.SIGKILL)
-                            native_child.wait(timeout=5)
+                            self._signal_process_group(rollback_child, signal.SIGKILL)
+                            rollback_child.wait(timeout=5)
                 except (OSError, subprocess.SubprocessError):
                     self.logger.error(
                         "Native startup rollback could not verify child termination"
                     )
+                try:
+                    if proxy is not None:
+                        proxy.close()
+                except Exception:
+                    self.logger.warning(
+                        "Could not close the startup compatibility proxy."
+                    )
+                if native_logger is not None:
+                    for stop in (
+                        native_logger.stop_logging_stdout,
+                        native_logger.stop_monitoring_stderr,
+                    ):
+                        try:
+                            stop(timeout=0)
+                        except Exception:
+                            self.logger.warning("Could not stop a startup log reader.")
             notify_event(
                 "service.start.failed",
                 "critical",

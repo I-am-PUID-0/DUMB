@@ -256,6 +256,36 @@ class CurrentStartupReadinessTests(unittest.TestCase):
             ):
                 time.sleep(0.01)
 
+    def test_late_ready_service_can_recover_after_missing_stabilization(self):
+        handler = self.handler
+        handler.set_startup_phase("stabilizing")
+        now = [0.0]
+
+        def observe(*_args, **_kwargs):
+            return {"state": "starting" if now[0] < 2 else "ready", "reason": None}
+
+        def advance(seconds):
+            now[0] += seconds
+
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=advance)
+        with (
+            patch("utils.processes.time", clock),
+            patch.object(handler, "get_service_readiness", side_effect=observe),
+        ):
+            failures = handler.wait_for_startup_readiness(
+                timeout_seconds=3, poll_interval_seconds=1, stabilization_seconds=2
+            )
+        self.assertEqual(now[0], 3)
+        self.assertEqual(set(failures), {"Example"})
+        status = handler.complete_startup(failures)
+        self.assertEqual(status["phase"], "degraded")
+        self.assertEqual(status["current_readiness"]["state"], "ready")
+        self.assertTrue(status["startup_history_dismissible"])
+        saved = json.loads(Path(handler.startup_state_path).read_text())
+        self.assertEqual(
+            healthcheck.verify_recovered_startup(saved, {"Example": os.getpid()}), []
+        )
+
     def test_retired_silo_probe_does_not_mark_new_instance_healthy(self):
         self.handler._get_silo_context = Mock(return_value=("silo", {"enabled": True}))
 

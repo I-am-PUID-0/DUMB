@@ -395,7 +395,18 @@ class ProcessNotificationTests(unittest.TestCase):
         os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
         handler._start_child_reaper()
         self.addCleanup(handler._stop_child_reaper)
-        with handler._process_registry_lock:
+        # The callback runs on the main thread, so acquire the RLock elsewhere.
+        held, release_owner = threading.Event(), threading.Event()
+
+        def hold_registry():
+            with handler._process_registry_lock:
+                held.set()
+                release_owner.wait(5)
+
+        owner = threading.Thread(target=hold_registry, daemon=True)
+        owner.start()
+        try:
+            self.assertTrue(held.wait(2))
             started = time.monotonic()
             handler.reap_zombies(signal.SIGCHLD, None)
             self.assertLess(time.monotonic() - started, 0.1)
@@ -403,6 +414,10 @@ class ProcessNotificationTests(unittest.TestCase):
             started = time.monotonic()
             handler._stop_child_reaper()
             self.assertLess(time.monotonic() - started, 1.5)
+        finally:
+            release_owner.set()
+            owner.join(timeout=3)
+        self.assertFalse(owner.is_alive())
         deadline = time.monotonic() + 2
         while (
             child.pid in handler.processes
@@ -546,6 +561,18 @@ class ProcessNotificationTests(unittest.TestCase):
 
         notice_sent = threading.Event()
         notification.side_effect = lambda *args, **kwargs: notice_sent.set()
+        inconclusive_done = threading.Event()
+        original_reap = handler._reap_tracked_children
+
+        def observe_pass():
+            retry = original_reap()
+            if retry:
+                inconclusive_done.set()
+            return retry
+
+        self.enterContext(
+            patch.object(handler, "_reap_tracked_children", side_effect=observe_pass)
+        )
         handler._start_child_reaper()
         self.addCleanup(handler._stop_child_reaper)
         with (
@@ -559,6 +586,7 @@ class ProcessNotificationTests(unittest.TestCase):
                 self.assertIsNone(child.returncode)
                 handler.reap_zombies(signal.SIGCHLD, None)
                 self.assertTrue(missing.wait(2))
+                self.assertTrue(inconclusive_done.wait(timeout=3))
                 self.assertIn(child.pid, handler.processes)
                 notification.assert_not_called()
             finally:
@@ -580,6 +608,51 @@ class ProcessNotificationTests(unittest.TestCase):
                 notification.call_args.kwargs["metadata"], {"exit_code": 7}
             )
             self.assertFalse(handler._get_restart_state(name)["pending"])
+
+    def test_failed_log_reader_start_reaps_unregistered_child(self):
+        for fail_on in (1, 2):
+            with self.subTest(fail_on=fail_on):
+                handler = object.__new__(ProcessHandler)
+                handler.init_attributes(Mock())
+                child = Mock(pid=7100, returncode=None)
+                child.poll.return_value = None
+                handler._check_immediate_exit_and_log = Mock(return_value=(True, None))
+                starts = [None] * (fail_on - 1) + [RuntimeError("reader launch failed")]
+                with (
+                    patch(
+                        "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                        return_value=(None, None),
+                    ),
+                    patch("utils.processes.CONFIG_MANAGER.get", return_value={}),
+                    patch("utils.processes.subprocess.Popen", return_value=child),
+                    patch("utils.processes.notify_event") as notify,
+                    patch.object(handler, "_signal_process_group") as signal_group,
+                    patch.object(
+                        threading.Thread, "start", side_effect=starts
+                    ) as launch,
+                ):
+                    success, error = handler.start_process(
+                        "go_build", "/tmp", ["go", "build", "."]
+                    )
+                self.assertFalse(success)
+                self.assertIn("reader launch failed", error)
+                self.assertEqual(launch.call_count, fail_on)
+                signal_group.assert_called_once_with(child, signal.SIGTERM)
+                child.wait.assert_called_once_with(timeout=5)
+                self.assertNotIn(child.pid, handler.processes)
+                self.assertNotIn("go_build", handler.process_names)
+                self.assertNotIn("go_build", handler.subprocess_loggers)
+                notify.assert_called_once()
+
+    def test_stop_log_readers_skips_unstarted_threads(self):
+        from utils.logger import SubprocessLogger
+
+        logger = SubprocessLogger(Mock(), "Example")
+        logger.stdout_thread = threading.Thread()
+        logger.stderr_thread = threading.Thread()
+        logger.stop_logging_stdout(timeout=1)
+        logger.stop_monitoring_stderr(timeout=1)
+        self.assertTrue(logger.stop_event.is_set())
 
     def test_replacement_restart_keeps_its_own_queue_entry(self):
         handler = object.__new__(ProcessHandler)
