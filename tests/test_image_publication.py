@@ -109,6 +109,95 @@ class Announcements(unittest.TestCase):
                 part["allowed_mentions"], {"parse": [], "roles": [] if i else ["123"]}
             )
 
+    def test_serialized_content_exact_fit_and_one_unit_over(self):
+        first = "\U0001f680" * 500
+        for extra in (0, 1):
+            with self.subTest(extra=extra):
+                second = "x" * (991 + extra)
+                parts = publish.messages([first, second], "123")
+                self.assertEqual(len(parts), 1 + extra)
+                self.assertEqual(
+                    "\n".join(part["content"] for part in parts),
+                    "<@&123> " + first + "\n" + second,
+                )
+                for index, part in enumerate(parts):
+                    self.assertLessEqual(len(part["content"].encode("utf-16-le")), 4000)
+                    self.assertEqual(
+                        part["allowed_mentions"],
+                        {"parse": [], "roles": [] if index else ["123"]},
+                    )
+                if not extra:
+                    self.assertEqual(len(parts[0]["content"].encode("utf-16-le")), 4000)
+
+    def test_atomic_row_fits_in_later_part_and_invalid_rows_reject(self):
+        row = "\U0001f680" * 1000
+        parts = publish.messages(["short", row, "last"], "123")
+        self.assertEqual(
+            [part["content"] for part in parts], ["<@&123> short", row, "last"]
+        )
+        self.assertEqual(parts[1]["allowed_mentions"], {"parse": [], "roles": []})
+        for rows in ([row], ["short", row + "x"], [], [" "], ["short", ""]):
+            with self.subTest(rows=len(rows)), self.assertRaises(ValueError):
+                publish.messages(rows, "123")
+
+    def test_fake_sender_receives_only_valid_serialized_parts(self):
+        def execute(*args):
+            if args[0] == "rev-parse":
+                return HEAD if args[1] == "HEAD" else BASE
+            if args[0] == "tag":
+                return "dev-build"
+            return ""
+
+        for extra in (0, 1):
+            rows = ["\U0001f680" * 500, "x" * (991 + extra)]
+            with (
+                self.subTest(extra=extra),
+                patch.object(publish, "git", side_effect=execute),
+                patch.object(publish, "post") as post,
+                patch.object(publish, "lines", return_value=rows),
+            ):
+                publish.announce(environment(), URL)
+                sent = [call.args[1] for call in post.call_args_list]
+                self.assertEqual(len(sent), 1 + extra)
+                self.assertEqual(
+                    "\n".join(part["content"] for part in sent),
+                    "<@&123> " + "\n".join(rows),
+                )
+                self.assertEqual(
+                    sent[0]["allowed_mentions"], {"parse": [], "roles": ["123"]}
+                )
+                for part in sent[1:]:
+                    self.assertEqual(
+                        part["allowed_mentions"], {"parse": [], "roles": []}
+                    )
+                for part in sent:
+                    self.assertLessEqual(len(part["content"].encode("utf-16-le")), 4000)
+
+    def test_invalid_later_entry_rejects_before_any_delivery_or_receipt(self):
+        def execute(*args):
+            if args[0] == "rev-parse":
+                return HEAD if args[1] == "HEAD" else BASE
+            if args[0] == "tag":
+                return "dev-build"
+            return ""
+
+        with (
+            patch.object(publish, "git", side_effect=execute) as git,
+            patch.object(publish, "post") as post,
+            patch.object(
+                publish, "lines", return_value=["valid", "\U0001f680" * 1000 + "x"]
+            ),
+        ):
+            with self.assertRaises(ValueError):
+                publish.announce(environment(), URL)
+            post.assert_not_called()
+            self.assertFalse(
+                any(
+                    c.args[0] == "push" or (c.args[0] == "notes" and "add" in c.args)
+                    for c in git.call_args_list
+                )
+            )
+
     def test_confirmed_delivery_only_retries_explicit_rate_limit(self):
         path = publish.webhook_path(URL)
         self.assertIn("wait=true", path)

@@ -120,19 +120,36 @@ def lines(env, base, previous):
 
 
 def messages(rows, role):
-    """Keep links atomic and count astral characters as two UTF-16 units."""
+    """Keep links atomic and count the final serialized UTF-16 content."""
     if not re.fullmatch(r"\d{1,20}", role):
         raise ValueError("Invalid announcement role")
-    parts = [f"<@&{role}> "]
+
+    def fits(content):
+        return len(content.rstrip().encode("utf-16-le")) <= 4000
+
+    parts = []
+    part = f"<@&{role}> "
+    has_row = False
     for row in rows:
-        if len(row.encode("utf-16-le")) > 3800:
+        if not isinstance(row, str) or not row.strip():
+            raise ValueError("Empty or invalid announcement line")
+        if not fits(row):
             raise ValueError("Oversized announcement line")
-        if len((parts[-1] + row).encode("utf-16-le")) > 3998:
-            parts.append("")
-        parts[-1] += row + "\n"
+        candidate = part + ("\n" if has_row else "") + row
+        if not fits(candidate):
+            if not has_row:
+                raise ValueError("Announcement line does not fit with role mention")
+            parts.append(part.rstrip())
+            part = row
+        else:
+            part = candidate
+        has_row = True
+    if not has_row:
+        raise ValueError("Empty announcement")
+    parts.append(part.rstrip())
     return [
         {
-            "content": part.rstrip(),
+            "content": part,
             "flags": 4,
             "allowed_mentions": {"parse": [], "roles": [role] if index == 0 else []},
         }
