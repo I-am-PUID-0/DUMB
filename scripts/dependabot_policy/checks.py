@@ -55,8 +55,13 @@ _SECURITY = {
     }
 }
 _CONVENTIONAL = {"Conventional Commits": {"Run webiny/action-conventional-commits"}}
+_CODEQL = {
+    f"Analyze ({language})": {"Initialize CodeQL", "Analyze"}
+    for language in ("actions", "javascript-typescript", "python")
+}
 _WORKFLOWS = {
     "DUMB": {
+        "codeql": _CODEQL,
         "ci": {
             **_ROUTE,
             "Python 3.11": _PYTHON,
@@ -89,6 +94,7 @@ _WORKFLOWS = {
         "codeql": {"JavaScript and TypeScript": {"Analyze"}},
     },
     "DUMB_docs": {
+        "codeql": _CODEQL,
         "deploy": {
             **_GATE,
             "Validate release and development docs": {
@@ -201,56 +207,13 @@ def _validated_run(run, pr, root, required, checks, get):
     return True
 
 
-def _codeql(repo, root, pr, checks, get):
+def _codeql(checks):
+    # Advanced setup scans the PR itself, including dependency updates.
+    # Neither a neutral report nor a successful base scan covers this head.
     reports = [
         c for c in checks.values() if c["name"] == "CodeQL" and c["app"]["id"] == 57789
     ]
-    if len(reports) != 1:
-        return False
-    check = reports[0]
-    if _green(check):
-        return True
-    # Default setup intentionally doesn't analyze Dependabot PRs. Only accept
-    # the specific missing-default-configurations notice and require successful
-    # base analyses for every reported language. This isn't a green PR scan.
-    ref = "refs/heads/" + pr["base"]["ref"]
-    categories = {
-        "/language:actions",
-        "/language:javascript-typescript",
-        "/language:python",
-    }
-    output = check["output"]
-    expected_summary = (
-        "**Warning**: Code scanning cannot determine the alerts introduced by this pull request, "
-        f"because 3 configurations present on `{ref}` were not found:\n\n### Default setup\n\n"
-        + "\n".join(
-            f"* :question:&nbsp;&nbsp;`{category}`" for category in sorted(categories)
-        )
-        + f"\n\n\n[View all branch alerts](/I-am-PUID-0/{repo}/security/code-scanning?"
-        f"query=pr%3A{pr['number']}+tool%3ACodeQL+is%3Aopen)."
-    )
-    if (
-        repo == "dmbdb"
-        or pr["user"]["login"] != "dependabot[bot]"
-        or check["status"] != "completed"
-        or check["conclusion"] != "neutral"
-        or output["title"] != "3 configurations not found"
-        or output["summary"] != expected_summary
-    ):
-        return False
-    analyses = get(
-        f"{root}/code-scanning/analyses?ref={ref}&tool_name=CodeQL&per_page=100"
-    )
-    matched = [
-        a
-        for a in analyses
-        if a["commit_sha"] == pr["base"]["sha"]
-        and a["ref"] == ref
-        and a["analysis_key"] == "dynamic/github-code-scanning/codeql:analyze"
-    ]
-    return {a["category"] for a in matched} == categories and all(
-        a["error"] == "" for a in matched
-    )
+    return len(reports) == 1 and _green(reports[0])
 
 
 def blockers(repo: str, pr: dict, get, graphql, *, planning=False) -> list[str]:
@@ -342,7 +305,7 @@ def blockers(repo: str, pr: dict, get, graphql, *, planning=False) -> list[str]:
         )
         if not latest or not _validated_run(latest, pr, root, required, checks, get):
             return ["Required workflow or integration coverage incomplete"]
-    if not _codeql(repo, root, pr, checks, get):
+    if not _codeql(checks):
         return ["CodeQL evidence incomplete"]
     if (
         get(

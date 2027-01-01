@@ -135,40 +135,6 @@ class Evidence:
             planning=planning,
         )
 
-    def default_setup(self):
-        ref = "refs/heads/" + self.pr["base"]["ref"]
-        categories = [
-            "/language:python",
-            "/language:actions",
-            "/language:javascript-typescript",
-        ]
-        self.codeql.update(
-            conclusion="neutral",
-            output={
-                "title": "3 configurations not found",
-                "summary": "**Warning**: Code scanning cannot determine the alerts introduced by this pull request, "
-                f"because 3 configurations present on `{ref}` were not found:\n\n### Default setup\n\n"
-                + "\n".join(
-                    f"* :question:&nbsp;&nbsp;`{name}`" for name in sorted(categories)
-                )
-                + f"\n\n\n[View all branch alerts](/{self.name}/security/code-scanning?"
-                "query=pr%3A12+tool%3ACodeQL+is%3Aopen).",
-            },
-        )
-        self.analyses = [
-            {
-                "commit_sha": BASE,
-                "ref": ref,
-                "analysis_key": "dynamic/github-code-scanning/codeql:analyze",
-                "category": name,
-                "error": "",
-            }
-            for name in categories
-        ]
-        self.responses[
-            f"code-scanning/analyses?ref={ref}&tool_name=CodeQL&per_page=100"
-        ] = self.analyses
-
 
 class DependabotChecksTests(unittest.TestCase):
     def test_full_real_job_names_and_skipped_integration_steps(self):
@@ -300,22 +266,30 @@ class DependabotChecksTests(unittest.TestCase):
                 change(e)
                 self.assertTrue(review_blockers(e.repo, e.pr, e.graphql))
 
-    def test_neutral_is_limited_to_the_known_dependabot_default_setup_gap(self):
+    def test_neutral_missing_or_wrong_publisher_is_not_a_pr_scan(self):
         for repo in ("DUMB", "DUMB_docs", "dmbdb"):
+            for change in (
+                lambda e: e.codeql.update(conclusion="neutral"),
+                lambda e: e.codeql.update(app={"id": 999}),
+                lambda e: e.checks.remove(e.codeql),
+            ):
+                with self.subTest(repo=repo):
+                    e = Evidence(repo)
+                    change(e)
+                    self.assertTrue(e.evaluate())
+
+    def test_advanced_codeql_requires_the_current_pr_run_and_each_language(self):
+        for repo in ("DUMB", "DUMB_docs"):
             e = Evidence(repo)
-            e.default_setup()
-            self.assertEqual(bool(e.evaluate()), repo == "dmbdb")
-        for change in (
-            lambda e: e.codeql["output"].update(summary="other warning"),
-            lambda e: e.codeql.update(app={"id": 999}),
-            lambda e: e.pr["user"].update(login="other"),
-            lambda e: e.analyses.pop(),
-            lambda e: e.analyses[0].update(error="failed"),
-            lambda e: e.analyses[0].update(commit_sha="old"),
-            lambda e: e.jobs["security"].update(conclusion="failure"),
-        ):
-            with self.subTest(change=change):
-                e = Evidence()
-                e.default_setup()
-                change(e)
-                self.assertTrue(e.evaluate())
+            run = next(r for r in e.runs if r["path"] == ".github/workflows/codeql.yml")
+            self.assertEqual(e.evaluate(), [])
+            run.update(event="dynamic", path="dynamic/github-code-scanning/codeql")
+            self.assertTrue(e.evaluate())
+            for language in ("actions", "javascript-typescript", "python"):
+                with self.subTest(repo=repo, language=language):
+                    e = Evidence(repo)
+                    job = e.jobs[f"Analyze ({language})"]
+                    next(step for step in job["steps"] if step["name"] == "Analyze")[
+                        "conclusion"
+                    ] = "skipped"
+                    self.assertTrue(e.evaluate())
