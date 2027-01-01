@@ -3975,7 +3975,11 @@ class ProcessHandler:
             finally:
                 INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
 
-        self._restart_queue.run(process_name, key, deps, prepare, execute)
+        # A cancelled probe can still be draining when its replacement queues.
+        # Keep queue cleanup local to this admission, not the service name.
+        self._restart_queue.run(
+            (process_name, generation, reservation), key, deps, prepare, execute
+        )
 
     @staticmethod
     def _settle_failed_recovery(state):

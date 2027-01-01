@@ -235,7 +235,8 @@ class CurrentStartupReadinessTests(unittest.TestCase):
                 "utils.processes.CURRENT_READINESS_MAX_AGE_SECONDS", 0.05, create=True
             ):
                 result = self.handler.recheck_startup_readiness(self.handler.startup_id)
-                self.assertEqual(result["recheck"]["state"], "running")
+                # The worker may exhaust its budget before the caller resumes.
+                self.assertIn(result["recheck"]["state"], ("running", "error"))
                 deadline = time.monotonic() + 0.5
                 while (
                     self.handler._startup_status_view()["recheck"]["state"] == "running"

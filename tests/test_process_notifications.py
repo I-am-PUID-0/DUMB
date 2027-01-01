@@ -544,6 +544,8 @@ class ProcessNotificationTests(unittest.TestCase):
                     missing.set()
                 raise
 
+        notice_sent = threading.Event()
+        notification.side_effect = lambda *args, **kwargs: notice_sent.set()
         handler._start_child_reaper()
         self.addCleanup(handler._stop_child_reaper)
         with (
@@ -572,11 +574,110 @@ class ProcessNotificationTests(unittest.TestCase):
             self.assertNotIn(child.pid, handler.processes)
             self.assertNotIn(name, handler.process_names)
             child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+            self.assertTrue(notice_sent.wait(timeout=3))
             notification.assert_called_once()
             self.assertEqual(
                 notification.call_args.kwargs["metadata"], {"exit_code": 7}
             )
             self.assertFalse(handler._get_restart_state(name)["pending"])
+
+    def test_replacement_restart_keeps_its_own_queue_entry(self):
+        handler = object.__new__(ProcessHandler)
+        with patch.object(handler, "_write_startup_state"):
+            handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        name = "Example"
+        old, new = Mock(pid=101), Mock(pid=102)
+        handler.process_names[name] = old
+        handler._get_auto_restart_config = Mock(
+            return_value={
+                "enabled": True,
+                "services": [{"process_name": name, "enabled": True}],
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=(None, None))
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        old_entered, new_entered = threading.Event(), threading.Event()
+        release_old, release_new = threading.Event(), threading.Event()
+        workers = []
+        queue = handler._restart_queue
+        run = queue.run
+        collision = threading.Event()
+
+        def check_slot(slot, *args):
+            workers.append(threading.current_thread())
+            # Fail without stranding a worker if the previous slot is reused.
+            with queue._changed:
+                if slot in queue._waiting:
+                    collision.set()
+                    new_entered.set()
+                    return
+            return run(slot, *args)
+
+        def observe(_name, pid, *, fresh):
+            if pid == old.pid:
+                old_entered.set()
+                released = release_old.wait(5)
+            else:
+                new_entered.set()
+                released = release_new.wait(5)
+            if not fresh or not released:
+                raise AssertionError("Expected a released fresh probe")
+            return {"status": "unhealthy", "reason": "fixture", "details": {}}
+
+        def stop(service, *, expected_process, **_kwargs):
+            self.assertIs(expected_process, new)
+            self.assertIs(handler.process_names.pop(service), new)
+            return True, None
+
+        handler.get_process_health = Mock(side_effect=observe)
+        handler._evaluate_observation = Mock(return_value=True)
+        handler.stop_process = Mock(side_effect=stop)
+        handler.start_process = Mock(return_value=(True, None))
+        with (
+            patch("utils.processes.notify_event"),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch.object(queue, "run", side_effect=check_slot),
+        ):
+            try:
+                handler._maybe_schedule_restart(name, "old", expected=old)
+                self.assertTrue(old_entered.wait(3))
+                handler._set_restart_disabled(name, True)
+                handler.process_names[name] = new
+                handler._set_restart_disabled(name, False)
+                handler._maybe_schedule_restart(name, "new", expected=new)
+                self.assertTrue(new_entered.wait(3))
+                self.assertFalse(collision.is_set())
+                release_old.set()
+                workers[0].join(timeout=3)
+                self.assertFalse(workers[0].is_alive())
+                self.assertTrue(handler._get_restart_state(name)["pending"])
+                handler.stop_process.assert_not_called()
+            finally:
+                release_old.set()
+                release_new.set()
+                for worker in workers:
+                    worker.join(timeout=3)
+        self.assertEqual(len(workers), 2)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        handler.stop_process.assert_called_once_with(
+            name, disable_restart=False, expected_process=new
+        )
+        handler.start_process.assert_called_once_with(name)
+        state = handler._get_restart_state(name)
+        self.assertEqual(state["restart_attempts"], 1)
+        self.assertEqual(len(state["recent_attempts"]), 1)
+        self.assertFalse(state["pending"])
+        self.assertFalse(queue._waiting)
+        self.assertFalse(queue._preparing)
 
     @patch("utils.processes.notify_event")
     def test_retired_pid_entry_cannot_remove_its_replacement(self, notify_event):
