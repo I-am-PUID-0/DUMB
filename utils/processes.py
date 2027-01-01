@@ -727,11 +727,33 @@ class ProcessHandler:
             )
             futures = {}
             pending_futures = set()
+            submission_complete = False
+
+            def submit_probe(name):
+                # A pool can enqueue work before starting its next thread fails.
+                # Do not run a probe unless we own its future for cleanup.
+                recorded = threading.Event()
+
+                def run():
+                    recorded.wait()
+                    if name in futures:
+                        return probe(name)
+
+                try:
+                    futures[name] = executor.submit(run)
+                finally:
+                    recorded.set()
+
             try:
-                futures = {
-                    name: executor.submit(probe, name)
-                    for name in context["expected_services"]
-                }
+                try:
+                    for name in context["expected_services"]:
+                        submit_probe(name)
+                    submission_complete = True
+                except (OSError, RuntimeError) as error:
+                    self.logger.warning(
+                        "Readiness probe submission failed (%s).", type(error).__name__
+                    )
+                    return False
                 if deadline is None:
                     completed = set(futures.values())
                 else:
@@ -752,7 +774,9 @@ class ProcessHandler:
                     services[name] = details
                     identities[name] = identity
             finally:
-                if pending_futures:
+                if not submission_complete:
+                    pending_futures = set(futures.values())
+                if pending_futures or not submission_complete:
                     for future in pending_futures:
                         future.cancel()
                     inflight = [

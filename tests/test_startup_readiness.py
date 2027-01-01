@@ -512,6 +512,96 @@ class CurrentStartupReadinessTests(unittest.TestCase):
             "recovery_required",
         )
 
+    def test_partial_probe_submission_fails_without_waiting_for_active_probe(self):
+        self.configuration["second"] = {"enabled": True, "process_name": "Second"}
+        self.handler.external_processes["Second"] = os.getpid()
+        self.handler.set_startup_expected_services(["Example", "Second"])
+        entered, release = threading.Event(), threading.Event()
+        failed, finished = threading.Event(), threading.Event()
+        starts, results = [], []
+        start = threading.Thread.start
+
+        def probe(*_args, **_kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("Expected a released probe")
+            return {"state": "ready"}
+
+        def launch(thread):
+            if thread.name.startswith("startup-readiness-probe"):
+                starts.append(thread)
+                if len(starts) == 2:
+                    self.assertTrue(entered.wait(2))
+                    failed.set()
+                    raise RuntimeError("simulated resource limit")
+            return start(thread)
+
+        def refresh():
+            try:
+                results.append(
+                    self.handler._refresh_startup_readiness(
+                        blocking=True, deadline=time.monotonic() + 1
+                    )
+                )
+            finally:
+                finished.set()
+
+        with (
+            patch.object(
+                self.handler, "get_service_readiness", side_effect=probe
+            ) as read,
+            patch.object(threading.Thread, "start", new=launch),
+        ):
+            caller = threading.Thread(target=refresh)
+            caller.start()
+            try:
+                self.assertTrue(failed.wait(3))
+                self.assertTrue(finished.wait(2))
+                self.assertEqual(results, [False])
+                self.assertTrue(self.handler.startup_refresh_lock.locked())
+                self.assertFalse(self.handler._refresh_startup_readiness())
+            finally:
+                release.set()
+                caller.join(timeout=3)
+                for worker in starts:
+                    if worker.ident is not None:
+                        worker.join(timeout=3)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(any(worker.is_alive() for worker in starts))
+        read.assert_called_once()
+        self.assertIsNone(self.handler.startup_current_readiness)
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertTrue(self.handler._refresh_startup_readiness())
+
+    def test_probe_cannot_run_without_a_returned_future(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        running = threading.Event()
+        submitted = []
+        submit = ThreadPoolExecutor.submit
+
+        def fail_after_enqueue(pool, fn, *args, **kwargs):
+            def start():
+                running.set()
+                return fn(*args, **kwargs)
+
+            submitted.append(submit(pool, start))
+            self.assertTrue(running.wait(2))
+            raise RuntimeError("simulated failure after queue admission")
+
+        with (
+            patch.object(ThreadPoolExecutor, "submit", new=fail_after_enqueue),
+            patch.object(self.handler, "get_service_readiness") as read,
+        ):
+            self.assertFalse(
+                self.handler._refresh_startup_readiness(deadline=time.monotonic() + 1)
+            )
+            submitted[0].result(timeout=2)
+            read.assert_not_called()
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertIsNone(self.handler.startup_current_readiness)
+        self.assertTrue(self.handler._refresh_startup_readiness())
+
 
 class ForcedHealthProbeCacheTests(unittest.TestCase):
     def test_reused_pid_with_different_creation_time_does_not_reuse_native_cache(self):
