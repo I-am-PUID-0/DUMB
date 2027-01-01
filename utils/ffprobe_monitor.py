@@ -104,13 +104,20 @@ def _poke_ffprobe(ffprobe_cmd: list[str], filepath: str, timeout_sec: float, log
         filepath,
     ]
     try:
-        subprocess.run(
+        result = subprocess.run(
             cmd,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=timeout_sec,
             check=False,
         )
+        if result.returncode != 0:
+            logger.warning(
+                "ffprobe monitor failed to poke %s with exit code %s",
+                filepath,
+                result.returncode,
+            )
+            return False
         logger.info("ffprobe monitor poked stuck probe for %s", filepath)
         return True
     except subprocess.TimeoutExpired:
@@ -173,6 +180,7 @@ def ffprobe_monitor_worker(process_handler, logger):
 
         descendants = _collect_descendant_pids(root_pids)
         poked = 0
+        seen_paths = set()
 
         if isinstance(ffprobe_path, list):
             ffprobe_cmd = ffprobe_path[:]
@@ -198,12 +206,16 @@ def ffprobe_monitor_worker(process_handler, logger):
             filepath = _extract_input_path(cmdline)
             if not filepath:
                 continue
-            last = last_poked.get(filepath)
-            if last and now - last < min_poke:
+            if filepath in seen_paths:
                 continue
-            if _poke_ffprobe(ffprobe_cmd, filepath, poke_timeout, logger):
-                last_poked[filepath] = now
-                poked += 1
+            attempted_at = time.time()
+            last = last_poked.get(filepath)
+            if last is not None and attempted_at - last < min_poke:
+                continue
+            seen_paths.add(filepath)
+            last_poked[filepath] = attempted_at
+            poked += 1
+            _poke_ffprobe(ffprobe_cmd, filepath, poke_timeout, logger)
 
         time.sleep(max(1, interval))
 
