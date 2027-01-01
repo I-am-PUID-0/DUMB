@@ -423,7 +423,9 @@ if __name__ == "__main__":
                 "srv_bare_ipv6_label",
             ):
                 self.assertEqual(by_id[service_id]["label"], "External Radarr")
-            self.assertEqual(by_id["srv_movies_a"]["version"], "5.0.0.12")
+            before_by_id = {row["id"]: row for row in before}
+            self.assertEqual(before_by_id["srv_movies_a"]["version"], "5.0.0.12")
+            self.assertIsNone(by_id["srv_movies_a"]["version"])
             self.assertIsNone(by_id["srv_movies_b"]["version"])
             self.assertEqual(by_id["srv_movies_a"]["health"]["status"], "unknown")
             self.assertIsNone(by_id["srv_movies_a"]["health"]["counts"])
@@ -538,7 +540,7 @@ if __name__ == "__main__":
                 rows["srv_no_diagnostic_time"]["health"]["status"], "unknown"
             )
             self.assertIsNone(rows["srv_no_diagnostic_time"]["health"]["counts"])
-            self.assertTrue(rows["srv_no_diagnostic_time"]["health"]["truncated"])
+            self.assertFalse(rows["srv_no_diagnostic_time"]["health"]["truncated"])
             self.assertEqual(
                 rows["srv_missing_diagnostics_truncated"]["health"]["status"],
                 "unknown",
@@ -546,7 +548,7 @@ if __name__ == "__main__":
             self.assertIsNone(
                 rows["srv_missing_diagnostics_truncated"]["health"]["counts"]
             )
-            self.assertTrue(
+            self.assertFalse(
                 rows["srv_missing_diagnostics_truncated"]["health"]["truncated"]
             )
             self.assertEqual(
@@ -556,6 +558,142 @@ if __name__ == "__main__":
                 rows["srv_empty_diagnostics"]["health"]["counts"],
                 {"errors": 0, "warnings": 0, "notices": 0, "other": 0},
             )
+
+        def test_mixed_snapshot_clears_observations_after_connection_loss(self):
+            self.provision_policy()
+            first = {
+                "id": "srv_movies",
+                "revision": "rev_movies",
+                "label": "Movies",
+                "service_key": "radarr",
+                "external": True,
+                "status": "connected",
+                "version": "v5.0.0.12",
+                "checked_at": NOW.isoformat(),
+                "health": {
+                    "status": "healthy",
+                    "checked_at": NOW.isoformat(),
+                    "counts": {},
+                },
+            }
+            peer = {
+                **first,
+                "id": "srv_series",
+                "revision": "rev_series",
+                "service_key": "sonarr",
+            }
+            unknown_health = {
+                "status": "unknown",
+                "checked_at": None,
+                "counts": None,
+                "truncated": False,
+            }
+            for status, checked_at, normalized in (
+                ("unavailable", NOW.isoformat(), "unavailable"),
+                ("unreachable", NOW.isoformat(), "unreachable"),
+                ("unauthorized", NOW.isoformat(), "unauthorized"),
+                ("identity_mismatch", NOW.isoformat(), "identity_mismatch"),
+                ("unknown", NOW.isoformat(), "unknown"),
+                ("connected", None, "unknown"),
+            ):
+                with self.subTest(status=status, checked_at=checked_at):
+                    source = SnapshotSource(
+                        {"services": [first, peer]},
+                        {
+                            "services": [
+                                {**first, "status": status, "checked_at": checked_at},
+                                peer,
+                            ]
+                        },
+                    )
+                    self.app.state.external_arr_snapshot_source = source
+                    before = self.get().json()["services"]
+                    after = self.get().json()["services"]
+                    self.assertEqual(len(after), 2)
+                    self.assertEqual(after[1], before[1])
+                    self.assertEqual(after[0]["id"], before[0]["id"])
+                    self.assertEqual(after[0]["revision"], before[0]["revision"])
+                    self.assertEqual(after[0]["status"], normalized)
+                    self.assertIsNone(after[0]["version"])
+                    self.assertEqual(after[0]["health"], unknown_health)
+                    self.assertEqual(source.calls, 2)
+
+        def test_health_consistency_and_shared_numeric_versions(self):
+            self.provision_policy()
+            common = {
+                "revision": "rev_1",
+                "label": "Service",
+                "service_key": "radarr",
+                "external": True,
+                "status": "connected",
+                "checked_at": NOW.isoformat(),
+            }
+            unknown = {
+                "status": "unknown",
+                "checked_at": None,
+                "counts": None,
+                "truncated": False,
+            }
+            cases = (
+                ("unknown", {"warnings": 2}, False, "0.1.2", unknown, None),
+                (
+                    "healthy",
+                    {"warnings": 2},
+                    False,
+                    "1.2.3.4.5",
+                    {
+                        "status": "issues",
+                        "checked_at": NOW.isoformat().replace("+00:00", "Z"),
+                        "counts": {
+                            "errors": 0,
+                            "warnings": 2,
+                            "notices": 0,
+                            "other": 0,
+                        },
+                        "truncated": False,
+                    },
+                    None,
+                ),
+                ("healthy", {}, True, "5.2-beta", unknown, None),
+                (
+                    "healthy",
+                    {},
+                    False,
+                    "v5.0.0.12",
+                    {
+                        "status": "healthy",
+                        "checked_at": NOW.isoformat().replace("+00:00", "Z"),
+                        "counts": {
+                            "errors": 0,
+                            "warnings": 0,
+                            "notices": 0,
+                            "other": 0,
+                        },
+                        "truncated": False,
+                    },
+                    "5.0.0.12",
+                ),
+            )
+            for index, case in enumerate(cases):
+                status, counts, truncated, version, expected, normalized = case
+                with self.subTest(status=status, version=version):
+                    row = {
+                        **common,
+                        "id": f"srv_{index}",
+                        "version": version,
+                        "health": {
+                            "status": status,
+                            "checked_at": NOW.isoformat(),
+                            "counts": counts,
+                            "truncated": truncated,
+                        },
+                    }
+                    self.app.state.external_arr_snapshot_source = SnapshotSource(
+                        {"services": [row]}
+                    )
+                    snapshot = self.get().json()["services"][0]
+                    self.assertEqual(snapshot["health"], expected)
+                    self.assertEqual(snapshot["version"], normalized)
 
         def test_health_count_budget_is_severity_ordered_and_per_service(self):
             self.provision_policy()

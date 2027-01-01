@@ -28,9 +28,7 @@ _HEALTH_COUNTS = ("errors", "warnings", "notices", "other")
 _HEALTH_COUNT_BUDGET = 100
 _MAX_SERVICE_ROWS = 32
 _OPAQUE = re.compile(r"[A-Za-z0-9._~-]{1,128}\Z")
-_VERSION = re.compile(
-    r"v?(\d+(?:\.\d+){0,5}(?:[-+][A-Za-z0-9.-]{1,32})?)\Z", re.IGNORECASE
-)
+_VERSION = re.compile(r"v?([1-9][0-9]{0,3}(?:\.[0-9]{1,10}){1,3})\Z", re.IGNORECASE)
 _UNSAFE_LABEL = re.compile(
     r"(?:[a-z][a-z0-9+.-]*://|\blocalhost\b|[A-Za-z0-9_-]+:\d{1,5}\b|"
     r"\[[0-9A-Fa-f:.%]+\](?::\d{1,5})?|"
@@ -108,6 +106,15 @@ def _normalized_version(value):
     return match.group(1) if match else None
 
 
+def _unknown_health():
+    return {
+        "status": "unknown",
+        "checked_at": None,
+        "counts": None,
+        "truncated": False,
+    }
+
+
 def _health_snapshot(value):
     if value is None:
         value = {}
@@ -118,26 +125,18 @@ def _health_snapshot(value):
         raise SnapshotUnavailable
     raw_counts = value.get("counts")
     if raw_counts is None:
-        return {
-            "status": "unknown",
-            "checked_at": None,
-            "counts": None,
-            "truncated": truncated,
-        }
+        return _unknown_health()
     if not isinstance(raw_counts, Mapping):
         raise SnapshotUnavailable
 
     status = value.get("status", "unknown")
     if status not in _HEALTH_STATES:
         raise SnapshotUnavailable
+    if status == "unknown":
+        return _unknown_health()
     checked_at = _timestamp(value.get("checked_at"))
     if checked_at is None:
-        return {
-            "status": "unknown",
-            "checked_at": None,
-            "counts": None,
-            "truncated": truncated,
-        }
+        return _unknown_health()
 
     counts = {}
     remaining = _HEALTH_COUNT_BUDGET
@@ -150,6 +149,12 @@ def _health_snapshot(value):
             truncated = True
         counts[name] = bounded
         remaining -= bounded
+    if status == "healthy":
+        if sum(counts.values()):
+            status = "issues"
+        elif truncated:
+            # An incomplete zero-count sample cannot establish healthy status.
+            return _unknown_health()
     return {
         "status": status,
         "checked_at": _timestamp_text(checked_at),
@@ -185,6 +190,8 @@ def _service_snapshot(value, now):
     if checked_at is None and status != "unavailable":
         status = "unknown"
 
+    # Clear previous observations after the final connection state is known.
+    connected = status == "connected"
     return {
         "id": service_id,
         "revision": revision,
@@ -192,10 +199,12 @@ def _service_snapshot(value, now):
         "service_key": service_key,
         "external": True,
         "status": status,
-        "version": _normalized_version(value.get("version")),
+        "version": _normalized_version(value.get("version")) if connected else None,
         "checked_at": _timestamp_text(checked_at),
         "freshness": _freshness(checked_at, now),
-        "health": _health_snapshot(value.get("health")),
+        "health": (
+            _health_snapshot(value.get("health")) if connected else _unknown_health()
+        ),
         "capabilities": {"disconnect": False},
     }
 
