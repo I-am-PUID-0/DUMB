@@ -699,6 +699,17 @@ if __name__ == "__main__":
             self.provision()
             for label in (
                 "private-marker",
+                "Movies api_key=unrelated-marker",
+                "X-Api-Key: unrelated-marker",
+                "API Key: unrelated-marker",
+                "Bearer unrelated-marker",
+                "RADARR_API_KEY=unrelated-marker",
+                "DUMB_GITHUB_TOKEN=unrelated-marker",
+                "POSTGRES_PASSWORD=unrelated-marker",
+                "api_key%EF%BC%9Dunrelated-marker",
+                "ACCESS%5ftoken%3dunrelated-marker",
+                "ｔｏｋｅｎ＝unrelated-marker",
+                'Movies "password": "unrelated-marker"',
                 "ARR.EXAMPLE.ORG",
                 "https://media.example.org",
             ):
@@ -708,6 +719,27 @@ if __name__ == "__main__":
                     json={**self.payload, "label": label},
                     status=422,
                 )
+            self.inspect.assert_not_called()
+
+        def test_legacy_label_is_hidden_but_row_stays_manageable(self):
+            self.provision()
+            registry = routes.ExternalRegistry(self.root / "registry")
+            old = registry.register(
+                "radarr", "RADARR_API_KEY=unrelated-marker", "https://old.example.org"
+            )
+            normal = registry.register(
+                "sonarr", "Key West: Movies", "https://safe.example.org"
+            )
+            for actor in (self.manager, self.reader):
+                result = self.call(headers=actor)
+                self.assertNotIn("unrelated-marker", result.text)
+                rows = {r["id"]: r for r in result.json()["services"]}
+                self.assertEqual(rows[normal.id]["label"], normal.label)
+                self.assertEqual(rows[old.id]["revision"], old.revision)
+                self.assertEqual(
+                    rows[old.id]["label"], f"External service {old.id[:8]}"
+                )
+            self.assertIn(old, registry.list())
             self.inspect.assert_not_called()
 
         def test_reject_secrets_in_login_labels_and_proxy_paths_before_network(self):

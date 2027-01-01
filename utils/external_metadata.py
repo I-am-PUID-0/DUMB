@@ -2,7 +2,17 @@
 
 import base64
 import re
+from unicodedata import normalize
 from urllib.parse import unquote_to_bytes
+
+# Display names are visible to inspectors. A pasted header or assignment can
+# contain a different credential from the one being verified for this row.
+_CREDENTIAL_LABEL = re.compile(
+    r"""(?:^|[\W_])(?:bearer\s+|(?:(?:x[ _-]?)?api[ _-]?key|"""
+    r"""(?:(?:access|auth|refresh)[ _-]?)?token|key|password|passwd|authorization)"""
+    r"""["']?\s*[:=]\s*)\S""",
+    re.IGNORECASE,
+)
 
 
 def _forms(value):
@@ -10,6 +20,22 @@ def _forms(value):
         value.casefold(),
         unquote_to_bytes(value).decode("utf-8", errors="replace").casefold(),
     )
+
+
+def unsafe_connection_label(label: str) -> bool:
+    """Check display text only; never replace the actual credential checks."""
+    for variant in _forms(normalize("NFKC", label)):
+        text = normalize("NFKC", variant)
+        if "://" in text or _CREDENTIAL_LABEL.search(text):
+            return True
+    return False
+
+
+def public_connection_label(row) -> str:
+    # Keep a legacy row identifiable and editable without rewriting the store.
+    if unsafe_connection_label(row.label):
+        return f"External service {row.id[:8]}"
+    return row.label
 
 
 def contains_secret(values, keys):

@@ -91,6 +91,25 @@ class ArrRefreshTests(unittest.TestCase):
         self.calls.append(path)
         return reply(self.identity if path.endswith("/status") else [])
 
+    def test_legacy_labels_are_projected_without_changing_identity_or_freshness(self):
+        row = self.registry.register(
+            "radarr",
+            "api_key=unrelated-marker",
+            "https://media.example.org",
+            on_register=lambda r: self.keys.create(
+                self.manager, r.id, r.revision, "fixture-key"
+            ),
+        )
+        for expected in ("unknown", "connected", "unavailable"):
+            (obs,) = self.read()
+            self.assertEqual((obs.id, obs.revision), (row.id, row.revision))
+            self.assertEqual(obs.label, f"External service {row.id[:8]}")
+            self.assertEqual(obs.result.status, expected)
+            self.drain()
+            if expected == "connected":
+                self.keys.revoke(self.manager, row.id, row.revision)
+        self.assertEqual(self.registry.list(), (row,))
+
     def test_authorization_precedes_storage_and_no_implicit_enrollment(self):
         with patch.object(refresh, "_controller", None):
             for access in (ExternalAccess(), replace(self.access, inspect=False)):
