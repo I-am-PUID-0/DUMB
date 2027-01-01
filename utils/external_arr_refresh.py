@@ -22,6 +22,7 @@ from utils import external_connection_policy as policy
 from utils import external_credentials as custody
 from utils.arrangement_http import ApiClient, ApiError
 from utils.external_families import ARR_ACTIVITY
+from utils.external_metadata import public_connection_label
 from utils.external_registry import ExternalRegistry, RegistryUnavailable
 
 _FRESH = 60
@@ -191,7 +192,13 @@ class _Source:
                             ref, generation, principal, now
                         )
                     observations.append(
-                        Observation(*ref, row.service_key, row.label, freshness, result)
+                        Observation(
+                            *ref,
+                            row.service_key,
+                            public_connection_label(row),
+                            freshness,
+                            result,
+                        )
                     )
                 # A batch of slow peers may exhaust the deadline before
                 # later peers run. Serve never-attempted rows first, then

@@ -96,6 +96,16 @@ if __name__ == "__main__":
                 self.call("/edit/confirm", review)["revision"], self.row.revision
             )
 
+        def test_label_only_and_key_edits_refuse_pasted_headers_before_probe(self):
+            for extra in ({}, {"api_key": "replacement-marker"}):
+                self.call(
+                    "/edit/preview",
+                    {"label": "API key: unrelated-marker", **extra},
+                    422,
+                )
+            self.probe.assert_not_called()
+            self.assertEqual(self.registry.list(), (self.row,))
+
         def test_retest_then_rename_preserves_private_key(self):
             before = next(self.root.rglob("credential.json")).read_bytes()
             self.assertEqual(self.call("/test", {})["version"], "6.0")

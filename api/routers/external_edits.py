@@ -30,7 +30,7 @@ from utils.external_enrollment import (
     _inspect,
 )
 from utils.external_mapping_policy import declarations, references
-from utils.external_metadata import credential_spans
+from utils.external_metadata import credential_spans, unsafe_connection_label
 from utils.external_registry import ExternalRegistry, RegistryConflict
 
 edit_router = APIRouter(route_class=PrivateRoute)
@@ -102,7 +102,7 @@ def _fields(row, edit):
         host = urlsplit(url).hostname
         if (
             not host
-            or "://" in edit.label
+            or unsafe_connection_label(edit.label)
             or (
                 ("." in host or ":" in host)
                 and host.casefold().rstrip(".") in edit.label.casefold()
