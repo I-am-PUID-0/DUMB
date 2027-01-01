@@ -569,10 +569,11 @@ rechecking those checks. No blocked or unknown writer state is accepted.
 Unknown changes, major releases, Actions, images, credential and database
 packages, failed checks and unresolved review feedback need a maintainer.
 Only listed stable patch updates and a small subset of minor updates
-qualify. A known CodeRabbit bot skip is not an approval. Where default
-CodeQL skips bot PRs, only its
-specific missing-configuration notice with current successful base analyses
-and no open merge-ref alerts is accepted.
+qualify. A known CodeRabbit bot skip is not an approval. CodeQL must
+report success on the current PR. A neutral result or a scan of the base
+branch alone does not qualify. DUMB and DUMB_docs require Actions,
+JavaScript/TypeScript and Python analysis; the dashboard requires its
+JavaScript/TypeScript analysis.
 
 The owner enables each repository separately with the Actions variable
 `DEPENDABOT_MERGE_ENABLED=true` and can pause future writes by setting it

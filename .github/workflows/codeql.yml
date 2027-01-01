@@ -1,0 +1,69 @@
+name: CodeQL analysis
+
+on:
+  pull_request:
+    branches: [dev, master]
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+  push:
+    branches: [dev, master]
+  schedule:
+    - cron: "23 5 * * 3"
+  workflow_dispatch:
+
+# Fork pull requests use GitHub's read-only token and the pull_request
+# upload exception. Never run a fork build or use pull_request_target.
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # Default setup owns uploads during the initial migration PR. Only
+      # preview when introducing this workflow on the default branch.
+      - name: Check for the initial migration
+        id: migration
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.base_ref == github.event.repository.default_branch &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "$BASE_SHA"
+          entry=$(git ls-tree "$BASE_SHA" -- .github/workflows/codeql.yml)
+          if [[ -z "$entry" ]]; then
+            echo "upload=never" >> "$GITHUB_OUTPUT"
+            echo "Migration preview only. Verify default CodeQL checks separately." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          upload: ${{ steps.migration.outputs.upload || 'always' }}
