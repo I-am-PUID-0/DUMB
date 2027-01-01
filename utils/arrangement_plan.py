@@ -738,6 +738,10 @@ def public_schema(fields):
 
 def refresh_external_resources(record, payload):
     from utils.arrangement_external import external_resources
+    from utils.arrangement_requirements import (
+        mark_selection_not_applicable,
+        restore_selection,
+    )
 
     external = external_resources(payload)
     previous = {r["id"] for r in record.get("services", []) if r.get("external")}
@@ -746,17 +750,13 @@ def refresh_external_resources(record, payload):
         r for r in record.get("services", []) if not r.get("external")
     ] + external
     by_id = {item["id"]: item for item in record["actions"]}
+    values = (payload.get("arrangement") or {}).get("values") or {}
     for item in record["actions"]:
-        if item.get("source") in previous - selected:
-            item.update(
-                required=False,
-                execution="declined",
-                verification="stale",
-                evidence=None,
-                retryable=False,
-                next_retry_at=None,
-                reason="This external server was removed from the accepted arrangement.",
-            )
+        source = item.get("source", "")
+        if source.startswith("external_arr.") and source not in selected:
+            mark_selection_not_applicable(item)
+        elif source in selected:
+            restore_selection(item, values)
     for resource in external:
         for name, label, required in (
             ("external_ready", "Verify the external server and authorization", True),
@@ -779,7 +779,6 @@ def refresh_external_resources(record, payload):
                     required=required,
                     execution="planned",
                     verification="stale",
-                    evidence=None,
                 )
         _extend_resource(
             record["actions"], [], resource, {}, payload, {}, planning=False
@@ -1134,7 +1133,7 @@ def build_plan(
         "external_registry",
         "Manage external Arr connections",
         automation="after_input",
-        required=bool(external_resources(payload)),
+        required=False,  # Reconciled from the current selection.
         fields=["setup::external_arrs"],
         reason="Keep external credentials protected and choose write authorization separately from discovery.",
     )

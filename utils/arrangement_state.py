@@ -1171,6 +1171,8 @@ class SetupCoordinator:
                                 if len(affected) == previous:
                                     break
                             for item in record["actions"]:
+                                if item.get("selection_not_applicable"):
+                                    continue
                                 if probes_only and item.get(
                                     "action"
                                 ) not in probe_edits.get(item.get("source"), set()):
@@ -1430,8 +1432,6 @@ class SetupCoordinator:
     def _execute_phases(self, identifier, operation, action_id):
         with self._transaction():
             record = self.get_run(identifier)
-            record.update(status="running", errors=[])
-            self.store.write("run", identifier, record)
             payload = self.store.read("inputs", record["plan_id"])["payload"]
             payload = _without_transient_inputs(
                 payload, record["arrangement_schema"]["fields"]
@@ -1439,6 +1439,9 @@ class SetupCoordinator:
             payload.setdefault("arrangement", {}).setdefault("values", {}).update(
                 self.transient_inputs.pop(identifier, {})
             )
+            refresh_requirements(record, payload)
+            record.update(status="running", errors=[])
+            self.store.write("run", identifier, record)
         runtime = [item for item in record["actions"] if item["action"] == "runtime"]
         needs_start = operation == "start" or (
             operation == "retry"
@@ -1499,6 +1502,8 @@ class SetupCoordinator:
                     == "arr_connections"
                 )
             ):
+                continue
+            if item.get("selection_not_applicable"):
                 continue
             if not item.get("required", True) and item.get("execution") == "declined":
                 if not (
