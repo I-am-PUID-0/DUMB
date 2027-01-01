@@ -223,9 +223,15 @@ class SiloLifecycleTests(unittest.TestCase):
                 "details": {"probe": "Silo native readiness"},
             }
         )
+        handler.process_names["Silo Server"] = process
         lifecycle.begin_silo_start(self.config)
-        with patch("utils.processes.time.time", return_value=10):
+        with (
+            patch("utils.processes.time.time", return_value=10),
+            patch("utils.processes.psutil.Process") as identity,
+        ):
+            identity.return_value.create_time.return_value = 1
             self.assertTrue(handler._is_ready_for_healthcheck("Silo Server", 6615))
+            identity.assert_called_with(123)
         self.assertEqual(lifecycle.read_silo_receipt(self.config)["status"], "healthy")
         self.assertEqual(handler._get_restart_state("Silo Server")["ready_at"], 10)
 

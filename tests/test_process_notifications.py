@@ -7,6 +7,7 @@ import json
 import psutil
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -377,13 +378,501 @@ class ProcessNotificationTests(unittest.TestCase):
         handler._maybe_schedule_restart = Mock()
         return handler
 
+    def test_sigchld_does_not_wait_for_registry_and_worker_reaps_real_child(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        self.addCleanup(child.wait)
+        handler.processes[child.pid] = {
+            "name": "Fixture",
+            "internal_name": "Fixture",
+            "process_obj": child,
+            "managed_service": False,
+        }
+        handler.process_names["Fixture"] = child
+        child_logger = Mock()
+        handler.subprocess_loggers["Fixture"] = child_logger
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        handler._start_child_reaper()
+        self.addCleanup(handler._stop_child_reaper)
+        # The callback runs on the main thread, so acquire the RLock elsewhere.
+        held, release_owner = threading.Event(), threading.Event()
+
+        def hold_registry():
+            with handler._process_registry_lock:
+                held.set()
+                release_owner.wait(5)
+
+        owner = threading.Thread(target=hold_registry, daemon=True)
+        owner.start()
+        try:
+            self.assertTrue(held.wait(2))
+            started = time.monotonic()
+            handler.reap_zombies(signal.SIGCHLD, None)
+            self.assertLess(time.monotonic() - started, 0.1)
+            self.assertIn(child.pid, handler.processes)
+            started = time.monotonic()
+            handler._stop_child_reaper()
+            self.assertLess(time.monotonic() - started, 1.5)
+        finally:
+            release_owner.set()
+            owner.join(timeout=3)
+        self.assertFalse(owner.is_alive())
+        deadline = time.monotonic() + 2
+        while (
+            child.pid in handler.processes
+            or not child_logger.stop_monitoring_stderr.called
+        ) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertNotIn(child.pid, handler.processes)
+        self.assertNotIn("Fixture", handler.process_names)
+        self.assertNotIn("Fixture", handler.subprocess_loggers)
+        child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+        child_logger.stop_monitoring_stderr.assert_called_once_with(timeout=0)
+        self.assertEqual(child.returncode, 0)
+        with self.assertRaises(ChildProcessError):
+            os.waitpid(child.pid, os.WNOHANG)
+
+    def _real_exit_fixture(self, *, code=7):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        handler._get_auto_restart_config = Mock(return_value={"enabled": False})
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        child = subprocess.Popen([sys.executable, "-c", f"raise SystemExit({code})"])
+        self.addCleanup(child.wait)
+        name = "Fixture"
+        info = {
+            "name": name,
+            "internal_name": name,
+            "process_obj": child,
+            "managed_service": True,
+        }
+        handler.processes[child.pid] = info
+        handler.process_names[name] = child
+        child_logger = Mock()
+        handler.subprocess_loggers[name] = child_logger
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        return handler, child, name, info, child_logger
+
+    @patch("utils.installation_backup.installation_backup_blocker", return_value=None)
+    def test_real_child_exit_both_observation_orders_without_restart(self, _):
+        for order in ("observer-first", "reaper-first"):
+            with self.subTest(order=order):
+                handler, child, name, _, child_logger = self._real_exit_fixture()
+                if order == "observer-first":
+                    self.assertEqual(child.poll(), 7)
+                with patch("utils.processes.notify_event") as notification:
+                    handler._reap_tracked_children()
+                    handler._reap_tracked_children()
+                self.assertEqual(child.returncode, 7)
+                self.assertNotIn(child.pid, handler.processes)
+                self.assertNotIn(name, handler.process_names)
+                self.assertNotIn(name, handler.subprocess_loggers)
+                child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+                child_logger.stop_monitoring_stderr.assert_called_once_with(timeout=0)
+                notification.assert_called_once()
+                self.assertEqual(
+                    notification.call_args.args[0], "service.stopped.unexpectedly"
+                )
+                self.assertEqual(
+                    notification.call_args.kwargs["metadata"], {"exit_code": 7}
+                )
+                self.assertFalse(handler._get_restart_state(name)["pending"])
+                self.assertEqual(
+                    handler._get_restart_state(name)["restart_attempts"], 0
+                )
+
+    @patch("utils.processes.notify_event")
+    def test_real_child_observed_during_intentional_stop_or_replacement(
+        self, notification
+    ):
+        handler, child, name, _, child_logger = self._real_exit_fixture()
+        handler._intentional_stop_pids.add(child.pid)
+        self.assertEqual(child.poll(), 7)
+        handler._reap_tracked_children()
+        handler._reap_tracked_children()
+        self.assertNotIn(child.pid, handler.processes)
+        self.assertNotIn(name, handler.process_names)
+        child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+        notification.assert_not_called()
+
+        handler, child, name, info, child_logger = self._real_exit_fixture()
+        self.assertEqual(child.poll(), 7)
+        replacement = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        self.addCleanup(replacement.wait)
+        self.addCleanup(
+            lambda: replacement.kill() if replacement.poll() is None else None
+        )
+        replacement_info = dict(info, process_obj=replacement)
+        replacement_logger = Mock()
+        with handler._process_registry_lock:
+            handler.processes[replacement.pid] = replacement_info
+            handler.process_names[name] = replacement
+            handler.subprocess_loggers[name] = replacement_logger
+        handler._reap_tracked_children()
+        handler._reap_tracked_children()
+        self.assertNotIn(child.pid, handler.processes)
+        self.assertIs(handler.processes[replacement.pid], replacement_info)
+        self.assertIs(handler.process_names[name], replacement)
+        self.assertIs(handler.subprocess_loggers[name], replacement_logger)
+        replacement_logger.stop_logging_stdout.assert_not_called()
+        notification.assert_not_called()
+
+    @patch("utils.installation_backup.installation_backup_blocker", return_value=None)
+    @patch("utils.processes.notify_event")
+    def test_reaper_defers_missing_wait_result_until_concurrent_poll_records_it(
+        self, notification, _
+    ):
+        handler, child, name, _, child_logger = self._real_exit_fixture()
+        reaped = threading.Event()
+        release = threading.Event()
+        missing = threading.Event()
+        real_waitpid = os.waitpid
+        real_waitid = os.waitid
+        real_handle_exitstatus = child._handle_exitstatus
+        observer = threading.Thread(target=child.poll)
+
+        def held_exitstatus(status):
+            # Popen has collected the OS result but has not recorded returncode.
+            if threading.current_thread() is observer:
+                reaped.set()
+                if not release.wait(5):
+                    raise RuntimeError("held observer not released")
+            return real_handle_exitstatus(status)
+
+        def observed_waitpid(pid, options):
+            try:
+                return real_waitpid(pid, options)
+            except ChildProcessError:
+                if pid == child.pid:
+                    missing.set()
+                raise
+
+        def observed_waitid(idtype, ident, options):
+            try:
+                return real_waitid(idtype, ident, options)
+            except ChildProcessError:
+                if ident == child.pid:
+                    missing.set()
+                raise
+
+        notice_sent = threading.Event()
+        notification.side_effect = lambda *args, **kwargs: notice_sent.set()
+        inconclusive_done = threading.Event()
+        original_reap = handler._reap_tracked_children
+
+        def observe_pass():
+            retry = original_reap()
+            if retry:
+                inconclusive_done.set()
+            return retry
+
+        self.enterContext(
+            patch.object(handler, "_reap_tracked_children", side_effect=observe_pass)
+        )
+        handler._start_child_reaper()
+        self.addCleanup(handler._stop_child_reaper)
+        with (
+            patch.object(child, "_handle_exitstatus", side_effect=held_exitstatus),
+            patch("utils.processes.os.waitpid", side_effect=observed_waitpid),
+            patch("utils.processes.os.waitid", side_effect=observed_waitid),
+        ):
+            observer.start()
+            try:
+                self.assertTrue(reaped.wait(2))
+                self.assertIsNone(child.returncode)
+                handler.reap_zombies(signal.SIGCHLD, None)
+                self.assertTrue(missing.wait(2))
+                self.assertTrue(inconclusive_done.wait(timeout=3))
+                self.assertIn(child.pid, handler.processes)
+                notification.assert_not_called()
+            finally:
+                release.set()
+                observer.join(timeout=3)
+            deadline = time.monotonic() + 4
+            while (
+                child.pid in handler.processes
+                or not child_logger.stop_logging_stdout.called
+            ) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(child.returncode, 7)
+            self.assertNotIn(child.pid, handler.processes)
+            self.assertNotIn(name, handler.process_names)
+            child_logger.stop_logging_stdout.assert_called_once_with(timeout=0)
+            self.assertTrue(notice_sent.wait(timeout=3))
+            notification.assert_called_once()
+            self.assertEqual(
+                notification.call_args.kwargs["metadata"], {"exit_code": 7}
+            )
+            self.assertFalse(handler._get_restart_state(name)["pending"])
+
+    def test_failed_log_reader_start_reaps_unregistered_child(self):
+        for fail_on in (1, 2):
+            with self.subTest(fail_on=fail_on):
+                handler = object.__new__(ProcessHandler)
+                handler.init_attributes(Mock())
+                child = Mock(pid=7100, returncode=None)
+                child.poll.return_value = None
+                handler._check_immediate_exit_and_log = Mock(return_value=(True, None))
+                starts = [None] * (fail_on - 1) + [RuntimeError("reader launch failed")]
+                with (
+                    patch(
+                        "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                        return_value=(None, None),
+                    ),
+                    patch("utils.processes.CONFIG_MANAGER.get", return_value={}),
+                    patch("utils.processes.subprocess.Popen", return_value=child),
+                    patch("utils.processes.notify_event") as notify,
+                    patch.object(handler, "_signal_process_group") as signal_group,
+                    patch.object(
+                        threading.Thread, "start", side_effect=starts
+                    ) as launch,
+                ):
+                    success, error = handler.start_process(
+                        "go_build", "/tmp", ["go", "build", "."]
+                    )
+                self.assertFalse(success)
+                self.assertIn("reader launch failed", error)
+                self.assertEqual(launch.call_count, fail_on)
+                signal_group.assert_called_once_with(child, signal.SIGTERM)
+                child.wait.assert_called_once_with(timeout=5)
+                self.assertNotIn(child.pid, handler.processes)
+                self.assertNotIn("go_build", handler.process_names)
+                self.assertNotIn("go_build", handler.subprocess_loggers)
+                notify.assert_called_once()
+
+    def test_stop_log_readers_skips_unstarted_threads(self):
+        from utils.logger import SubprocessLogger
+
+        logger = SubprocessLogger(Mock(), "Example")
+        logger.stdout_thread = threading.Thread()
+        logger.stderr_thread = threading.Thread()
+        logger.stop_logging_stdout(timeout=1)
+        logger.stop_monitoring_stderr(timeout=1)
+        self.assertTrue(logger.stop_event.is_set())
+
+    def test_replacement_restart_keeps_its_own_queue_entry(self):
+        handler = object.__new__(ProcessHandler)
+        with patch.object(handler, "_write_startup_state"):
+            handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        name = "Example"
+        old, new = Mock(pid=101), Mock(pid=102)
+        handler.process_names[name] = old
+        handler._get_auto_restart_config = Mock(
+            return_value={
+                "enabled": True,
+                "services": [{"process_name": name, "enabled": True}],
+                "backoff_seconds": [0],
+            }
+        )
+        handler._get_silo_context = Mock(return_value=(None, None))
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        old_entered, new_entered = threading.Event(), threading.Event()
+        release_old, release_new = threading.Event(), threading.Event()
+        workers = []
+        queue = handler._restart_queue
+        run = queue.run
+        collision = threading.Event()
+
+        def check_slot(slot, *args):
+            workers.append(threading.current_thread())
+            # Fail without stranding a worker if the previous slot is reused.
+            with queue._changed:
+                if slot in queue._waiting:
+                    collision.set()
+                    new_entered.set()
+                    return
+            return run(slot, *args)
+
+        def observe(_name, pid, *, fresh):
+            if pid == old.pid:
+                old_entered.set()
+                released = release_old.wait(5)
+            else:
+                new_entered.set()
+                released = release_new.wait(5)
+            if not fresh or not released:
+                raise AssertionError("Expected a released fresh probe")
+            return {"status": "unhealthy", "reason": "fixture", "details": {}}
+
+        def stop(service, *, expected_process, **_kwargs):
+            self.assertIs(expected_process, new)
+            self.assertIs(handler.process_names.pop(service), new)
+            return True, None
+
+        handler.get_process_health = Mock(side_effect=observe)
+        handler._evaluate_observation = Mock(return_value=True)
+        handler.stop_process = Mock(side_effect=stop)
+        handler.start_process = Mock(return_value=(True, None))
+        with (
+            patch("utils.processes.notify_event"),
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch.object(queue, "run", side_effect=check_slot),
+        ):
+            try:
+                handler._maybe_schedule_restart(name, "old", expected=old)
+                self.assertTrue(old_entered.wait(3))
+                handler._set_restart_disabled(name, True)
+                handler.process_names[name] = new
+                handler._set_restart_disabled(name, False)
+                handler._maybe_schedule_restart(name, "new", expected=new)
+                self.assertTrue(new_entered.wait(3))
+                self.assertFalse(collision.is_set())
+                release_old.set()
+                workers[0].join(timeout=3)
+                self.assertFalse(workers[0].is_alive())
+                self.assertTrue(handler._get_restart_state(name)["pending"])
+                handler.stop_process.assert_not_called()
+            finally:
+                release_old.set()
+                release_new.set()
+                for worker in workers:
+                    worker.join(timeout=3)
+        self.assertEqual(len(workers), 2)
+        self.assertFalse(any(worker.is_alive() for worker in workers))
+        handler.stop_process.assert_called_once_with(
+            name, disable_restart=False, expected_process=new
+        )
+        handler.start_process.assert_called_once_with(name)
+        state = handler._get_restart_state(name)
+        self.assertEqual(state["restart_attempts"], 1)
+        self.assertEqual(len(state["recent_attempts"]), 1)
+        self.assertFalse(state["pending"])
+        self.assertFalse(queue._waiting)
+        self.assertFalse(queue._preparing)
+
+    @patch("utils.processes.notify_event")
+    def test_retired_pid_entry_cannot_remove_its_replacement(self, notify_event):
+        handler = self._handler_with_process()
+        original = handler.processes[1234]
+        replacement = dict(original, process_obj=Mock(pid=1234))
+        handler.processes[1234] = replacement
+        handler.process_names["Example"] = replacement["process_obj"]
+        handler._retire_child(1234, expected_info=original)
+        self.assertIs(handler.processes[1234], replacement)
+        self.assertIs(handler.process_names["Example"], replacement["process_obj"])
+        handler._maybe_schedule_restart.assert_not_called()
+        notify_event.assert_not_called()
+
+    def test_wait_for_retired_process_preserves_replacement(self):
+        handler = self._handler_with_process()
+        old = handler.process_names["Example"]
+        new = Mock(pid=1234)
+        new_logger = Mock()
+        replacement = dict(handler.processes[1234], process_obj=new)
+        handler._update_running_processes_file = Mock()
+        old.stdout = old.stderr = None
+
+        def replace_while_waiting():
+            with handler._process_registry_lock:
+                handler.processes[1234] = replacement
+                handler.process_names["Example"] = new
+                handler.subprocess_loggers["Example"] = new_logger
+
+        old.wait.side_effect = replace_while_waiting
+        handler.wait("Example")
+        self.assertIs(handler.process_names["Example"], new)
+        self.assertIs(handler.processes[1234], replacement)
+        self.assertIs(handler.subprocess_loggers["Example"], new_logger)
+        new_logger.stop_logging_stdout.assert_not_called()
+
+    def test_stop_logger_cleanup_cannot_remove_new_registration(self):
+        handler = self._handler_with_process()
+        process = handler.process_names["Example"]
+        process.poll.return_value = 0
+        handler._get_shutdown_policy = Mock(
+            return_value={"max_attempts": 1, "wait_timeout": 0}
+        )
+        handler._signal_process_group = Mock(return_value=1234)
+        handler._process_group_alive = Mock(return_value=False)
+        handler._update_running_processes_file = Mock()
+        old_logger = Mock()
+        new_logger = Mock()
+        new = Mock(pid=1234)
+        replacement = dict(handler.processes[1234], process_obj=new)
+        handler.subprocess_loggers["Example"] = old_logger
+
+        def replace_while_closing():
+            with handler._process_registry_lock:
+                handler.processes[1234] = replacement
+                handler.process_names["Example"] = new
+                handler.subprocess_loggers["Example"] = new_logger
+
+        old_logger.stop_logging_stdout.side_effect = replace_while_closing
+        self.assertIs(handler.stop_process("Example"), True)
+        self.assertIs(handler.process_names["Example"], new)
+        self.assertIs(handler.processes[1234], replacement)
+        self.assertIs(handler.subprocess_loggers["Example"], new_logger)
+        new_logger.stop_monitoring_stderr.assert_not_called()
+
+    def test_shutdown_stops_real_child_while_registry_is_contended(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            start_new_session=True,
+        )
+        self.addCleanup(child.wait)
+        self.addCleanup(lambda: child.kill() if child.poll() is None else None)
+        handler.processes[child.pid] = {
+            "name": "Fixture",
+            "internal_name": "Fixture",
+            "process_obj": child,
+            "managed_service": False,
+        }
+        handler.process_names["Fixture"] = child
+        handler._collect_enabled_processes_by_key = Mock(return_value={})
+        handler._update_running_processes_file = Mock()
+        handler.shutdown_threads = Mock()
+        handler.unmount_all = Mock()
+        handler._start_child_reaper()
+        self.addCleanup(handler._stop_child_reaper)
+        real_sleep = time.sleep
+        with (
+            patch(
+                "utils.processes.CONFIG_MANAGER.find_key_for_process",
+                return_value=(None, None),
+            ),
+            patch("utils.processes.CONFIG_MANAGER.get", return_value={}),
+            patch(
+                "utils.infinidysk_v2_fuse_tuning.cancel_fuse_tuning", return_value=True
+            ),
+            patch("utils.processes.sys.exit") as finish,
+            patch("utils.processes.uvicorn.Server.should_exit", create=True),
+            patch(
+                "utils.processes.time.sleep",
+                side_effect=lambda delay: real_sleep(delay) if delay != 5 else None,
+            ),
+            handler._process_registry_lock,
+        ):
+            handler.reap_zombies(signal.SIGCHLD, None)
+            start = time.monotonic()
+            handler.shutdown(signal.SIGTERM, None)
+            self.assertLess(time.monotonic() - start, 3.0)
+            finish.assert_called_once_with(0)
+            self.assertIsNotNone(child.poll())
+            self.assertFalse(handler._process_group_alive(child.pid))
+            self.assertNotIn(child.pid, handler.processes)
+            self.assertNotIn("Fixture", handler.process_names)
+            handler.unmount_all.assert_called_once()
+
     @patch("utils.processes.notify_event")
     def test_intentional_stop_is_not_reported_as_unexpected(self, notify_event):
         handler = self._handler_with_process()
         handler._intentional_stop_pids.add(1234)
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_not_called()
         handler._maybe_schedule_restart.assert_not_called()
@@ -393,8 +882,7 @@ class ProcessNotificationTests(unittest.TestCase):
     def test_unplanned_exit_still_reports_and_considers_restart(self, notify_event):
         handler = self._handler_with_process()
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_called_once()
         self.assertEqual(notify_event.call_args.args[0], "service.stopped.unexpectedly")
@@ -407,8 +895,7 @@ class ProcessNotificationTests(unittest.TestCase):
         )
         handler.processes[1234]["process_obj"].returncode = 0
 
-        with patch("utils.processes.os.waitpid", return_value=(1234, 0)):
-            handler.reap_zombies(None, None)
+        handler.reap_zombies(None, None)
 
         notify_event.assert_not_called()
         handler._maybe_schedule_restart.assert_not_called()
@@ -417,10 +904,13 @@ class ProcessNotificationTests(unittest.TestCase):
     def test_reaper_does_not_harvest_untracked_helper_children(self, notify_event):
         handler = self._handler_with_process()
 
-        with patch("utils.processes.os.waitpid", return_value=(0, 0)) as waitpid:
+        handler.processes[1234]["process_obj"].returncode = None
+        with patch("utils.processes.os.waitid", return_value=None) as waitid:
             handler.reap_zombies(None, None)
 
-        waitpid.assert_called_once_with(1234, os.WNOHANG)
+        waitid.assert_called_once_with(
+            os.P_PID, 1234, os.WEXITED | os.WNOHANG | os.WNOWAIT
+        )
         notify_event.assert_not_called()
         self.assertIn(1234, handler.processes)
 
@@ -966,6 +1456,8 @@ class ProcessNotificationTests(unittest.TestCase):
         )
 
         handler.init_attributes(Mock())
+        child = Mock()
+        handler.process_names["InfiniDysk"] = child
         with patch(
             "utils.processes.CONFIG_MANAGER.find_key_for_process",
             return_value=("infinidysk", None),
@@ -973,7 +1465,7 @@ class ProcessNotificationTests(unittest.TestCase):
             self.assertFalse(
                 handler._evaluate_observation(
                     "InfiniDysk",
-                    Mock(),
+                    child,
                     {},
                     handler.get_process_health("InfiniDysk", 1234),
                 )
@@ -988,6 +1480,8 @@ class ProcessNotificationTests(unittest.TestCase):
         handler = object.__new__(ProcessHandler)
         handler.init_attributes(Mock())
         config = {"config_dir": "/config/silo"}
+        child = Mock()
+        handler.process_names["Silo"] = child
         handler._get_silo_context = Mock(return_value=("silo", config))
         handler.get_process_health = Mock(
             return_value={
@@ -1006,7 +1500,7 @@ class ProcessNotificationTests(unittest.TestCase):
         ):
             should_restart = handler._evaluate_observation(
                 "Silo",
-                Mock(),
+                child,
                 {"unhealthy_threshold": 3},
                 handler.get_process_health("Silo", 1234),
             )
@@ -1032,7 +1526,7 @@ class ProcessNotificationTests(unittest.TestCase):
         ):
             should_restart = handler._evaluate_observation(
                 "Silo",
-                Mock(),
+                child,
                 {"unhealthy_threshold": 3},
                 handler.get_process_health("Silo", 1234),
             )
@@ -1047,6 +1541,91 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertEqual(
             notify_event.call_args.args[0], "service.auto_restart.succeeded"
         )
+
+    @patch("utils.silo_lifecycle.mark_silo_healthy")
+    def test_retired_silo_monitor_observation_cannot_mark_replacement(self, mark):
+        handler = self._handler_with_process(process_name="Silo")
+        old = handler.process_names["Silo"]
+        state = handler._get_restart_state("Silo")
+        state["awaiting_recovery"] = True
+
+        def replaced_during_context_lookup(_):
+            handler.process_names["Silo"] = Mock(pid=5678)
+            return "silo", {"config_dir": "/config/synthetic-silo"}
+
+        handler._get_silo_context = Mock(side_effect=replaced_during_context_lookup)
+        self.assertFalse(
+            handler._evaluate_observation(
+                "Silo", old, {}, {"status": "healthy", "reason": None}
+            )
+        )
+        mark.assert_not_called()
+        self.assertTrue(state["awaiting_recovery"])
+        self.assertIsNone(state["ready_at"])
+
+    def test_retired_pressure_observation_cannot_record_replacement_failure(self):
+        handler = self._handler_with_process()
+        old = handler.process_names["Example"]
+        state = handler._get_restart_state("Example")
+
+        def replace_in_io_check(_):
+            handler.process_names["Example"] = Mock(pid=5678)
+            return False
+
+        handler._blocked_in_io = Mock(side_effect=replace_in_io_check)
+        self.assertFalse(
+            handler._evaluate_observation(
+                "Example",
+                old,
+                {"unhealthy_threshold": 1},
+                {"status": "unhealthy", "reason": "old instance"},
+            )
+        )
+        self.assertEqual(state["unhealthy_count"], 0)
+        self.assertEqual(state["readiness_state"], "pending")
+
+    def test_retired_silo_restart_admission_cannot_mark_replacement(self):
+        handler = self._handler_with_process(process_name="Silo")
+        old = handler.process_names["Silo"]
+        handler._maybe_schedule_restart = (
+            ProcessHandler._maybe_schedule_restart.__get__(handler)
+        )
+        handler.is_startup_complete = Mock(return_value=True)
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_service_restart_policy = Mock(return_value={"enabled": True})
+        handler.mark_silo_startup_failure = Mock()
+
+        def replace_in_context(_):
+            handler.process_names["Silo"] = Mock(pid=5678)
+            return "silo", {"config_dir": "/config/synthetic-silo"}
+
+        handler._get_silo_context = Mock(side_effect=replace_in_context)
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=None,
+            ),
+            patch("utils.silo_lifecycle.assert_silo_launch_allowed") as allowed,
+            patch("utils.processes.threading.Thread") as worker,
+        ):
+            handler._maybe_schedule_restart("Silo", "retired", expected=old)
+
+        allowed.assert_not_called()
+        handler.mark_silo_startup_failure.assert_not_called()
+        worker.assert_not_called()
+        self.assertFalse(handler._get_restart_state("Silo")["pending"])
+
+    def test_retired_healthcheck_cannot_advance_replacement_timestamp(self):
+        handler = self._handler_with_process()
+        old = handler.process_names["Example"]
+        state = handler._get_restart_state("Example")
+        handler.process_names["Example"] = Mock(pid=5678)
+        handler._set_last_healthcheck_time("Example", expected=old)
+        self.assertIsNone(state["last_healthcheck_time"])
+        handler._set_last_healthcheck_time(
+            "Example", expected=handler.process_names["Example"]
+        )
+        self.assertIsNotNone(state["last_healthcheck_time"])
 
     @patch("utils.processes.notify_event")
     def test_auto_restart_success_waits_for_verified_health(self, notify_event):
@@ -1066,6 +1645,74 @@ class ProcessNotificationTests(unittest.TestCase):
         self.assertEqual(
             notify_event.call_args.args[0], "service.auto_restart.succeeded"
         )
+
+    def _restart_reservation_handler(self):
+        handler = object.__new__(ProcessHandler)
+        handler.init_attributes(Mock())
+        handler.startup_complete_event.set()
+        handler._get_service_restart_policy = Mock(
+            return_value={"enabled": True, "backoff_seconds": [0]}
+        )
+        handler._migration_blocks_auto_restart = Mock(return_value=False)
+        handler._get_silo_context = Mock(return_value=(None, None))
+        handler._restart_if_needed = Mock()
+        return handler
+
+    def test_cancelled_worker_cannot_clear_a_new_restart_reservation(self):
+        handler = self._restart_reservation_handler()
+        targets = []
+
+        def thread(**kwargs):
+            targets.append(kwargs["target"])
+            return Mock()
+
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=False,
+            ),
+            patch("utils.processes.threading.Thread", side_effect=thread),
+        ):
+            handler._maybe_schedule_restart("Example", "first")
+            state = handler._get_restart_state("Example")
+            self.assertTrue(state["pending"])
+            first = state.get("pending_reservation")
+            handler._set_restart_disabled("Example", True)
+            self.assertFalse(state["pending"])
+            self.assertIsNotNone(first)
+            handler._set_restart_disabled("Example", False)
+            handler._maybe_schedule_restart("Example", "second")
+            second = state["pending_reservation"]
+            self.assertIsNot(first, second)
+            self.assertEqual(len(targets), 2)
+            targets[0]()
+            handler._restart_if_needed.assert_not_called()
+            self.assertTrue(state["pending"])
+            self.assertIs(state["pending_reservation"], second)
+            targets[1]()
+            handler._restart_if_needed.assert_called_once()
+            self.assertFalse(state["pending"])
+            self.assertNotIn("pending_reservation", state)
+
+    def test_thread_creation_error_releases_only_the_reserved_restart(self):
+        handler = self._restart_reservation_handler()
+        with (
+            patch(
+                "utils.installation_backup.installation_backup_blocker",
+                return_value=False,
+            ),
+            patch(
+                "utils.processes.threading.Thread", side_effect=ValueError("fixture")
+            ),
+            self.assertRaises(ValueError),
+        ):
+            handler._maybe_schedule_restart("Example", "unhealthy")
+        state = handler._get_restart_state("Example")
+        self.assertFalse(state["pending"])
+        self.assertIsNone(state["next_restart_time"])
+        self.assertIsNone(state["recovery"])
+        self.assertNotIn("pending_reservation", state)
+        handler._restart_if_needed.assert_not_called()
 
     def test_auto_restart_does_not_schedule_during_stack_startup(self):
         handler = object.__new__(ProcessHandler)
@@ -1275,7 +1922,12 @@ class ProcessNotificationTests(unittest.TestCase):
             [call("Broken", 111), call("Healthy", 222)],
         )
         handler._record_healthcheck_result.assert_called_once_with(
-            "Healthy", True, None, handler._get_service_restart_policy.return_value
+            "Healthy",
+            True,
+            None,
+            handler._get_service_restart_policy.return_value,
+            expected=handler.process_names["Healthy"],
+            generation=0,
         )
         self.assertEqual(handler._set_last_healthcheck_time.call_count, 2)
         handler._maybe_schedule_restart.assert_not_called()

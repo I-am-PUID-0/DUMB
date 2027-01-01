@@ -213,7 +213,8 @@ def current_readiness_state(
     return "ready"
 
 
-def snapshot_is_fresh(snapshot, context, now):
+def snapshot_context_is_current(snapshot, context, now):
+    """Whether scan metadata still matches the active context and age budget."""
     if not isinstance(snapshot, dict):
         return False
     if (
@@ -233,6 +234,53 @@ def snapshot_is_fresh(snapshot, context, now):
         and math.isfinite(checked)
         and -1 <= now - checked <= CURRENT_READINESS_MAX_AGE_SECONDS
     )
+
+
+def snapshot_is_fresh(snapshot, context, now):
+    """A partial scan never supplies fresh aggregate readiness proof."""
+    return (
+        snapshot_context_is_current(snapshot, context, now)
+        and snapshot.get("scan_complete", True) is True
+    )
+
+
+def retained_service_display(previous, details, identity, now):
+    """Retain display-only evidence for the same live process, never proof."""
+    if not isinstance(previous, dict) or not isinstance(details, dict):
+        return None
+    if not isinstance(identity, dict):
+        return None
+    pid, created = identity.get("pid"), identity.get("process_created_at")
+    if (
+        type(pid) is not int
+        or pid <= 0
+        or type(created) not in {int, float}
+        or not math.isfinite(created)
+        or created <= 0
+        or previous.get("pid") != pid
+        or previous.get("process_created_at") != created
+    ):
+        return None
+    retained = details.get("retained_display")
+    if not isinstance(retained, dict):
+        retained = {
+            "state": details.get("state"),
+            "reason": details.get("reason"),
+            "checked_at": details.get("checked_at"),
+        }
+    checked = retained.get("checked_at")
+    if (
+        retained.get("state") not in {"ready", "failed", "starting"}
+        or type(checked) not in {int, float}
+        or not math.isfinite(checked)
+        or not -1 <= now - checked <= CURRENT_READINESS_MAX_AGE_SECONDS
+    ):
+        return None
+    return {
+        "state": retained["state"],
+        "reason": retained.get("reason"),
+        "checked_at": checked,
+    }
 
 
 def startup_history_subject(context, generation):

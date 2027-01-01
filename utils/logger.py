@@ -609,15 +609,23 @@ class SubprocessLogger:
         self.stdout_thread.daemon = True
         self.stdout_thread.start()
 
-    def stop_logging_stdout(self):
+    def stop_logging_stdout(self, timeout=None):
         if self.stdout_thread:
             self.stop_event.set()
-            self.stdout_thread.join()
+            if (
+                self.stdout_thread.is_alive()
+                and self.stdout_thread is not threading.current_thread()
+            ):
+                self.stdout_thread.join(timeout=timeout)
 
-    def stop_monitoring_stderr(self):
+    def stop_monitoring_stderr(self, timeout=None):
         if self.stderr_thread:
             self.stop_event.set()
-            self.stderr_thread.join()
+            if (
+                self.stderr_thread.is_alive()
+                and self.stderr_thread is not threading.current_thread()
+            ):
+                self.stderr_thread.join(timeout=timeout)
 
 
 class ConfigurationError(Exception):

@@ -127,6 +127,183 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(status["current_readiness"]["state"], "ready")
         self.assertTrue(status["current_readiness"]["fresh"])
 
+    def test_partial_scan_keeps_display_evidence_without_fresh_aggregate_proof(self):
+        names = ["Example", "Second"]
+        for name in names:
+            self.configuration[name] = {"enabled": True, "process_name": name}
+            self.handler.external_processes[name] = os.getpid()
+        self.configuration.pop("example")
+        self.handler.set_startup_expected_services(names)
+        initial = self.handler.complete_startup({"Example": "Original launch failed"})
+        self.assertEqual(initial["current_readiness"]["state"], "ready")
+        previous_time = initial["current_readiness"]["checked_at"]
+
+        def health(name, _pid):
+            if name == "Example":
+                return {
+                    "status": "starting",
+                    "reason": "Health check not yet confirmed",
+                    "details": {"pending": True},
+                }
+            return {"status": "healthy", "reason": None, "details": {}}
+
+        self.handler.get_process_health.side_effect = health
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        partial = self.handler._startup_status_view()
+        self.assertEqual(partial["current_readiness"]["state"], "unknown")
+        self.assertFalse(partial["current_readiness"]["fresh"])
+        self.assertFalse(partial["current_readiness"]["scan_complete"])
+        self.assertFalse(partial["startup_history_dismissible"])
+        self.assertEqual(partial["services"]["Example"]["state"], "pending")
+        self.assertEqual(
+            partial["services"]["Example"]["retained_display"],
+            {"state": "ready", "reason": None, "checked_at": previous_time},
+        )
+        self.assertEqual(partial["services"]["Second"]["state"], "ready")
+        saved = json.loads(Path(self.handler.startup_state_path).read_text())
+        self.assertFalse(
+            snapshot_is_fresh(
+                saved["current_readiness"], self.handler._startup_context(), time.time()
+            )
+        )
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        self.assertEqual(
+            self.handler._startup_status_view()["services"]["Example"][
+                "retained_display"
+            ]["checked_at"],
+            previous_time,
+        )
+        self.handler.get_process_health.side_effect = None
+        self.assertTrue(self.handler._refresh_startup_readiness())
+        final = self.handler._startup_status_view()
+        self.assertEqual(final["current_readiness"]["state"], "ready")
+        self.assertTrue(final["current_readiness"]["fresh"])
+        self.assertNotIn("retained_display", final["services"]["Example"])
+
+    def test_partial_scan_never_retains_display_for_a_replaced_process(self):
+        self.handler.complete_startup({"Example": "Original launch failed"})
+        self.handler.get_process_health.return_value = {
+            "status": "starting",
+            "reason": "Health check not yet confirmed",
+            "details": {"pending": True},
+        }
+        with patch("utils.processes.psutil.Process") as process:
+            process.return_value.create_time.return_value = 200.0
+            self.assertFalse(self.handler._refresh_startup_readiness())
+        status = self.handler._startup_status_view()
+        self.assertEqual(status["current_readiness"]["state"], "unknown")
+        self.assertNotIn("retained_display", status["services"]["Example"])
+
+    def test_short_startup_budget_does_not_wait_for_a_held_probe_or_publish_late_proof(
+        self,
+    ):
+        entered, release = threading.Event(), threading.Event()
+
+        def held(_name, **_kwargs):
+            entered.set()
+            release.wait(3)
+            return {"state": "ready", "reason": None}
+
+        self.handler.get_service_readiness = held
+        self.addCleanup(release.set)
+        begin = time.monotonic()
+        failures = self.handler.wait_for_startup_readiness(
+            timeout_seconds=0.1, poll_interval_seconds=0.1, stabilization_seconds=0
+        )
+        self.assertLess(time.monotonic() - begin, 0.75)
+        self.assertTrue(entered.is_set())
+        self.assertIn("Example", failures)
+        self.assertFalse(
+            self.handler._startup_status_view()["current_readiness"]["fresh"]
+        )
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        snapshot = self.handler.startup_current_readiness.copy()
+        release.set()
+        deadline = time.monotonic() + 2
+        while (
+            self.handler.startup_refresh_lock.locked() and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertEqual(self.handler.startup_current_readiness, snapshot)
+
+    def test_forced_recheck_lock_wait_is_bounded(self):
+        self.handler.complete_startup({})
+        self.handler.startup_refresh_lock.acquire()
+        try:
+            with patch(
+                "utils.processes.CURRENT_READINESS_MAX_AGE_SECONDS", 0.05, create=True
+            ):
+                result = self.handler.recheck_startup_readiness(self.handler.startup_id)
+                # The worker may exhaust its budget before the caller resumes.
+                self.assertIn(result["recheck"]["state"], ("running", "error"))
+                deadline = time.monotonic() + 0.5
+                while (
+                    self.handler._startup_status_view()["recheck"]["state"] == "running"
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.01)
+                self.assertEqual(
+                    self.handler._startup_status_view()["recheck"]["state"], "error"
+                )
+                self.assertTrue(self.handler.startup_refresh_lock.locked())
+        finally:
+            self.handler.startup_refresh_lock.release()
+            deadline = time.monotonic() + 2
+            while (
+                self.handler._startup_status_view()["recheck"]["state"] == "running"
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+
+    def test_late_ready_service_can_recover_after_missing_stabilization(self):
+        handler = self.handler
+        handler.set_startup_phase("stabilizing")
+        now = [0.0]
+
+        def observe(*_args, **_kwargs):
+            return {"state": "starting" if now[0] < 2 else "ready", "reason": None}
+
+        def advance(seconds):
+            now[0] += seconds
+
+        clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=advance)
+        with (
+            patch("utils.processes.time", clock),
+            patch.object(handler, "get_service_readiness", side_effect=observe),
+        ):
+            failures = handler.wait_for_startup_readiness(
+                timeout_seconds=3, poll_interval_seconds=1, stabilization_seconds=2
+            )
+        self.assertEqual(now[0], 3)
+        self.assertEqual(set(failures), {"Example"})
+        status = handler.complete_startup(failures)
+        self.assertEqual(status["phase"], "degraded")
+        self.assertEqual(status["current_readiness"]["state"], "ready")
+        self.assertTrue(status["startup_history_dismissible"])
+        saved = json.loads(Path(handler.startup_state_path).read_text())
+        self.assertEqual(
+            healthcheck.verify_recovered_startup(saved, {"Example": os.getpid()}), []
+        )
+
+    def test_retired_silo_probe_does_not_mark_new_instance_healthy(self):
+        self.handler._get_silo_context = Mock(return_value=("silo", {"enabled": True}))
+
+        def replaced(_name, _pid):
+            self.handler.external_processes["Example"] = os.getpid() + 1
+            return {"status": "healthy", "reason": None, "details": {}}
+
+        self.handler.get_process_health.side_effect = replaced
+        with (
+            patch("utils.silo_lifecycle.read_silo_receipt") as receipt,
+            patch("utils.silo_lifecycle.mark_silo_healthy") as mark,
+        ):
+            result = self.handler.get_service_readiness("Example")
+        self.assertEqual(result["state"], "pending")
+        receipt.assert_not_called()
+        mark.assert_not_called()
+        self.assertIsNone(self.handler._get_restart_state("Example")["ready_at"])
+
     def test_overlong_collection_is_not_relabelled_as_fresh_at_completion(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         started = time.time()
@@ -334,6 +511,96 @@ class CurrentStartupReadinessTests(unittest.TestCase):
             current_readiness_state("recovery_required", [], {}, {}),
             "recovery_required",
         )
+
+    def test_partial_probe_submission_fails_without_waiting_for_active_probe(self):
+        self.configuration["second"] = {"enabled": True, "process_name": "Second"}
+        self.handler.external_processes["Second"] = os.getpid()
+        self.handler.set_startup_expected_services(["Example", "Second"])
+        entered, release = threading.Event(), threading.Event()
+        failed, finished = threading.Event(), threading.Event()
+        starts, results = [], []
+        start = threading.Thread.start
+
+        def probe(*_args, **_kwargs):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("Expected a released probe")
+            return {"state": "ready"}
+
+        def launch(thread):
+            if thread.name.startswith("startup-readiness-probe"):
+                starts.append(thread)
+                if len(starts) == 2:
+                    self.assertTrue(entered.wait(2))
+                    failed.set()
+                    raise RuntimeError("simulated resource limit")
+            return start(thread)
+
+        def refresh():
+            try:
+                results.append(
+                    self.handler._refresh_startup_readiness(
+                        blocking=True, deadline=time.monotonic() + 1
+                    )
+                )
+            finally:
+                finished.set()
+
+        with (
+            patch.object(
+                self.handler, "get_service_readiness", side_effect=probe
+            ) as read,
+            patch.object(threading.Thread, "start", new=launch),
+        ):
+            caller = threading.Thread(target=refresh)
+            caller.start()
+            try:
+                self.assertTrue(failed.wait(3))
+                self.assertTrue(finished.wait(2))
+                self.assertEqual(results, [False])
+                self.assertTrue(self.handler.startup_refresh_lock.locked())
+                self.assertFalse(self.handler._refresh_startup_readiness())
+            finally:
+                release.set()
+                caller.join(timeout=3)
+                for worker in starts:
+                    if worker.ident is not None:
+                        worker.join(timeout=3)
+        self.assertFalse(caller.is_alive())
+        self.assertFalse(any(worker.is_alive() for worker in starts))
+        read.assert_called_once()
+        self.assertIsNone(self.handler.startup_current_readiness)
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertTrue(self.handler._refresh_startup_readiness())
+
+    def test_probe_cannot_run_without_a_returned_future(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        running = threading.Event()
+        submitted = []
+        submit = ThreadPoolExecutor.submit
+
+        def fail_after_enqueue(pool, fn, *args, **kwargs):
+            def start():
+                running.set()
+                return fn(*args, **kwargs)
+
+            submitted.append(submit(pool, start))
+            self.assertTrue(running.wait(2))
+            raise RuntimeError("simulated failure after queue admission")
+
+        with (
+            patch.object(ThreadPoolExecutor, "submit", new=fail_after_enqueue),
+            patch.object(self.handler, "get_service_readiness") as read,
+        ):
+            self.assertFalse(
+                self.handler._refresh_startup_readiness(deadline=time.monotonic() + 1)
+            )
+            submitted[0].result(timeout=2)
+            read.assert_not_called()
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertIsNone(self.handler.startup_current_readiness)
+        self.assertTrue(self.handler._refresh_startup_readiness())
 
 
 class ForcedHealthProbeCacheTests(unittest.TestCase):

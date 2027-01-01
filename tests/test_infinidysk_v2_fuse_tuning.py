@@ -512,10 +512,18 @@ class ExclusionTests(unittest.TestCase):
     def test_controller_reaper_does_not_steal_unregistered_helper_children(self):
         from utils.processes import ProcessHandler
 
-        handler = SimpleNamespace(processes={111: {"name": "native"}}, logger=Mock())
-        with patch("utils.processes.os.waitpid", return_value=(0, 0)) as wait:
+        handler = object.__new__(ProcessHandler)
+        with patch.object(ProcessHandler, "_write_startup_state"):
+            handler.init_attributes(Mock())
+        handler.processes[111] = {
+            "name": "native",
+            "process_obj": Mock(returncode=None),
+        }
+        with patch("utils.processes.os.waitid", return_value=None) as wait:
             ProcessHandler.reap_zombies(handler, None, None)
-        wait.assert_called_once_with(111, os.WNOHANG)
+        wait.assert_called_once_with(
+            os.P_PID, 111, os.WEXITED | os.WNOHANG | os.WNOWAIT
+        )
 
     def test_lifecycle_hooks_follow_registration_and_precede_stop(self):
         path = Path(__file__).resolve().parents[1] / "utils/processes.py"

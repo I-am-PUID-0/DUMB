@@ -500,6 +500,7 @@ class ServicePolicyEngineTests(unittest.TestCase):
         handler.logger = Mock()
         handler.shutting_down = False
         handler.auto_restart_lock = threading.Lock()
+        handler._process_registry_lock = threading.RLock()
         handler.auto_restart_state = {}
         handler.process_names = {"Sonarr": Mock()}
         handler.is_startup_complete = Mock(return_value=True)
