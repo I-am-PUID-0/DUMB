@@ -347,6 +347,20 @@ class CleanuparrInstallerTransactionTests(unittest.TestCase):
         )
         self.assertFalse(list(self.root.glob(".runtime.dumb-candidate-*")))
 
+    def test_switching_to_latest_reuses_accepted_release_before_major_discovery(self):
+        self.config.update(release_version_enabled=True, release_version="v2.11.3")
+        self._install()
+        self.config.update(release_version_enabled=False, release_version="latest")
+        self.downloader.get_latest_release.side_effect = AssertionError(
+            "unreviewed release"
+        )
+        result = self._install()
+        self.assertEqual(result["version"], "2.11.3")
+        self.assertEqual(
+            self.state.read("cleanuparr", self.config["runtime_dir"])["selector"],
+            "latest",
+        )
+
     def test_matching_runtime_reuses_offline_and_detects_modified_program_bytes(self):
         self._install()
         self.downloader.reset_mock()

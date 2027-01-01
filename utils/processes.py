@@ -19,65 +19,41 @@ from utils.prowlarr_waits import effective_prowlarr_waits
 from utils.aiostreams_database import check_managed_aiostreams_database
 from utils.notifications import notify_event
 from utils.service_health import ServiceHealthMonitor
+from utils.resource_pressure import (
+    pressure_snapshot,
+    recovery_decision,
+    recovery_status,
+    watch_pressure,
+    SAMPLE_SECONDS,
+)
+from utils.restart_queue import RestartQueue
 from utils.startup_readiness import (
     CURRENT_READINESS_MAX_AGE_SECONDS,
-    STARTUP_READINESS_FAILURE_KEY,
-    STARTUP_READINESS_UNVERIFIED_REASON,
     current_readiness_state,
     new_startup_id,
     readiness_roster,
     readiness_service_catalog,
     service_configuration_identity,
-    snapshot_context_matches,
+    retained_service_display,
     snapshot_context_is_current,
     snapshot_is_fresh,
-    snapshot_service_is_fresh,
     startup_failure_fingerprint,
     startup_history_subject,
 )
 from utils.service_lifecycle import ServiceLifecycleBusy
 import copy
-import math
-import queue
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
+from contextlib import contextmanager, nullcontext
+from queue import Empty, SimpleQueue
 from urllib.parse import urlsplit
 import shlex, os, time, signal, threading, subprocess, sys, uvicorn, socket, psutil, requests
 import pwd
 from json import dump
 
+_SUPERSEDED_STOP = (False, "Automatic stop was superseded.")
+
 STARTUP_TERMINAL_PHASES = {"ready", "degraded", "recovery_required", "shutting_down"}
-_UNSET_PROCESS = object()
-
-
-class _StartupReadinessPending(RuntimeError):
-    """A fresh readiness scan could not observe a completed probe result."""
-
-
-def _same_process_instance(previous, observed, now):
-    if not isinstance(previous, dict) or not isinstance(observed, dict):
-        return False
-    previous_pid = previous.get("pid")
-    observed_pid = observed.get("pid")
-    previous_created = previous.get("process_created_at")
-    observed_created = observed.get("process_created_at")
-    previous_checked = previous.get("checked_at")
-    return (
-        type(previous_pid) is int
-        and previous_pid > 0
-        and previous_pid == observed_pid
-        and type(previous_created) in {int, float}
-        and math.isfinite(previous_created)
-        and previous_created > 0
-        and type(observed_created) in {int, float}
-        and math.isfinite(observed_created)
-        and observed_created > 0
-        and previous_created == observed_created
-        and type(previous_checked) in {int, float}
-        and math.isfinite(previous_checked)
-        and -1 <= now - previous_checked <= CURRENT_READINESS_MAX_AGE_SECONDS
-    )
 
 
 def _process_stop_error(result):
@@ -182,40 +158,32 @@ class ProcessHandler:
         if cls._instance is None:
             cls._instance = super(ProcessHandler, cls).__new__(cls)
             cls._instance.init_attributes(*args, **kwargs)
-            cls._instance._start_reaper_worker()
+            cls._instance._start_child_reaper()
             signal.signal(signal.SIGTERM, cls._instance.shutdown)
             signal.signal(signal.SIGINT, cls._instance.shutdown)
-            signal.signal(signal.SIGCHLD, cls._instance._request_reap)
+            signal.signal(signal.SIGCHLD, cls._instance.reap_zombies)
         return cls._instance
 
     def init_attributes(self, logger):
         self.logger = logger
         self.processes = {}
         self.process_names = {}
+        self._process_registry_lock = threading.RLock()
+        self._child_reap_requests = SimpleQueue()
+        self._child_reaper_thread = None
         self.external_processes = {}
         self._native_compatibility_proxies = {}
         self.subprocess_loggers = {}
         self._global_stdout = ""
         self._global_stderr = ""
         self._global_returncode = None
-        self._reaper_requests = queue.SimpleQueue()
-        self._reaper_shutdown_token = object()
-        self._reaper_thread = None
         self._thread_state = threading.local()
         self.shutting_down = False
         self.setup_tracker = set()
         self.setup_tracker_lock = threading.Lock()
         self.auto_restart_state = {}
-        self.auto_restart_lock = threading.Lock()
-        self._restart_transition_locks = {}
-        self._restart_schedule_lock = threading.Lock()
-        self._restart_schedule_inflight = {}
-        self.process_registry_lock = threading.RLock()
-        self._service_start_attempt_lock = threading.Lock()
-        self._service_start_attempt_condition = threading.Condition(
-            self._service_start_attempt_lock
-        )
-        self._service_start_attempts = {}
+        self.auto_restart_lock = threading.RLock()
+        self._restart_queue = RestartQueue()
         self._service_lifecycle_lock = threading.Lock()
         self._service_start_inflight = 0
         self._service_reset_in_progress = False
@@ -443,9 +411,16 @@ class ProcessHandler:
         self._write_startup_state()
         return self.get_startup_status()
 
-    def get_startup_status(self):
-        self._refresh_startup_readiness()
-        return self._startup_status_view()
+    def get_startup_status(self, *, deadline=None):
+        refreshed = (
+            self._refresh_startup_readiness()
+            if deadline is None
+            else self._refresh_startup_readiness(deadline=deadline)
+        )
+        status = self._startup_status_view()
+        if deadline is not None:
+            status["scan_confirmed"] = refreshed
+        return status
 
     def _startup_context(self):
         with self.startup_lock:
@@ -584,46 +559,20 @@ class ProcessHandler:
             current = copy.deepcopy(self.startup_current_readiness)
             now = time.time()
             fresh = snapshot_is_fresh(current, context, now)
-            observation_current = snapshot_context_matches(current, context)
             services = copy.deepcopy(self.startup_current_services)
-            if not fresh:
-                if observation_current:
-                    evidence = current.get("services")
-                    previous_services = services
-                    services = {}
-                    for name in context["expected_services"]:
-                        row = evidence.get(name) if isinstance(evidence, dict) else None
-                        details = previous_services.get(name)
-                        pending = (
-                            isinstance(details, dict)
-                            and isinstance(details.get("health_details"), dict)
-                            and details["health_details"].get("pending") is True
-                        )
-                        if isinstance(details, dict) and snapshot_service_is_fresh(
-                            row, now
-                        ):
-                            services[name] = details
-                        elif pending:
-                            pending_details = copy.deepcopy(details)
-                            pending_details["state"] = "pending"
-                            pending_details["reason"] = (
-                                pending_details.get("reason")
-                                or "Current readiness has not been verified; recheck readiness."
-                            )
-                            services[name] = pending_details
-                        else:
-                            services[name] = {
-                                "state": "pending",
-                                "reason": "Current readiness has not been verified; recheck readiness.",
-                            }
-                else:
-                    services = {
-                        name: {
-                            "state": "pending",
-                            "reason": "Current readiness has not been verified; recheck readiness.",
-                        }
-                        for name in context["expected_services"]
+            partial_current = (
+                isinstance(current, dict)
+                and current.get("scan_complete") is False
+                and snapshot_context_is_current(current, context, now)
+            )
+            if not fresh and not partial_current:
+                services = {
+                    name: {
+                        "state": "pending",
+                        "reason": "Current readiness has not been verified; recheck readiness.",
                     }
+                    for name in context["expected_services"]
+                }
                 current = {
                     "protocol": 1,
                     "startup_id": context["startup_id"],
@@ -665,25 +614,61 @@ class ProcessHandler:
                 "recheck": recheck,
             }
 
-    def _refresh_startup_readiness(self, *, force=False, blocking=False):
-        if not self.startup_refresh_lock.acquire(blocking=blocking):
+    def _refresh_startup_readiness(self, *, force=False, blocking=False, deadline=None):
+        if force and deadline is None:
+            deadline = time.monotonic() + CURRENT_READINESS_MAX_AGE_SECONDS
+        if deadline is not None and time.monotonic() >= deadline:
             return False
+        if blocking and deadline is not None:
+            acquired = self.startup_refresh_lock.acquire(
+                timeout=max(0.0, deadline - time.monotonic())
+            )
+        else:
+            acquired = self.startup_refresh_lock.acquire(blocking=blocking)
+        if not acquired:
+            return False
+
+        # A timed-out scan returns an inconclusive result promptly, but still
+        # owns the scan slot until its running probes settle. No accumulating
+        # executors and no late publication of abandoned results.
+        release_guard = threading.Lock()
+        outstanding = 0
+        scan_returned = False
+        release_deferred = False
+
+        def probe_settled(_future):
+            nonlocal outstanding
+            with release_guard:
+                outstanding -= 1
+                if scan_returned and outstanding == 0:
+                    self.startup_refresh_lock.release()
+
         try:
-            with self.startup_lock:
-                context = self._startup_context()
-                checked_at = time.time()
-                previous_readiness = copy.deepcopy(self.startup_current_readiness)
-                previous_services = copy.deepcopy(self.startup_current_services)
-                previous_context_current = snapshot_context_is_current(
-                    previous_readiness, context, checked_at
-                )
+            context = self._startup_context()
             if force and (
                 context["phase"] not in {"ready", "degraded"} or self.shutting_down
             ):
                 return False
+            checked_at = time.time()
+            if force:
+                self.service_health_monitor.invalidate(context["expected_services"])
             services, identities = {}, {}
+            pending_names = set()
+
+            def unavailable(name):
+                return (
+                    name,
+                    {
+                        "state": "pending",
+                        "reason": "Readiness check has not completed within its budget.",
+                        "health_details": {"pending": True},
+                    },
+                    {"state": "pending", "pid": None, "process_created_at": None},
+                )
 
             def probe(name):
+                if deadline is not None and time.monotonic() >= deadline:
+                    return unavailable(name)
                 pid, _process = self._find_process_entry(name)
                 before_created = None
                 try:
@@ -692,12 +677,16 @@ class ProcessHandler:
                 except (psutil.Error, OSError):
                     pass
                 try:
-                    if force:
+                    if force or deadline is not None:
                         details = dict(
-                            self.get_service_readiness(name, force_probe=True)
+                            self.get_service_readiness(
+                                name, fresh=force, deadline=deadline
+                            )
                         )
                     else:
                         details = dict(self.get_service_readiness(name))
+                    if deadline is not None and time.monotonic() >= deadline:
+                        return unavailable(name)
                 except Exception as error:
                     self.logger.warning(
                         "Readiness probe failed safely for %s: %s",
@@ -726,105 +715,115 @@ class ProcessHandler:
                         "state": details.get("state", "unknown"),
                         "pid": pid,
                         "process_created_at": created,
-                        "checked_at": checked_at,
                     },
                 )
 
             # One bounded, non-overlapping scan. Sequential native timeouts can
             # otherwise age the first result past the freshness limit before a
             # large stack finishes. Never move checked_at to the end of a scan.
-            with ThreadPoolExecutor(
+            executor = ThreadPoolExecutor(
                 max_workers=min(32, len(context["expected_services"]) or 1),
                 thread_name_prefix="startup-readiness-probe",
-            ) as executor:
-                for name, details, identity in executor.map(
-                    probe, context["expected_services"]
-                ):
+            )
+            futures = {}
+            pending_futures = set()
+            try:
+                futures = {
+                    name: executor.submit(probe, name)
+                    for name in context["expected_services"]
+                }
+                if deadline is None:
+                    completed = set(futures.values())
+                else:
+                    completed, pending_futures = wait(
+                        futures.values(),
+                        timeout=max(0.0, deadline - time.monotonic()),
+                    )
+                for expected_name, future in futures.items():
+                    name, details, identity = (
+                        future.result()
+                        if future in completed
+                        else unavailable(expected_name)
+                    )
+                    if (details.get("health_details") or {}).get("pending"):
+                        pending_names.add(name)
+                        details["state"] = "pending"
+                        identity["state"] = "pending"
                     services[name] = details
                     identities[name] = identity
-            # Keep confirmed results visible in a mixed scan. A pending probe
-            # may retain only evidence for the same, still-running process.
-            has_pending = any(
-                isinstance(details.get("health_details"), dict)
-                and details["health_details"].get("pending") is True
-                for details in services.values()
-            )
-            published_services = dict(services)
-            published_identities = dict(identities)
-            if has_pending:
-                previous_identities = (
-                    previous_readiness.get("services")
-                    if previous_context_current and isinstance(previous_readiness, dict)
-                    else {}
-                )
-                if not isinstance(previous_identities, dict):
-                    previous_identities = {}
-                for name, details in services.items():
-                    if not (
-                        isinstance(details.get("health_details"), dict)
-                        and details["health_details"].get("pending") is True
-                    ):
-                        continue
-                    previous_identity = previous_identities.get(name)
-                    if _same_process_instance(
-                        previous_identity, identities.get(name), checked_at
-                    ):
-                        published_identities[name] = copy.deepcopy(previous_identity)
-                        previous_details = previous_services.get(name)
-                        if isinstance(previous_details, dict):
-                            retained_details = copy.deepcopy(previous_details)
-                            health_details = retained_details.get("health_details")
-                            if not isinstance(health_details, dict):
-                                health_details = {}
-                            health_details["pending"] = True
-                            retained_details["health_details"] = health_details
-                            published_services[name] = retained_details
-                    else:
-                        # Without prior evidence for this exact process instance,
-                        # keep the live pending row for display but omit its proof.
-                        published_identities.pop(name, None)
+            finally:
+                if pending_futures:
+                    for future in pending_futures:
+                        future.cancel()
+                    inflight = [
+                        future for future in pending_futures if not future.done()
+                    ]
+                    if inflight:
+                        outstanding = len(inflight)
+                        release_deferred = True
+                        for future in inflight:
+                            future.add_done_callback(probe_settled)
+                    executor.shutdown(wait=False, cancel_futures=True)
+                else:
+                    executor.shutdown(wait=True)
             current = {
                 "protocol": 1,
                 "startup_id": context["startup_id"],
                 "phase": context["phase"],
                 "checked_at": checked_at,
+                "scan_complete": not pending_names,
                 "expected_services": context["expected_services"],
                 "boot_expected_services": context["boot_expected_services"],
                 "roster_verified": context["roster_verified"],
                 "roster_sha256": context["roster_sha256"],
                 "history_sha256": startup_failure_fingerprint(context["failures"]),
-                "services": published_identities,
+                "services": identities,
                 "state": current_readiness_state(
                     context["phase"],
                     context["expected_services"],
                     context["failures"],
-                    published_identities,
+                    identities,
                     boot_expected=context["boot_expected_services"],
                     roster_verified=context["roster_verified"],
                 ),
             }
-            if force and has_pending:
-                # An explicit recheck must not reuse the proof it was asked to
-                # replace. Background scans may retain fresh same-process proof;
-                # the current-readiness calculator already returns unknown when
-                # that background scan has no complete evidence to retain.
+            if pending_names and context["phase"] in {"ready", "degraded"}:
                 current["state"] = "unknown"
             with self.startup_lock:
                 if self._startup_context() != context or self.shutting_down:
                     return False
                 previous = self.startup_current_readiness or {}
+                if pending_names and snapshot_context_is_current(
+                    previous, context, checked_at
+                ):
+                    previous_identities = previous.get("services", {})
+                    previous_details = self.startup_current_services or {}
+                    for name in pending_names:
+                        old_details = dict(previous_details.get(name) or {})
+                        if "checked_at" not in old_details:
+                            old_details["checked_at"] = previous.get("checked_at")
+                        retained = retained_service_display(
+                            previous_identities.get(name),
+                            old_details,
+                            identities[name],
+                            checked_at,
+                        )
+                        if retained is not None:
+                            services[name]["retained_display"] = retained
                 if (previous.get("state") == "ready") != (current["state"] == "ready"):
                     self.startup_recovery_generation += 1
                 self.startup_current_readiness = current
-                self.startup_current_services = published_services
+                self.startup_current_services = services
             self._write_startup_state()
-            if force and has_pending:
-                raise _StartupReadinessPending(
-                    "A fresh application health probe is still running."
-                )
-            return True
+            return not pending_names
         finally:
-            self.startup_refresh_lock.release()
+            if release_deferred:
+                with release_guard:
+                    scan_returned = True
+                    if outstanding == 0:
+                        self.startup_refresh_lock.release()
+            else:
+                self.startup_refresh_lock.release()
 
     def start_startup_readiness_monitor(self):
         """Refresh native recovery evidence even when no browser is open."""
@@ -877,8 +876,6 @@ class ProcessHandler:
                     error = (
                         "Startup changed during readiness checks. Refresh and recheck."
                     )
-            except _StartupReadinessPending:
-                error = "A fresh health probe is still running; retry the readiness check shortly."
             except Exception:
                 error = "Readiness checks could not complete. Refresh and retry."
             with self.startup_lock:
@@ -914,17 +911,24 @@ class ProcessHandler:
 
     def _find_process_entry(self, process_name):
         target = self._normalize_process_name(process_name)
-        with self.process_registry_lock:
-            for pid, info in list(self.processes.items()):
-                if self._normalize_process_name(info.get("name")) == target:
-                    return pid, info.get("process_obj")
-            external_snapshot = list(self.external_processes.items())
-        for name, pid in external_snapshot:
+        for pid, info in list(self.processes.items()):
+            if self._normalize_process_name(info.get("name")) == target:
+                return pid, info.get("process_obj")
+        for name, pid in list(self.external_processes.items()):
             if self._normalize_process_name(name) == target:
                 return pid, None
         return None, None
 
-    def get_service_readiness(self, process_name, force_probe=False):
+    def get_service_readiness(self, process_name, *, fresh=False, deadline=None):
+        def unconfirmed(reason):
+            return {
+                "state": "pending",
+                "reason": reason,
+                "health_details": {"pending": True},
+            }
+
+        if deadline is not None and time.monotonic() >= deadline:
+            return unconfirmed("Readiness check exceeded its budget.")
         pid, process = self._find_process_entry(process_name)
         if not pid:
             with self.startup_lock:
@@ -934,32 +938,78 @@ class ProcessHandler:
             return {"state": "pending", "reason": "Process has not started."}
         if process is not None and process.poll() is not None:
             return {"state": "failed", "reason": "Process exited during startup."}
-        health = self.get_process_health(process_name, pid, force_probe=force_probe)
-        current_pid, current_process = self._find_process_entry(process_name)
-        if current_pid != pid or current_process is not process:
-            return {
-                "state": "starting",
-                "reason": "Managed process changed during its readiness probe.",
-                "health_details": {"probe": "process", "pending": True},
-            }
-        health_status = health["status"]
         key, config = self._get_silo_context(process_name)
         if key == "silo":
+            try:
+                silo_created = psutil.Process(pid).create_time()
+                silo_config = copy.deepcopy(config)
+                with self.auto_restart_lock:
+                    silo_generation = self._get_restart_state(process_name).get(
+                        "generation", 0
+                    )
+            except (psutil.Error, OSError):
+                return unconfirmed("Silo process identity could not be verified.")
+
+        def silo_is_current():
+            current_pid, current_process = self._find_process_entry(process_name)
+            current_key, current_config = self._get_silo_context(process_name)
+            if (
+                current_pid != pid
+                or current_process is not process
+                or current_key != "silo"
+                or current_config != silo_config
+                or (deadline is not None and time.monotonic() >= deadline)
+            ):
+                return False
+            try:
+                if psutil.Process(pid).create_time() != silo_created:
+                    return False
+            except (psutil.Error, OSError):
+                return False
+            with self.auto_restart_lock:
+                return (
+                    self._get_restart_state(process_name).get("generation", 0)
+                    == silo_generation
+                )
+
+        health = (
+            self.get_process_health(process_name, pid, fresh=True)
+            if fresh
+            else self.get_process_health(process_name, pid)
+        )
+        if deadline is not None and time.monotonic() >= deadline:
+            return unconfirmed("Readiness check exceeded its budget.")
+        health_status = health["status"]
+        if key == "silo":
+            if not silo_is_current():
+                return unconfirmed(
+                    "Silo process or configuration changed during readiness checks."
+                )
             from utils.silo_lifecycle import mark_silo_healthy, read_silo_receipt
 
             try:
-                receipt = read_silo_receipt(config)
+                receipt = read_silo_receipt(silo_config)
                 if receipt.get("status") == "recovery_required":
                     return {
                         "state": "failed",
                         "reason": "Silo startup requires manual database/runtime recovery; review its retained receipt.",
                     }
-                if health_status in {"healthy", "degraded"} and health.get(
-                    "healthy", True
-                ):
-                    mark_silo_healthy(config)
+                if health_status in {"healthy", "degraded"}:
+                    if not silo_is_current():
+                        return unconfirmed(
+                            "Silo process or configuration changed during readiness checks."
+                        )
+                    mark_silo_healthy(silo_config)
+                    if not silo_is_current():
+                        return unconfirmed(
+                            "Silo process or configuration changed during readiness checks."
+                        )
                     with self.auto_restart_lock:
                         state = self._get_restart_state(process_name)
+                        if state.get("generation", 0) != silo_generation:
+                            return unconfirmed(
+                                "Silo process or configuration changed during readiness checks."
+                            )
                         state["ready_at"] = state.get("ready_at") or time.time()
                         state["readiness_state"] = "ready"
             except (OSError, ValueError):
@@ -969,10 +1019,7 @@ class ProcessHandler:
                 }
         return {
             "state": (
-                "ready"
-                if health_status in {"healthy", "degraded"}
-                and health.get("healthy", True)
-                else "starting"
+                "ready" if health_status in {"healthy", "degraded"} else "starting"
             ),
             "reason": health["reason"],
             "health_status": health_status,
@@ -998,7 +1045,7 @@ class ProcessHandler:
         stable_since = None
         last_pending = {}
         while not self.shutting_down:
-            status = self.get_startup_status()
+            status = self.get_startup_status(deadline=deadline)
             launch_failures = {
                 name: reason
                 for name, reason in status["failures"].items()
@@ -1009,27 +1056,14 @@ class ProcessHandler:
                 for name, details in status["services"].items()
                 if details.get("state") != "ready" and name not in launch_failures
             }
-            for name, details in status["services"].items():
-                health_details = details.get("health_details")
-                if (
-                    isinstance(health_details, dict)
-                    and health_details.get("pending") is True
-                ):
-                    last_pending[name] = details.get("reason") or (
-                        "Current application health probe is still running."
-                    )
-            current_readiness = status.get("current_readiness")
-            if (
-                isinstance(current_readiness, dict)
-                and current_readiness.get("state") == "unknown"
-                and not last_pending
-            ):
-                last_pending[STARTUP_READINESS_FAILURE_KEY] = (
-                    STARTUP_READINESS_UNVERIFIED_REASON
+            if status.get("scan_confirmed") is False and not last_pending:
+                last_pending["DUMB"] = (
+                    "Current startup readiness could not be verified before the readiness deadline."
                 )
             if not last_pending:
                 stable_since = stable_since or time.monotonic()
-                if time.monotonic() - stable_since >= max(
+                now = time.monotonic()
+                if now <= deadline and now - stable_since >= max(
                     0, float(stabilization_seconds)
                 ):
                     return launch_failures
@@ -1037,7 +1071,9 @@ class ProcessHandler:
                 stable_since = None
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return {**launch_failures, **last_pending}
+                return {**launch_failures, **last_pending} or {
+                    "DUMB": "Current startup readiness could not be verified before the readiness deadline."
+                }
             time.sleep(min(max(0.1, float(poll_interval_seconds)), remaining))
         return {"DUMB": "Shutdown requested before startup readiness completed."}
 
@@ -1113,13 +1149,11 @@ class ProcessHandler:
         self._global_stderr = value
 
     def _update_running_processes_file(self):
-        with self.process_registry_lock:
-            running_processes = {
-                process_info["name"]: pid
-                for pid, process_info in self.processes.items()
-            }
-            if self.external_processes:
-                running_processes.update(self.external_processes)
+        running_processes = {
+            process_info["name"]: pid for pid, process_info in self.processes.items()
+        }
+        if self.external_processes:
+            running_processes.update(self.external_processes)
         file_path = "/healthcheck/running_processes.json"
 
         try:
@@ -1130,14 +1164,12 @@ class ProcessHandler:
     def register_external_process(self, process_name, pid):
         if not process_name or not pid:
             return
-        with self.process_registry_lock:
-            self.external_processes[process_name] = pid
+        self.external_processes[process_name] = pid
         self._update_running_processes_file()
 
     def unregister_external_process(self, process_name):
-        with self.process_registry_lock:
-            removed = self.external_processes.pop(process_name, None) is not None
-        if removed:
+        if process_name in self.external_processes:
+            del self.external_processes[process_name]
             self._update_running_processes_file()
 
     def _reconcile_cli_battery_runtime(self, cli_config):
@@ -1146,8 +1178,7 @@ class ProcessHandler:
             return True, None
         topology = cli_battery_topology(cli_config)
         battery_name = battery.get("process_name") or "CLI Battery"
-        with self.process_registry_lock:
-            running = self._prefixed_name(battery_name) in self.process_names
+        running = self._prefixed_name(battery_name) in self.process_names
         if topology == "embedded":
             if running:
                 self.stop_process(battery_name)
@@ -1172,43 +1203,27 @@ class ProcessHandler:
         env=None,
         prepared_only=False,
     ):
-        """Admit and serialize a managed process start for its service."""
-        internal_name = self._prefixed_name(process_name)
-        transition_lock = self._restart_transition_lock_for(internal_name)
-        # Serialize starts with restart decisions from preflight through registry
-        # insertion. Restart workers re-enter this lock in the same thread.
-        with transition_lock:
+        """Admit a managed process start unless service cleanup owns lifecycle."""
+        with self._service_lifecycle_lock:
+            if self._service_reset_in_progress:
+                return (
+                    False,
+                    "A service removal is cleaning managed files; process starts are temporarily blocked.",
+                )
+            self._service_start_inflight += 1
+        try:
+            return self._start_process_with_admission(
+                process_name,
+                config_dir=config_dir,
+                command=command,
+                instance_name=instance_name,
+                suppress_logging=suppress_logging,
+                env=env,
+                prepared_only=prepared_only,
+            )
+        finally:
             with self._service_lifecycle_lock:
-                if self._service_reset_in_progress:
-                    return (
-                        False,
-                        "A service removal is cleaning managed files; process starts are temporarily blocked.",
-                    )
-                self._service_start_inflight += 1
-            with self._service_start_attempt_condition:
-                self._service_start_attempts[internal_name] = (
-                    self._service_start_attempts.get(internal_name, 0) + 1
-                )
-            try:
-                return self._start_process_with_admission(
-                    process_name,
-                    config_dir=config_dir,
-                    command=command,
-                    instance_name=instance_name,
-                    suppress_logging=suppress_logging,
-                    env=env,
-                    prepared_only=prepared_only,
-                )
-            finally:
-                with self._service_start_attempt_condition:
-                    remaining = self._service_start_attempts.get(internal_name, 0) - 1
-                    if remaining > 0:
-                        self._service_start_attempts[internal_name] = remaining
-                    else:
-                        self._service_start_attempts.pop(internal_name, None)
-                    self._service_start_attempt_condition.notify_all()
-                with self._service_lifecycle_lock:
-                    self._service_start_inflight -= 1
+                self._service_start_inflight -= 1
 
     @contextmanager
     def service_start_guard(self, process_name):
@@ -1243,14 +1258,13 @@ class ProcessHandler:
             user_id = None
             if require_siblings_stopped:
                 try:
-                    with self.process_registry_lock:
-                        process_details = {
-                            details.get("internal_name"): details.get("name")
-                            for details in self.processes.values()
-                            if isinstance(details, dict)
-                        }
-                        process_snapshot = list(self.process_names.items())
-                        external_snapshot = list(self.external_processes.items())
+                    process_details = {
+                        details.get("internal_name"): details.get("name")
+                        for details in list(self.processes.values())
+                        if isinstance(details, dict)
+                    }
+                    process_snapshot = list(self.process_names.items())
+                    external_snapshot = list(self.external_processes.items())
                 except RuntimeError as error:
                     raise ServiceLifecycleBusy(
                         "DUMB's process roster changed during service removal; retry after it settles."
@@ -1400,6 +1414,10 @@ class ProcessHandler:
         key = None
         config_for_wait = None
         native_child = None
+        compatibility_proxy = None
+        subprocess_logger = None
+        registered = False
+        retained_rclone = None
 
         if prepared_only or process_name in skip_setup:
             self.logger.info(
@@ -1442,9 +1460,7 @@ class ProcessHandler:
                         return False, f"Failed to set up {process_name}: {error}"
 
         try:
-            with self.process_registry_lock:
-                already_running = internal_name in self.process_names
-            if already_running:
+            if internal_name in self.process_names:
                 self.logger.info(f"{process_name} is already running. Skipping...")
                 return True, None
 
@@ -1467,7 +1483,8 @@ class ProcessHandler:
                 else:
                     command = config.get("command", command)
                     config_dir = config.get("config_dir", config_dir)
-                self.logger.debug(f"Command for {process_name}: {command}")
+                if not (prepared_only and key == "rclone"):
+                    self.logger.debug(f"Command for {process_name}: {command}")
                 suppress_logging = config.get("suppress_logging", suppress_logging)
                 env = {**(config.get("env", {}) or {}), **(env or {})}
 
@@ -1499,6 +1516,24 @@ class ProcessHandler:
                     False,
                     "Associated rclone is inactive while InfiniDysk uses native FUSE",
                 )
+
+            if prepared_only and key == "rclone":
+                from utils.infinidysk_v2_rclone import (
+                    REFUSED,
+                    prepared_rclone_launch,
+                    prepared_webdav_environment,
+                    verify_prepared_rclone,
+                )
+
+                original = config_for_wait
+                try:
+                    command, config_for_wait = prepared_rclone_launch(
+                        CONFIG_MANAGER, instance_name, config_for_wait, command
+                    )
+                    if config_for_wait is not original:
+                        retained_rclone = copy.deepcopy(original)
+                except (OSError, TypeError, ValueError, KeyError):
+                    return False, REFUSED
 
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
                 success, error = infinidysk_v2_runtime.prepare_v2_launch(
@@ -1851,6 +1886,19 @@ class ProcessHandler:
             process_env = os.environ.copy()
             if env is not None:
                 process_env.update(env)
+            if retained_rclone is not None:
+                try:
+                    verify_prepared_rclone(
+                        CONFIG_MANAGER,
+                        instance_name,
+                        retained_rclone,
+                        command,
+                        config_for_wait,
+                        process_env,
+                    )
+                    process_env.update(prepared_webdav_environment(CONFIG_MANAGER))
+                except (OSError, TypeError, ValueError, KeyError):
+                    return False, REFUSED
             if key == "silo":
                 # The native target is the prepared DUMB configuration. Inherited
                 # container settings must not select a different database/key.
@@ -1998,19 +2046,9 @@ class ProcessHandler:
                     and key == "rclone"
                     and isinstance(command, list)
                 ):
-                    filtered_command = []
-                    skip_next = False
-                    for part in command:
-                        if skip_next:
-                            skip_next = False
-                            continue
-                        if part == "--log-file":
-                            skip_next = True
-                            continue
-                        if part.startswith("--log-file="):
-                            continue
-                        filtered_command.append(part)
-                    command = filtered_command
+                    from utils.rclone_command import without_log_file
+
+                    command = without_log_file(command)
             if not enable_subprocess_logging:
                 stdout_target = subprocess.DEVNULL
                 stderr_target = subprocess.DEVNULL
@@ -2028,6 +2066,22 @@ class ProcessHandler:
             if key == "cleanuparr":
                 # Native ASP.NET content is immutable; mutable state uses its env path.
                 popen_options["cwd"] = config_for_wait.get("runtime_dir")
+            # Reconcile only known, dedicated settings directories, not arbitrary
+            # bind paths or everything owned by a service. Never run from scans.
+            if (
+                not prepared_only
+                and key
+                and isinstance(config_for_wait, dict)
+                and config_for_wait.get("config_dir") == config_dir
+            ):
+                from utils.settings_inheritance import protect_settings_directory
+
+                protect_settings_directory(
+                    key,
+                    config_for_wait,
+                    getattr(CONFIG_MANAGER, "config", None),
+                    self.logger,
+                )
             if clyde_supervised:
                 from utils.clyde_pipes import clyde_popen
 
@@ -2066,7 +2120,10 @@ class ProcessHandler:
             if key == "infinidysk" and infinidysk_v2_runtime.is_v2(config_for_wait):
                 from utils.infinidysk_v2_proxy import start_compatibility_proxy
 
-                previous = self._native_compatibility_proxies.pop(internal_name, None)
+                with self._process_registry_lock:
+                    previous = self._native_compatibility_proxies.pop(
+                        internal_name, None
+                    )
                 if previous is not None:
                     previous.close()
                 try:
@@ -2082,8 +2139,7 @@ class ProcessHandler:
                         False,
                         "Could not bind the retained InfiniDysk backend compatibility listener",
                     )
-                if proxy is not None:
-                    self._native_compatibility_proxies[internal_name] = proxy
+                compatibility_proxy = proxy
 
             # Do not start competing pipe readers until the immediate-exit
             # check has had a chance to capture short-lived helper failures.
@@ -2103,8 +2159,6 @@ class ProcessHandler:
                 subprocess_logger.start_monitoring_stderr(
                     process, instance_name, process_name
                 )
-                with self.process_registry_lock:
-                    self.subprocess_loggers[process] = subprocess_logger
 
             self.logger.info(f"{process_name} process started with PID: {process.pid}")
 
@@ -2118,7 +2172,13 @@ class ProcessHandler:
                     "it is a known issue with Plex and can be ignored."
                 )
 
-            with self.process_registry_lock:
+            with self._process_registry_lock:
+                if compatibility_proxy is not None:
+                    self._native_compatibility_proxies[internal_name] = (
+                        compatibility_proxy
+                    )
+                if subprocess_logger is not None:
+                    self.subprocess_loggers[internal_name] = subprocess_logger
                 self.processes[process.pid] = {
                     "name": process_name,
                     "internal_name": internal_name,
@@ -2132,6 +2192,12 @@ class ProcessHandler:
                     "managed_service": bool(key),
                 }
                 self.process_names[internal_name] = process
+                registered = True
+            if key:
+                with self.auto_restart_lock:
+                    self._get_restart_state(internal_name)[
+                        "started_monotonic"
+                    ] = time.monotonic()
 
             if process:
                 self._update_running_processes_file()
@@ -2150,15 +2216,24 @@ class ProcessHandler:
 
         except Exception as e:
             if native_child is not None:
-                proxy = self._native_compatibility_proxies.pop(internal_name, None)
-                if proxy is not None:
-                    proxy.close()
-                with self.process_registry_lock:
+                with self._process_registry_lock:
                     if self.process_names.get(internal_name) is native_child:
                         self.process_names.pop(internal_name, None)
-                    tracked = self.processes.get(native_child.pid)
-                    if tracked and tracked.get("process_obj") is native_child:
+                        proxy = self._native_compatibility_proxies.pop(
+                            internal_name, None
+                        )
+                        native_logger = self.subprocess_loggers.pop(internal_name, None)
+                    else:
+                        proxy = compatibility_proxy if not registered else None
+                        native_logger = subprocess_logger if not registered else None
+                    info = self.processes.get(native_child.pid)
+                    if info is not None and info.get("process_obj") is native_child:
                         self.processes.pop(native_child.pid, None)
+                if proxy is not None:
+                    proxy.close()
+                if native_logger is not None:
+                    native_logger.stop_logging_stdout(timeout=0)
+                    native_logger.stop_monitoring_stderr(timeout=0)
                 try:
                     if native_child.poll() is None:
                         self._signal_process_group(native_child, signal.SIGTERM)
@@ -2249,238 +2324,155 @@ class ProcessHandler:
 
         return True, None
 
-    def _request_reap(self, signum, frame):
-        """Wake the reaper without acquiring locks from the SIGCHLD handler."""
-        # SimpleQueue.put() is reentrant in CPython, so a signal interrupting a
-        # thread that is already using the queue cannot deadlock the handler.
-        self._reaper_requests.put(None)
-
-    def _start_reaper_worker(self):
-        if self._reaper_thread is not None and self._reaper_thread.is_alive():
+    def _start_child_reaper(self):
+        if self._child_reaper_thread is not None:
             return
-        self._reaper_thread = threading.Thread(
-            target=self._reaper_worker,
-            name="dumb-child-reaper",
-            daemon=True,
-        )
-        self._reaper_thread.start()
 
-    def _reaper_worker(self):
-        while True:
-            request = self._reaper_requests.get()
-            if request is self._reaper_shutdown_token:
-                return
-
-            # One wakeup scans all tracked children. Coalesce queued wakeups so
-            # a burst of exits does not cause repeated full registry scans.
-            should_stop = False
-            while True:
+        def run():
+            while self._child_reap_requests.get():
+                # Coalesce bursts while still bounding work per sweep. SIGCHLD
+                # may arrive for a short-lived helper owned by another caller.
+                stop_after_sweep = False
+                for _ in range(256):
+                    try:
+                        if not self._child_reap_requests.get_nowait():
+                            stop_after_sweep = True
+                            break
+                    except Empty:
+                        break
                 try:
-                    request = self._reaper_requests.get_nowait()
-                except queue.Empty:
-                    break
-                if request is self._reaper_shutdown_token:
-                    should_stop = True
+                    self._reap_tracked_children()
+                except Exception as error:
+                    self.logger.error(
+                        "Tracked child reaping failed (%s)", type(error).__name__
+                    )
+                if stop_after_sweep:
+                    return
 
-            try:
-                self.reap_zombies(None, None)
-            except Exception as error:
-                self.logger.error(
-                    "Child reaper worker failed: %s",
-                    redact_sensitive_log_data(str(error)),
-                )
-            if should_stop:
-                return
+        self._child_reaper_thread = threading.Thread(
+            target=run, daemon=True, name="tracked-child-reaper"
+        )
+        self._child_reaper_thread.start()
+
+    def _stop_child_reaper(self):
+        worker = self._child_reaper_thread
+        if worker is not None:
+            self._child_reap_requests.put(False)
+            if worker is not threading.current_thread():
+                worker.join(timeout=1)
 
     def reap_zombies(self, signum, frame):
+        if signum == signal.SIGCHLD:
+            # CPython SimpleQueue.put is reentrant and never blocks on a
+            # capacity limit. No process registry, logger or lifecycle work
+            # runs in the Python signal handler.
+            self._child_reap_requests.put(True)
+            return
+        self._reap_tracked_children()
+
+    def _reap_tracked_children(self):
         # Only reap children launched and tracked by ProcessHandler.  Other
         # helpers (for example pg_isready during startup stabilization) are
         # owned by subprocess.run()/Popen() callers elsewhere in DUMB.  A
         # process-wide waitpid(-1) steals those children from their owners,
         # produces misleading "Unknown" reaper logs, and can turn a completed
         # readiness probe into ChildProcessError for the waiting caller.
-        with self.process_registry_lock:
-            tracked_entries = list(self.processes.items())
-        for tracked_pid, tracked_info in tracked_entries:
+        with self._process_registry_lock:
+            tracked = list(self.processes.items())
+        for tracked_pid, identity in tracked:
             try:
-                with self.process_registry_lock:
-                    if self.processes.get(tracked_pid) is not tracked_info:
+                with self._process_registry_lock:
+                    if self.processes.get(tracked_pid) is not identity:
                         continue
-                    pid, _ = os.waitpid(tracked_pid, os.WNOHANG)
+                    pid, wait_status = os.waitpid(tracked_pid, os.WNOHANG)
                     if pid == 0:
                         continue
-                    if self.processes.get(tracked_pid) is not tracked_info:
-                        continue
-                    process_info = self.processes.pop(tracked_pid, None)
-                    if process_info is not tracked_info:
-                        continue
-                    process_name = process_info.get("name")
-                    internal_name = process_info.get("internal_name", process_name)
-                    process_obj = process_info.get("process_obj")
-                    managed_service = bool(process_info.get("managed_service"))
-                    subprocess_logger = self.subprocess_loggers.pop(process_obj, None)
-                    proxy = self._native_compatibility_proxies.pop(internal_name, None)
-                    if self.process_names.get(internal_name) is process_obj:
-                        del self.process_names[internal_name]
-                if subprocess_logger is not None:
-                    # SIGCHLD handlers must never block on readers whose pipes
-                    # may still be held open by descendants of the launcher.
-                    subprocess_logger.stop_logging_stdout(timeout=0)
-                    subprocess_logger.stop_monitoring_stderr(timeout=0)
-                if proxy is not None:
-                    proxy.close()
-                intentional_stop = pid in self._intentional_stop_pids
-                self._intentional_stop_pids.discard(pid)
-                exit_code = None
-                if process_obj:
-                    exit_code = process_obj.returncode
-                self.logger.debug(
-                    f"Reaped zombie process with PID: {pid}, "
-                    f"Description: {process_info.get('description', 'Unknown')}"
-                )
-                if (
-                    process_name
-                    and managed_service
-                    and not intentional_stop
-                    and not self.shutting_down
-                ):
-                    reason = (
-                        f"Exited with code {exit_code}"
-                        if exit_code is not None
-                        else "Exited"
-                    )
-                    notify_event(
-                        "service.stopped.unexpectedly",
-                        "critical",
-                        f"{process_name} stopped unexpectedly",
-                        reason,
-                        service_name=process_name,
-                        metadata={"exit_code": exit_code},
-                    )
-                    if self.media_protection_manager is not None:
-                        self.media_protection_manager.handle_unexpected_exit(
-                            process_name, reason
-                        )
-                    self._schedule_restart_from_reaper(
-                        process_name, reason, process_obj
-                    )
+                    process_obj = identity.get("process_obj")
+                    if (
+                        self.processes.get(tracked_pid) is identity
+                        and process_obj is not None
+                        and process_obj.returncode is None
+                    ):
+                        process_obj.returncode = os.waitstatus_to_exitcode(wait_status)
+                self._retire_child(pid, expected_info=identity)
             except ChildProcessError:
+                # Another Popen owner may already have observed this exit.
                 continue
 
-    def _schedule_restart_from_reaper(self, process_name, reason, process_obj):
-        """Keep restart policy locks out of the synchronous SIGCHLD handler."""
-
-        def schedule():
-            try:
-                self._maybe_schedule_restart(
-                    process_name, reason, expected_process=process_obj
-                )
-            except Exception as error:
-                self.logger.error(
-                    "Could not schedule auto-restart for %s: %s",
-                    process_name,
-                    redact_sensitive_log_data(str(error)),
-                )
-
-        try:
-            threading.Thread(target=schedule, daemon=True).start()
-        except RuntimeError as error:
-            self.logger.error(
-                "Could not start auto-restart scheduler for %s; running the decision inline: %s",
-                process_name,
-                redact_sensitive_log_data(str(error)),
-            )
-            # This runs on the reaper worker, not inside the SIGCHLD handler.
-            # Preserve the restart request under thread exhaustion; the rare
-            # fallback may delay further reaping, but cannot silently lose it.
-            schedule()
-
-    def _schedule_restart_from_monitor(
-        self, process_name, reason, expected_process=_UNSET_PROCESS
-    ):
-        """Keep a slow service transition from blocking checks for other services."""
-        internal_name = self._prefixed_name(process_name)
-        if expected_process is not _UNSET_PROCESS:
-            with self.process_registry_lock:
-                if self.process_names.get(internal_name) is not expected_process:
-                    return
-            with self.auto_restart_lock:
-                expected_health_generation = self._get_restart_state(process_name).get(
-                    "healthcheck_generation", 0
-                )
-        else:
-            expected_health_generation = None
-
-        request = (
-            process_name,
-            reason,
-            expected_process,
-            expected_health_generation,
-        )
-        with self._restart_schedule_lock:
-            entry = self._restart_schedule_inflight.get(internal_name)
-            if entry is not None:
-                entry["request"] = request
-                entry["version"] += 1
+    def _retire_child(self, pid, *, expected_info=None):
+        with self._process_registry_lock:
+            if (
+                expected_info is not None
+                and self.processes.get(pid) is not expected_info
+            ):
                 return
-            entry = {"request": request, "version": 0}
-            self._restart_schedule_inflight[internal_name] = entry
-
-        def schedule():
-            try:
-                while True:
-                    with self._restart_schedule_lock:
-                        if (
-                            self._restart_schedule_inflight.get(internal_name)
-                            is not entry
-                        ):
-                            return
-                        current_request = entry["request"]
-                        version = entry["version"]
-                    name, current_reason, process, generation = current_request
-                    try:
-                        self._maybe_schedule_restart(
-                            name,
-                            current_reason,
-                            expected_process=process,
-                            expected_health_generation=generation,
-                        )
-                    except Exception as error:
-                        self.logger.error(
-                            "Could not schedule health-based restart for %s (%s).",
-                            name,
-                            type(error).__name__,
-                        )
-                    with self._restart_schedule_lock:
-                        if (
-                            self._restart_schedule_inflight.get(internal_name)
-                            is not entry
-                        ):
-                            return
-                        if entry["version"] == version:
-                            self._restart_schedule_inflight.pop(internal_name, None)
-                            return
-            finally:
-                with self._restart_schedule_lock:
-                    if self._restart_schedule_inflight.get(internal_name) is entry:
-                        self._restart_schedule_inflight.pop(internal_name, None)
-
-        try:
-            threading.Thread(
-                target=schedule,
-                daemon=True,
-                name=f"health-restart-decision-{process_name}",
-            ).start()
-        except RuntimeError as error:
-            self.logger.error(
-                "Could not start health-based restart scheduler for %s; running the decision inline: %s",
-                process_name,
-                redact_sensitive_log_data(str(error)),
+            process_info = self.processes.pop(pid, None)
+            if process_info is None:
+                return
+            process_name = process_info.get("name")
+            internal_name = process_info.get("internal_name", process_name)
+            process_obj = process_info.get("process_obj")
+            managed_service = bool(process_info.get("managed_service"))
+            if self.process_names.get(internal_name) is not process_obj:
+                self._intentional_stop_pids.discard(pid)
+                return
+            proxy = self._native_compatibility_proxies.pop(internal_name, None)
+            subprocess_logger = self.subprocess_loggers.pop(internal_name, None)
+            intentional_stop = pid in self._intentional_stop_pids
+            self._intentional_stop_pids.discard(pid)
+            exit_code = process_obj.returncode if process_obj else None
+            self.process_names.pop(internal_name, None)
+        if proxy is not None:
+            proxy.close()
+        if subprocess_logger is not None:
+            subprocess_logger.stop_logging_stdout(timeout=0)
+            subprocess_logger.stop_monitoring_stderr(timeout=0)
+        self.logger.debug(
+            f"Reaped zombie process with PID: {pid}, "
+            f"Description: {process_info.get('description', 'Unknown')}"
+        )
+        if (
+            process_name
+            and managed_service
+            and not intentional_stop
+            and not self.shutting_down
+            and self.process_names.get(internal_name) is None
+        ):
+            reason = (
+                f"Exited with code {exit_code}" if exit_code is not None else "Exited"
             )
-            # The health monitor blocks only when thread creation has already
-            # failed. Running inline preserves the coalesced request instead of
-            # discarding the service's restart decision.
-            schedule()
+            notify_event(
+                "service.stopped.unexpectedly",
+                "critical",
+                f"{process_name} stopped unexpectedly",
+                reason,
+                service_name=process_name,
+                metadata={"exit_code": exit_code},
+            )
+            if self.media_protection_manager is not None:
+                self.media_protection_manager.handle_unexpected_exit(
+                    process_name, reason
+                )
+            self._maybe_schedule_restart(process_name, reason)
+
+    def _detach_stopped_process(self, internal_name, process):
+        # A signal-driven shutdown can wait for stop workers while the
+        # interrupted thread owns the registry lock. Do not block those
+        # workers on it. Ordinary waits/stops serialize with registration.
+        guard = nullcontext() if self.shutting_down else self._process_registry_lock
+        with guard:
+            info = self.processes.get(process.pid)
+            if info is not None and info.get("process_obj") is process:
+                self.processes.pop(process.pid, None)
+            current = self.process_names.get(internal_name)
+            if current is not None and current is not process:
+                return False, None, None
+            if current is None:
+                return True, None, None
+            logger = self.subprocess_loggers.pop(internal_name, None)
+            proxy = self._native_compatibility_proxies.pop(internal_name, None)
+            self.process_names.pop(internal_name, None)
+            return True, logger, proxy
 
     def wait(self, process_name):
         if self.shutting_down:
@@ -2488,8 +2480,7 @@ class ProcessHandler:
             return
 
         internal_name = self._prefixed_name(process_name)
-        with self.process_registry_lock:
-            process = self.process_names.get(internal_name)
+        process = self.process_names.get(internal_name)
 
         if not process:
             self.logger.warning(
@@ -2507,18 +2498,12 @@ class ProcessHandler:
         except Exception as e:
             self.logger.error(f"Error while waiting for process {process_name}: {e}")
         finally:
-            with self.process_registry_lock:
-                subprocess_logger = self.subprocess_loggers.pop(process, None)
-                process_info = self.processes.get(process.pid)
-                if process_info and process_info.get("process_obj") is process:
-                    del self.processes[process.pid]
-                if self.process_names.get(internal_name) is process:
-                    del self.process_names[internal_name]
-
-            if subprocess_logger is not None:
-                subprocess_logger.stop_logging_stdout()
-                subprocess_logger.stop_monitoring_stderr()
-
+            _, logger, proxy = self._detach_stopped_process(internal_name, process)
+            if logger is not None:
+                logger.stop_logging_stdout()
+                logger.stop_monitoring_stderr()
+            if proxy is not None:
+                proxy.close()
             self._update_running_processes_file()
 
     @staticmethod
@@ -2568,7 +2553,6 @@ class ProcessHandler:
         *,
         readiness_intent=False,
         expected_process=None,
-        verify_expected_process=False,
     ):
         from utils.installation_backup import installation_backup_blocker
 
@@ -2609,54 +2593,14 @@ class ProcessHandler:
                     False,
                     "An InfiniDysk native migration owns the service lifecycle",
                 )
-        with self.process_registry_lock:
-            internal_name = (
-                process_name
-                if process_name in self.process_names
-                else self._prefixed_name(process_name)
-            )
-            process = self.process_names.get(internal_name)
-            original_process = process
-            original_logger = (
-                self.subprocess_loggers.get(original_process)
-                if original_process is not None
-                else None
-            )
-        if verify_expected_process:
-            if process is None:
-                return True
-            if process is not expected_process:
-                return False, "The managed service process changed before shutdown."
-
-        def cleanup_original_logger_if_orphaned():
-            if original_process is None or original_logger is None:
-                return
-            if original_process.poll() is None:
-                return
-            logger_to_stop = None
-            with self.process_registry_lock:
-                if self.process_names.get(internal_name) is original_process:
-                    return
-                if self.subprocess_loggers.get(original_process) is original_logger:
-                    self.subprocess_loggers.pop(original_process, None)
-                    logger_to_stop = original_logger
-            if logger_to_stop is not None:
-                logger_to_stop.stop_logging_stdout(timeout=0)
-                logger_to_stop.stop_monitoring_stderr(timeout=0)
-                self.logger.debug(
-                    "Stopped logging for orphaned %s process PID %s",
-                    process_name,
-                    original_process.pid,
-                )
-
         from utils.infinidysk_v2_fuse_tuning import cancel_fuse_tuning
 
-        cancelled = (
-            cancel_fuse_tuning(self, process_name, expected_process=process)
-            if verify_expected_process
-            else cancel_fuse_tuning(self, process_name)
-        )
-        if not cancelled:
+        if (
+            expected_process is not None
+            and self.process_names.get(process_name) is not expected_process
+        ):
+            return _SUPERSEDED_STOP
+        if not cancel_fuse_tuning(self, process_name):
             self.logger.error(
                 "Native stop refused because its FUSE tuning helper could not be reaped."
             )
@@ -2666,41 +2610,33 @@ class ProcessHandler:
             )
         intentional_pid = None
         readiness_stop = None
-        subprocess_logger = None
         try:
             process_description = process_name
             self.logger.info(f"Initiating shutdown for {process_description}")
-            if not verify_expected_process:
-                with self.process_registry_lock:
-                    internal_name = (
-                        process_name
-                        if process_name in self.process_names
-                        else self._prefixed_name(process_name)
-                    )
-                    process = self.process_names.get(internal_name)
-            else:
-                with self.process_registry_lock:
-                    current_process = self.process_names.get(internal_name)
-                if current_process is None:
-                    cleanup_original_logger_if_orphaned()
-                    return True
-                if current_process is not process:
-                    cleanup_original_logger_if_orphaned()
-                    return False, "The managed service process changed before shutdown."
+
+            internal_name = (
+                process_name
+                if process_name in self.process_names
+                else self._prefixed_name(process_name)
+            )
+            process = self.process_names.get(internal_name)
+            if expected_process is not None and process is not expected_process:
+                return _SUPERSEDED_STOP
+            if disable_restart:
+                self._set_restart_disabled(internal_name, True)
             if process:
-                if process is not original_process:
-                    cleanup_original_logger_if_orphaned()
-                with self.process_registry_lock:
-                    subprocess_logger = self.subprocess_loggers.get(process)
-                intentional_pid = process.pid
-                self._intentional_stop_pids.add(intentional_pid)
+                if expected_process is None:
+                    intentional_pid = process.pid
+                    self._intentional_stop_pids.add(intentional_pid)
                 policy_name = process_name
-                if internal_name != process_name:
-                    with self.process_registry_lock:
-                        for info in self.processes.values():
-                            if info.get("internal_name") == internal_name:
-                                policy_name = info.get("name", process_name)
-                                break
+                if (
+                    internal_name in self.process_names
+                    and internal_name != process_name
+                ):
+                    for info in self.processes.values():
+                        if info.get("internal_name") == internal_name:
+                            policy_name = info.get("name", process_name)
+                            break
                 policy = self._get_shutdown_policy(policy_name)
                 readiness_generation = (
                     self._readiness_stop_generation(policy_name)
@@ -2716,20 +2652,19 @@ class ProcessHandler:
                 wait_timeout = policy.get("wait_timeout", 10)
                 shutdown_signal = policy.get("signal", signal.SIGTERM)
                 self.logger.debug(f"Process {process_name} found: {process}")
-                if disable_restart:
-                    self._set_restart_disabled(internal_name, True)
-                if verify_expected_process:
-                    with self.process_registry_lock:
-                        if self.process_names.get(internal_name) is not process:
-                            return (
-                                False,
-                                "The managed service process changed before shutdown.",
-                            )
-                        process_group = self._signal_process_group(
-                            process, shutdown_signal
-                        )
-                else:
-                    process_group = self._signal_process_group(process, shutdown_signal)
+                if expected_process is not None:
+                    # Until the final guard admits an automatic signal, an exit
+                    # is spontaneous. The reaper must be free to queue it on
+                    # the pending worker even during shutdown policy lookup.
+                    if (
+                        self._is_restart_disabled(internal_name)
+                        or self._blocked_in_io(process)
+                        or self.process_names.get(internal_name) is not process
+                    ):
+                        return _SUPERSEDED_STOP
+                    intentional_pid = process.pid
+                    self._intentional_stop_pids.add(intentional_pid)
+                process_group = self._signal_process_group(process, shutdown_signal)
                 attempt = 0
                 terminated = False
                 while attempt < max_attempts:
@@ -2779,24 +2714,9 @@ class ProcessHandler:
                     self.logger.warning(
                         f"{process_description} process did not terminate, forcing shutdown."
                     )
-                    if verify_expected_process:
-                        with self.process_registry_lock:
-                            registered_process = self.process_names.get(internal_name)
-                            if (
-                                registered_process is not None
-                                and registered_process is not process
-                            ):
-                                return (
-                                    False,
-                                    "The managed service process changed before forced shutdown.",
-                                )
-                            self._signal_process_group(
-                                process, signal.SIGKILL, process_group=process_group
-                            )
-                    else:
-                        self._signal_process_group(
-                            process, signal.SIGKILL, process_group=process_group
-                        )
+                    self._signal_process_group(
+                        process, signal.SIGKILL, process_group=process_group
+                    )
                     if process.poll() is None:
                         process.wait(timeout=5)
                     group_deadline = time.monotonic() + 5
@@ -2818,41 +2738,17 @@ class ProcessHandler:
                         self.logger.info(
                             f"{process_description} process forcefully terminated."
                         )
-                logger_to_stop = None
-                with self.process_registry_lock:
-                    if (
-                        subprocess_logger is not None
-                        and self.subprocess_loggers.get(process) is subprocess_logger
-                    ):
-                        self.subprocess_loggers.pop(process, None)
-                        logger_to_stop = subprocess_logger
-                    owns_registry_entry = (
-                        self.process_names.get(internal_name) is process
-                    )
-                if logger_to_stop is not None:
-                    logger_to_stop.stop_logging_stdout()
-                    logger_to_stop.stop_monitoring_stderr()
+                detached, logger, proxy = self._detach_stopped_process(
+                    internal_name, process
+                )
+                if not detached:
+                    return False, "Service instance changed during shutdown."
+                if logger is not None:
+                    logger.stop_logging_stdout()
+                    logger.stop_monitoring_stderr()
                     self.logger.debug(f"Stopped logging for {process_description}")
-                with self.process_registry_lock:
-                    owns_registry_entry = (
-                        self.process_names.get(internal_name) is process
-                    )
-                    if owns_registry_entry:
-                        proxy = self._native_compatibility_proxies.pop(
-                            internal_name, None
-                        )
-                        if proxy is not None:
-                            proxy.close()
-                        self.process_names.pop(internal_name, None)
-                    process_info = self.processes.get(process.pid)
-                    if process_info and process_info.get("process_obj") is process:
-                        self.processes.pop(process.pid, None)
-                    else:
-                        process_info = None
-                if process_info:
-                    self.logger.debug(
-                        f"Removed {process_description} with PID {process.pid} from tracking."
-                    )
+                if proxy is not None:
+                    proxy.close()
                 self.logger.info(f"{process_description} shutdown completed.")
                 self._update_running_processes_file()
                 if disable_restart and readiness_intent is True:
@@ -2864,7 +2760,6 @@ class ProcessHandler:
                         readiness_generation,
                     )
             else:
-                cleanup_original_logger_if_orphaned()
                 self.logger.warning(
                     f"{process_description} was not found or has already been stopped."
                 )
@@ -2951,9 +2846,7 @@ class ProcessHandler:
 
     def _get_internal_names_for(self, process_name):
         internal = []
-        with self.process_registry_lock:
-            process_snapshot = list(self.processes.values())
-        for info in process_snapshot:
+        for info in self.processes.values():
             if info.get("name") == process_name:
                 internal.append(info.get("internal_name", process_name))
         return internal
@@ -3234,6 +3127,7 @@ class ProcessHandler:
                     except Exception as e:
                         stop_failures.append((name, "shutdown failed"))
                         self.logger.error("Error stopping %s: %s", name, e)
+        self._stop_child_reaper()
         self._update_running_processes_file()
         self.shutdown_threads()
         time.sleep(5)
@@ -3275,24 +3169,150 @@ class ProcessHandler:
                             f"Failed to unmount rclone mount for instance {instance_name}: {rclone_mount_path}: {umount.stderr.strip()}"
                         )
 
+    def _monitor_service(self, name, process, policy, in_grace):
+        with self.auto_restart_lock:
+            state = self._get_restart_state(name)
+            if state["pending"]:
+                return False
+            generation = state.get("generation", 0)
+            rechecking = bool(state.get("defer_until"))
+        health = (
+            self.get_process_health(name, process.pid, fresh=True)
+            if rechecking
+            else self.get_process_health(name, process.pid)
+        )
+        if self.process_names.get(name) is not process or self._is_restart_disabled(
+            name
+        ):
+            return False
+        return self._evaluate_observation(
+            name, process, policy, health, in_grace=in_grace, generation=generation
+        )
+
+    @staticmethod
+    def _blocked_in_io(process):
+        try:
+            return psutil.Process(process.pid).status() == psutil.STATUS_DISK_SLEEP
+        except (psutil.Error, OSError):
+            return False
+
+    def _evaluate_observation(
+        self,
+        name,
+        process,
+        policy,
+        health,
+        *,
+        in_grace=False,
+        final=False,
+        generation=None,
+    ):
+        """True only when this exact observation warrants a restart."""
+        details = health.get("details") or {}
+        if (
+            details.get("pending")
+            or details.get("probe") == "application"
+            and details.get("error_type")
+        ):
+            return False
+        if health["status"] in {"healthy", "degraded"}:
+            self._record_healthcheck_result(
+                name,
+                True,
+                health["reason"],
+                policy,
+                expected=process,
+                generation=generation,
+            )
+            return False
+        if health["status"] == "starting":
+            key, _ = CONFIG_MANAGER.find_key_for_process(name)
+            if key in {"silo", "infinidysk"} or str(
+                details.get("reported_status", "")
+            ).casefold() in {"migration", "migrating"}:
+                # These services can report a long-running data migration.
+                return self._record_healthcheck_result(
+                    name,
+                    None,
+                    health["reason"],
+                    policy,
+                    expected=process,
+                    generation=generation,
+                )
+        blocked = self._blocked_in_io(process)
+        with self._process_registry_lock, self.auto_restart_lock:
+            if not self._health_observation_current(name, process, generation):
+                return False
+            state = self._get_restart_state(name)
+            incident = state.get("pressure_incident")
+            decision = recovery_decision(
+                state, policy, health, blocked=blocked, in_grace=in_grace
+            )
+            state["recovery"] = decision
+            if decision:
+                status = decision["state"]
+                if status in {"deferred", "blocked"} and incident != "blocked":
+                    state["pressure_incident"] = status
+                if not final and status in {"blocked", "deferred"}:
+                    # Keep the configured failure threshold even if the
+                    # pressure budget is shorter than a normal retry interval.
+                    state["unhealthy_count"] = min(
+                        state["unhealthy_count"] + 1,
+                        max(0, policy.get("unhealthy_threshold", 3) - 1),
+                    )
+                state["readiness_state"] = (
+                    "starting" if status == "starting" else "degraded"
+                )
+            else:
+                status = None
+        if (status == "blocked" and incident != "blocked") or (
+            status == "deferred" and not incident
+        ):
+            notify_event(
+                "service.auto_restart.suppressed",
+                "warning" if status == "deferred" else "critical",
+                f"Automatic recovery {status} for {name}",
+                decision["reason"],
+                service_name=name,
+            )
+        if status in {"blocked", "deferred", "starting"}:
+            return False
+        if final:
+            return True
+        return self._record_healthcheck_result(
+            name,
+            False,
+            health["reason"],
+            policy,
+            expected=process,
+            generation=generation,
+        )
+
     def start_auto_restart_monitor(self):
         if self.auto_restart_thread and self.auto_restart_thread.is_alive():
             return
 
         def monitor():
             monitor_started_at = None
+            sampling = False
             while not self.shutting_down:
                 if not self.wait_for_startup_complete(timeout=5):
                     continue
                 monitor_started_at = monitor_started_at or time.time()
                 cfg = self._get_auto_restart_config()
+                if not sampling and cfg.get("pressure"):
+                    threading.Thread(
+                        target=watch_pressure,
+                        args=(self,),
+                        name="resource-pressure",
+                        daemon=True,
+                    ).start()
+                    sampling = True
                 if not cfg.get("enabled", False):
                     time.sleep(5)
                     continue
                 default_grace_period = cfg.get("grace_period_seconds", 30)
-                with self.process_registry_lock:
-                    process_snapshot = list(self.process_names.items())
-                for process_name, process in process_snapshot:
+                for process_name, process in list(self.process_names.items()):
                     if self.shutting_down:
                         break
                     healthcheck_started = False
@@ -3300,37 +3320,44 @@ class ProcessHandler:
                         policy = self._get_service_restart_policy(process_name)
                         if not policy:
                             continue
+                        if self._is_restart_disabled(process_name) or not process:
+                            continue
+                        if process.poll() is not None:
+                            with self._process_registry_lock:
+                                info = self.processes.get(process.pid)
+                                current = (
+                                    self.process_names.get(process_name) is process
+                                    and info is not None
+                                    and info.get("process_obj") is process
+                                )
+                            if current:
+                                self._retire_child(process.pid, expected_info=info)
+                            continue
                         if not policy.get("restart_on_unhealthy", True):
-                            continue
-                        if self._is_restart_disabled(process_name):
-                            continue
-                        if not process or process.poll() is not None:
                             continue
                         grace_period = policy.get(
                             "grace_period_seconds", default_grace_period
                         )
-                        if not self._is_ready_for_healthcheck(
+                        ready = self._is_ready_for_healthcheck(
                             process_name, grace_period, monitor_started_at
+                        )
+                        if self.shutting_down or not self._is_healthcheck_due(
+                            process_name, policy
                         ):
                             continue
-                        if not self._is_healthcheck_due(process_name, policy):
-                            continue
                         healthcheck_started = True
-                        healthy, reason, pending_probe = self._check_process_health(
-                            process_name, process.pid
+                        should_restart = self._monitor_service(
+                            process_name, process, policy, not ready
                         )
-                        if pending_probe:
-                            continue
-                        current, should_restart = (
-                            self._record_healthcheck_result_for_process(
-                                process_name, process, healthy, reason, policy
-                            )
-                        )
-                        if not current:
-                            continue
-                        if should_restart and reason:
-                            self._schedule_restart_from_monitor(
-                                process_name, reason, expected_process=process
+                        self._set_last_healthcheck_time(process_name, expected=process)
+                        if (
+                            should_restart
+                            and self.process_names.get(process_name) is process
+                        ):
+                            self._maybe_schedule_restart(
+                                process_name,
+                                "Service health checks failed",
+                                expected=process,
                             )
                     except Exception as error:
                         self.logger.error(
@@ -3340,9 +3367,9 @@ class ProcessHandler:
                         )
                         if healthcheck_started:
                             try:
-                                with self.process_registry_lock:
-                                    if self.process_names.get(process_name) is process:
-                                        self._set_last_healthcheck_time(process_name)
+                                self._set_last_healthcheck_time(
+                                    process_name, expected=process
+                                )
                             except Exception as timestamp_error:
                                 self.logger.error(
                                     "Auto-restart monitor could not record the failed check time for %s (%s).",
@@ -3382,9 +3409,6 @@ class ProcessHandler:
                 "restart_failures": 0,
                 "recent_attempts": [],
                 "pending": False,
-                "pending_process": None,
-                "pending_token": None,
-                "restart_request_generation": 0,
                 "next_restart_time": None,
                 "disabled": False,
                 "last_restart_time": None,
@@ -3392,8 +3416,6 @@ class ProcessHandler:
                 "last_exit_time": None,
                 "last_exit_reason": None,
                 "last_healthcheck_time": None,
-                "healthcheck_generation": 0,
-                "last_healthy_generation": 0,
                 "unhealthy_count": 0,
                 "readiness_state": "pending",
                 "ready_at": None,
@@ -3437,18 +3459,41 @@ class ProcessHandler:
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
             last = state.get("last_healthcheck_time")
+            if (state.get("recovery") or {}).get("next_check_at"):
+                interval = min(interval, SAMPLE_SECONDS)
         if not last:
             return True
         return (time.time() - last) >= interval
 
-    def _set_last_healthcheck_time(self, process_name):
-        with self.auto_restart_lock:
+    def _health_observation_current(self, process_name, expected, generation=None):
+        # Caller holds the registry and restart locks for the identity check
+        # and corresponding state mutation. No network probe holds them.
+        return (
+            not self.shutting_down
+            and (expected is None or self.process_names.get(process_name) is expected)
+            and (
+                generation is None
+                or self._get_restart_state(process_name).get("generation", 0)
+                == generation
+            )
+        )
+
+    def _set_last_healthcheck_time(self, process_name, *, expected=None):
+        with self._process_registry_lock, self.auto_restart_lock:
+            if not self._health_observation_current(process_name, expected):
+                return
             state = self._get_restart_state(process_name)
             state["last_healthcheck_time"] = time.time()
 
-    def _record_healthcheck_result(self, process_name, healthy, reason, policy):
+    def _record_healthcheck_result(
+        self, process_name, healthy, reason, policy, *, expected=None, generation=None
+    ):
         if healthy is None:
-            with self.auto_restart_lock:
+            with self._process_registry_lock, self.auto_restart_lock:
+                if not self._health_observation_current(
+                    process_name, expected, generation
+                ):
+                    return False
                 state = self._get_restart_state(process_name)
                 state["unhealthy_count"] = 0
                 state["readiness_state"] = "starting"
@@ -3459,25 +3504,68 @@ class ProcessHandler:
             if key == "silo":
                 from utils.silo_lifecycle import mark_silo_healthy
 
-                try:
-                    mark_silo_healthy(config)
-                except (OSError, ValueError):
-                    self.mark_silo_startup_failure(
-                        process_name, "Silo recovery state could not be verified."
-                    )
-                    return False
+                with self._process_registry_lock, self.auto_restart_lock:
+                    if not self._health_observation_current(
+                        process_name, expected, generation
+                    ):
+                        return False
+                    try:
+                        mark_silo_healthy(config)
+                    except (OSError, ValueError):
+                        self.mark_silo_startup_failure(
+                            process_name, "Silo recovery state could not be verified."
+                        )
+                        return False
             recovered_restart = False
-            with self.auto_restart_lock:
+            with self._process_registry_lock, self.auto_restart_lock:
+                if not self._health_observation_current(
+                    process_name, expected, generation
+                ):
+                    return False
                 state = self._get_restart_state(process_name)
                 state["unhealthy_count"] = 0
                 state["readiness_state"] = "ready"
                 state["ready_at"] = state.get("ready_at") or time.time()
+                previous = (state.get("recovery") or {}).get("state")
+                recovered = bool(state.pop("pressure_incident", None)) or previous in {
+                    "deferred",
+                    "blocked",
+                    "escalated",
+                    "waiting",
+                }
+                state.pop("defer_until", None)
+                state.pop("startup_extension", None)
+                if previous == "recovered" and time.monotonic() >= state.get(
+                    "recovered_until", 0
+                ):
+                    state["recovery"] = None
+                if recovered or state.get("awaiting_recovery"):
+                    state["recovered_until"] = time.monotonic() + 60
+                if previous != "recovered":
+                    state["recovery"] = (
+                        recovery_status(
+                            "recovered", "Service recovered without a restart"
+                        )
+                        if recovered
+                        else None
+                    )
                 if state.get("awaiting_recovery"):
+                    state["recovery"] = recovery_status(
+                        "recovered", "Restart verified healthy"
+                    )
                     state["awaiting_recovery"] = False
                     state["restart_successes"] += 1
                     state["last_restart_time"] = time.time()
                     state["last_failure_reason"] = None
                     recovered_restart = True
+            if recovered and not recovered_restart:
+                notify_event(
+                    "recovery",
+                    "success",
+                    f"{process_name} recovered",
+                    "Health verified without a restart.",
+                    service_name=process_name,
+                )
             if recovered_restart:
                 self.logger.warning(
                     "Auto-restart recovery verified healthy for %s.", process_name
@@ -3492,17 +3580,15 @@ class ProcessHandler:
             return False
 
         threshold = policy.get("unhealthy_threshold", 3)
-        with self.auto_restart_lock:
+        with self._process_registry_lock, self.auto_restart_lock:
+            if not self._health_observation_current(process_name, expected, generation):
+                return False
             state = self._get_restart_state(process_name)
             state["readiness_state"] = "unhealthy"
             state["unhealthy_count"] += 1
             count = state["unhealthy_count"]
             if count >= threshold:
                 state["unhealthy_count"] = 0
-                if state.get("awaiting_recovery"):
-                    state["awaiting_recovery"] = False
-                    state["restart_failures"] += 1
-                    state["last_failure_reason"] = reason
                 notify_event(
                     "service.unhealthy",
                     "critical",
@@ -3514,39 +3600,18 @@ class ProcessHandler:
                 return True
         return False
 
-    def _record_healthcheck_result_for_process(
-        self, process_name, process, healthy, reason, policy
-    ):
-        """Apply a sample only while its managed process still owns the name."""
-        with self.process_registry_lock:
-            if self.process_names.get(process_name) is not process:
-                return False, False
-            should_restart = self._record_healthcheck_result(
-                process_name, healthy, reason, policy
-            )
-            with self.auto_restart_lock:
-                state = self._get_restart_state(process_name)
-                state["healthcheck_generation"] = (
-                    state.get("healthcheck_generation", 0) + 1
-                )
-                if healthy is True:
-                    state["last_healthy_generation"] = state["healthcheck_generation"]
-                    # Invalidate a delayed restart immediately after a verified
-                    # recovery. A later unhealthy sample must earn a new
-                    # threshold decision instead of reviving this request.
-                    if state.get("pending") and state.get("pending_process") is process:
-                        state["pending"] = False
-                        state["pending_process"] = None
-                        state["pending_token"] = None
-                        state["next_restart_time"] = None
-            self._set_last_healthcheck_time(process_name)
-            return True, should_restart
-
     def _reset_healthcheck_state(self, process_name):
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
             state["unhealthy_count"] = 0
             state["last_healthcheck_time"] = None
+            state["recovery"] = None
+            state.pop("defer_until", None)
+            state.pop("startup_extension", None)
+            state["generation"] = state.get("generation", 0) + 1
+            state.pop("queued_exit", None)
+            state.pop("pressure_incident", None)
+            state.pop("started_monotonic", None)
             state["readiness_state"] = "starting"
             state["ready_at"] = None
 
@@ -3554,6 +3619,15 @@ class ProcessHandler:
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
             state["disabled"] = disabled
+            if disabled:
+                state["generation"] = state.get("generation", 0) + 1
+                state["pending"] = False
+                state["next_restart_time"] = None
+                state.pop("pending_reservation", None)
+                state.pop("queued_exit", None)
+                state["recovery"] = None
+                state.pop("pressure_incident", None)
+                state["awaiting_recovery"] = False
 
     def _is_restart_disabled(self, process_name):
         with self.auto_restart_lock:
@@ -3563,9 +3637,7 @@ class ProcessHandler:
     def _is_ready_for_healthcheck(
         self, process_name, grace_period, monitor_started_at=None
     ):
-        with self.process_registry_lock:
-            process_snapshot = list(self.processes.items())
-        for pid, info in process_snapshot:
+        for info in list(self.processes.values()):
             if info.get("name") == process_name:
                 start_time = info.get("start_time")
                 if not start_time:
@@ -3613,33 +3685,17 @@ class ProcessHandler:
                 infinidysk_postgres_migration_active()
             )
 
-    def _clear_pending_restart(
-        self, process_name, request_token=None, expected_process=_UNSET_PROCESS
-    ):
+    def _clear_pending_restart(self, process_name, reservation):
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
-            if (
-                request_token is not None
-                and state.get("pending_token") != request_token
-            ):
-                return False
-            if (
-                expected_process is not _UNSET_PROCESS
-                and state.get("pending_process") is not expected_process
-            ):
-                return False
+            if state.get("pending_reservation") is not reservation:
+                return None
+            state.pop("pending_reservation", None)
             state["pending"] = False
-            state["pending_process"] = None
-            state["pending_token"] = None
             state["next_restart_time"] = None
-            return True
-
-    def _restart_transition_lock_for(self, internal_name):
-        """Return the per-service lock that serializes restart and replacement."""
-        with self.auto_restart_lock:
-            return self._restart_transition_locks.setdefault(
-                internal_name, threading.RLock()
-            )
+            if (state.get("recovery") or {}).get("state") == "waiting":
+                state["recovery"] = None
+            return state.pop("queued_exit", None)
 
     def mark_silo_startup_failure(self, process_name, reason):
         key, config = self._get_silo_context(process_name)
@@ -3652,12 +3708,12 @@ class ProcessHandler:
             state.update(
                 disabled=True,
                 pending=False,
-                pending_process=None,
-                pending_token=None,
                 next_restart_time=None,
                 readiness_state="failed",
                 last_failure_reason=str(reason),
             )
+            state.pop("pending_reservation", None)
+            state.pop("queued_exit", None)
         try:
             record_silo_phase(config, "recovery_required", reason=reason)
         except (OSError, ValueError):
@@ -3670,13 +3726,7 @@ class ProcessHandler:
         )
         return True
 
-    def _maybe_schedule_restart(
-        self,
-        process_name,
-        reason,
-        expected_process=_UNSET_PROCESS,
-        expected_health_generation=None,
-    ):
+    def _maybe_schedule_restart(self, process_name, reason, *, expected=None):
         from utils.installation_backup import installation_backup_blocker
 
         if installation_backup_blocker():
@@ -3687,35 +3737,26 @@ class ProcessHandler:
             or self._is_restart_disabled(process_name)
         ):
             return
-        with self.process_registry_lock:
-            internal_name = (
-                process_name
-                if process_name in self.process_names
-                else self._prefixed_name(process_name)
-            )
         if self._migration_blocks_auto_restart(process_name):
-            self._clear_pending_restart(process_name, expected_process=expected_process)
             return
         policy = self._get_service_restart_policy(process_name)
         if not policy:
             return
+        with self._process_registry_lock, self.auto_restart_lock:
+            if self.process_names.get(process_name) is not expected:
+                return
+            generation = self._get_restart_state(process_name).get("generation", 0)
         key, config = self._get_silo_context(process_name)
         if key == "silo":
             from utils.silo_lifecycle import assert_silo_launch_allowed
 
-            # A replacement records its Silo starting receipt before it is
-            # added to process_names. Fence the deferred exit callback across
-            # that admission window, and also reject it after registration if
-            # the process identity has already changed.
-            with self._service_start_attempt_condition:
-                while self._service_start_attempts.get(internal_name, 0):
-                    self._service_start_attempt_condition.wait()
-                with self.process_registry_lock:
-                    current_process = self.process_names.get(internal_name)
+            with self._process_registry_lock, self.auto_restart_lock:
+                state = self._get_restart_state(process_name)
                 if (
-                    expected_process is not _UNSET_PROCESS
-                    and current_process is not None
-                    and current_process is not expected_process
+                    self.shutting_down
+                    or self.process_names.get(process_name) is not expected
+                    or state.get("generation", 0) != generation
+                    or state.get("disabled")
                 ):
                     return
                 try:
@@ -3723,225 +3764,263 @@ class ProcessHandler:
                 except (OSError, ValueError):
                     self.mark_silo_startup_failure(process_name, reason)
                     return
-                with self.auto_restart_lock:
-                    ready = self._get_restart_state(process_name).get("ready_at")
-                if ready is None:
+                if state.get("ready_at") is None:
                     self.mark_silo_startup_failure(process_name, reason)
                     return
 
         now = time.time()
-        transition_lock = self._restart_transition_lock_for(internal_name)
-        with transition_lock:
-            # Re-read identity after acquiring the same per-service lock that
-            # covers a restart worker's final check and start. A failure from
-            # an older child must not enqueue work over a healthy replacement.
-            with self.process_registry_lock:
-                current_process = self.process_names.get(internal_name)
-            if expected_process is _UNSET_PROCESS:
-                expected_process = current_process
-            elif (
-                current_process is not None and current_process is not expected_process
+        with self._process_registry_lock, self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            if (
+                self.shutting_down
+                or self.process_names.get(process_name) is not expected
+                or state.get("generation", 0) != generation
+                or state.get("disabled")
             ):
                 return
-
-            with self.auto_restart_lock:
-                state = self._get_restart_state(process_name)
-                if expected_health_generation is not None and (
-                    state.get("readiness_state") != "unhealthy"
-                    or state.get("last_healthy_generation", 0)
-                    > expected_health_generation
-                ):
-                    return
-                window_seconds = policy.get("window_seconds", 300)
-                recent = [
-                    t for t in state["recent_attempts"] if now - t < window_seconds
-                ]
-                state["recent_attempts"] = recent
-                if len(recent) >= policy.get("max_restarts", 3):
-                    state["last_failure_reason"] = reason
-                    self.logger.warning(
-                        f"Auto-restart suppressed for {process_name}: restart limit reached."
-                    )
-                    notify_event(
-                        "service.auto_restart.suppressed",
-                        "critical",
-                        f"Auto-restart suppressed for {process_name}",
-                        "The configured restart limit was reached. Manual intervention may be required.",
-                        service_name=process_name,
-                        metadata={"reason": reason},
-                    )
-                    return
-                if (
-                    state["pending"]
-                    and state.get("pending_process") is expected_process
-                ):
-                    return
-
-                backoffs = policy.get("backoff_seconds", [5, 15, 45, 120])
-                index = min(len(recent), max(len(backoffs) - 1, 0))
-                delay = backoffs[index] if backoffs else 0
-                state["restart_request_generation"] += 1
-                request_token = state["restart_request_generation"]
-                state["pending"] = True
-                state["pending_process"] = expected_process
-                state["pending_token"] = request_token
-                state["next_restart_time"] = now + delay
+            if state["pending"]:
+                if expected is None:
+                    state["queued_exit"] = reason
+                return
+            window_seconds = policy.get("window_seconds", 300)
+            recent = [t for t in state["recent_attempts"] if now - t < window_seconds]
+            state["recent_attempts"] = recent
+            if len(recent) >= policy.get("max_restarts", 3):
+                self._settle_failed_recovery(state)
+                state["last_failure_reason"] = reason
+                self.logger.warning(
+                    f"Auto-restart suppressed for {process_name}: restart limit reached."
+                )
+                notify_event(
+                    "service.auto_restart.suppressed",
+                    "critical",
+                    f"Auto-restart suppressed for {process_name}",
+                    "The configured restart limit was reached. Manual intervention may be required.",
+                    service_name=process_name,
+                    metadata={"reason": reason},
+                )
+                return
+            backoffs = policy.get("backoff_seconds", [5, 15, 45, 120])
+            index = min(len(recent), max(len(backoffs) - 1, 0))
+            delay = backoffs[index] if backoffs else 0
+            reservation = object()
+            state["pending_reservation"] = reservation
+            state["pending"] = True
+            state["next_restart_time"] = now + delay
+            generation = state.get("generation", 0)
+            state["recovery"] = recovery_status(
+                "waiting", "Waiting for automatic recovery check", retry=delay
+            )
+            if expected is None:
                 state["last_exit_time"] = now
                 state["last_exit_reason"] = reason
 
         def do_restart():
-            if delay:
-                time.sleep(delay)
-            from utils.infinidysk_migration_admission import (
-                INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+            try:
+                if delay:
+                    time.sleep(delay)
+                with self.auto_restart_lock:
+                    if (
+                        self._get_restart_state(process_name).get("pending_reservation")
+                        is not reservation
+                    ):
+                        return
+                if not self._get_service_restart_policy(process_name):
+                    return
+                from utils.dependency_map import build_conditional_dependency_map
+
+                key, _ = CONFIG_MANAGER.find_key_for_process(process_name)
+                deps = (
+                    build_conditional_dependency_map(
+                        lambda k: CONFIG_MANAGER.get(k) or {}
+                    ).get(key, set())
+                    if key
+                    else set()
+                )
+                self._restart_if_needed(
+                    process_name,
+                    generation,
+                    expected,
+                    reason,
+                    key,
+                    deps,
+                    reservation=reservation,
+                )
+            except Exception as error:
+                self.logger.error(
+                    "Automatic recovery for %s failed (%s)",
+                    process_name,
+                    type(error).__name__,
+                )
+            finally:
+                # A retired worker cannot clear a newer reservation. A confirmed
+                # exit during this worker's queued check still takes precedence.
+                exited = self._clear_pending_restart(process_name, reservation)
+                if exited and process_name not in self.process_names:
+                    self._maybe_schedule_restart(process_name, exited)
+
+        try:
+            threading.Thread(
+                target=do_restart, daemon=True, name=f"auto-restart-{process_name}"
+            ).start()
+        except BaseException:
+            self._clear_pending_restart(process_name, reservation)
+            raise
+
+    def _restart_if_needed(
+        self, process_name, generation, expected, reason, key, deps, *, reservation=None
+    ):
+        from utils.infinidysk_migration_admission import (
+            INFINIDYSK_MIGRATION_ADMISSION_LOCK,
+        )
+        from utils.installation_backup import installation_backup_blocker
+
+        def eligible():
+            current = self._get_service_restart_policy(process_name)
+            if (
+                self.shutting_down
+                or not self.is_startup_complete()
+                or not current
+                or self._is_restart_disabled(process_name)
+                or self.process_names.get(process_name) is not expected
+                or installation_backup_blocker()
+                or self._migration_blocks_auto_restart(process_name)
+            ):
+                return None
+            if expected is not None and not current.get("restart_on_unhealthy", True):
+                return None
+            with self.auto_restart_lock:
+                state = self._get_restart_state(process_name)
+                if generation != state.get("generation", 0):
+                    return None
+                if (
+                    reservation is not None
+                    and state.get("pending_reservation") is not reservation
+                ):
+                    return None
+                now = time.time()
+                attempts = sum(
+                    now - t < current.get("window_seconds", 300)
+                    for t in state["recent_attempts"]
+                )
+                if attempts >= current.get("max_restarts", 3):
+                    return None
+            return current
+
+        def prepare():
+            policy = eligible()
+            if not policy:
+                return None
+            # No queue turn or lifecycle lock across HTTP, database or port probes.
+            health = None
+            if expected is not None:
+                health = self.get_process_health(process_name, expected.pid, fresh=True)
+            return policy, health
+
+        def execute(observation):
+            policy, health = observation
+            # Don't queue live evidence behind a long lifecycle operation.
+            if not INFINIDYSK_MIGRATION_ADMISSION_LOCK.acquire(
+                blocking=expected is None
+            ):
+                return False
+            try:
+                if eligible() != policy:
+                    return False
+                if expected is not None and not self._evaluate_observation(
+                    process_name,
+                    expected,
+                    policy,
+                    health,
+                    final=True,
+                    generation=generation,
+                ):
+                    return False
+                return self._perform_auto_restart(
+                    process_name, generation, expected, reason
+                )
+            finally:
+                INFINIDYSK_MIGRATION_ADMISSION_LOCK.release()
+
+        self._restart_queue.run(process_name, key, deps, prepare, execute)
+
+    @staticmethod
+    def _settle_failed_recovery(state):
+        """Count an unverified launch once, not each subsequent rejection."""
+        if state.get("awaiting_recovery"):
+            state["restart_failures"] += 1
+            state["awaiting_recovery"] = False
+
+    def _perform_auto_restart(self, process_name, generation, expected, reason):
+        """Called under migration admission. Only charge a real lifecycle attempt."""
+        error = None
+        if expected is not None:
+            try:
+                result = self.stop_process(
+                    process_name, disable_restart=False, expected_process=expected
+                )
+                if result is _SUPERSEDED_STOP:
+                    return False
+                error = _process_stop_error(result)
+            except Exception:
+                error = "Service shutdown failed; inspect backend logs."
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            self._settle_failed_recovery(state)
+            state["restart_attempts"] += 1
+            state["recent_attempts"].append(time.time())
+
+        success = False
+        if not error:
+            if (
+                self.shutting_down
+                or self._is_restart_disabled(process_name)
+                or process_name in self.process_names
+                or state.get("generation", 0) != generation
+            ):
+                return True
+            notify_event(
+                "service.auto_restart.attempt",
+                "warning",
+                f"Auto-restarting {process_name}",
+                f"DUMB is attempting to restart the service after: {reason}",
+                service_name=process_name,
+            )
+            try:
+                success, error = self.start_process(process_name)
+            except Exception:
+                error = "Service start failed; inspect backend logs."
+        with self.auto_restart_lock:
+            state = self._get_restart_state(process_name)
+            if success:
+                state["awaiting_recovery"] = True
+                state["readiness_state"] = "starting"
+                state["ready_at"] = None
+            else:
+                state["restart_failures"] += 1
+                state["last_failure_reason"] = redact_sensitive_log_data(
+                    str(error or "Unknown restart failure")
+                )
+        if success:
+            self.logger.warning(
+                "Auto-restart launched %s after failure; waiting for health verification.",
+                process_name,
+            )
+        else:
+            self.logger.error(
+                "Auto-restart failed for %s: %s",
+                process_name,
+                state["last_failure_reason"],
+            )
+            notify_event(
+                "service.auto_restart.failed",
+                "critical",
+                f"Auto-restart failed for {process_name}",
+                state["last_failure_reason"],
+                service_name=process_name,
             )
 
-            # Keep ownership from the final identity check through start
-            # registration. A newer child failure waits here, then schedules
-            # against the replacement instead of replacing the token in the
-            # small gap between a check and start_process().
-            # The migration lock keeps the lifecycle attempt atomic with
-            # admission of InfiniDysk migrations.
-            with transition_lock, INFINIDYSK_MIGRATION_ADMISSION_LOCK:
-                with self.auto_restart_lock:
-                    state = self._get_restart_state(process_name)
-                    if state.get("pending_token") != request_token:
-                        return
-                    if expected_health_generation is not None and (
-                        state.get("readiness_state") != "unhealthy"
-                        or state.get("last_healthy_generation", 0)
-                        > expected_health_generation
-                    ):
-                        state["pending"] = False
-                        state["pending_process"] = None
-                        state["pending_token"] = None
-                        state["next_restart_time"] = None
-                        return
-                if (
-                    self.shutting_down
-                    or self._is_restart_disabled(process_name)
-                    or self._migration_blocks_auto_restart(process_name)
-                    or not self._get_service_restart_policy(process_name)
-                ):
-                    self._clear_pending_restart(process_name, request_token)
-                    return
-                with self.process_registry_lock:
-                    current_process = self.process_names.get(internal_name)
-                if (
-                    current_process is not None
-                    and current_process is not expected_process
-                ):
-                    self._clear_pending_restart(process_name, request_token)
-                    self.logger.info(
-                        "Auto-restart canceled for %s because its managed process changed while pending.",
-                        process_name,
-                    )
-                    return
-                if current_process is not None:
-                    try:
-                        stop_error = _process_stop_error(
-                            self.stop_process(
-                                process_name,
-                                disable_restart=False,
-                                expected_process=expected_process,
-                                verify_expected_process=True,
-                            )
-                        )
-                    except Exception:
-                        stop_error = "Service shutdown failed; inspect backend logs."
-                    if stop_error in {
-                        "The managed service process changed before shutdown.",
-                        "The managed service process changed before forced shutdown.",
-                    }:
-                        self._clear_pending_restart(process_name, request_token)
-                        self.logger.info(
-                            "Auto-restart canceled for %s because its managed process changed while pending.",
-                            process_name,
-                        )
-                        return
-                    if stop_error:
-                        message = (
-                            f"Could not stop {process_name} safely before auto-restart: "
-                            f"{stop_error}"
-                        )
-                        with self.auto_restart_lock:
-                            state = self._get_restart_state(process_name)
-                            if state.get("pending_token") != request_token:
-                                return
-                            state["restart_attempts"] += 1
-                            state["recent_attempts"].append(time.time())
-                            state["restart_failures"] += 1
-                            state["last_failure_reason"] = message
-                            state["pending"] = False
-                            state["pending_process"] = None
-                            state["pending_token"] = None
-                            state["next_restart_time"] = None
-                        self.logger.error(message)
-                        notify_event(
-                            "service.auto_restart.failed",
-                            "critical",
-                            f"Auto-restart failed for {process_name}",
-                            redact_sensitive_log_data(message),
-                            service_name=process_name,
-                        )
-                        return
-
-                with self.process_registry_lock:
-                    current_process = self.process_names.get(internal_name)
-                if (
-                    current_process is not None
-                    and current_process is not expected_process
-                ):
-                    self._clear_pending_restart(process_name, request_token)
-                    return
-                with self.auto_restart_lock:
-                    state = self._get_restart_state(process_name)
-                    if state.get("pending_token") != request_token:
-                        return
-                    state["restart_attempts"] += 1
-                    state["recent_attempts"].append(time.time())
-
-                notify_event(
-                    "service.auto_restart.attempt",
-                    "warning",
-                    f"Auto-restarting {process_name}",
-                    f"DUMB is attempting to restart the service after: {reason}",
-                    service_name=process_name,
-                )
-
-                success, error = self.start_process(process_name)
-                with self.auto_restart_lock:
-                    state = self._get_restart_state(process_name)
-                    if state.get("pending_token") == request_token:
-                        state["pending"] = False
-                        state["pending_process"] = None
-                        state["pending_token"] = None
-                        state["next_restart_time"] = None
-                        if success:
-                            state["awaiting_recovery"] = True
-                            state["readiness_state"] = "starting"
-                            state["ready_at"] = None
-                        else:
-                            state["restart_failures"] += 1
-                            state["last_failure_reason"] = error
-            if success:
-                self.logger.warning(
-                    "Auto-restart launched %s after failure; waiting for health verification.",
-                    process_name,
-                )
-            else:
-                self.logger.error(f"Auto-restart failed for {process_name}: {error}")
-                notify_event(
-                    "service.auto_restart.failed",
-                    "critical",
-                    f"Auto-restart failed for {process_name}",
-                    redact_sensitive_log_data(str(error or "Unknown restart failure")),
-                    service_name=process_name,
-                )
-
-        threading.Thread(
-            target=do_restart, daemon=True, name=f"auto-restart-{process_name}"
-        ).start()
+        return True
 
     def _collect_config_ports(self, config):
         ports = set()
@@ -3987,21 +4066,7 @@ class ProcessHandler:
             else (None, None)
         )
 
-    def _check_process_health(self, process_name, pid):
-        health = self.get_process_health(process_name, pid)
-        details = health.get("details")
-        pending_probe = isinstance(details, dict) and details.get("pending") is True
-        if health["status"] == "starting":
-            return None, health["reason"], pending_probe
-        # A degraded fallback can carry an explicit false health bit after a
-        # probe timeout; restart and startup readiness must honor that decision.
-        return (
-            health.get("healthy", health["status"] != "unhealthy"),
-            health["reason"],
-            pending_probe,
-        )
-
-    def get_process_health(self, process_name, pid, force_probe=False):
+    def get_process_health(self, process_name, pid, *, fresh=False):
         if not pid or not psutil.pid_exists(pid):
             return {
                 "status": "unhealthy",
@@ -4025,7 +4090,7 @@ class ProcessHandler:
                 "status": "unhealthy",
                 "healthy": False,
                 "reason": "Process could not be inspected",
-                "details": {"probe": "process"},
+                "details": {"probe": "process", "pending": True},
             }
 
         config_key, config = self._get_process_context(process_name)
@@ -4066,7 +4131,7 @@ class ProcessHandler:
                 process_name,
                 config,
                 process_identity=process_identity,
-                force=force_probe,
+                **({"fresh": True} if fresh else {}),
             )
         except Exception as error:
             self.logger.warning(
@@ -4074,15 +4139,11 @@ class ProcessHandler:
                 process_name,
                 type(error).__name__,
             )
-            timed_out = isinstance(error, TimeoutError)
             return {
                 "status": "unhealthy" if config_key == "silo" else "degraded",
-                "healthy": config_key != "silo" and not timed_out,
+                "healthy": config_key != "silo",
                 "reason": (
-                    "Application health probe timed out; using process and port "
-                    "checks without marking the application healthy"
-                    if timed_out
-                    else "Application health probe could not be evaluated; "
+                    "Application health probe could not be evaluated; "
                     "using process and port checks"
                 ),
                 "details": {
@@ -4121,6 +4182,8 @@ class ProcessHandler:
         with self.auto_restart_lock:
             state = self._get_restart_state(process_name)
             return {
+                "pressure": pressure_snapshot(),
+                "recovery": state.get("recovery") if policy else None,
                 "restart_attempts": state["restart_attempts"],
                 "restart_successes": state["restart_successes"],
                 "restart_failures": state["restart_failures"],

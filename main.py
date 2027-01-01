@@ -3,6 +3,7 @@ from utils.global_logger import logger, websocket_manager
 from utils import user_management
 from api.api_service import start_fastapi_process
 from api.connection_manager import ConnectionManager
+from utils.infinidysk_v2_ports import listener_fields, reserve_listener_ports
 from utils.project_metadata import get_project_version
 from utils.processes import ProcessHandler
 from utils.auto_update import Update
@@ -71,9 +72,11 @@ DDDDDDDDDDDDD             UUUUUUUUU      MMMMMMMM               MMMMMMMMBBBBBBBB
 
 def _find_free_port(start_port: int, used_ports: set[int]) -> int:
     port = start_port
-    while port in used_ports or not _is_port_available(port):
+    while port <= 65535:
+        if port not in used_ports and _is_port_available(port):
+            return port
         port += 1
-    return port
+    raise RuntimeError("No higher TCP port is available. Choose a lower port.")
 
 
 def _reserve_port(
@@ -207,8 +210,8 @@ def _seed_used_ports(config_obj: dict, used_ports: dict[int, str]) -> None:
 
         if cfg.get("enabled"):
             if key == "infinidysk":
-                _add(cfg.get("frontend_port"), "infinidysk:frontend_port")
-                _add(cfg.get("backend_port"), "infinidysk:backend_port")
+                for field in listener_fields(cfg):
+                    _add(cfg.get(field), f"infinidysk:{field}")
             if key == "silo":
                 for field in ("jellyfin_port", "audiobookshelf_port"):
                     _add(cfg.get(field), f"silo:{field}")
@@ -253,19 +256,14 @@ def _apply_global_port_reservations(config_manager) -> None:
                 changed |= _reserve_traefik_ports(cfg, used_ports)
                 continue
             if key == "infinidysk":
-                changed |= _reserve_config_port(
+                changed |= reserve_listener_ports(
                     cfg,
-                    "frontend_port",
-                    used_ports,
-                    "infinidysk:frontend_port",
-                    "InfiniDysk frontend port",
-                )
-                changed |= _reserve_config_port(
-                    cfg,
-                    "backend_port",
-                    used_ports,
-                    "infinidysk:backend_port",
-                    "InfiniDysk backend port",
+                    lambda field, desired: _reserve_port(
+                        used_ports,
+                        desired,
+                        f"infinidysk:{field}",
+                        f"InfiniDysk {field.replace('_', ' ')}",
+                    )[0],
                 )
             if key == "silo":
                 for field in ("jellyfin_port", "audiobookshelf_port"):
@@ -925,7 +923,12 @@ def _collect_preinstall_targets(config_manager) -> list[tuple[str, str]]:
 
 
 def _preinstall_enabled_services(process_handler, config_manager) -> dict[str, str]:
-    targets = _collect_preinstall_targets(config_manager)
+    recovered = vars(process_handler).get("recovered_provider_processes", ())
+    targets = [
+        (key, name)
+        for key, name in _collect_preinstall_targets(config_manager)
+        if name not in recovered
+    ]
     if not targets:
         process_handler.preinstall_failures = {}
         process_handler.preinstall_complete = True
@@ -980,13 +983,36 @@ def _start_control_plane_and_preinstall(
         updater.start_api_update_monitor(api_name)
 
     frontend_config = dumb_config.get("frontend", {})
+
+    def _start_frontend():
+        from utils.infinidysk_v2_postgres import INFINIDYSK_V2_POSTGRES_MANAGER
+
+        if not INFINIDYSK_V2_POSTGRES_MANAGER.has_blocking_job():
+            return start_configured_process(frontend_config, updater, "frontend")
+        # The active provider job blocks ordinary install/update admission,
+        # but the installed dashboard is needed to review a pending switch.
+        if (
+            not frontend_config.get("enabled")
+            or not frontend_entrypoint_exists(frontend_config)
+            or any(
+                frontend_config.get(key)
+                for key in (
+                    "wait_for_dir",
+                    "wait_for_mounts",
+                    "wait_for_tcp",
+                    "wait_for_url",
+                )
+            )
+        ):
+            return False
+        name = frontend_config["process_name"]
+        return process_handler.start_prepared_process(name)[0]
+
     start_control_plane_before_preinstall(
         api_enabled=bool(api_config.get("enabled")),
         start_api=_start_api,
         frontend_config=frontend_config,
-        start_frontend=lambda: start_configured_process(
-            frontend_config, updater, "frontend"
-        ),
+        start_frontend=_start_frontend,
         preinstall_services=lambda: _preinstall_enabled_services(
             process_handler, config_manager
         ),
@@ -1017,6 +1043,24 @@ def _start_processes_with_dependencies(
 
     def _start_key(key: str) -> bool:
         cfg = config_manager.get(key, {})
+        recovered = vars(process_handler).get("recovered_provider_processes", ())
+        if recovered:
+            if key == "rclone":
+                cfg = {
+                    **cfg,
+                    "instances": {
+                        name: item
+                        for name, item in cfg["instances"].items()
+                        if item.get("process_name") not in recovered
+                    },
+                }
+            elif (
+                key in {"postgres", "infinidysk"}
+                and cfg.get("process_name") in recovered
+            ):
+                if key == "infinidysk" and cfg.get("auto_update"):
+                    updater.reschedule_auto_update(cfg["process_name"])
+                return True
         if key == "aiostreams":
             if "postgres" in deps.get(key, set()) and "postgres" in failures:
                 success, error = False, (
@@ -1116,6 +1160,12 @@ def _repair_boot_controller_state(config_manager):
     managed_uid, managed_gid = config_manager.get("puid"), config_manager.get("pgid")
     if any(type(value) is not int or value < 0 for value in (managed_uid, managed_gid)):
         return "Private controller state requires valid configured service UID/GID before recovery can continue."
+    # The recovery-only API starts without the ordinary service chown pass.
+    # Protect controller settings before either branch starts managed apps.
+    if config_root == "/config":
+        user_management.controller_storage.prepare_controller_storage(
+            managed_uid, managed_gid
+        )
     # InfiniDysk recovery inspection precedes create_system_user(), so legacy
     # service-owned journals must be repaired here, not during ordinary chown.
     success, migration_error = user_management.repair_infinidysk_v2_state(
@@ -1298,9 +1348,9 @@ def _start_recovery_control_plane(
     else:
         process_handler.set_recovery_required(failures)
     logger.warning(
-        "%s requires attention. Only the configured API and installed frontend "
-        "are started. Complete recovery, then restart DUMB; normal services and "
-        "background workers remain paused.",
+        "%s requires attention. The recovery API and installed frontend "
+        "were requested. Complete recovery, then restart DUMB; normal "
+        "service startup remains paused.",
         label,
     )
 
@@ -1364,8 +1414,6 @@ def main():
         logger.error(f"An error occurred while creating system user: {e}")
         process_handler.shutdown(exit_code=1)
 
-    installation_backups.start_scheduler()
-
     if ensure_metrics_postgres_config(config):
         config.save_config()
         logger.info("Enabled PostgreSQL and registered the metrics history database.")
@@ -1399,6 +1447,33 @@ def main():
         config.save_config()
     if configure_service_postgres_runtime(config, allow_offline_authorization=True):
         config.save_config()
+    # An operator may have switched in InfiniDysk after the last copy poll.
+    # Verify that chain before the frontend, ordinary
+    # preinstall or independent consumer workers encounter the migration fence.
+    from utils.infinidysk_v2_postgres_startup import resume_external_cutover
+
+    try:
+        process_handler.recovered_provider_processes = resume_external_cutover(
+            process_handler, config
+        )
+    except Exception as error:
+        logger.error(
+            "Native PostgreSQL startup verification failed (error_type=%s).",
+            type(error).__name__,
+        )
+        _start_recovery_control_plane(
+            process_handler,
+            config,
+            "InfiniDysk database recovery could not be verified. Keep both databases "
+            "and recovery files. Do not repeat the transfer or switch. Check the provider, "
+            "database target and mount. After correcting a startup problem, restart DUMB "
+            "once to retry verification. If still blocked, seek help before changing data.",
+            label="InfiniDysk database recovery",
+        )
+        threading.Event().wait()
+        return
+
+    installation_backups.start_scheduler()
     try:
         process_handler.set_startup_phase("preinstalling")
         _start_control_plane_and_preinstall(process_handler, updater, config)
@@ -1514,6 +1589,9 @@ def main():
                 startup_errors,
             )
         startup_status = process_handler.complete_startup(startup_failures)
+        from utils.chaptarr_connections import schedule_book_setup
+
+        schedule_book_setup(config, process_handler, logger)
         if startup_failures:
             failed_services = sorted(startup_failures)
             logger.warning(

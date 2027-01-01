@@ -69,7 +69,7 @@ class TraefikProxyAdminSetupTests(unittest.TestCase):
                     setup,
                     "_sync_traefik_proxy_admin_standalone_assets",
                     return_value=False,
-                ),
+                ) as sync,
                 patch.object(setup, "_chown_recursive_if_needed"),
                 patch.object(setup.os, "makedirs"),
                 patch.dict(os.environ, {"PATH": "/usr/bin"}),
@@ -78,9 +78,22 @@ class TraefikProxyAdminSetupTests(unittest.TestCase):
                     object(), install_only=True
                 )
 
-            self.assertTrue(success, error)
-            self.assertGreaterEqual(len(config["env"]["DUMB_INTEGRATION_TOKEN"]), 48)
-            save_config.assert_called_once_with("Traefik Proxy Admin")
+                self.assertTrue(success, error)
+                self.assertGreaterEqual(
+                    len(config["env"]["DUMB_INTEGRATION_TOKEN"]), 48
+                )
+                save_config.assert_called_once_with("Traefik Proxy Admin")
+                sync.assert_called_once_with(str(config_dir))
+
+                # Restart and restored update paths must check the existing build
+                # even when no installation is needed.
+                sync.side_effect = PermissionError("private path")
+                success, error = setup.setup_traefik_proxy_admin(
+                    object(), configure_only=True
+                )
+                self.assertFalse(success)
+                self.assertIn("PUID/PGID", error)
+                self.assertNotIn("private path", error)
 
 
 if __name__ == "__main__":

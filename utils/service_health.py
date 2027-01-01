@@ -7,145 +7,21 @@ signals should not cause DUMB to restart an otherwise operational service.
 
 from __future__ import annotations
 
+from base64 import b64encode
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException
 import json
+import socket
 import os
 import shutil
-import socket
 import subprocess
 import threading
 import time
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3 import PoolManager
-from urllib3.connectionpool import HTTPConnectionPool
-from urllib3.exceptions import ReadTimeoutError
-
 MAX_RESPONSE_BYTES = 64 * 1024
 MAX_COMPONENTS = 12
-
-
-class _DeadlineHTTPConnectionPool(HTTPConnectionPool):
-    """HTTP pool that can interrupt a response whose headers trickle forever."""
-
-    def __init__(self, *args, request_deadline_seconds=2.5, **kwargs):
-        self.request_deadline_seconds = request_deadline_seconds
-        super().__init__(*args, **kwargs)
-
-    def _make_request(self, conn, method, url, *args, **kwargs):
-        deadline = time.monotonic() + self.request_deadline_seconds
-        expired = threading.Event()
-        request_state_lock = threading.Lock()
-        request_finished = False
-
-        def interrupt_request():
-            nonlocal request_finished
-            with request_state_lock:
-                if request_finished:
-                    return
-                expired.set()
-                request_finished = True
-            sock = getattr(conn, "sock", None)
-            if sock is not None:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                try:
-                    sock.close()
-                except OSError:
-                    pass
-            conn.close()
-
-        watchdog = threading.Timer(self.request_deadline_seconds, interrupt_request)
-        watchdog.daemon = True
-        try:
-            watchdog.start()
-        except Exception as error:
-            # A failed timer must not escape through ProcessHandler's generic
-            # probe fallback, which treats unexpected probe errors as degraded
-            # and healthy for compatibility.
-            raise ReadTimeoutError(
-                self, url, "Could not enforce the health probe deadline"
-            ) from error
-        try:
-            response = super()._make_request(conn, method, url, *args, **kwargs)
-            with request_state_lock:
-                deadline_expired = expired.is_set() or time.monotonic() >= deadline
-                request_finished = True
-            if deadline_expired:
-                response.close()
-                raise ReadTimeoutError(self, url, "Health probe exceeded its deadline")
-            return response
-        except Exception as error:
-            with request_state_lock:
-                deadline_expired = expired.is_set() or time.monotonic() >= deadline
-                request_finished = True
-            if deadline_expired:
-                raise ReadTimeoutError(
-                    self, url, "Health probe exceeded its deadline"
-                ) from error
-            raise
-        finally:
-            with request_state_lock:
-                request_finished = True
-            watchdog.cancel()
-
-
-class _HealthDeadlinePoolManager(PoolManager):
-    def __init__(self, *args, request_deadline_seconds=2.5, **kwargs):
-        self.request_deadline_seconds = request_deadline_seconds
-        super().__init__(*args, **kwargs)
-        self.pool_classes_by_scheme = self.pool_classes_by_scheme.copy()
-        self.pool_classes_by_scheme["http"] = _DeadlineHTTPConnectionPool
-
-    def _new_pool(self, scheme, host, port, request_context=None):
-        if scheme == "http":
-            context = (request_context or self.connection_pool_kw).copy()
-            context["request_deadline_seconds"] = self.request_deadline_seconds
-            return super()._new_pool(scheme, host, port, context)
-        return super()._new_pool(scheme, host, port, request_context)
-
-
-class _HealthDeadlineHTTPAdapter(HTTPAdapter):
-    def __init__(self, request_deadline_seconds):
-        self.request_deadline_seconds = request_deadline_seconds
-        super().__init__(max_retries=0)
-
-    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
-        self._pool_connections = connections
-        self._pool_maxsize = maxsize
-        self._pool_block = block
-        self.poolmanager = _HealthDeadlinePoolManager(
-            num_pools=connections,
-            maxsize=maxsize,
-            block=block,
-            request_deadline_seconds=self.request_deadline_seconds,
-            **pool_kwargs,
-        )
-
-
-@contextmanager
-def _request_health_http(method, url, **kwargs):
-    """Keep loopback HTTP headers within the probe's absolute time budget."""
-    timeout = kwargs.get("timeout")
-    if isinstance(timeout, tuple):
-        request_deadline_seconds = timeout[1]
-    else:
-        request_deadline_seconds = timeout
-    with requests.Session() as session:
-        session.trust_env = False
-        session.mount("http://", _HealthDeadlineHTTPAdapter(request_deadline_seconds))
-        with session.request(method, url, **kwargs) as response:
-            yield response
-
-
-class _ProbeDeadlineExceeded(TimeoutError):
-    """The complete health response exceeded its wall-clock budget."""
-
 
 HEALTHY_STATES = {
     "available",
@@ -373,13 +249,73 @@ def _result(
     }
 
 
+class _UnsupportedEncoding(HTTPException):
+    """A proxy or service ignored our explicit identity encoding request."""
+
+
+class _DeadlineSocket(socket.socket):
+    """Apply a single budget to every underlying HTTP read and write.
+
+    HTTPResponse uses socket.makefile(), whose raw reader calls recv_into()
+    even for header lines, chunk framing and buffered reads. An idle timeout
+    alone restarts for every byte supplied by a trickling peer.
+    """
+
+    def __init__(self, deadline):
+        super().__init__()
+        self.deadline = deadline
+
+    def arm(self):
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        self.settimeout(remaining)
+
+    def sendall(self, data, flags=0):
+        self.arm()
+        return super().sendall(data, flags)
+
+    def recv_into(self, buffer, nbytes=0, flags=0):
+        self.arm()
+        return super().recv_into(buffer, nbytes, flags)
+
+
+def _read_health(method, port, path, *, auth, deadline):
+    """Only direct loopback, no proxies, redirects or background probe threads."""
+    headers = {"Accept-Encoding": "identity", "Connection": "close"}
+    if auth:
+        credentials = b64encode(":".join(auth).encode("latin-1")).decode("ascii")
+        headers["Authorization"] = "Basic " + credentials
+    with (
+        _DeadlineSocket(deadline) as sock,
+        closing(HTTPConnection("127.0.0.1", port)) as conn,
+    ):
+        sock.arm()
+        sock.connect(("127.0.0.1", port))
+        conn.sock = sock
+        conn.request(method, path, headers=headers)
+        with conn.getresponse() as response:
+            if (
+                response.getheader("Content-Encoding", "identity").strip().lower()
+                != "identity"
+            ):
+                raise _UnsupportedEncoding
+            body = response.read(MAX_RESPONSE_BYTES + 1)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if response.length and len(body) <= MAX_RESPONSE_BYTES:
+                raise HTTPException("Incomplete health response")
+            return response.status, response.getheader("Content-Type", ""), body
+
+
 @dataclass
-class _ProbeFlight:
-    generation: tuple[int, int]
-    forced: bool = False
-    event: threading.Event = field(default_factory=threading.Event)
+class _Flight:
+    done: threading.Event = field(default_factory=threading.Event)
     result: dict[str, Any] | None = None
-    error: BaseException | None = None
+
+
+def _pending():
+    return _result("starting", "Health check not yet confirmed", {"pending": True})
 
 
 class ServiceHealthMonitor:
@@ -391,37 +327,23 @@ class ServiceHealthMonitor:
         self.timeout_seconds = max(0.25, float(timeout_seconds))
         self._cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
         self._cache_lock = threading.Lock()
-        self._cache_generation = 0
-        self._process_generations: dict[str, int] = {}
-        self._inflight: dict[tuple[Any, ...], _ProbeFlight] = {}
-
-    def _generation_for_process(self, process_name: str) -> tuple[int, int]:
-        return (
-            self._cache_generation,
-            self._process_generations.get(process_name, 0),
-        )
+        self._running: dict[tuple[Any, ...], _Flight] = {}
 
     def invalidate(self, process_names=None):
         """Force new probes without letting older in-flight results refill them."""
         names = None if process_names is None else set(process_names)
         with self._cache_lock:
+            # Detach superseded probes. A forced recheck must not block behind
+            # them, accept their results, or let them erase a newer flight.
+            for key in list(self._running):
+                if names is None or key[1] in names:
+                    self._running.pop(key).done.set()
             if names is None:
-                self._cache_generation += 1
                 self._cache.clear()
-                self._inflight.clear()
             else:
-                for process_name in names:
-                    self._process_generations[process_name] = (
-                        self._process_generations.get(process_name, 0) + 1
-                    )
                 self._cache = {
                     key: value
                     for key, value in self._cache.items()
-                    if key[1] not in names
-                }
-                self._inflight = {
-                    key: flight
-                    for key, flight in self._inflight.items()
                     if key[1] not in names
                 }
 
@@ -432,15 +354,8 @@ class ServiceHealthMonitor:
         config: dict[str, Any] | None,
         process_identity: Any = None,
         *,
-        force: bool = False,
+        fresh: bool = False,
     ) -> dict[str, Any] | None:
-        """Return a cached health result or join/own one application probe.
-
-        ``force`` atomically invalidates older evidence and claims a new flight.
-        Ordinary callers join that fresh flight; another forced caller claims
-        its own sample so a readiness recheck cannot inherit someone else's
-        probe deadline.
-        """
         key = str(config_key or "").strip().lower()
         config = config if isinstance(config, dict) else {}
         probe = self._resolve_probe(key, config)
@@ -453,85 +368,48 @@ class ServiceHealthMonitor:
             process_identity,
             probe.get("cache_identity"),
         )
-        now = time.monotonic()
         with self._cache_lock:
-            if force:
-                # Claim this fresh sample in the same critical section as
-                # invalidation. A separate invalidate(); check() sequence lets
-                # another caller win the new flight and leave the force caller
-                # with only a pending result. Forced callers do not coalesce:
-                # operator rechecks and update activation each need an
-                # independent deadline and result.
-                self._process_generations[process_name] = (
-                    self._process_generations.get(process_name, 0) + 1
-                )
-                generation = self._generation_for_process(process_name)
-                self._cache = {
-                    item_key: value
-                    for item_key, value in self._cache.items()
-                    if item_key[1] != process_name
-                }
-                self._inflight = {
-                    item_key: item
-                    for item_key, item in self._inflight.items()
-                    if item_key[1] != process_name
-                }
-                flight = _ProbeFlight(generation=generation, forced=True)
-                self._inflight[cache_key] = flight
-                owner = True
-            else:
-                generation = self._generation_for_process(process_name)
-                cached = self._cache.get(cache_key)
-                if cached and now - cached[0] < self.cache_ttl_seconds:
-                    return cached[1]
+            now = time.monotonic()
+            cached = self._cache.get(cache_key)
+            if not fresh and cached and now - cached[0] < self.cache_ttl_seconds:
+                return cached[1]
+            flight = self._running.get(cache_key)
+            leader = flight is None
+            if leader:
+                self._cache.pop(cache_key, None)
+                flight = self._running[cache_key] = _Flight()
 
-                flight = self._inflight.get(cache_key)
-                if flight is None or flight.generation != generation:
-                    flight = _ProbeFlight(generation=generation)
-                    self._inflight[cache_key] = flight
-                    owner = True
-                else:
-                    owner = False
+        if not leader:
+            # A final restart decision cannot consume a probe that may have
+            # started before backoff. Other callers can share this exact
+            # observation, even when caching of settled responses is disabled.
+            if fresh or not flight.done.wait(timeout=self.timeout_seconds + 1):
+                return _pending()
+            return flight.result if flight.result is not None else _pending()
 
-        if not owner:
-            if not flight.event.wait(timeout=self.timeout_seconds + 1.0):
-                return _result(
-                    "starting",
-                    "Application health probe is still running; waiting for its result",
-                    {"probe": "application", "pending": True},
-                )
-            if flight.error is not None:
-                raise flight.error
-            return flight.result
-
+        result = None
         try:
             if probe["kind"] == "postgres":
                 result = self._probe_postgres(process_name, config)
             else:
                 result = self._probe_http(process_name, probe)
-        except BaseException as error:
+        finally:
             with self._cache_lock:
-                if self._inflight.get(cache_key) is flight:
-                    del self._inflight[cache_key]
-                flight.error = error
-                flight.event.set()
-            raise
-
-        with self._cache_lock:
-            if generation == self._generation_for_process(process_name):
-                self._cache[cache_key] = (now, result)
-            if len(self._cache) > 256:
-                cutoff = now - max(self.cache_ttl_seconds, 1.0)
-                self._cache = {
-                    item_key: item
-                    for item_key, item in self._cache.items()
-                    if item[0] >= cutoff
-                }
-            if self._inflight.get(cache_key) is flight:
-                del self._inflight[cache_key]
-            flight.result = result
-            flight.event.set()
-        return result
+                if self._running.get(cache_key) is flight:
+                    del self._running[cache_key]
+                    flight.result = result
+                    flight.done.set()
+                    if result is not None:
+                        self._cache[cache_key] = (now, result)
+                    if len(self._cache) > 256:
+                        cutoff = now - max(self.cache_ttl_seconds, 1.0)
+                        self._cache = {
+                            item_key: item
+                            for item_key, item in self._cache.items()
+                            if item[0] >= cutoff
+                        }
+        # Invalidation detached this flight and left its result inconclusive.
+        return flight.result if flight.result is not None else _pending()
 
     def _resolve_probe(
         self,
@@ -561,9 +439,7 @@ class ServiceHealthMonitor:
                 # The scoped supervisor can survive a failed primary app. Probe
                 # only its public local login page, never providers or content.
                 spec = HttpProbe(
-                    "CLI Debrid application readiness",
-                    "/auth/login",
-                    required_text="<html",
+                    "Clyde application readiness", "/auth/login", required_text="<html"
                 )
         if config_key == "infinidysk":
             from utils.infinidysk_v2_topology import is_v2
@@ -681,58 +557,43 @@ class ServiceHealthMonitor:
         probe: dict[str, Any],
     ) -> dict[str, Any]:
         started = time.monotonic()
-        deadline = started + self.timeout_seconds
         details = {
             "probe": probe["name"],
             "endpoint": probe["path"],
             "supported": True,
         }
-        url = f"http://127.0.0.1:{probe['port']}{probe['path']}"
         try:
-            with _request_health_http(
+            status_code, content_type, body = _read_health(
                 probe["method"],
-                url,
+                probe["port"],
+                probe["path"],
                 auth=probe.get("auth"),
-                allow_redirects=False,
-                stream=True,
-                # Preserve the former response-header inactivity allowance.
-                # The absolute deadline still rejects expired responses, and
-                # the body reader bounds streamed reads against that deadline.
-                timeout=(self.timeout_seconds / 2, self.timeout_seconds),
-            ) as response:
-                if time.monotonic() >= deadline:
-                    raise _ProbeDeadlineExceeded
-                body = self._read_bounded_body(response, deadline)
-                details["http_status"] = response.status_code
-                details["latency_ms"] = round((time.monotonic() - started) * 1000)
-                if len(body) > MAX_RESPONSE_BYTES:
-                    details["response_truncated"] = True
-                    return _result(
-                        "degraded",
-                        f"{process_name} health response exceeded the safe size limit",
-                        details,
-                    )
-                content_type = response.headers.get("content-type", "")
-        except _ProbeDeadlineExceeded as error:
+                deadline=started + self.timeout_seconds,
+            )
+            details["http_status"] = status_code
+            details["latency_ms"] = round((time.monotonic() - started) * 1000)
+            if len(body) > MAX_RESPONSE_BYTES:
+                details["response_truncated"] = True
+                return _result(
+                    "degraded",
+                    f"{process_name} health response exceeded the safe size limit",
+                    details,
+                )
+        except _UnsupportedEncoding:
+            details["supported"] = False
+            return _result(
+                "unhealthy" if probe["name"] == "Silo native readiness" else "degraded",
+                "Health response used an unsupported encoding",
+                details,
+            )
+        except (OSError, HTTPException, UnicodeError) as error:
             details["latency_ms"] = round((time.monotonic() - started) * 1000)
             details["error_type"] = type(error).__name__
             return _result(
                 "unhealthy",
-                f"{process_name} application health response exceeded its time limit",
+                f"{process_name} application health endpoint did not respond",
                 details,
             )
-        except requests.RequestException as error:
-            details["latency_ms"] = round((time.monotonic() - started) * 1000)
-            expired = time.monotonic() >= deadline
-            details["error_type"] = (
-                _ProbeDeadlineExceeded.__name__ if expired else type(error).__name__
-            )
-            reason = (
-                f"{process_name} application health response exceeded its time limit"
-                if expired
-                else f"{process_name} application health endpoint did not respond"
-            )
-            return _result("unhealthy", reason, details)
 
         text = body.decode("utf-8", errors="replace").strip()
         payload: Any = text
@@ -794,90 +655,6 @@ class ServiceHealthMonitor:
 
         reason = self._health_reason(process_name, final_status, reported, components)
         return _result(final_status, reason, details)
-
-    @staticmethod
-    def _read_bounded_body(response, deadline):
-        """Read a bounded body with an absolute deadline for trickling peers.
-
-        One-byte reads let the loop check wall-clock time between bytes. For a
-        real requests/urllib3 response, update its socket timeout to the
-        remaining budget before each read so a final blocked read cannot run
-        past the deadline. The response-size cap bounds work for large bodies.
-        """
-        body = bytearray()
-        raw = getattr(response, "raw", None)
-        connection = getattr(raw, "_connection", None)
-        sock = getattr(connection, "sock", None)
-        if sock is None:
-            fp = getattr(raw, "_fp", None)
-            fp = getattr(fp, "fp", None)
-            fp = getattr(fp, "raw", None)
-            sock = getattr(fp, "_sock", None)
-        restore_timeout = None
-        can_bound_read = callable(getattr(sock, "settimeout", None))
-        if can_bound_read:
-            try:
-                restore_timeout = sock.gettimeout()
-            except (AttributeError, OSError):
-                can_bound_read = False
-
-        deadline_expired = threading.Event()
-
-        def interrupt_read():
-            deadline_expired.set()
-            shutdown = getattr(sock, "shutdown", None)
-            if callable(shutdown):
-                try:
-                    shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-            close = getattr(response, "close", None)
-            if not callable(close):
-                close = getattr(raw, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
-
-        watchdog = threading.Timer(max(0, deadline - time.monotonic()), interrupt_read)
-        watchdog.daemon = True
-        try:
-            watchdog.start()
-        except Exception as error:
-            interrupt_read()
-            raise _ProbeDeadlineExceeded from error
-        try:
-            while len(body) <= MAX_RESPONSE_BYTES:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise _ProbeDeadlineExceeded
-                if can_bound_read:
-                    try:
-                        sock.settimeout(remaining)
-                    except OSError:
-                        can_bound_read = False
-                try:
-                    chunk = response.raw.read(1, decode_content=True)
-                except Exception as error:
-                    if deadline_expired.is_set() or time.monotonic() >= deadline:
-                        raise _ProbeDeadlineExceeded from error
-                    raise requests.ConnectionError(
-                        "Health response body could not be read"
-                    ) from error
-                if not chunk:
-                    break
-                body.extend(chunk)
-            if deadline_expired.is_set() or time.monotonic() >= deadline:
-                raise _ProbeDeadlineExceeded
-        finally:
-            watchdog.cancel()
-            if can_bound_read:
-                try:
-                    sock.settimeout(restore_timeout)
-                except OSError:
-                    pass
-        return bytes(body)
 
     @staticmethod
     def _validate_success_payload(

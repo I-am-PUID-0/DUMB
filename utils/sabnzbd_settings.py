@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
+from utils.managed_config_files import read_config, restrict_config, write_config
 
 
 class SABnzbdConfigurationError(ValueError):
@@ -221,23 +221,10 @@ def configure_sabnzbd(config):
             raise SABnzbdConfigurationError(
                 "SABnzbd config_file must be a bounded regular INI file."
             )
-        with path.open(encoding="utf-8", newline="") as handle:
-            content = handle.read()
+        content = read_config(path).decode("utf-8")
     updated = _listener_ini(content, launch["port"])
     if updated == content:
-        return launch
-    descriptor, temporary = tempfile.mkstemp(prefix=".sabnzbd-", dir=path.parent)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
-            handle.write(updated)
-            handle.flush()
-            os.fsync(handle.fileno())
-            if original:
-                info = os.fstat(handle.fileno())
-                if (info.st_uid, info.st_gid) != (original.st_uid, original.st_gid):
-                    os.fchown(handle.fileno(), original.st_uid, original.st_gid)
-                os.fchmod(handle.fileno(), stat.S_IMODE(original.st_mode))
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+        restrict_config(path)
+    else:
+        write_config(path, updated)
     return launch

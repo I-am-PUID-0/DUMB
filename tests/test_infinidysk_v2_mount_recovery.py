@@ -5,10 +5,12 @@ import errno
 import fcntl
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from utils import infinidysk_v2_mount_probe as probe
 from utils import infinidysk_v2_mount_recovery as recovery
 from utils import infinidysk_v2_topology as topology
 
@@ -173,6 +175,29 @@ class NativeMountRecoveryTests(unittest.TestCase):
         self.assertFalse(self.recover()[0])
         self.detach.assert_not_called()
 
+    def test_pin_and_mount_identity_checked_again_after_both_probes(self):
+        self.mount_id.side_effect = ["123", "456"]
+        self.assertEqual(self.recover(), (False, recovery.RECOVERY_REFUSED))
+        self.assertEqual(self.dead.call_count, 2)
+        self.assertEqual(self.dead.call_args_list[0], self.dead.call_args_list[1])
+        self.detach.assert_not_called()
+        self.mount_id.side_effect = None
+        self.records.side_effect = [
+            [self.row],
+            [self.row],
+            [{**self.row, "device": "0:9"}],
+        ]
+        self.assertEqual(self.recover(), (False, recovery.RECOVERY_REFUSED))
+        self.detach.assert_not_called()
+
+    def test_probe_timeout_releases_pin_without_unmounting(self):
+        self.dead.side_effect = [None, subprocess.TimeoutExpired(["probe"], 2)]
+        self.assertEqual(self.recover(), (False, recovery.RECOVERY_REFUSED))
+        self.detach.assert_not_called()
+        with self.assertRaises(OSError) as error:
+            os.fstat(self.dead.call_args.args[0])
+        self.assertEqual(error.exception.errno, errno.EBADF)
+
     def test_unreadable_namespace_and_detach_failure_block_startup(self):
         self.records.side_effect = PermissionError("private metadata")
         self.assertEqual(self.recover(), (False, recovery.RECOVERY_REFUSED))
@@ -194,19 +219,99 @@ class NativeMountRecoveryTests(unittest.TestCase):
 
 class MountInspectionTests(unittest.TestCase):
     def test_only_enotconn_is_a_disconnected_endpoint(self):
-        for code in (errno.EPERM, errno.ENOENT, errno.EIO):
-            with patch.object(
-                recovery.os, "stat", side_effect=OSError(code, "private")
+        for code in (errno.EPERM, errno.ENOENT, errno.EIO, errno.ENOTCONN):
+            with (
+                self.subTest(code=code),
+                patch.object(probe.os, "fstat", side_effect=OSError(code, "private")),
+                patch.object(probe.os, "open") as directory,
+            ):
+                self.assertEqual(probe.disconnected(42), code == errno.ENOTCONN)
+                directory.assert_not_called()
+
+    def test_cached_root_requires_both_open_and_fresh_lookup_disconnected(self):
+        for code in (errno.EPERM, errno.ENOENT, errno.EIO, errno.ENOTCONN):
+            with (
+                self.subTest(code=code),
+                patch.object(probe.os, "fstat"),
+                patch.object(
+                    probe.os, "open", side_effect=OSError(code, "private")
+                ) as directory,
+                patch.object(
+                    probe.os, "stat", side_effect=OSError(errno.ENOTCONN, "private")
+                ) as lookup,
+            ):
+                self.assertEqual(probe.disconnected(42), code == errno.ENOTCONN)
+                directory.assert_called_once_with(
+                    ".",
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                    dir_fd=42,
+                )
+                if code == errno.ENOTCONN:
+                    self.assertRegex(
+                        lookup.call_args.args[0], r"^\.dumb-mount-probe-[0-9a-f]{32}$"
+                    )
+                    self.assertEqual(
+                        lookup.call_args.kwargs,
+                        {"dir_fd": 42, "follow_symlinks": False},
+                    )
+                else:
+                    lookup.assert_not_called()
+
+    def test_cached_root_with_live_or_ambiguous_lookup_is_preserved(self):
+        for error in (None, errno.EPERM, errno.ENOENT, errno.EIO):
+            with (
+                self.subTest(error=error),
+                patch.object(probe.os, "fstat"),
+                patch.object(
+                    probe.os, "open", side_effect=OSError(errno.ENOTCONN, "private")
+                ),
+                patch.object(
+                    probe.os,
+                    "stat",
+                    side_effect=OSError(error, "private") if error else None,
+                ),
+            ):
+                self.assertFalse(probe.disconnected(42))
+
+    def test_live_directory_is_closed_without_looking_up_children(self):
+        with (
+            patch.object(probe.os, "fstat"),
+            patch.object(probe.os, "open", return_value=43),
+            patch.object(probe.os, "close") as close,
+            patch.object(probe.os, "stat") as lookup,
+        ):
+            self.assertFalse(probe.disconnected(42))
+        close.assert_called_once_with(43)
+        lookup.assert_not_called()
+
+    def test_real_probe_passes_only_the_pin_and_rejects_a_live_directory(self):
+        fd = os.open(".", os.O_PATH | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+            with self.assertRaisesRegex(ValueError, "existing mount was preserved"):
+                recovery._require_disconnected(fd)
+        self.assertEqual(run.call_args.kwargs["pass_fds"], (fd,))
+        self.assertEqual(run.call_args.kwargs["timeout"], 2)
+        self.assertEqual(run.call_args.kwargs["env"], {})
+
+    def test_failed_missing_or_silent_probe_cannot_authorize_recovery(self):
+        for status, output in ((2, b""), (-9, b""), (0, b""), (1, b"disconnected\n")):
+            with (
+                self.subTest(status=status),
+                patch.object(
+                    subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], status, output),
+                ),
             ):
                 with self.assertRaises(ValueError):
-                    recovery._require_disconnected(Path("/unused"))
-        with patch.object(recovery.os, "stat", return_value=Mock()):
-            with self.assertRaises(ValueError):
-                recovery._require_disconnected(Path("/unused"))
+                    recovery._require_disconnected(42)
         with patch.object(
-            recovery.os, "stat", side_effect=OSError(errno.ENOTCONN, "dead")
+            subprocess,
+            "run",
+            return_value=subprocess.CompletedProcess([], 0, b"disconnected\n"),
         ):
-            recovery._require_disconnected(Path("/unused"))
+            recovery._require_disconnected(42)
 
     def test_read_only_validation_uses_kernel_mounts_before_accessing_dead_root(self):
         with patch.object(

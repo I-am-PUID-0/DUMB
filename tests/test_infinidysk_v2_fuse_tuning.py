@@ -302,43 +302,6 @@ class CoordinatorTests(unittest.TestCase):
             self.assertFalse(admission._EXTERNAL_MUTATIONS)
             self.assertNotIn("FuseTuningCleanupError", failures)
 
-    def test_concurrent_writer_drains_share_one_helper_reap(self):
-        writer = tuning._HelperWriter()
-        process = writer.launch(
-            lambda: subprocess.Popen(
-                [sys.executable, "-c", "import time; time.sleep(60)"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-            ),
-            lambda: False,
-        )
-        self.assertIsNotNone(process)
-        ready = threading.Barrier(3)
-        results = []
-
-        def drain():
-            ready.wait(timeout=2)
-            results.append(writer.cancel_and_drain())
-
-        workers = [threading.Thread(target=drain) for _ in range(2)]
-        try:
-            for worker in workers:
-                worker.start()
-            ready.wait(timeout=2)
-            for worker in workers:
-                worker.join(timeout=3)
-                self.assertFalse(worker.is_alive())
-            self.assertEqual([True, True], sorted(results))
-            self.assertIsNotNone(process.poll())
-            self.assertIsNone(writer.process)
-        finally:
-            for worker in workers:
-                worker.join(timeout=1)
-            if process.poll() is None:
-                tuning._kill_helper_group(process)
-            process.communicate(timeout=2)
-
     def test_stopped_launch_fence_never_creates_a_new_helper(self):
         writer = tuning._HelperWriter()
         self.assertTrue(writer.cancel_and_drain())
@@ -370,97 +333,47 @@ class CoordinatorTests(unittest.TestCase):
         self.handler.logger.info.assert_called_once()
         self.assertEqual(self.handler.logger.info.call_args.args[1:], (5000, 64, 48))
 
-    def test_identity_cancel_cannot_miss_first_schedule_publication(self):
+    def test_cancel_invalidates_first_schedule_before_record_installation(self):
         gap, resume = threading.Event(), threading.Event()
         coordinator = tuning.FuseTuning(
             self.handler, self.manager, executor=self.executor, root_check=lambda: True
         )
         underlying = threading.Lock()
+        entries = []
 
         class GateLock:
             def __enter__(self):
+                if threading.current_thread().name == "first-schedule":
+                    entries.append(True)
+                    if len(entries) == 2:
+                        gap.set()
+                        if not resume.wait(2):
+                            raise RuntimeError("fixture first-schedule barrier expired")
                 underlying.acquire()
 
             def __exit__(self, *_args):
                 underlying.release()
-                if threading.current_thread().name == "first-schedule":
-                    gap.set()
-                    if not resume.wait(2):
-                        raise RuntimeError("fixture first-schedule barrier expired")
 
         coordinator.lock = GateLock()
-        schedules, cancellations = [], []
+        results = []
         scheduler = threading.Thread(
-            target=lambda: schedules.append(
+            target=lambda: results.append(
                 coordinator.schedule("native", "InfiniDysk", self.child)
             ),
             name="first-schedule",
-        )
-        stopper = threading.Thread(
-            target=lambda: cancellations.append(
-                coordinator.cancel("InfiniDysk", expected_process=self.child)
-            )
         )
         with patch.object(tuning.threading, "Thread") as constructor:
             scheduler.start()
             try:
                 self.assertTrue(gap.wait(1))
-                stopper.start()
-                stopper.join(timeout=1)
-                self.assertFalse(stopper.is_alive())
+                self.assertIsNone(coordinator.record)
+                self.assertTrue(coordinator.cancel("InfiniDysk"))
             finally:
                 resume.set()
                 scheduler.join(timeout=2)
         self.assertFalse(scheduler.is_alive())
-        self.assertEqual(schedules, [True])
-        self.assertEqual(cancellations, [True])
-        self.assertIsNotNone(coordinator.record)
-        self.assertTrue(coordinator.record["cancel"].is_set())
-        self.assertFalse(coordinator._current(coordinator.record))
-        constructor.assert_called_once()
-
-    def test_identity_cancel_invalidates_replacement_schedule_while_old_writer_drains(
-        self,
-    ):
-        draining, resume_drain = threading.Event(), threading.Event()
-        replacement = Child(54321)
-        self.handler.process_names["native"] = replacement
-        old_record = self.record
-        original_drain = old_record["writer"].cancel_and_drain
-
-        def gated_drain():
-            if threading.current_thread().name == "replacement-schedule":
-                draining.set()
-                if not resume_drain.wait(2):
-                    return False
-                return True
-            return original_drain()
-
-        old_record["writer"].cancel_and_drain = gated_drain
-        schedules = []
-        scheduler = threading.Thread(
-            target=lambda: schedules.append(
-                self.coordinator.schedule("native", "InfiniDysk", replacement)
-            ),
-            name="replacement-schedule",
-        )
-        with patch.object(tuning.threading, "Thread") as constructor:
-            scheduler.start()
-            try:
-                self.assertTrue(draining.wait(1))
-                self.assertIs(self.coordinator.pending_schedule["process"], replacement)
-                self.assertTrue(
-                    self.coordinator.cancel("InfiniDysk", expected_process=replacement)
-                )
-            finally:
-                resume_drain.set()
-                scheduler.join(timeout=2)
-
-        self.assertFalse(scheduler.is_alive())
-        self.assertEqual(schedules, [False])
-        self.assertIsNone(self.coordinator.pending_schedule)
-        self.assertIs(self.coordinator.record, old_record)
-        self.assertTrue(old_record["cancel"].is_set())
+        self.assertEqual(results, [False])
+        self.assertIsNone(coordinator.record)
         constructor.assert_not_called()
 
     def test_shutdown_intent_prevents_new_schedule_record(self):
@@ -546,13 +459,7 @@ class ExclusionTests(unittest.TestCase):
         from utils.processes import ProcessHandler
 
         handler = SimpleNamespace(
-            shutting_down=False,
-            logger=Mock(),
-            _signal_process_group=Mock(),
-            process_names={},
-            process_registry_lock=threading.RLock(),
-            subprocess_loggers={},
-            _prefixed_name=Mock(return_value="InfiniDysk"),
+            shutting_down=False, logger=Mock(), _signal_process_group=Mock()
         )
         with (
             patch("utils.processes.CONFIG_MANAGER") as config,
@@ -605,11 +512,10 @@ class ExclusionTests(unittest.TestCase):
     def test_controller_reaper_does_not_steal_unregistered_helper_children(self):
         from utils.processes import ProcessHandler
 
-        handler = SimpleNamespace(
-            processes={111: {"name": "native"}},
-            process_registry_lock=threading.RLock(),
-            logger=Mock(),
-        )
+        handler = object.__new__(ProcessHandler)
+        with patch.object(ProcessHandler, "_write_startup_state"):
+            handler.init_attributes(Mock())
+        handler.processes[111] = {"name": "native"}
         with patch("utils.processes.os.waitpid", return_value=(0, 0)) as wait:
             ProcessHandler.reap_zombies(handler, None, None)
         wait.assert_called_once_with(111, os.WNOHANG)
@@ -764,14 +670,14 @@ time.sleep(60)
         proc = Path("/proc") / (root / "reader.pid").read_text().strip() / "stat"
         try:
             state = proc.read_text().rsplit(") ", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             pass  # The terminated reader may already have been reaped.
         else:
             self.assertEqual(state, "Z")
 
     def test_cancel_reader_inspection_handles_reaping_but_rejects_live_state(self):
         exists, read_text = Path.exists, Path.read_text
-        for state in (None, "R"):
+        for state in (FileNotFoundError, ProcessLookupError, PermissionError, "Z", "R"):
             with self.subTest(state=state):
                 inspected = []
 
@@ -788,8 +694,8 @@ time.sleep(60)
                 def inspect(path, *args, **kwargs):
                     if reader_stat(path):
                         inspected.append(path)
-                        if state is None:
-                            raise FileNotFoundError(path)
+                        if not isinstance(state, str):
+                            raise state(path)
                         return f"1 (reader) {state}"
                     return read_text(path, *args, **kwargs)
 
@@ -797,7 +703,10 @@ time.sleep(60)
                     patch.object(Path, "exists", present),
                     patch.object(Path, "read_text", inspect),
                 ):
-                    if state is None:
+                    if state is PermissionError:
+                        with self.assertRaises(PermissionError):
+                            self.test_cancel_kills_only_helper_group_and_terminates_reader()
+                    elif state in (FileNotFoundError, ProcessLookupError, "Z"):
                         self.test_cancel_kills_only_helper_group_and_terminates_reader()
                     else:
                         with self.assertRaisesRegex(AssertionError, "'R' != 'Z'"):

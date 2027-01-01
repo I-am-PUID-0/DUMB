@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from utils import prebuilt_runtime as runtime
 from utils.install_cache import InstallCache
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallState, RuntimeInstallStateError
 
 
@@ -230,6 +231,124 @@ class PrebuiltRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(runtime.PrebuiltRuntimeError, "symbolic link"):
             self.install(True)
         self.assertEqual("preserve", target.read_text())
+
+    def test_removed_pin_keeps_verified_program_and_restores_it_offline(self):
+        for single in (False, True):
+            with self.subTest(single=single):
+                self.install(single, selector="v1.2.3")
+                old = self.record(single)
+                self.executed.clear()
+                self.downloads.clear()
+                offline = Mock(side_effect=ConnectionError("offline"))
+                guard = Mock()
+                result = self.install(
+                    single, resolve=offline, configuration_guard=guard
+                )
+                self.assertEqual("reused", result["runtime_cache_status"])
+                guard.assert_called_once()
+                self.assertEqual([], self.executed)
+                self.assertEqual(old, self.record(single))
+                self.remove(single)
+                result = self.install(single, resolve=offline)
+                self.assertEqual("restored", result["runtime_cache_status"])
+                self.assertEqual(["1.2.3"], self.executed)
+                self.assertEqual([], self.downloads)
+                self.assertEqual(old["selector"], self.record(single)["selector"])
+                self.assertEqual(old["identity"], self.record(single)["identity"])
+
+    def test_offline_pin_removal_still_rejects_changed_program_and_stale_config(self):
+        self.install(True, selector="1.2.3")
+        old = self.record(True)
+        offline = Mock(side_effect=runtime.PrebuiltReleaseUnavailable("offline"))
+        with self.assertRaisesRegex(runtime.PrebuiltRuntimeError, "stale"):
+            self.install(
+                True,
+                resolve=offline,
+                configuration_guard=Mock(side_effect=ValueError("stale")),
+            )
+        self.binary.write_text("changed")
+        with self.assertRaisesRegex(runtime.PrebuiltRuntimeError, "differs"):
+            self.install(True, resolve=offline)
+        self.assertEqual(old, self.record(True))
+        self.assertEqual("changed", self.binary.read_text())
+
+    def test_offline_reuse_never_overrides_other_selection_force_or_abi(self):
+        original = {"owner": "example", "repository": "project", "release": "v1.2.3"}
+        moving = {**original, "release": "latest"}
+        self.install(selector=json.dumps(original))
+        old = self.record()
+        self.remove(False)
+        offline = Mock(side_effect=ConnectionError("offline"))
+        for selected, options in (
+            ({**moving, "owner": "different"}, {}),
+            ({**moving, "family": "different"}, {}),
+            ({**moving, "release": "v1.2.4"}, {}),
+            (moving, {"force": True}),
+            (moving, {"compatibility": {**self.compatibility, "abi": "new"}}),
+        ):
+            with (
+                self.subTest(selected=selected, options=options),
+                self.assertRaisesRegex(
+                    (runtime.PrebuiltRuntimeError, OSError), "offline"
+                ),
+            ):
+                self.install(selector=json.dumps(selected), resolve=offline, **options)
+            self.assertFalse(self.directory.exists())
+            self.assertEqual(old, self.record())
+        self.assertEqual([], self.executed)
+        self.assertEqual([], self.downloads)
+
+    def test_offline_fallback_does_not_swallow_bad_metadata_or_change_channels(self):
+        self.install(selector="v1.2.3")
+        with self.assertRaisesRegex(runtime.PrebuiltRuntimeError, "invalid release"):
+            self.install(
+                resolve=Mock(
+                    side_effect=runtime.PrebuiltRuntimeError("invalid release")
+                )
+            )
+        self.install(True, selector="nightly")
+        with self.assertRaisesRegex(runtime.PrebuiltReleaseUnavailable, "offline"):
+            self.install(
+                True,
+                resolve=Mock(side_effect=runtime.PrebuiltReleaseUnavailable("offline")),
+            )
+
+    def test_removing_pin_cannot_advance_a_cold_start_to_another_major(self):
+        self.install(selector="v1.2.3")
+        receipt = self.record()
+        self.remove(False)
+        self.version = "2.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            result = self.install(process_name="Sonarr Family")
+        self.assertEqual(
+            "Sonarr Family", api.return_value.set_update_status.call_args.args[0]
+        )
+        self.assertEqual(result["runtime_cache_status"], "restored")
+        self.assertEqual(self.record()["identity"], receipt["identity"])
+        self.assertEqual(self.record()["selector"], "v1.2.3")
+        self.assertEqual(
+            api.return_value.set_update_status.call_args.args[1][
+                "major_update_version"
+            ],
+            "2.0.0",
+        )
+        self.assertEqual(self.downloads, [])
+
+    def test_forced_resolution_rechecks_before_replacing_an_accepted_program(self):
+        self.install()
+        receipt = self.record()
+        self.downloads.clear()
+        self.version = "2.1.0"
+        activate = Mock()
+        with major_update_scope("v2.0.0"), self.assertRaises(MajorUpdateRequired):
+            self.install(force=True, before_activate=activate)
+        activate.assert_not_called()
+        self.assertFalse(self.downloads)
+        self.assertEqual(receipt, self.record())
+        with major_update_scope("v2.1.0"):
+            self.install(force=True, before_activate=activate)
+        activate.assert_called_once()
+        self.assertEqual(self.record()["identity"]["version"], "2.1.0")
 
     def test_explicit_new_selector_is_not_misclassified_as_unknown_legacy(self):
         self.install(True)

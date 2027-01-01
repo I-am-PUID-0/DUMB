@@ -1,3 +1,8 @@
+from utils.major_updates import (
+    is_semver_release,
+    retain_installed_major,
+    reviewed_release,
+)
 from utils.service_lifecycle import (
     ServiceLifecycleBusy,
     service_start_admission,
@@ -46,6 +51,7 @@ from utils.artifact_verification import (
 from utils.apt_lock import run_locked
 from utils.port_probe import is_port_available as _is_port_available
 from utils.private_files import atomic_write_private_text
+from utils.managed_config_files import read_config, write_config, restrict_config
 from utils.logger import redact_sensitive_log_data
 from utils.install_cache import INSTALL_CACHE, shared_cache_path
 from utils.transactional_install import DeferredClearTransaction
@@ -1816,7 +1822,11 @@ def _install_nzbdav_prebuilt_release(
         shutil.rmtree(candidate_dir, ignore_errors=True)
 
 
-def setup_release_version(process_handler, config, process_name, key):
+def setup_release_version(
+    process_handler, config, process_name, key, *, resolved_release=None
+):
+    """Install a checked tag without detaching guards from live configuration."""
+    release_version = resolved_release or str(config.get("release_version") or "latest")
     if key in {"dumb_frontend", "cli_debrid", "zilean"}:
         from utils.image_runtime_overrides import (
             ImageRuntimeOverrideError,
@@ -1843,7 +1853,13 @@ def setup_release_version(process_handler, config, process_name, key):
         from utils.node_program_runtime import install_node_program
 
         try:
-            install_node_program(key, config, force=True, downloader=downloader)
+            install_node_program(
+                key,
+                config,
+                force=True,
+                downloader=downloader,
+                resolved_release=resolved_release,
+            )
             return True, None
         except (RuntimeError, OSError, ValueError) as error:
             return False, str(error)
@@ -1859,14 +1875,15 @@ def setup_release_version(process_handler, config, process_name, key):
             install_named_native_release(
                 key,
                 config,
-                selector=str(config.get("release_version") or "latest"),
+                selector=None if resolved_release else release_version,
+                resolved_release=resolved_release,
                 force=True,
                 downloader=downloader,
             )
         except (RuntimeError, OSError, ValueError) as error:
             return False, str(error)
         return additional_setup(process_handler, process_name, config, key)
-    logger.info(f"Using release version {config['release_version']} for {process_name}")
+    logger.info(f"Using release version {release_version} for {process_name}")
 
     if key in {"sonarr", "radarr", "lidarr", "sportarr", "prowlarr", "readarr"}:
         from utils.arr import ArrInstaller
@@ -1878,7 +1895,7 @@ def setup_release_version(process_handler, config, process_name, key):
             branch=config.get("branch"),
             repo_owner=config.get("repo_owner"),
             repo_name=config.get("repo_name"),
-            release_selector=str(config.get("release_version") or "latest"),
+            release_selector=release_version,
             application_config=config,
         )
         with _get_install_lock(key):
@@ -1899,10 +1916,11 @@ def setup_release_version(process_handler, config, process_name, key):
         try:
             installed = install_authelia_release(
                 config.get("install_dir") or "/authelia",
-                str(config.get("release_version") or "latest"),
+                release_version,
                 force=True,
+                process_name=process_name,
+                configuration_guard=_authelia_source_guard(config),
             )
-            config["release_version"] = installed
             versions.version_write(
                 process_name,
                 key,
@@ -1934,13 +1952,10 @@ def setup_release_version(process_handler, config, process_name, key):
         return True, None
 
     if key == "cloudflared":
-        release_config = dict(config)
-        release_config["pinned_version"] = str(
-            config.get("release_version") or "latest"
-        )
         success, error = _download_cloudflared_binary(
-            release_config,
+            config,
             os.path.join(config.get("config_dir") or "/cloudflared", "cloudflared"),
+            resolved_release=release_version,
             force=True,
         )
         if not success:
@@ -2055,11 +2070,9 @@ def setup_release_version(process_handler, config, process_name, key):
     if key == "altmount":
         from utils.altmount_settings import download_altmount_binary
 
-        release_config = dict(config)
-        release_config["pinned_version"] = config["release_version"]
         altmount_bin = os.path.join(target_dir, "altmount")
         success, error = download_altmount_binary(
-            release_config, altmount_bin, force=True
+            config, altmount_bin, force=True, resolved_release=release_version
         )
         if not success:
             return False, f"Failed to download release: {error}"
@@ -2070,9 +2083,11 @@ def setup_release_version(process_handler, config, process_name, key):
     nzbdav_requested_release = None
     nzbdav_resolved_release = None
     nzbdav_release_sha = None
-    download_release_version = config["release_version"]
+    download_release_version = release_version
     if key == "infinidysk":
-        requested_release = str(config.get("release_version") or "").strip()
+        requested_release = str(
+            resolved_release or config.get("release_version") or ""
+        ).strip()
         resolved_release, resolve_error = _resolve_nzbdav_release_selector(
             config, requested_release
         )
@@ -2183,7 +2198,7 @@ def setup_release_version(process_handler, config, process_name, key):
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
 
     elif key == "decypharr":
@@ -2191,42 +2206,42 @@ def setup_release_version(process_handler, config, process_name, key):
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
     elif key == "tautulli":
         versions.version_write(
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
     elif key == "seerr":
         versions.version_write(
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
     elif key == "pulsarr":
         versions.version_write(
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
     elif key == "maintainerr":
         versions.version_write(
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
     elif key in {"traefik_proxy_admin", "cloudflared", "neutarr"}:
         versions.version_write(
             process_name,
             key,
             version_path=os.path.join(config["config_dir"], "version.txt"),
-            version=config["release_version"],
+            version=release_version,
         )
 
     success, error = additional_setup(process_handler, process_name, config, key)
@@ -2773,6 +2788,44 @@ def additional_setup(process_handler, process_name, config, key):
     return True, None
 
 
+def _program_repair_release(
+    config, directory, key, instance_name=None, *, requested=None
+):
+    """Bind a missing program to its previous release before any directory clear."""
+    from utils.standalone_runtime import read_program_version_marker
+
+    if requested is None and config.get("release_version_enabled", True):
+        requested = config.get("release_version")
+    requested = str(requested or "latest").strip() or "latest"
+    name = config.get("process_name")
+    if str(config.get("commit_sha") or "").strip():
+        return None, f"Repair the configured {name or key} commit before starting."
+    if config.get("branch_enabled"):
+        return requested, None
+    reviewed = reviewed_release(name) if name else None
+    if reviewed:
+        return reviewed, None
+    if requested.lower() not in {"latest", "nightly", "prerelease"}:
+        return requested, None
+    marker = Versions.version_marker_path(
+        directory, config.get("config_file") if key == "kometa" else None
+    )
+    installed = None
+    if os.path.lexists(marker):
+        installed = read_program_version_marker(marker)
+        if installed is None:
+            return None, (
+                f"Cannot verify the previous {name or key} release. Preserve its data "
+                "and select the matching release before repairing the program."
+            )
+    elif key == "neutarr" and os.path.isfile(os.path.join(directory, "pyproject.toml")):
+        # Older NeutArr deployments recorded only the package version.
+        installed, _ = versions.version_check(name, instance_name, key)
+    if is_semver_release(installed):
+        return installed, None
+    return requested, None
+
+
 def _needs_riven_bootstrap(key, config_dir):
     if not config_dir:
         return False
@@ -3113,28 +3166,27 @@ def _setup_project_inner(
                 and not str(config.get("commit_sha") or "").strip()
                 and _needs_riven_bootstrap(key, config.get("config_dir"))
             ):
-                original_release_version = config.get("release_version")
-                if (
-                    not original_release_version
-                    or original_release_version.lower() != "latest"
-                ):
-                    config["release_version"] = "latest"
+                repair_release, error = _program_repair_release(
+                    config, config["config_dir"], key, instance_name, requested="latest"
+                )
+                if error:
+                    return False, error
                 logger.info(
                     "%s runtime not found at %s; bootstrapping release %s",
                     process_name,
                     config.get("config_dir"),
-                    config.get("release_version"),
+                    repair_release,
                 )
                 success, error = setup_release_version(
-                    process_handler, config, process_name, key
+                    process_handler,
+                    config,
+                    process_name,
+                    key,
+                    resolved_release=repair_release,
                 )
                 if not success:
                     return False, error
                 bootstrap_installed = True
-                if original_release_version is not None:
-                    config["release_version"] = original_release_version
-                else:
-                    config.pop("release_version", None)
 
             commit_sha, commit_error = _normalize_commit_sha(config.get("commit_sha"))
             if commit_error:
@@ -3244,7 +3296,17 @@ def _setup_project_inner(
                     is_latest = requested_lower == "latest"
                     nightly = "nightly" in requested_lower
                     prerelease = requested_lower == "prerelease"
-                    if is_latest or nightly or prerelease:
+                    if (is_latest or nightly or prerelease) and reviewed_release(
+                        process_name
+                    ):
+                        # The updater already installed the exact release (or
+                        # bound it for dedicated setup). A second lookup here
+                        # could install a different patch after review.
+                        logger.info(
+                            "Keeping the reviewed release for %s during setup.",
+                            process_name,
+                        )
+                    elif is_latest or nightly or prerelease:
                         update_needed, update_info = versions.compare_versions(
                             process_name,
                             repo_owner,
@@ -3253,6 +3315,9 @@ def _setup_project_inner(
                             key,
                             nightly=nightly,
                             prerelease=prerelease,
+                            # This branch selected a release, not a branch
+                            # marker such as main-1234abcd.
+                            source_config={**config, "branch_enabled": False},
                         )
 
                         if not isinstance(update_info, dict):
@@ -3285,6 +3350,16 @@ def _setup_project_inner(
                                 )
                                 if not success:
                                     return False, error
+                        elif update_needed and retain_installed_major(
+                            process_name,
+                            update_info.get("current_version"),
+                            update_info.get("latest_version"),
+                        ):
+                            if not cli_debrid_source_valid:
+                                return (
+                                    False,
+                                    "Repair the current CLI Debrid release before upgrading.",
+                                )
                         elif update_needed or not cli_debrid_source_valid:
                             if update_needed:
                                 logger.info(
@@ -3297,8 +3372,17 @@ def _setup_project_inner(
                                     requested_version,
                                     process_name,
                                 )
+                            # Bind the download to the release we just compared,
+                            # without turning the moving selector into a saved pin.
+                            resolved = update_info.get("latest_version")
                             success, error = setup_release_version(
-                                process_handler, config, process_name, key
+                                process_handler,
+                                config,
+                                process_name,
+                                key,
+                                resolved_release=(
+                                    resolved if key != "infinidysk" else None
+                                ),
                             )
                             if not success:
                                 return False, error
@@ -3990,66 +4074,49 @@ def _setup_project_inner(
 def ensure_arr_config(
     app_name: str, config_file: str, port: int, loglevel: str
 ) -> None:
-    import defusedxml.ElementTree as ET
+    import xml.etree.ElementTree as XML
 
-    if not os.path.exists(config_file):
-        os.makedirs(os.path.dirname(config_file), exist_ok=True)
-
-        config_content = f"""<?xml version="1.0" encoding="utf-8"?>
-<Config>
-  <Port>{port}</Port>
-  <LogLevel>{loglevel}</LogLevel>
-  <InstanceName>{app_name}</InstanceName>
-</Config>
-"""
-        with open(config_file, "w") as f:
-            f.write(config_content)
-        chown_single(config_file, user_id, group_id)
-        _chown_recursive_if_needed(os.path.dirname(config_file), user_id, group_id)
+    owner = (user_id, group_id)
+    try:
+        raw = read_config(config_file)
+    except FileNotFoundError:
+        root = XML.Element("Config")
+        for name, value in (
+            ("Port", port),
+            ("LogLevel", loglevel),
+            ("InstanceName", app_name),
+        ):
+            XML.SubElement(root, name).text = str(value)
+        XML.indent(root)
+        write_config(
+            config_file,
+            XML.tostring(root, encoding="utf-8", xml_declaration=True),
+            owner=owner,
+            create_parent=True,
+            exclusive=True,
+        )
         logger.info(f"[{app_name}] Created new config.xml at {config_file}")
         return
-
     try:
-        tree = ET.parse(config_file)
-        root = tree.getroot()
-        port_elem = root.find("Port")
-        loglevel_elem = root.find("LogLevel")
-        Instance_elem = root.find("InstanceName")
-
-        if port_elem is not None and int(port_elem.text) != port:
-            logger.info(
-                f"[{app_name}] Updating port in config.xml from {port_elem.text} to {port}"
-            )
-            port_elem.text = str(port)
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        else:
-            logger.debug(f"[{app_name}] Port already set to {port} in config.xml")
-        if loglevel_elem is not None and loglevel_elem.text != loglevel:
-            logger.info(
-                f"[{app_name}] Updating log level in config.xml from {loglevel_elem.text} to {loglevel}"
-            )
-            loglevel_elem.text = loglevel
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        else:
-            logger.debug(
-                f"[{app_name}] Log level already set to {loglevel} in config.xml"
-            )
-        if Instance_elem is not None and Instance_elem.text != app_name:
-            logger.info(
-                f"[{app_name}] Updating InstanceName in config.xml from {Instance_elem.text} to {app_name}"
-            )
-            Instance_elem.text = app_name
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
-        chown_single(config_file, user_id, group_id)
-    except RuntimeError:
-        # Ownership failures are safety failures, not malformed optional XML.
-        # Let the caller fail setup instead of starting with inaccessible state.
-        raise
-    except Exception as e:
-        logger.error(f"[{app_name}] Failed to update existing config.xml: {e}")
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        raise ValueError(
+            "Invalid Arr configuration XML; the existing file was not changed."
+        ) from None
+    changed = False
+    for name, value in (
+        ("Port", port),
+        ("LogLevel", loglevel),
+        ("InstanceName", app_name),
+    ):
+        element = root.find(name)
+        if element is not None and element.text != str(value):
+            element.text = str(value)
+            changed = True
+    if changed:
+        write_config(config_file, XML.tostring(root), owner=owner)
+    else:
+        restrict_config(config_file, owner=owner, managed_owner=True)
 
 
 def _build_arr_from_source(process_handler, key, source_dir, binary_path):
@@ -4550,8 +4617,7 @@ def setup_arr_instance(
         prepare_config(config_file)
     if key in {"whisparr", "whisparr-v3"}:
         try:
-            tree = ET.parse(config_file)
-            root = tree.getroot()
+            root = ET.fromstring(read_config(config_file))
             owner, repo = whisparr_repository(instance)
             for name, value in (
                 ("Branch", whisparr_branch(instance)),
@@ -4562,8 +4628,7 @@ def setup_arr_instance(
                     element = root.makeelement(name, {})
                     root.append(element)
                 element.text = value
-            tree.write(config_file)
-            chown_single(config_file, user_id, group_id)
+            write_config(config_file, ET.tostring(root), owner=(user_id, group_id))
         except (WhisparrConfigurationError, OSError, ET.ParseError) as error:
             return False, f"Failed configuring Whisparr update identity: {error}"
     try:
@@ -4574,7 +4639,7 @@ def setup_arr_instance(
             config_file,
             CONFIG_MANAGER.get("postgres", {}) or {},
         )
-        chown_single(config_file, user_id, group_id)
+        restrict_config(config_file, owner=(user_id, group_id), managed_owner=True)
     except Exception as exc:
         return False, f"Failed configuring {process_name} PostgreSQL settings: {exc}"
     instance["command"] = [
@@ -4763,8 +4828,7 @@ def _sync_bazarr_port(config_file: str, port: int) -> tuple[bool, str | None]:
         return False, f"Invalid Bazarr port: {desired_port}."
 
     try:
-        with open(config_file, "r", encoding="utf-8") as handle:
-            config_data = yaml.safe_load(handle)
+        config_data = yaml.safe_load(read_config(config_file))
     except Exception as exc:
         return False, f"Failed to read Bazarr configuration at {config_file}: {exc}"
 
@@ -4779,31 +4843,20 @@ def _sync_bazarr_port(config_file: str, port: int) -> tuple[bool, str | None]:
     previous_port = general.get("port")
     try:
         if int(previous_port) == desired_port:
+            restrict_config(config_file)
             return False, None
     except (TypeError, ValueError):
         pass
 
     general["port"] = desired_port
-    temporary = f"{config_file}.tmp"
     try:
-        with open(temporary, "w", encoding="utf-8") as handle:
+        write_config(
+            config_file,
             yaml.safe_dump(
-                config_data,
-                handle,
-                allow_unicode=True,
-                explicit_start=True,
-                sort_keys=False,
-            )
-        stat = os.stat(config_file)
-        os.chmod(temporary, stat.st_mode & 0o777)
-        os.chown(temporary, stat.st_uid, stat.st_gid)
-        os.replace(temporary, config_file)
+                config_data, allow_unicode=True, explicit_start=True, sort_keys=False
+            ),
+        )
     except Exception as exc:
-        try:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-        except OSError:
-            pass
         return False, f"Failed to update Bazarr port in {config_file}: {exc}"
 
     logger.info(
@@ -7119,8 +7172,7 @@ def _configure_tautulli_plex(config_file):
         "pms_identifier": plex_identifier,
     }
 
-    with open(config_file, "r") as f:
-        lines = f.readlines()
+    lines = read_config(config_file).decode("utf-8").splitlines(keepends=True)
 
     pms_start = None
     pms_end = None
@@ -7180,13 +7232,7 @@ def _configure_tautulli_plex(config_file):
         logger.info("Tautulli Plex settings are already up to date.")
         return False, None
 
-    with open(config_file, "w") as f:
-        f.writelines(lines)
-    _chown_recursive_if_needed(
-        os.path.dirname(config_file),
-        CONFIG_MANAGER.get("puid"),
-        CONFIG_MANAGER.get("pgid"),
-    )
+    write_config(config_file, "".join(lines))
     logger.info("Tautulli Plex settings updated.")
     return True, None
 
@@ -7222,6 +7268,9 @@ def setup_tautulli(
 
     if needs_download:
         logger.warning("Tautulli not found at %s. Downloading...", tautulli_py_path)
+        release_version, error = _program_repair_release(config, config_dir, "tautulli")
+        if error:
+            return False, error
         exclude_dirs = _update_persistent_excludes(
             config, config_dir, service_key="tautulli"
         )
@@ -7248,7 +7297,6 @@ def setup_tautulli(
             if not success:
                 return False, f"Failed to download Tautulli branch: {error}"
         else:
-            release_version = config.get("release_version", "latest")
             version_to_write = release_version
             if release_version.lower() == "latest":
                 latest_version, latest_error = downloader.get_latest_release(
@@ -7267,7 +7315,7 @@ def setup_tautulli(
                 key="tautulli",
                 repo_owner=config.get("repo_owner"),
                 repo_name=config.get("repo_name"),
-                release_version=release_version,
+                release_version=version_to_write,
                 target_dir=config_dir,
                 exclude_dirs=exclude_dirs,
             )
@@ -7413,6 +7461,11 @@ def setup_seerr(
                 instance_name,
                 repo_marker,
             )
+            release_version, error = _program_repair_release(
+                instance, instance_config_dir, "seerr", instance_name
+            )
+            if error:
+                return False, error
             exclude_dirs = _update_persistent_excludes(instance, instance_config_dir)
             if instance.get("clear_on_update"):
                 success, error = clear_directory(instance_config_dir, exclude_dirs)
@@ -7437,7 +7490,6 @@ def setup_seerr(
                 if not success:
                     return False, f"Failed to download Seerr branch: {error}"
             else:
-                release_version = instance.get("release_version", "latest")
                 version_to_write = release_version
                 if release_version.lower() == "latest":
                     latest_version, latest_error = downloader.get_latest_release(
@@ -7456,7 +7508,7 @@ def setup_seerr(
                     key="seerr",
                     repo_owner=instance.get("repo_owner"),
                     repo_name=instance.get("repo_name"),
-                    release_version=release_version,
+                    release_version=version_to_write,
                     target_dir=instance_config_dir,
                     exclude_dirs=exclude_dirs,
                 )
@@ -7501,6 +7553,13 @@ def setup_seerr(
 
         if install_only:
             continue
+        # Seerr creates its own document. Never seed one or change unrelated
+        # custom paths. Reconcile only the configured, managed instance file.
+        settings = Path(instance_config_dir) / "config" / "settings.json"
+        if new_config_file and settings == Path(new_config_file):
+            restrict_config(
+                settings, owner=(CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid"))
+            )
 
     logger.info("Seerr setup complete.")
     return True, None
@@ -7845,34 +7904,15 @@ def _resolve_traefik_proxy_admin_version_marker(config: dict, config_dir: str):
 
 
 def _sync_traefik_proxy_admin_standalone_assets(config_dir: str) -> bool:
-    standalone_dir = os.path.join(config_dir, ".next", "standalone")
-    if not os.path.isdir(standalone_dir):
-        return False
+    from utils.tpa_assets import sync_assets
 
-    changed = False
-    source_static = os.path.join(config_dir, ".next", "static")
-    target_static = os.path.join(standalone_dir, ".next", "static")
-    if os.path.isdir(source_static):
-        if os.path.exists(target_static):
-            shutil.rmtree(target_static)
-        os.makedirs(os.path.dirname(target_static), exist_ok=True)
-        shutil.copytree(source_static, target_static)
-        changed = True
-
-    source_public = os.path.join(config_dir, "public")
-    target_public = os.path.join(standalone_dir, "public")
-    if os.path.isdir(source_public):
-        if os.path.exists(target_public):
-            shutil.rmtree(target_public)
-        shutil.copytree(source_public, target_public)
-        changed = True
-
-    if changed:
-        logger.info("Synced Traefik Proxy Admin standalone static assets.")
-        _chown_recursive_or_raise(
-            standalone_dir, CONFIG_MANAGER.get("puid"), CONFIG_MANAGER.get("pgid")
-        )
-    return changed
+    return sync_assets(
+        config_dir,
+        CONFIG_MANAGER.get("puid"),
+        CONFIG_MANAGER.get("pgid"),
+        CONFIG_MANAGER.get("data_root") or "/data",
+        _chown_recursive_or_raise,
+    )
 
 
 def setup_traefik_proxy_admin(
@@ -8058,6 +8098,11 @@ def setup_traefik_proxy_admin(
         logger.warning(
             "Traefik Proxy Admin not found at %s. Downloading...", package_marker
         )
+        release_version, error = _program_repair_release(
+            config, config_dir, "traefik_proxy_admin"
+        )
+        if error:
+            return False, error
         exclude_dirs = _update_persistent_excludes(config, config_dir)
         if config.get("clear_on_update"):
             success, error = clear_directory(config_dir, exclude_dirs)
@@ -8086,7 +8131,6 @@ def setup_traefik_proxy_admin(
                 f"{branch}-{branch_sha[:8]}" if branch_sha else f"branch:{branch}"
             )
         else:
-            release_version = config.get("release_version", "latest")
             version_value = release_version
             if str(release_version).lower() == "latest":
                 latest_version, latest_error = downloader.get_latest_release(
@@ -8104,7 +8148,7 @@ def setup_traefik_proxy_admin(
                 key="traefik_proxy_admin",
                 repo_owner=config.get("repo_owner"),
                 repo_name=config.get("repo_name"),
-                release_version=release_version,
+                release_version=version_value,
                 target_dir=config_dir,
                 exclude_dirs=exclude_dirs,
             )
@@ -8166,13 +8210,43 @@ def setup_traefik_proxy_admin(
                     f"Failed to set up Traefik Proxy Admin environment: {error}",
                 )
 
-    _sync_traefik_proxy_admin_standalone_assets(config_dir)
+    try:
+        if _sync_traefik_proxy_admin_standalone_assets(config_dir):
+            logger.info("Synced Traefik Proxy Admin standalone static assets.")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        return False, (
+            "Traefik Proxy Admin web assets are unavailable. Check the generated "
+            "build permissions and storage ACLs for the configured PUID/PGID "
+            f"({type(error).__name__})."
+        )
 
     if install_only:
         return True, None
 
     logger.info("Traefik Proxy Admin setup complete.")
     return True, None
+
+
+def _authelia_source_guard(config):
+    def selection():
+        return (
+            config.get("release_version_enabled"),
+            config.get("release_version"),
+            config.get("branch_enabled"),
+            config.get("commit_sha"),
+            os.path.realpath(config.get("install_dir") or "/authelia"),
+            os.path.realpath(config.get("config_dir") or "/config/authelia"),
+        )
+
+    captured = selection()
+
+    def guard():
+        if selection() != captured:
+            raise AutheliaSetupError(
+                "Authelia source or installation path changed during preparation."
+            )
+
+    return guard
 
 
 def setup_authelia(
@@ -8210,33 +8284,20 @@ def setup_authelia(
     if configure_only and not os.path.isfile(binary):
         return False, "Authelia is not installed."
     if not configure_only:
-        selected = str(config.get("release_version") or "latest")
-        captured = (
-            selected,
-            os.path.realpath(install_dir),
-            os.path.realpath(config_dir),
-        )
-
-        def guard_authelia_selection():
-            current = (
-                str(config.get("release_version") or "latest"),
-                os.path.realpath(config.get("install_dir") or "/authelia"),
-                os.path.realpath(config.get("config_dir") or "/config/authelia"),
-            )
-            if current != captured:
-                raise AutheliaSetupError(
-                    "Authelia source or installation path changed during preparation."
-                )
-
+        name = config.get("process_name") or "Authelia"
+        requested = str(config.get("release_version") or "latest")
+        selected = reviewed_release(name) or requested
         try:
             installed = install_authelia_release(
-                install_dir, selected, configuration_guard=guard_authelia_selection
+                install_dir,
+                selected,
+                configuration_guard=_authelia_source_guard(config),
+                process_name=name,
             )
         except (AutheliaSetupError, requests.RequestException) as exc:
             return False, str(exc)
-        if installed and config.get("release_version") != installed:
-            config["release_version"] = installed
-            changed = True
+        # Installed identity belongs in the native marker, not the source
+        # selector. Rewriting it here would defeat temporary override cleanup.
         if installed:
             from utils.standalone_runtime import write_native_marker
 
@@ -8531,30 +8592,37 @@ def _download_cloudflared_binary(
     target_bin: str,
     *,
     force=False,
+    resolved_release=None,
     install_state=None,
     cache=None,
     compatibility=None,
 ) -> tuple[bool, str | None]:
     from utils.standalone_runtime import (
+        NativeReleaseUnavailable,
         StandaloneRuntimeError,
         _identity,
         install_native_release,
         read_native_marker,
     )
 
-    requested = _normalize_cloudflared_version(config.get("pinned_version"))
+    requested = _normalize_cloudflared_version(
+        resolved_release or config.get("pinned_version")
+    )
     arch = downloader.get_architecture()
     expected_asset = f"cloudflared-{arch}"
-    captured = (
-        requested,
-        os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
-    )
+
+    def selection():
+        return (
+            _normalize_cloudflared_version(config.get("pinned_version")),
+            config.get("release_version_enabled"),
+            config.get("release_version"),
+            os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
+        )
+
+    captured = selection()
 
     def guard():
-        if (
-            _normalize_cloudflared_version(config.get("pinned_version")),
-            os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
-        ) != captured:
+        if selection() != captured:
             raise StandaloneRuntimeError(
                 "Cloudflared source or runtime path changed during preparation."
             )
@@ -8569,12 +8637,16 @@ def _download_cloudflared_binary(
                 "cloudflare", "cloudflared", nightly=False
             )
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve latest cloudflared release."
                 )
         release, error = downloader.fetch_github_release_info(
             "cloudflare", "cloudflared", tag
         )
+        if release is None:
+            raise NativeReleaseUnavailable(
+                error or "Failed to fetch cloudflared release information."
+            )
         if error or not release:
             raise StandaloneRuntimeError(
                 error or "Failed to fetch cloudflared release information."
@@ -8613,6 +8685,7 @@ def _download_cloudflared_binary(
             selector=requested,
             resolve=resolve,
             filename="cloudflared",
+            process_name=config.get("process_name") or "Cloudflared",
             allowed_names=lambda name: name in {"cloudflared", expected_asset},
             arguments=("--version",),
             legacy_identity=legacy,
@@ -9277,6 +9350,8 @@ def setup_audiobookshelf(
                 install_audiobookshelf_runtime(config)
         if install_only:
             return True, None
+        # Either installation or journal recovery can change the active client.
+        launch = audiobookshelf_launch_config(config)
         for field in ("config_dir", "metadata_dir"):
             directory = launch[field]
             os.makedirs(directory, exist_ok=True)
@@ -9857,6 +9932,9 @@ def setup_pulsarr(
 
     if needs_download:
         logger.warning("Pulsarr not found at %s. Downloading...", repo_marker)
+        release_version, error = _program_repair_release(config, config_dir, "pulsarr")
+        if error:
+            return False, error
         exclude_dirs = _update_persistent_excludes(config, config_dir)
         if config.get("clear_on_update"):
             success, error = clear_directory(config_dir, exclude_dirs)
@@ -9885,7 +9963,6 @@ def setup_pulsarr(
                 version=f"branch:{branch}",
             )
         else:
-            release_version = config.get("release_version", "latest")
             version_to_write = release_version
             if str(release_version).lower() == "latest":
                 latest_version, latest_error = downloader.get_latest_release(
@@ -9902,7 +9979,7 @@ def setup_pulsarr(
                 key="pulsarr",
                 repo_owner=config.get("repo_owner"),
                 repo_name=config.get("repo_name"),
-                release_version=release_version,
+                release_version=version_to_write,
                 target_dir=config_dir,
                 exclude_dirs=exclude_dirs,
             )
@@ -10597,11 +10674,20 @@ def setup_profilarr(
                 )
                 download_details = ("archive", source_url, zip_folder_name)
             else:
-                release_version, desired_marker = (
-                    versions.resolve_profilarr_release_version(instance)
-                )
+                checked = reviewed_release(instance.get("process_name"))
+                if checked:
+                    release_version = desired_marker = checked
+                else:
+                    release_version, desired_marker = (
+                        versions.resolve_profilarr_release_version(instance)
+                    )
                 if release_version.lower() == "latest":
                     return False, "Failed to resolve the latest Profilarr release."
+                requested = str(instance.get("release_version") or "latest").strip()
+                if requested.lower() == "latest" and retain_installed_major(
+                    instance.get("process_name"), installed_marker, desired_marker
+                ):
+                    release_version = desired_marker = installed_marker
                 source_commit, _ = downloader.get_ref_commit_sha(
                     instance.get("repo_owner"),
                     instance.get("repo_name"),
@@ -11402,6 +11488,11 @@ def setup_neutarr(
                 instance_name,
                 repo_marker,
             )
+            release_version, error = _program_repair_release(
+                instance, instance_config_dir, "neutarr", instance_name
+            )
+            if error:
+                return False, error
             exclude_dirs = _update_persistent_excludes(instance, instance_config_dir)
             if instance.get("clear_on_update"):
                 success, error = clear_directory(instance_config_dir, exclude_dirs)
@@ -11427,7 +11518,6 @@ def setup_neutarr(
                     return False, f"Failed to download NeutArr branch: {error}"
                 _write_neutarr_version_marker(force_refresh=True)
             else:
-                release_version = instance.get("release_version", "latest")
                 version_to_write = release_version
                 if release_version.lower() == "latest":
                     latest_version, latest_error = downloader.get_latest_release(
@@ -11447,7 +11537,7 @@ def setup_neutarr(
                     key="neutarr",
                     repo_owner=instance.get("repo_owner"),
                     repo_name=instance.get("repo_name"),
-                    release_version=release_version,
+                    release_version=version_to_write,
                     target_dir=instance_config_dir,
                     exclude_dirs=exclude_dirs,
                 )
@@ -13391,12 +13481,10 @@ def setup_python_environment(process_handler, key, config_dir):
                 success, error = _run_setup_process(
                     "clyde_engine_build",
                     [
-                        "go",
-                        "-C",
+                        "/bin/bash",
+                        str(Path(__file__).with_name("build_mount_helper.sh")),
+                        "clyde",
                         str(engine_root),
-                        "build",
-                        "-trimpath",
-                        "-ldflags=-s -w",
                         "-o",
                         str(engine_bin),
                         "./cmd/clid-engine",

@@ -500,8 +500,20 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         original = self.source / "db.sqlite"
         linked = self.source / "linked.sqlite"
         linked.hardlink_to(original)
+        blocked = self.manager.preview({"mode": "migrate"})
+        self.assertFalse(blocked["ready"])
+        self.assertIn("source schema", " ".join(blocked["blockers"]))
+        linked.unlink()
         _, request = self.preview_request()
-        job = self.wait(self.manager.rehearse(request))
+        # The stopped-source check remains mandatory even after a good preview.
+        self.executor.gate = threading.Event()
+        response = self.manager.rehearse(request)
+        try:
+            self.assertTrue(self.executor.started.wait(5))
+            linked.hardlink_to(original)
+        finally:
+            self.executor.gate.set()
+        job = self.wait(response)
         self.assertEqual("failed_restored", job["status"])
         self.assertIn("linked", job["error"])
 
@@ -974,6 +986,18 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         self.rehearsal()
         self.assertEqual(0o755, parent.stat().st_mode & 0o777)
 
+    def test_incomplete_and_postgres_sources_never_appear_fresh(self):
+        shutil.rmtree(self.source)
+        self.source.mkdir()
+        for filename in ("db.sqlite-wal", "db-contract.json"):
+            marker = self.source / filename
+            marker.write_text("{}")
+            self.assertEqual(self.manager.status()["mode"], "migrate")
+            self.assertFalse(self.manager.preview({"mode": "fresh"})["ready"])
+            marker.unlink()
+        self.config.config["infinidysk"]["env"]["DATABASE_PROVIDER"] = "postgresql"
+        self.assertEqual(self.manager.status()["mode"], "migrate")
+
     def test_fresh_target_is_explicitly_enabled_without_bypassing_existing_data(self):
         shutil.rmtree(self.source)
         self.source.mkdir()
@@ -987,6 +1011,19 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
         self.assertNotIn("v2.0.0-beta.6", warnings)
         self.assertNotIn("and the v1 source", warnings)
         self.assertIn("beta", preview["required_acknowledgements"])
+
+    def test_fresh_rclone_without_an_owner_is_blocked_before_activation(self):
+        shutil.rmtree(self.source)
+        self.source.mkdir()
+        self.config.config["rclone"]["instances"].clear()
+        original = copy.deepcopy(self.config.config)
+        preview = self.manager.preview({"mode": "fresh", "mount_backend": "rclone"})
+        self.assertFalse(preview["ready"])
+        self.assertIn(
+            "one enabled InfiniDysk rclone mount", " ".join(preview["blockers"])
+        )
+        self.assertEqual(self.config.config, original)
+        self.assertFalse((self.root / "data-v2").exists())
 
     def test_fresh_plan_preserves_selected_v2_release_without_changing_source(self):
         shutil.rmtree(self.source)
@@ -1419,6 +1456,7 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
             "session_timezone": "UTC",
             "sequence_state": {"live": 1},
             "database_size_bytes": 1024,
+            "tables": {"public.DavItems": {"columns": [["Id", "uuid"]]}},
         }
         self.executor.preflight = lambda plan: {
             "blockers": [],
@@ -1662,6 +1700,7 @@ class InfiniDyskV2MigrationTests(unittest.TestCase):
             "terminal_migration": "20260824160000_Add-Health-Repair-Pending",
             "session_timezone": "UTC",
             "database_size_bytes": 1024,
+            "tables": {"public.DavItems": {"columns": [["Id", "uuid"]]}},
         }
         self.executor.preflight = lambda plan: {
             "blockers": [],

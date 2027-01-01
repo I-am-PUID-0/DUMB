@@ -500,26 +500,20 @@ assert "sabnzbd" not in router._POSTGRES_REQUIRED_OPTIONALS
             (b'{"status":"ok"}', "degraded"),
         ):
             with self.subTest(content=content):
-                response = Mock(
-                    status_code=200, headers={"content-type": "application/json"}
-                )
-                response.raw.read.side_effect = [
-                    content[offset : offset + 1] for offset in range(len(content))
-                ] + [b""]
-                response.__enter__ = Mock(return_value=response)
-                response.__exit__ = Mock(return_value=False)
+                response = (200, "application/json", content)
                 with patch(
-                    "utils.service_health._request_health_http", return_value=response
+                    "utils.service_health._read_health", return_value=response
                 ) as request:
                     result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                         "sabnzbd", "SABnzbd", {"port": 18085}
                     )
                 self.assertEqual(result["status"], expected)
                 self.assertEqual(
-                    request.call_args.args[:2],
+                    request.call_args.args,
                     (
                         "GET",
-                        "http://127.0.0.1:18085/sabnzbd/api?mode=version&output=json",
+                        18085,
+                        "/sabnzbd/api?mode=version&output=json",
                     ),
                 )
 

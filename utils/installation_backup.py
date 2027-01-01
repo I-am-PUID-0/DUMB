@@ -14,6 +14,7 @@ import threading
 import tempfile
 import time
 
+from utils import external_connection_policy
 from utils.backup_storage import (
     BackupStorageError,
     _directory,
@@ -51,6 +52,12 @@ from utils.installation_backup_inventory import (
     verify_cold_postgres,
 )
 
+from utils.installation_backup_aliases import (
+    alias_bindings,
+    verify_aliases,
+    runtime_bindings,
+    verify_runtimes,
+)
 from utils.installation_backup_limits import paired_workspace_bytes
 from utils.installation_backup_codec import compression_kind
 from utils.service_backup import (
@@ -874,7 +881,10 @@ class InstallationBackupManager:
         )
         self._verify_controller_proof(metadata, proof)
         return {
-            key: value for key, value in proof.items() if key != "service_configuration"
+            key: value
+            for key, value in proof.items()
+            if key
+            not in {"service_configuration", "root_link_sha256", "runtime_sha256"}
         }
 
     def _critical_binding(self):
@@ -2320,6 +2330,10 @@ class InstallationBackupManager:
                         "rollback_journal"
                     ):
                         try:
+                            if "running_before" in current:
+                                # Never restart writers against a retained root
+                                # that changed while the installation stopped.
+                                self._verify_retained(current)
                             if current.get("running_before"):
                                 self._resume(identifier)
                         except Exception:
@@ -2549,23 +2563,35 @@ class InstallationBackupManager:
                 root.pop("atomic_restore", None)
             # Atomic root instructions are generated for current actual controller files too.
             self._restore_contract(roots)
+            security = Path(self.config_manager.file_path).parent / ".dumb-security"
             for root in roots:
                 path = Path(root.get("path", ""))
                 if (
-                    not path.is_absolute()
+                    path.anchor != "/"
+                    or str(path) != root.get("path")
                     or str(path) != os.path.normpath(str(path))
                     or _forbidden(path)
-                    or paths_overlap(
-                        path,
-                        self.state_root,
-                        first_leaf_object=root["kind"] in {"file", "symlink"},
+                    or (
+                        os.path.lexists(external_connection_policy.ROOT)
+                        and paths_overlap(
+                            path,
+                            external_connection_policy.ROOT,
+                            first_leaf_object=root["kind"] in {"file", "symlink"},
+                        )
+                    )
+                    or any(
+                        not (root["kind"] == "directory" and path == control.parent)
+                        and paths_overlap(
+                            path,
+                            control,
+                            first_leaf_object=root["kind"] in {"file", "symlink"},
+                        )
+                        for control in (self.state_root, security)
                     )
                 ):
-                    # /config contains control state intentionally; its known child is protected below.
-                    if path != self.state_root.parent or _forbidden(path):
-                        raise InstallationBackupError(
-                            "The archive selects an unsafe system or recovery-control target."
-                        )
+                    raise InstallationBackupError(
+                        "The archive selects an unsafe system or recovery-control target."
+                    )
                 for other in roots:
                     if (
                         root is not other
@@ -2576,6 +2602,8 @@ class InstallationBackupManager:
                             "The archive contains overlapping restore roots."
                         )
             ensure_local_restore_roots(roots)
+            aliases = alias_bindings(self.config, roots, proof)
+            runtimes = runtime_bindings(roots, proof, scratch)
             # A fresh container can have new auth/config, but published container paths never remap.
             bindings = {
                 root["id"]: _mount_binding(
@@ -2584,8 +2612,15 @@ class InstallationBackupManager:
                     else root["path"]
                 )
                 for root in roots
+                if root["id"] not in aliases
             }
-            protected = [str(self.state_root), *(metadata.get("excluded_paths") or [])]
+            # Also retain local monitoring state when restoring an older archive
+            # whose manifest predates the security exclusion.
+            protected = [
+                str(self.state_root),
+                str(security),
+                *(metadata.get("excluded_paths") or []),
+            ]
             if source.get("archive_path"):
                 protected.append(source["archive_path"])
             protected.extend(
@@ -2605,7 +2640,9 @@ class InstallationBackupManager:
                         raise InstallationBackupError(
                             "A nested retained archive/control path must be relocated outside this restore root."
                         )
-            report = self._restore_capacity(proof, roots, scratch)
+            report = self._restore_capacity(
+                proof, roots, scratch, retained=aliases.keys() | runtimes.keys()
+            )
             if report["status"] != "sufficient":
                 blockers.append(
                     "There is insufficient space on a restore filesystem for verified staging and retained rollback."
@@ -2632,6 +2669,8 @@ class InstallationBackupManager:
                 "metadata": metadata,
                 "proof": {k: v for k, v in proof.items() if k != "metadata"},
                 "bindings": bindings,
+                "aliases": aliases,
+                "runtimes": runtimes,
                 "roots": roots,
                 "protected": protected,
             }
@@ -2659,11 +2698,31 @@ class InstallationBackupManager:
             "capacity": report,
             "blockers": blockers,
             "warnings": [
-                "Restore only archives you trust: application code, authentication and private keys are replaced.",
+                "Restore only archives you trust: application code, authentication and private keys can be replaced.",
                 "All managed writers remain stopped after restore. Restart the container to reload restored settings and authentication.",
                 "Traefik and tunnels may stop too. Use direct frontend/API access before starting.",
                 "External media, external databases and the container image are not restored.",
             ]
+            + (
+                [
+                    "Verified managed links remain in place. Their physical directories are restored separately."
+                ]
+                if plan.get("aliases")
+                else []
+            )
+            + (
+                [
+                    "Matching image program directories remain in place: "
+                    + ", ".join(
+                        root["path"]
+                        for root in plan["roots"]
+                        if root["id"] in plan["runtimes"]
+                    )
+                    + "."
+                ]
+                if plan.get("runtimes")
+                else []
+            )
             + (
                 [
                     "Shared archive permissions were explicitly accepted. The mounted "
@@ -2777,7 +2836,10 @@ class InstallationBackupManager:
                 raise InstallationBackupError(_BLOCKER)
             record = self._validated_request("restore", request)
             plan = record["plan"]
+            verify_aliases(self.config, plan)
             for root in plan["roots"]:
+                if root["id"] in plan.get("aliases", {}):
+                    continue
                 path = Path(root["path"])
                 if (
                     _mount_binding(path.parent if root["kind"] != "directory" else path)
@@ -2792,7 +2854,10 @@ class InstallationBackupManager:
                 )
                 if is_service_plan(plan)
                 else self._restore_capacity(
-                    plan["proof"], plan["roots"], self._workspace("restore-preview")
+                    plan["proof"],
+                    plan["roots"],
+                    self._workspace("restore-preview"),
+                    retained=plan["aliases"].keys() | plan["runtimes"].keys(),
                 )
             )
             if report["status"] != "sufficient":
@@ -2801,7 +2866,7 @@ class InstallationBackupManager:
                 )
             return self._admit("restore", record)
 
-    def _restore_capacity(self, proof, roots, scratch):
+    def _restore_capacity(self, proof, roots, scratch, *, retained=()):
         groups = {}
         allocations = [
             (
@@ -2812,6 +2877,9 @@ class InstallationBackupManager:
             )
         ]
         for root in roots:
+            # Scratch still holds the full verified archive, including retained roots.
+            if root["id"] in retained:
+                continue
             target = Path(root["path"])
             atomic_bytes = sum(
                 (target / name).lstat().st_size
@@ -2891,7 +2959,12 @@ class InstallationBackupManager:
         )
         scratch = self._workspace(identifier)
         if (
-            self._restore_capacity(plan["proof"], plan["roots"], scratch)["status"]
+            self._restore_capacity(
+                plan["proof"],
+                plan["roots"],
+                scratch,
+                retained=plan["aliases"].keys() | plan["runtimes"].keys(),
+            )["status"]
             != "sufficient"
         ):
             raise InstallationBackupError(
@@ -2912,11 +2985,18 @@ class InstallationBackupManager:
                 "The archive changed between preview and staged restore."
             )
         self._verify_staged_controller(plan, stage)
+        from utils.controller_storage import secure_restore
+
+        secure_restore(plan["roots"], stage, self.config_manager.config)
         if self._binding() != job["config_binding"]:
             raise InstallationBackupError(
                 "Managed configuration changed before restore quiescence."
             )
+        verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan, stage=stage)
         self._quiesce(identifier)
+        verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan, stage=stage)
         self._progress(
             identifier,
             "replacing",
@@ -2927,12 +3007,19 @@ class InstallationBackupManager:
         from utils.installation_backup_restore import prepare, apply
 
         for root in plan["roots"]:
+            if root["id"] in plan["aliases"]:
+                # The physical directory has its own transaction. Never create
+                # a rollback holder directly beneath the filesystem root.
+                continue
             target = Path(root["path"])
             anchor = target.parent if root["kind"] != "directory" else target
             if _mount_binding(anchor) != plan["bindings"][root["id"]]:
                 raise InstallationBackupError("A restore target filesystem changed.")
             while not anchor.exists():
                 anchor = anchor.parent
+            if root["id"] in plan["runtimes"]:
+                # Already byte- and metadata-identical; never move image layers.
+                continue
             required = plan["proof"]["root_sizes"][root["id"]]
             if shutil.disk_usage(anchor).free < required + (required + 9) // 10:
                 raise InstallationBackupError(
@@ -2946,6 +3033,8 @@ class InstallationBackupManager:
                 root, stage / root["id"], identifier, plan["protected"], persist
             )
             apply(row, persist)
+        verify_runtimes(plan, scratch)
+        verify_aliases(self.config, plan)
         expected = hashlib.sha256(
             Path(self.config_manager.file_path).read_bytes()
         ).hexdigest()
@@ -3058,6 +3147,8 @@ class InstallationBackupManager:
                     return self.get_job(identifier)
                 if job.get("mutated"):
                     self._rollback_roots(identifier, job)
+                elif job.get("job_type") == "installation_restore":
+                    self._verify_retained(job)
                 if (
                     job.get("job_type") == "installation_backup"
                     and same_boot
@@ -3125,9 +3216,18 @@ class InstallationBackupManager:
                     self._state("active.json").unlink(missing_ok=True)
         return self.get_job(identifier)
 
+    def _verify_retained(self, job):
+        plan = job.get("plan") or {}
+        # An empty map still proves no programs were on the root overlay.
+        # Losing a dedicated program mount must not silently change that.
+        if "runtimes" in plan:
+            verify_runtimes(plan, self._workspace("restore-preview"))
+        verify_aliases(self.config, plan)
+
     def _rollback_roots(self, identifier, job):
         from utils.installation_backup_restore import rollback, validate
 
+        self._verify_retained(job)
         rows = job.get("rollback_journal") or []
         for row in rows:
             validate(row)
@@ -3138,6 +3238,7 @@ class InstallationBackupManager:
                     identifier, index, row
                 ),
             )
+        self._verify_retained(job)
 
     def update_schedule(self, options):
         schedule = _SCHEDULE | (self.config.get("installation_backup") or {}) | options

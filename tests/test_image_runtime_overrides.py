@@ -22,6 +22,7 @@ from utils import download
 from utils import image_runtime_overrides as overrides
 from utils import runtime_origins as origins
 from utils.install_cache import InstallCache
+from utils.major_updates import MajorUpdateRequired, major_update_scope
 from utils.runtime_install_state import RuntimeInstallState, RuntimeInstallStateError
 
 
@@ -338,6 +339,137 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
         )
         alias.symlink_to(runtime / "app/wwwroot", target_is_directory=True)
         return legacy, secret, inode
+
+    def _build_tools(self):
+        # The runtime imports setup lazily. Supply only its external tool seams
+        # without importing the controller or depending on test discovery order.
+        setup = SimpleNamespace(
+            _validate_cli_debrid_source=Mock(return_value=(True, None)),
+            setup_python_environment=Mock(return_value=(True, None)),
+            setup_dotnet_environment=Mock(return_value=(True, None)),
+            setup_pnpm_environment=Mock(side_effect=AssertionError("unexpected pnpm")),
+        )
+        self.enterContext(patch.dict(sys.modules, {"utils.setup": setup}))
+        return setup
+
+    def test_cli_debrid_build_and_probe_leave_node_cache_absent(self):
+        service = "cli_debrid"
+        runtime = Path(self.paths[service])
+        build = self._build_tools().setup_python_environment
+        with (
+            patch.object(overrides, "prepare_python_payload"),
+            patch.object(overrides, "_run") as run,
+        ):
+            overrides._build(service, runtime, runtime, {}, self.cache)
+            overrides._probe(service, runtime, {}, self.cache)
+
+        self.assertFalse((self.cache.root / "dependencies/node-program").exists())
+        self.assertNotIn("npm_config_cache", build.call_args.args[0].base_env)
+        self.assertTrue(run.called)
+        for call in run.call_args_list:
+            self.assertNotIn("npm_config_cache", call.args[2])
+
+    def _assert_zilean_ignores_node_cache(self, leaf):
+        # Exercise the real build and probe; stub only the toolchain and its output.
+        service = "zilean"
+        self.configs[service].update(repo_owner="example-fork", commit_sha="a" * 40)
+        before = leaf.lstat()
+
+        def payload(source, runtime, *, venv_name):
+            self.build(service, source, runtime, {"commit_sha": "a" * 40}, self.cache)
+
+        setup = self._build_tools()
+        with (
+            patch(
+                "utils.chaptarr_installer._prepare_dotnet_sdk",
+                return_value=("/fixture/dotnet", "10.0.100"),
+            ) as sdk,
+            patch(
+                "utils.chaptarr_installer._prepare_build_tools",
+                side_effect=AssertionError("Zilean must not provision Node or Yarn"),
+            ),
+            patch.object(overrides, "prepare_python_payload", side_effect=payload),
+            patch.object(
+                overrides, "_run", return_value="Microsoft.AspNetCore.App 10.0.1"
+            ) as run,
+        ):
+            built = self.install(service, builder=None, probe=None)
+            self.assertEqual("built", built["runtime_cache_status"])
+            self.recreate(service, "A")
+            with patch.object(
+                self.client,
+                "download_and_extract",
+                side_effect=AssertionError("offline"),
+            ):
+                restored = self.install(service, builder=None, probe=None)
+
+        self.assertEqual("restored", restored["runtime_cache_status"])
+        self.assertEqual(built["identity"], restored["identity"])
+        sdk.assert_called_once()
+        self.assertNotIn("npm_config_cache", sdk.call_args.args[1])
+        self.assertEqual(
+            2,
+            sum(
+                call.args[0] == ["dotnet", "--list-runtimes"]
+                for call in run.call_args_list
+            ),
+        )
+        self.assertTrue(os.path.samestat(before, leaf.lstat()))
+        self.assertEqual(before.st_mode, leaf.lstat().st_mode)
+
+        # The exact same leaf must still fail closed before a real Node build.
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "dependency-cache"
+        ):
+            self.install("dumb_frontend", force=True, builder=None)
+        setup.setup_pnpm_environment.assert_not_called()
+
+    def test_zilean_rejects_redirected_dotnet_cache_before_sdk_setup(self):
+        tools = self.cache.root / "dependencies/image-runtime-dotnet"
+        tools.parent.mkdir(parents=True, exist_ok=True)
+        target = self.root / "unrelated"
+        target.mkdir()
+        tools.symlink_to(target, target_is_directory=True)
+        runtime = Path(self.paths["zilean"])
+        self._build_tools()
+        with (
+            patch("utils.chaptarr_installer._prepare_dotnet_sdk") as prepare,
+            self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "private .NET"),
+        ):
+            overrides._build("zilean", runtime, runtime, {}, self.cache)
+        prepare.assert_not_called()
+        self.assertEqual([], list(target.iterdir()))
+
+    def test_zilean_ignores_writable_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.mkdir(parents=True)
+        leaf.chmod(0o777)
+        self._assert_zilean_ignores_node_cache(leaf)
+
+    def test_zilean_ignores_foreign_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.mkdir(mode=0o700, parents=True)
+        lstat = Path.lstat
+
+        def foreign_owner(path):
+            info = lstat(path)
+            if path != leaf:
+                return info
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+
+        with patch.object(Path, "lstat", foreign_owner):
+            self._assert_zilean_ignores_node_cache(leaf)
+
+    def test_zilean_ignores_redirected_node_cache(self):
+        leaf = self.cache.root / "dependencies/node-program"
+        leaf.parent.mkdir(parents=True)
+        target = self.root / "other"
+        target.mkdir()
+        leaf.symlink_to(target, target_is_directory=True)
+        self._assert_zilean_ignores_node_cache(leaf)
+        self.assertEqual([], list(target.iterdir()))
 
     def test_zilean_fork_configuration_and_warm_restart_keep_the_accepted_manifest(
         self,
@@ -1163,6 +1295,177 @@ class ImageRuntimeOverrideTests(unittest.TestCase):
                 self.assertIsNone(self.state.read(service, self.paths[service]))
         self.client.get_ref_commit_sha.assert_not_called()
         self.assertEqual([], self.built)
+
+    def test_moving_major_keeps_verified_baked_program_until_exact_review(self):
+        service = "dumb_frontend"
+        self.configs[service].update(
+            process_name="Frontend",
+            release_version_enabled=True,
+            release_version="latest",
+        )
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        before = Mock()
+        with patch("utils.dependencies.get_api_state") as api:
+            result = self.install(service, before_activate=before)
+        self.assertEqual("baked", result["runtime_cache_status"])
+        status = api.return_value.set_update_status.call_args.args
+        self.assertEqual("Frontend", status[0])
+        self.assertEqual("v2.0.0", status[1]["major_update_version"])
+        self.assertIsNone(self.state.read(service, self.paths[service]))
+        self.assertEqual([], self.built)
+        with major_update_scope(), self.assertRaises(MajorUpdateRequired):
+            self.install(service, force=True, before_activate=before)
+        before.assert_not_called()
+        with major_update_scope("v2.0.0", process_name="Frontend"):
+            self.assertEqual(
+                "built", self.install(service, force=True)["runtime_cache_status"]
+            )
+        self.recreate(service, "A")
+        with major_update_scope():
+            self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+
+    def test_unpinning_image_override_retains_exact_qualified_program(self):
+        service = "dumb_frontend"
+        self.configs[service].update(
+            release_version_enabled=True, release_version="v1.2.3"
+        )
+        self.install(service)
+        accepted = self.state.read(service, self.paths[service])
+        self.configs[service]["release_version"] = "latest"
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        self.client.get_ref_commit_sha.return_value = ("c" * 40, None)
+        with patch("utils.dependencies.get_api_state"):
+            self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+            (Path(self.paths[service]) / "source-proof.txt").write_text("changed")
+            with self.assertRaisesRegex(
+                overrides.ImageRuntimeOverrideError, "accepted bytes"
+            ):
+                self.install(service)
+            self.recreate(service, "A")
+            self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+        self.assertEqual(
+            accepted["identity"],
+            self.state.read(service, self.paths[service])["identity"],
+        )
+        self.assertEqual("latest", self.configs[service]["release_version"])
+        self.assertEqual([(service, "a" * 40)], self.built)
+
+    def test_offline_unpin_reuses_and_restores_only_verified_image_bytes(self):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="v1.2.3")
+        self.install(service)
+        accepted = self.state.read(service, self.paths[service])
+        config["release_version"] = "latest"
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+        with self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "offline"):
+            self.install(service, force=True)
+        (Path(self.paths[service]) / "source-proof.txt").write_text("changed")
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "accepted bytes"
+        ):
+            self.install(service)
+        self.recreate(service, "A")
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        self.client.get_ref_commit_sha.return_value = (None, "offline")
+        self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+        receipt = self.state.read(service, self.paths[service])
+        self.assertEqual(accepted["identity"], receipt["identity"])
+        self.assertEqual(accepted["selector"], receipt["selector"])
+        self.assertEqual("latest", config["release_version"])
+        self.assertEqual([(service, "a" * 40)], self.built)
+
+    def test_offline_image_discovery_preserves_baked_origin_but_not_changed_sources(
+        self,
+    ):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="latest")
+        self.client.get_latest_release.return_value = (None, "offline")
+        self.assertEqual("baked", self.install(service)["runtime_cache_status"])
+        self.assertIsNone(self.state.read(service, self.paths[service]))
+        config["repo_owner"] = "different"
+        with self.assertRaisesRegex(overrides.ImageRuntimeOverrideError, "repository"):
+            self.install(service)
+        config["repo_owner"] = "I-am-PUID-0"
+
+        def changed(*args, **kwargs):
+            config["release_version"] = "v1.0.1"
+            return None, "offline"
+
+        self.client.get_latest_release.side_effect = changed
+        with self.assertRaisesRegex(
+            overrides.ImageRuntimeOverrideError, "changed during"
+        ):
+            self.install(service)
+        self.assertEqual([], self.built)
+
+    def _assert_cross_source_hold_refused(self, service, origin):
+        path = self.paths[service]
+        before = origins.program_manifest_sha256(service, path)
+        saved = self.state.read(service, path)
+        for discovery in (("v2.0.0", None), (None, "offline")):
+            with (
+                self.subTest(discovery=discovery),
+                patch("utils.dependencies.get_api_state") as api,
+            ):
+                self.client.get_latest_release.return_value = discovery
+                with self.assertRaisesRegex(
+                    overrides.ImageRuntimeOverrideError, "repository or source kind"
+                ):
+                    self.install(service, origin=origin)
+                api.return_value.set_update_status.assert_not_called()
+                self.assertEqual(saved, self.state.read(service, path))
+                self.assertEqual(before, origins.program_manifest_sha256(service, path))
+
+    def test_major_hold_cannot_retain_an_unrelated_baked_source(self):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="latest")
+        for kind, ref in (("branch", "main"), ("commit", "b" * 40)):
+            with self.subTest(source_kind=kind):
+                self._assert_cross_source_hold_refused(
+                    service, self.origin(service, "A", source_kind=kind, ref=ref)
+                )
+        config["repo_owner"] = "different"
+        self._assert_cross_source_hold_refused(service, self.origins[service])
+        self.assertEqual([], self.built)
+
+    def test_major_hold_cannot_retain_an_unrelated_accepted_override(self):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(release_version_enabled=True, release_version="v1.2.3")
+        self.install(service)
+        config.update(release_version="latest", repo_name="other")
+        self._assert_cross_source_hold_refused(service, self.origins[service])
+        self.assertEqual([(service, "a" * 40)], self.built)
+
+    def test_transferred_release_remains_eligible_for_an_image_major_hold(self):
+        service = "dumb_frontend"
+        config = self.configs[service]
+        config.update(
+            repo_owner="nicocapalbo",
+            release_version_enabled=True,
+            release_version="v1.2.3",
+        )
+        with patch.object(
+            overrides, "canonical_frontend_repository", side_effect=lambda slug: slug
+        ):
+            self.install(service)
+        previous = self.state.read(service, self.paths[service])
+        config.update(repo_owner="I-am-PUID-0", release_version="latest")
+        self.client.get_latest_release.return_value = ("v2.0.0", None)
+        with patch("utils.dependencies.get_api_state") as api:
+            self.assertEqual("reused", self.install(service)["runtime_cache_status"])
+            api.return_value.set_update_status.assert_called_once()
+            self.recreate(service, "A")
+            self.client.get_latest_release.return_value = (None, "offline")
+            self.assertEqual("restored", self.install(service)["runtime_cache_status"])
+        self.assertEqual(
+            previous["identity"],
+            self.state.read(service, self.paths[service])["identity"],
+        )
 
     def test_all_three_restore_exact_override_on_same_origin_fresh_baked_image_offline(
         self,

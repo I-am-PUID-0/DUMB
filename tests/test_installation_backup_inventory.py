@@ -73,6 +73,57 @@ class InstallationPersistenceTests(unittest.TestCase):
                 storage,
             )
 
+    def test_private_monitor_directory_and_bind_alias_are_not_backup_sources(self):
+        security = self.config_root / ".dumb-security"
+        security.mkdir(mode=0o700)
+        (security / "history.sqlite3").write_bytes(b"local")
+        roots, excluded = self.collect()
+        self.assertIn(str(security), excluded)
+        self.assertIn(str(self.config_root), {r["path"] for r in roots})
+        self.config["fixture"] = {
+            "process_name": "Fixture",
+            "config_dir": str(security),
+        }
+        with self.assertRaisesRegex(InstallationArchiveError, "private security state"):
+            self.collect()
+        alias = self.data / "tautulli"
+        alias.mkdir()
+        self.config["fixture"]["config_dir"] = str(alias)
+        mounts = [
+            {"path": "/", "device": "fixture", "root": "/"},
+            {"path": str(alias), "device": "fixture", "root": str(security)},
+        ]
+        with patch("utils.backup_storage.mount_records", return_value=mounts):
+            with self.assertRaisesRegex(
+                InstallationArchiveError, "private security state"
+            ):
+                self.collect()
+
+    def test_controller_only_connections_are_not_backup_sources_or_aliases(self):
+        private = self.root / "connections"
+        private.mkdir(mode=0o700)
+        with patch("utils.external_connection_policy.ROOT", private):
+            roots, _ = self.collect()
+            self.assertNotIn(str(private), {r["path"] for r in roots})
+            alias = self.data / "tautulli"
+            alias.mkdir()
+            mounts = [
+                {"path": "/", "device": "fixture", "root": "/"},
+                {
+                    "path": str(alias),
+                    "device": "fixture",
+                    "root": str(private / "credentials"),
+                },
+            ]
+            with (
+                patch("utils.backup_storage.mount_records", return_value=mounts),
+                self.assertRaisesRegex(InstallationArchiveError, "private external"),
+            ):
+                self.collect()
+            self.config["plex"]["config_dir"] = str(private)
+            with self.assertRaisesRegex(InstallationArchiveError, "private external"):
+                self.collect()
+
     def test_controller_logs_are_retained_outside_cold_archive(self):
         logs = self.config_root / "log"
         logs.mkdir()

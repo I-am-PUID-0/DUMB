@@ -162,7 +162,7 @@ class DirectoryReleaseTransaction:
         os.replace(temporary, self.journal)
 
     @staticmethod
-    def recover_incomplete(target_dir: str) -> list[str]:
+    def recover_incomplete(target_dir: str, *, keep_active=None) -> list[str]:
         target = Path(target_dir).resolve()
         transaction_root = install_cache_root() / "transactions"
         recovered = []
@@ -189,6 +189,12 @@ class DirectoryReleaseTransaction:
                 )
                 _guard_program_trees(target, candidate, previous, previous_staging)
                 state = payload.get("state")
+                # Services with a separate durable receipt can verify the
+                # interrupted swap before any journal cleanup or rollback.
+                if keep_active is not None and keep_active(
+                    state, target, previous, candidate
+                ):
+                    state = "committing"
                 if state == "copying_previous":
                     if previous_staging and previous_staging.is_dir():
                         _guarded_rmtree(previous_staging, ignore_errors=True)
@@ -243,14 +249,19 @@ class DirectoryReleaseTransaction:
             except TransactionBoundaryError:
                 raise
             except (OSError, ValueError, json.JSONDecodeError) as error:
+                if keep_active is not None:
+                    raise TransactionBoundaryError(
+                        errno.EBUSY,
+                        "Cannot verify the interrupted program swap. Preserve the install journal for review.",
+                    ) from error
                 logger.warning(
                     "Unable to recover install transaction %s: %s", journal, error
                 )
         return recovered
 
-    def prepare(self) -> str:
+    def prepare(self, *, keep_active=None) -> str:
         _guard_program_trees(self.target)
-        self.recover_incomplete(str(self.target))
+        self.recover_incomplete(str(self.target), keep_active=keep_active)
         self.target.parent.mkdir(parents=True, exist_ok=True)
         if self.candidate.exists():
             _guarded_rmtree(self.candidate)

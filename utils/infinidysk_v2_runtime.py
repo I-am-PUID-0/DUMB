@@ -18,7 +18,7 @@ from pathlib import Path
 from utils.infinidysk_v2_proxy import compatibility_auth_environment
 from utils.infinidysk_release_controls import selected_release, set_release_selection
 from utils.infinidysk_v2_fuse import validate_fuse_prerequisites
-
+from utils.infinidysk_v2_support import LEGACY_IMPORTER
 from utils.infinidysk_v2_topology import (
     is_v2 as is_v2,
     validate_native_mount_target,
@@ -26,7 +26,9 @@ from utils.infinidysk_v2_topology import (
     validate_selected_owners,
 )
 
-RELEASE = "v2.0.0-beta.6"
+# These historical identifiers also authorize existing release records and the
+# one-time retirement of legacy selectors. New conversions have a separate pin.
+RELEASE = LEGACY_IMPORTER
 COMMIT = "6363f4a4a3f1bcbc3308142b66ec3e7d7127f853"
 ASSETS = {
     "x64": "8d84037baeec5cb05776130acfbd9f999902f53e64cfd4f5b60246f11e5686a8",
@@ -161,8 +163,22 @@ def remember_installed_v2_runtime(service):
         return False, str(error)
 
 
+def _release_failure(message, error):
+    from utils.infinidysk_v2_releases import GitHubRateLimitError
+
+    # Never expose arbitrary transport, filesystem or verification errors.
+    return False, (
+        f"{error} {message}" if isinstance(error, GitHubRateLimitError) else message
+    )
+
+
 def install_selected_v2_runtime(
-    process_handler, process_name, service, *, replace_verified=False
+    process_handler,
+    process_name,
+    service,
+    *,
+    replace_verified=False,
+    qualified_import=False,
 ):
     """Install the selected official release without touching native data.
 
@@ -189,9 +205,21 @@ def install_selected_v2_runtime(
             previous is not None and any(target.iterdir()) and not installed
         ):
             raise ValueError("The native program directory contains unverified files.")
-        plan = resolve_v2_release(service)
+        if qualified_import:
+            from utils.infinidysk_v2_importer import (
+                importer_artifact,
+                verified_importer,
+            )
+
+            if replace_verified:
+                raise ValueError("An import cannot replace an existing runtime.")
+            plan = importer_artifact()
+        else:
+            plan = resolve_v2_release(service)
         if installed:
             if installed == plan["release"]:
+                if qualified_import and not verified_importer(service):
+                    raise ValueError("The installed converter differs from its pin.")
                 return True, None
             if not replace_verified:
                 return False, (
@@ -271,10 +299,11 @@ def install_selected_v2_runtime(
             "Installed verified InfiniDysk native runtime %s", plan["release"]
         )
         return True, None
-    except (OSError, ValueError, TypeError):
-        return False, (
+    except (OSError, ValueError, TypeError) as error:
+        return _release_failure(
             "The selected InfiniDysk 2 release could not be installed. "
-            "Existing program and data files were retained."
+            "Existing program and data files were retained.",
+            error,
         )
 
 
@@ -420,10 +449,11 @@ def _restore_accepted_v2_runtime(
             "Restored accepted InfiniDysk native runtime %s", accepted["release"]
         )
         return True, None
-    except (OSError, ValueError, TypeError, KeyError):
-        return (
-            False,
-            "The exact accepted native runtime could not be restored. Its receipt and database were preserved; no older release was installed.",
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        return _release_failure(
+            "The exact accepted native runtime could not be restored. "
+            "Its receipt and database were preserved; no older release was installed.",
+            error,
         )
 
 

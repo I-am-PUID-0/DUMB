@@ -13,8 +13,6 @@ import healthcheck
 from utils.processes import ProcessHandler
 from utils.service_health import ServiceHealthMonitor
 from utils.startup_readiness import (
-    STARTUP_READINESS_FAILURE_KEY,
-    STARTUP_READINESS_UNVERIFIED_REASON,
     current_readiness_state,
     snapshot_is_fresh,
     startup_failure_fingerprint,
@@ -129,6 +127,152 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(status["current_readiness"]["state"], "ready")
         self.assertTrue(status["current_readiness"]["fresh"])
 
+    def test_partial_scan_keeps_display_evidence_without_fresh_aggregate_proof(self):
+        names = ["Example", "Second"]
+        for name in names:
+            self.configuration[name] = {"enabled": True, "process_name": name}
+            self.handler.external_processes[name] = os.getpid()
+        self.configuration.pop("example")
+        self.handler.set_startup_expected_services(names)
+        initial = self.handler.complete_startup({"Example": "Original launch failed"})
+        self.assertEqual(initial["current_readiness"]["state"], "ready")
+        previous_time = initial["current_readiness"]["checked_at"]
+
+        def health(name, _pid):
+            if name == "Example":
+                return {
+                    "status": "starting",
+                    "reason": "Health check not yet confirmed",
+                    "details": {"pending": True},
+                }
+            return {"status": "healthy", "reason": None, "details": {}}
+
+        self.handler.get_process_health.side_effect = health
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        partial = self.handler._startup_status_view()
+        self.assertEqual(partial["current_readiness"]["state"], "unknown")
+        self.assertFalse(partial["current_readiness"]["fresh"])
+        self.assertFalse(partial["current_readiness"]["scan_complete"])
+        self.assertFalse(partial["startup_history_dismissible"])
+        self.assertEqual(partial["services"]["Example"]["state"], "pending")
+        self.assertEqual(
+            partial["services"]["Example"]["retained_display"],
+            {"state": "ready", "reason": None, "checked_at": previous_time},
+        )
+        self.assertEqual(partial["services"]["Second"]["state"], "ready")
+        saved = json.loads(Path(self.handler.startup_state_path).read_text())
+        self.assertFalse(
+            snapshot_is_fresh(
+                saved["current_readiness"], self.handler._startup_context(), time.time()
+            )
+        )
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        self.assertEqual(
+            self.handler._startup_status_view()["services"]["Example"][
+                "retained_display"
+            ]["checked_at"],
+            previous_time,
+        )
+        self.handler.get_process_health.side_effect = None
+        self.assertTrue(self.handler._refresh_startup_readiness())
+        final = self.handler._startup_status_view()
+        self.assertEqual(final["current_readiness"]["state"], "ready")
+        self.assertTrue(final["current_readiness"]["fresh"])
+        self.assertNotIn("retained_display", final["services"]["Example"])
+
+    def test_partial_scan_never_retains_display_for_a_replaced_process(self):
+        self.handler.complete_startup({"Example": "Original launch failed"})
+        self.handler.get_process_health.return_value = {
+            "status": "starting",
+            "reason": "Health check not yet confirmed",
+            "details": {"pending": True},
+        }
+        with patch("utils.processes.psutil.Process") as process:
+            process.return_value.create_time.return_value = 200.0
+            self.assertFalse(self.handler._refresh_startup_readiness())
+        status = self.handler._startup_status_view()
+        self.assertEqual(status["current_readiness"]["state"], "unknown")
+        self.assertNotIn("retained_display", status["services"]["Example"])
+
+    def test_short_startup_budget_does_not_wait_for_a_held_probe_or_publish_late_proof(
+        self,
+    ):
+        entered, release = threading.Event(), threading.Event()
+
+        def held(_name, **_kwargs):
+            entered.set()
+            release.wait(3)
+            return {"state": "ready", "reason": None}
+
+        self.handler.get_service_readiness = held
+        self.addCleanup(release.set)
+        begin = time.monotonic()
+        failures = self.handler.wait_for_startup_readiness(
+            timeout_seconds=0.1, poll_interval_seconds=0.1, stabilization_seconds=0
+        )
+        self.assertLess(time.monotonic() - begin, 0.75)
+        self.assertTrue(entered.is_set())
+        self.assertIn("Example", failures)
+        self.assertFalse(
+            self.handler._startup_status_view()["current_readiness"]["fresh"]
+        )
+        self.assertFalse(self.handler._refresh_startup_readiness())
+        snapshot = self.handler.startup_current_readiness.copy()
+        release.set()
+        deadline = time.monotonic() + 2
+        while (
+            self.handler.startup_refresh_lock.locked() and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        self.assertFalse(self.handler.startup_refresh_lock.locked())
+        self.assertEqual(self.handler.startup_current_readiness, snapshot)
+
+    def test_forced_recheck_lock_wait_is_bounded(self):
+        self.handler.complete_startup({})
+        self.handler.startup_refresh_lock.acquire()
+        try:
+            with patch(
+                "utils.processes.CURRENT_READINESS_MAX_AGE_SECONDS", 0.05, create=True
+            ):
+                result = self.handler.recheck_startup_readiness(self.handler.startup_id)
+                self.assertEqual(result["recheck"]["state"], "running")
+                deadline = time.monotonic() + 0.5
+                while (
+                    self.handler._startup_status_view()["recheck"]["state"] == "running"
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.01)
+                self.assertEqual(
+                    self.handler._startup_status_view()["recheck"]["state"], "error"
+                )
+                self.assertTrue(self.handler.startup_refresh_lock.locked())
+        finally:
+            self.handler.startup_refresh_lock.release()
+            deadline = time.monotonic() + 2
+            while (
+                self.handler._startup_status_view()["recheck"]["state"] == "running"
+                and time.monotonic() < deadline
+            ):
+                time.sleep(0.01)
+
+    def test_retired_silo_probe_does_not_mark_new_instance_healthy(self):
+        self.handler._get_silo_context = Mock(return_value=("silo", {"enabled": True}))
+
+        def replaced(_name, _pid):
+            self.handler.external_processes["Example"] = os.getpid() + 1
+            return {"status": "healthy", "reason": None, "details": {}}
+
+        self.handler.get_process_health.side_effect = replaced
+        with (
+            patch("utils.silo_lifecycle.read_silo_receipt") as receipt,
+            patch("utils.silo_lifecycle.mark_silo_healthy") as mark,
+        ):
+            result = self.handler.get_service_readiness("Example")
+        self.assertEqual(result["state"], "pending")
+        receipt.assert_not_called()
+        mark.assert_not_called()
+        self.assertIsNone(self.handler._get_restart_state("Example")["ready_at"])
+
     def test_overlong_collection_is_not_relabelled_as_fresh_at_completion(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         started = time.time()
@@ -139,302 +283,6 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(self.handler.startup_current_readiness["checked_at"], started)
         self.assertIsNone(status["current_readiness"]["checked_at"])
         self.assertFalse(status["current_readiness"]["fresh"])
-        self.assertFalse(status["startup_history_dismissible"])
-
-    def test_mixed_pending_scan_preserves_same_process_proof_and_failure(self):
-        self.configuration["other"] = {"enabled": True, "process_name": "Other"}
-        self.handler.set_startup_expected_services(["Example", "Other"])
-        self.handler.external_processes["Other"] = os.getpid()
-        self.handler.complete_startup({"Example": "Original launch failed"})
-        previous_identity = copy.deepcopy(
-            self.handler.startup_current_readiness["services"]["Example"]
-        )
-        previous_details = copy.deepcopy(
-            self.handler.startup_current_services["Example"]
-        )
-        self.handler.get_service_readiness = Mock(
-            side_effect=lambda name: (
-                {
-                    "state": "starting",
-                    "reason": "Application health probe is still running.",
-                    "health_details": {"probe": "application", "pending": True},
-                }
-                if name == "Example"
-                else {"state": "failed", "reason": "Confirmed probe failure."}
-            )
-        )
-
-        self.assertTrue(self.handler._refresh_startup_readiness())
-        status = self.handler._startup_status_view()
-        current = self.handler.startup_current_readiness
-        self.assertTrue(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "degraded")
-        self.assertEqual(current["services"]["Example"], previous_identity)
-        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
-        self.assertEqual(
-            status["services"]["Example"]["state"], previous_details["state"]
-        )
-        self.assertEqual(status["services"]["Other"]["state"], "failed")
-        self.assertFalse(status["startup_history_dismissible"])
-        saved = json.loads(Path(self.handler.startup_state_path).read_text())
-        self.assertEqual(saved["current_readiness"]["state"], "degraded")
-        self.assertEqual(
-            saved["current_readiness"]["services"]["Example"], previous_identity
-        )
-        self.assertEqual(
-            saved["current_readiness"]["services"]["Other"]["state"], "failed"
-        )
-
-    def test_pending_probe_preserves_fresh_same_process_startup_proof(self):
-        self.handler.complete_startup({})
-        previous_identity = copy.deepcopy(
-            self.handler.startup_current_readiness["services"]["Example"]
-        )
-        self.handler.get_service_readiness = Mock(
-            return_value={
-                "state": "starting",
-                "reason": "Application health probe is still running.",
-                "health_details": {"probe": "application", "pending": True},
-            }
-        )
-
-        self.assertTrue(self.handler._refresh_startup_readiness())
-        status = self.handler._startup_status_view()
-
-        self.assertTrue(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "ready")
-        self.assertEqual(
-            self.handler.startup_current_readiness["services"]["Example"],
-            previous_identity,
-        )
-        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
-
-    def test_status_view_expires_only_stale_retained_service_row(self):
-        self.configuration["other"] = {"enabled": True, "process_name": "Other"}
-        self.handler.set_startup_expected_services(["Example", "Other"])
-        self.handler.external_processes["Other"] = os.getpid()
-        started = time.time()
-        with patch("utils.processes.time.time", return_value=started):
-            self.handler.complete_startup({"Example": "Original launch failed"})
-
-        self.handler.get_service_readiness = Mock(
-            side_effect=lambda name: (
-                {
-                    "state": "starting",
-                    "reason": "Application health probe is still running.",
-                    "health_details": {"probe": "application", "pending": True},
-                }
-                if name == "Example"
-                else {
-                    "state": "ready",
-                    "reason": None,
-                    "health_details": {"probe": "application"},
-                }
-            )
-        )
-        with patch("utils.processes.time.time", return_value=started + 29):
-            self.assertTrue(self.handler._refresh_startup_readiness())
-        with patch("utils.processes.time.time", return_value=started + 31):
-            status = self.handler._startup_status_view()
-
-        self.assertFalse(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "unknown")
-        self.assertEqual(status["services"]["Example"]["state"], "pending")
-        self.assertEqual(status["services"]["Other"]["state"], "ready")
-        self.assertFalse(status["startup_history_dismissible"])
-
-    def test_status_view_keeps_fresh_service_when_aggregate_timestamp_expires(self):
-        started = time.time()
-        with patch("utils.processes.time.time", return_value=started):
-            self.handler.complete_startup({})
-
-        current = self.handler.startup_current_readiness
-        current["checked_at"] = started - 31
-        with patch("utils.processes.time.time", return_value=started + 1):
-            status = self.handler._startup_status_view()
-
-        self.assertFalse(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "unknown")
-        self.assertEqual(status["services"]["Example"]["state"], "ready")
-        self.assertFalse(status["startup_history_dismissible"])
-
-    def test_startup_stabilization_waits_for_retained_pending_probe(self):
-        pending = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": "Application health probe is still running.",
-                    "health_details": {"probe": "application", "pending": True},
-                }
-            },
-            "current_readiness": {"state": "unknown", "fresh": True},
-        }
-        ready = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": None,
-                    "health_details": {"probe": "application", "pending": False},
-                }
-            },
-            "current_readiness": {"state": "ready", "fresh": True},
-        }
-        self.handler.get_startup_status = Mock(side_effect=[pending, pending, ready])
-
-        with patch("utils.processes.time.sleep"):
-            result = self.handler.wait_for_startup_readiness(
-                timeout_seconds=1,
-                poll_interval_seconds=0.1,
-                stabilization_seconds=0,
-            )
-
-        self.assertEqual(result, {})
-        self.assertEqual(self.handler.get_startup_status.call_count, 3)
-
-    def test_startup_stabilization_restarts_after_pending_probe(self):
-        ready = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": None,
-                    "health_details": {"probe": "application", "pending": False},
-                }
-            },
-            "current_readiness": {"state": "ready", "fresh": True},
-        }
-        pending = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": "Application health probe is still running.",
-                    "health_details": {"probe": "application", "pending": True},
-                }
-            },
-            "current_readiness": {"state": "unknown", "fresh": True},
-        }
-        self.handler.get_startup_status = Mock(
-            side_effect=[ready, pending, pending, ready, ready, ready]
-        )
-        clock = [100.0]
-
-        def advance(seconds):
-            clock[0] += seconds
-
-        with (
-            patch("utils.processes.time.monotonic", side_effect=lambda: clock[0]),
-            patch("utils.processes.time.sleep", side_effect=advance),
-        ):
-            result = self.handler.wait_for_startup_readiness(
-                timeout_seconds=20,
-                poll_interval_seconds=1,
-                stabilization_seconds=2,
-            )
-
-        self.assertEqual(result, {})
-        self.assertEqual(self.handler.get_startup_status.call_count, 6)
-
-    def test_startup_stabilization_waits_for_unknown_aggregate_readiness(self):
-        unknown = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": None,
-                    "health_details": {"probe": "application", "pending": False},
-                }
-            },
-            "current_readiness": {"state": "unknown", "fresh": True},
-        }
-        ready = {
-            "failures": {},
-            "services": {
-                "Example": {
-                    "state": "ready",
-                    "reason": None,
-                    "health_details": {"probe": "application", "pending": False},
-                }
-            },
-            "current_readiness": {"state": "ready", "fresh": True},
-        }
-        self.handler.get_startup_status = Mock(
-            side_effect=[ready, unknown, ready, ready]
-        )
-        clock = [100.0]
-
-        def advance(seconds):
-            clock[0] += seconds
-
-        with (
-            patch("utils.processes.time.monotonic", side_effect=lambda: clock[0]),
-            patch("utils.processes.time.sleep", side_effect=advance),
-        ):
-            result = self.handler.wait_for_startup_readiness(
-                timeout_seconds=20,
-                poll_interval_seconds=1,
-                stabilization_seconds=1,
-            )
-
-        self.assertEqual(result, {})
-        self.assertEqual(self.handler.get_startup_status.call_count, 4)
-
-    def test_pending_without_prior_proof_is_not_fresh_and_keeps_other_failure_visible(
-        self,
-    ):
-        self.configuration["other"] = {"enabled": True, "process_name": "Other"}
-        self.handler.set_startup_expected_services(["Example", "Other"])
-        self.handler.external_processes["Other"] = os.getpid()
-        self.handler.complete_startup({"Example": "Original launch failed"})
-        self.handler.startup_current_readiness = None
-        self.handler.startup_current_services = {}
-        self.handler.get_service_readiness = Mock(
-            side_effect=lambda name: (
-                {
-                    "state": "starting",
-                    "reason": "Application health probe is still running.",
-                    "health_details": {"probe": "application", "pending": True},
-                }
-                if name == "Example"
-                else {"state": "failed", "reason": "Confirmed probe failure."}
-            )
-        )
-
-        self.assertTrue(self.handler._refresh_startup_readiness())
-        status = self.handler._startup_status_view()
-        current = self.handler.startup_current_readiness
-        self.assertFalse(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "unknown")
-        self.assertNotIn("Example", current["services"])
-        self.assertIn("Other", current["services"])
-        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
-        self.assertEqual(status["services"]["Other"]["state"], "failed")
-        self.assertFalse(status["startup_history_dismissible"])
-
-    def test_pending_after_same_pid_reuse_does_not_keep_old_proof(self):
-        self.handler.complete_startup({"Example": "Original launch failed"})
-        previous_identity = self.handler.startup_current_readiness["services"][
-            "Example"
-        ]
-        self.handler.get_service_readiness = Mock(
-            return_value={
-                "state": "starting",
-                "reason": "Application health probe is still running.",
-                "health_details": {"probe": "application", "pending": True},
-            }
-        )
-        with patch("utils.processes.psutil.Process") as process:
-            process.return_value.create_time.return_value = (
-                previous_identity["process_created_at"] + 100
-            )
-            self.assertTrue(self.handler._refresh_startup_readiness())
-
-        status = self.handler._startup_status_view()
-        self.assertFalse(status["current_readiness"]["fresh"])
-        self.assertNotIn("Example", self.handler.startup_current_readiness["services"])
-        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
         self.assertFalse(status["startup_history_dismissible"])
 
     def test_reentrant_new_lifecycle_snapshot_wins_over_outer_file_write(self):
@@ -517,7 +365,8 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.handler.complete_startup({"Example": "Original launch failed"})
         entered, release = threading.Event(), threading.Event()
         original = self.handler._refresh_startup_readiness
-        self.handler.get_process_health.reset_mock()
+        invalidate = Mock(wraps=self.handler.service_health_monitor.invalidate)
+        self.handler.service_health_monitor.invalidate = invalidate
         self.handler.start_process = Mock(
             side_effect=AssertionError("No service starts")
         )
@@ -546,38 +395,9 @@ class CurrentStartupReadinessTests(unittest.TestCase):
             time.sleep(0.01)
         done = self.handler._startup_status_view()
         self.assertEqual(done["recheck"]["state"], "complete")
-        self.handler.get_process_health.assert_called_once_with(
-            "Example", os.getpid(), force_probe=True
-        )
+        invalidate.assert_called_once_with(["Example"])
         self.handler.start_process.assert_not_called()
         self.handler.restart_process.assert_not_called()
-
-    def test_pending_fresh_recheck_is_reported_as_retryable_not_startup_change(self):
-        self.handler.complete_startup({"Example": "Original launch failed"})
-        previous = copy.deepcopy(self.handler.startup_current_readiness)
-        self.handler.get_service_readiness = Mock(
-            return_value={
-                "state": "starting",
-                "reason": "Application health probe is still running.",
-                "health_details": {"probe": "application", "pending": True},
-            }
-        )
-
-        result = self.handler.recheck_startup_readiness(self.handler.startup_id)
-        deadline = time.monotonic() + 4
-        while (
-            self.handler._startup_status_view()["recheck"]["state"] == "running"
-            and time.monotonic() < deadline
-        ):
-            time.sleep(0.01)
-
-        status = self.handler._startup_status_view()
-        self.assertEqual(status["recheck"]["state"], "error")
-        self.assertIn("still running", status["recheck"]["error"])
-        self.assertNotIn("Startup changed", status["recheck"]["error"])
-        self.assertNotEqual(self.handler.startup_current_readiness, previous)
-        self.assertEqual(status["current_readiness"]["state"], "unknown")
-        self.assertTrue(status["services"]["Example"]["health_details"]["pending"])
 
     def test_stale_startup_or_recovery_hold_cannot_start_a_recheck(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
@@ -626,93 +446,6 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         self.assertEqual(identity[0], os.getpid())
         self.assertGreater(identity[1], 0)
 
-    def test_forced_process_health_requests_a_fresh_application_probe(self):
-        monitor = Mock()
-        monitor.check.return_value = {"status": "healthy", "reason": None}
-        self.handler.service_health_monitor = monitor
-        with (
-            patch.object(
-                self.handler,
-                "_get_process_context",
-                return_value=("example", {"enabled": True}),
-            ),
-            patch.object(self.handler, "_collect_config_ports", return_value=[]),
-        ):
-            ProcessHandler.get_process_health(
-                self.handler, "Example", os.getpid(), force_probe=True
-            )
-        self.assertTrue(monitor.check.call_args.kwargs["force"])
-
-    def test_shared_probe_timeout_does_not_mark_non_silo_application_healthy(self):
-        monitor = Mock()
-        monitor.check.side_effect = TimeoutError("probe still in flight")
-        self.handler.service_health_monitor = monitor
-        with (
-            patch.object(
-                self.handler,
-                "_get_process_context",
-                return_value=("example", {"enabled": True}),
-            ),
-            patch.object(self.handler, "_collect_config_ports", return_value=[]),
-        ):
-            result = ProcessHandler.get_process_health(
-                self.handler, "Example", os.getpid()
-            )
-        self.assertEqual(result["status"], "degraded")
-        self.assertFalse(result["healthy"])
-        self.assertIn("timed out", result["reason"])
-        with patch.object(
-            self.handler,
-            "get_process_health",
-            return_value=result,
-        ):
-            self.assertEqual(
-                ProcessHandler._check_process_health(
-                    self.handler, "Example", os.getpid()
-                ),
-                (False, result["reason"], False),
-            )
-
-    def test_service_readiness_rejects_explicitly_unhealthy_degraded_result(self):
-        cases = (
-            ({"status": "degraded", "healthy": False}, "starting"),
-            ({"status": "degraded", "healthy": True}, "ready"),
-        )
-        for health, expected_state in cases:
-            with self.subTest(health=health):
-                with (
-                    patch.object(
-                        self.handler,
-                        "_find_process_entry",
-                        return_value=(os.getpid(), None),
-                    ),
-                    patch.object(
-                        self.handler,
-                        "get_process_health",
-                        return_value={**health, "reason": "fixture", "details": {}},
-                    ),
-                ):
-                    result = self.handler.get_service_readiness("Example")
-                self.assertEqual(result["state"], expected_state)
-
-    def test_service_readiness_discards_result_when_process_changes_during_probe(self):
-        original = Mock()
-        original.poll.return_value = None
-        replacement = Mock()
-        replacement.poll.return_value = None
-        self.handler.get_process_health = Mock(
-            return_value={"status": "healthy", "reason": None, "details": {}}
-        )
-        with patch.object(
-            self.handler,
-            "_find_process_entry",
-            side_effect=[(1234, original), (1234, replacement)],
-        ):
-            result = self.handler.get_service_readiness("Example")
-
-        self.assertEqual(result["state"], "starting")
-        self.assertTrue(result["health_details"]["pending"])
-
     def test_background_checks_refresh_the_file_without_a_browser_request(self):
         self.handler.complete_startup({"Example": "Original launch failed"})
         self.handler.get_process_health.return_value["status"] = "unhealthy"
@@ -731,12 +464,6 @@ class CurrentStartupReadinessTests(unittest.TestCase):
         context = self.handler._startup_context()
         snapshot = status["current_readiness"]
         self.assertTrue(snapshot_is_fresh(snapshot, context, time.time()))
-        incomplete = copy.deepcopy(snapshot)
-        incomplete["services"].pop("Example")
-        self.assertFalse(snapshot_is_fresh(incomplete, context, time.time()))
-        stale_service = copy.deepcopy(snapshot)
-        stale_service["services"]["Example"]["checked_at"] = time.time() - 31
-        self.assertFalse(snapshot_is_fresh(stale_service, context, time.time()))
         for field, value in (
             ("phase", "recovery_required"),
             ("startup_id", "0" * 64),
@@ -753,44 +480,6 @@ class CurrentStartupReadinessTests(unittest.TestCase):
             current_readiness_state("recovery_required", [], {}, {}),
             "recovery_required",
         )
-
-    def test_aggregate_readiness_failure_clears_after_verified_recovery(self):
-        services = {
-            "Example": {
-                "state": "ready",
-                "pid": os.getpid(),
-                "process_created_at": 100.0,
-            }
-        }
-        self.assertEqual(
-            current_readiness_state(
-                "degraded",
-                ["Example"],
-                {STARTUP_READINESS_FAILURE_KEY: STARTUP_READINESS_UNVERIFIED_REASON},
-                services,
-            ),
-            "ready",
-        )
-        self.assertEqual(
-            current_readiness_state(
-                "degraded",
-                ["Example"],
-                {STARTUP_READINESS_FAILURE_KEY: "Startup orchestration failed."},
-                services,
-            ),
-            "degraded",
-        )
-
-    def test_aggregate_readiness_failure_is_dismissible_after_fresh_scan(self):
-        failures = {STARTUP_READINESS_FAILURE_KEY: STARTUP_READINESS_UNVERIFIED_REASON}
-
-        status = self.handler.complete_startup(failures)
-
-        self.assertEqual(status["phase"], "degraded")
-        self.assertEqual(status["failures"], failures)
-        self.assertTrue(status["current_readiness"]["fresh"])
-        self.assertEqual(status["current_readiness"]["state"], "ready")
-        self.assertTrue(status["startup_history_dismissible"])
 
 
 class ForcedHealthProbeCacheTests(unittest.TestCase):

@@ -40,6 +40,20 @@ class AudiobookshelfRuntimeCacheTests(unittest.TestCase):
             path.chmod(0o600)
             self.data[path] = self.file_snapshot(path)
         self.addCleanup(self.assert_application_data_unchanged)
+        # The fixture has live data: retain evidence of its 2.x generation
+        # while exercising a rebuild of the missing disposable program.
+        self.runtime.mkdir(mode=0o700)
+        (self.runtime / ".dumb-audiobookshelf.json").write_text(
+            json.dumps(
+                {
+                    "version": "2.36.0",
+                    "install_selector": "v2.36.0",
+                    "node_major": 24,
+                    "release_tag": "v2.36.0",
+                    "commit_sha": "f" * 40,
+                }
+            )
+        )
         self.state = RuntimeInstallState(
             self.root / "controller.json", persistence_work=lambda: nullcontext()
         )
@@ -146,7 +160,7 @@ class AudiobookshelfRuntimeCacheTests(unittest.TestCase):
 
     def download(self, url, target, **options):
         self.assertTrue(
-            url.startswith("https://github.com/advplyr/audiobookshelf/archive/")
+            url.startswith("https://github.com/audiobookshelf/audiobookshelf/archive/")
         )
         commit = url.rsplit("/", 1)[1].removesuffix(".tar.gz")
         self.assertIn(commit, self.versions)

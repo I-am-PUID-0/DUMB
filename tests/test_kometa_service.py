@@ -126,7 +126,9 @@ class KometaServiceTests(unittest.TestCase):
                 )
 
             self.assertEqual(result, (True, None))
-            install.assert_called_once_with(handler, config, "Kometa", "kometa")
+            install.assert_called_once_with(
+                handler, config, "Kometa", "kometa", resolved_release="latest"
+            )
 
             (root / "kometa.py").write_text("# Kometa entrypoint\n")
             python = root / "venv" / "bin" / "python"

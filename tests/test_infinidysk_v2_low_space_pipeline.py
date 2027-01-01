@@ -1,6 +1,7 @@
 """Low-space migration runs real manager/executor/archive recovery callbacks."""
 
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -98,6 +99,10 @@ class LowSpacePipelineTests(unittest.TestCase):
         # The real runtime-state writer uses the global accessor. Keep it in
         # the same temporary scope as the manager/executor, including on CI
         # hosts where the ordinary controller configuration is not writable.
+        # Load the dependency graph before replacing the real configuration.
+        # Otherwise isolated discovery initializes its logger from a partial
+        # migration fixture inside the worker.
+        importlib.import_module("utils.dependency_map")
         self.start_patch(patch("utils.config_loader.CONFIG_MANAGER", self.config))
         for target, value in (
             ("utils.backup_storage.get_backup_storage", self.storage),
@@ -326,6 +331,64 @@ class LowSpacePipelineTests(unittest.TestCase):
             original, tree_fingerprint(self.source, scratch_root=self.fixture.root)
         )
         self.assertTrue(list(self.archive.rglob("*.tar")))
+
+    def test_cancel_at_restore_checkpoint_never_stops_restored_owners_again(self):
+        original = tree_fingerprint(self.source, scratch_root=self.fixture.root)
+        _, request = self.preview()
+        restored, resume = threading.Event(), threading.Event()
+        restore = self.executor._restore_original
+
+        def pause_after_restore(*args):
+            restore(*args)
+            restored.set()
+            if not resume.wait(5):
+                raise TimeoutError("restore handoff")
+
+        self.handler.calls.clear()
+        with (
+            patch.object(
+                self.executor, "_restore_original", side_effect=pause_after_restore
+            ),
+            patch.object(
+                self.executor, "rollback", wraps=self.executor.rollback
+            ) as rollback,
+        ):
+            response = self.manager.rehearse(request)
+            try:
+                self.assertTrue(restored.wait(5))
+                job = self.manager.get_job(response["job"]["job_id"])["job"]
+                self.manager.cancel(
+                    {
+                        "job_id": job["job_id"],
+                        "confirmation": job["cancel_confirmation_text"],
+                    }
+                )
+            finally:
+                resume.set()
+            result = self.wait(response)
+        self.assertEqual(result["status"], "cancelled", result)
+        self.assertTrue(result["result"]["source_restored"])
+        rollback.assert_not_called()
+        for view in (result, self.manager._read(self.manager._job_path(job["job_id"]))):
+            self.assertTrue(view["cancel_requested"])
+            stages = {row["id"]: row for row in view["stage_progress"]["steps"]}
+            for step in ("restore_v1", "cleanup_test"):
+                self.assertEqual(stages[step]["state"], "completed", stages)
+                self.assertIsInstance(stages[step]["completed_at"], int)
+        self.assertEqual(
+            self.handler.calls,
+            [
+                ("stop", "rclone InfiniDysk"),
+                ("stop", "InfiniDysk"),
+                ("start", "InfiniDysk"),
+                ("start", "rclone InfiniDysk"),
+            ],
+        )
+        self.assertEqual(
+            original, tree_fingerprint(self.source, scratch_root=self.fixture.root)
+        )
+        self.assertFalse(self.native_candidates[-1].exists())
+        self.assertFalse(self.manager.has_blocking_job())
 
     def test_cancelled_native_import_restores_reclaimed_v1_from_verified_archive(self):
         self.native_started = threading.Event()

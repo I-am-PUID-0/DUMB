@@ -42,6 +42,7 @@ MAX_RECORD_SIZE = 8 * 1024 * 1024
 MAX_TREE_DEPTH = 32
 MAX_TREE_NODES = 100000
 MAX_PENDING_RECORDS = 500
+_EXTERNAL_HISTORY = "user.dumb.external-metadata-v1"
 SECRET_INPUT = re.compile(r"password|token|secret|api.?key|username|credential", re.I)
 
 
@@ -240,6 +241,59 @@ def _merge_inputs(saved, edits, fields):
     return merged
 
 
+def unsafe_setup_metadata(sources, published):
+    """Check every transferable field against each source's own credential format."""
+    from utils.arrangement_external import FAMILIES
+    from utils.external_metadata import credential_in_metadata
+
+    # Only the immutable projection can ever be offered. Redacted rows stay
+    # unavailable, but their credentials still protect every other entry.
+    values = []
+    for row in published:
+        if "[configured URL]" in (row.get("url"), row.get("label")):
+            continue
+        # The stable ID can replace a blank or endpoint-bearing display name.
+        values.extend(
+            row[name]
+            for name in ("id", "label", "url", "service_key")
+            if isinstance(row.get(name), str)
+        )
+        if isinstance(row.get("label"), str):
+            values.append(row["label"].strip()[:120].rstrip())
+
+    for row in sources:
+        family, key = row["service_key"], row.get("api_key")
+        if family not in FAMILIES:
+            return True
+        if key in (None, "") and family != "qbittorrent":
+            continue
+        if (
+            not isinstance(key, str)
+            or (family != "qbittorrent" and key.strip() != key)
+            or credential_in_metadata(family, key, values)
+        ):
+            return True
+    return False
+
+
+def _unsafe_external_metadata(store, plan_id, previous, current, *, plan=None):
+    """Check transferable plan metadata against all keys on both sides of an edit."""
+
+    try:
+        if plan is None:
+            plan = store.read("plan", plan_id)
+        published = plan["values"].get("setup::external_arrs", [])
+        if plan["plan_id"] != plan_id or any(
+            not isinstance(rows, list) or len(rows) > 32
+            for rows in (previous, current, published)
+        ):
+            return True
+        return unsafe_setup_metadata((*previous, *current), published)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        # Unreadable history must not stop setup or reveal private input data.
+        return True
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -255,17 +309,18 @@ class SetupConflict(ValueError):
 class SetupStore:
     """Controller-owned, descriptor-relative state; reject links and foreign files."""
 
-    def __init__(self, directory):
+    def __init__(self, directory, *, existing_only=False):
         self.path = Path(directory)
-        setup_directory(self.path, create=True)
+        setup_directory(self.path, create=not existing_only)
         self.fd = os.open(
             self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
         )
         info = os.fstat(self.fd)
-        if info.st_uid != os.geteuid():
+        if info.st_uid != os.geteuid() or (existing_only and info.st_mode & 0o077):
             os.close(self.fd)
             raise PermissionError("Setup state must be owned by the controller.")
-        os.fchmod(self.fd, 0o700)
+        if not existing_only:
+            os.fchmod(self.fd, 0o700)
         self.closed = False
 
     def _name(self, kind, identifier):
@@ -279,7 +334,9 @@ class SetupStore:
         name = self._name(kind, identifier)
         try:
             descriptor = os.open(
-                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=self.fd
+                name,
+                os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=self.fd,
             )
         except FileNotFoundError:
             raise FileNotFoundError(
@@ -312,8 +369,17 @@ class SetupStore:
                         "The setup record could not be decoded safely."
                     ) from None
                 _bounded_tree(result)
-            if not isinstance(result, dict):
-                raise ValueError("Invalid setup record.")
+                if not isinstance(result, dict):
+                    raise ValueError("Invalid setup record.")
+                if kind == "inputs" and result.get("external_metadata_unsafe") is False:
+                    # Older editors preserve unknown JSON fields but replace
+                    # the file. Require proof from this exact opened revision.
+                    try:
+                        witness = os.getxattr(handle.fileno(), _EXTERNAL_HISTORY)
+                    except (AttributeError, NotImplementedError, OSError):
+                        witness = None
+                    if witness != str(identifier).encode("ascii"):
+                        result["external_metadata_unsafe"] = True
             return result
         finally:
             if descriptor >= 0:
@@ -348,6 +414,22 @@ class SetupStore:
                 descriptor = -1
                 handle.write(raw)
                 handle.flush()
+                if (
+                    kind == "inputs"
+                    and isinstance(value, dict)
+                    and value.get("external_metadata_unsafe") is False
+                ):
+                    # Publish the non-secret plan ID with the new inode, not
+                    # in a separate transaction or in the application payload.
+                    try:
+                        os.setxattr(
+                            handle.fileno(),
+                            _EXTERNAL_HISTORY,
+                            str(identifier).encode("ascii"),
+                        )
+                    except (AttributeError, NotImplementedError, OSError):
+                        # Setup still works; a missing witness disables adoption.
+                        pass
                 os.fsync(handle.fileno())
             os.replace(temporary, name, src_dir_fd=self.fd, dst_dir_fd=self.fd)
             os.fsync(self.fd)
@@ -391,10 +473,11 @@ class SetupStore:
         return descriptor
 
     @contextmanager
-    def state_lock(self):
+    def state_lock(self, *, read_only=False):
+        flags = os.O_RDONLY if read_only else os.O_RDWR | os.O_CREAT
         descriptor = os.open(
             ".state-lock",
-            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC,
+            flags | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
             0o600,
             dir_fd=self.fd,
         )
@@ -407,6 +490,10 @@ class SetupStore:
                 or info.st_nlink != 1
             ):
                 raise PermissionError("Unsafe setup state lock.")
+            if read_only:
+                fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                yield
+                return
             deadline = time.monotonic() + 5
             while True:
                 try:
@@ -619,7 +706,14 @@ class SetupCoordinator:
                 raise SetupConflict(
                     "Finish or explicitly abandon older setup runs before creating another plan."
                 )
-            self.store.write("inputs", identifier, {"payload": copy.deepcopy(payload)})
+            private = {"payload": copy.deepcopy(payload)}
+            values = (payload.get("arrangement") or {}).get("values") or {}
+            external = values.get("setup::external_arrs")
+            if external:
+                private["external_metadata_unsafe"] = _unsafe_external_metadata(
+                    self.store, identifier, [], external, plan=record
+                )
+            self.store.write("inputs", identifier, private)
             self.store.write("plan", identifier, record)
         return copy.deepcopy(record)
 
@@ -801,6 +895,23 @@ class SetupCoordinator:
             bind_action_fields(current)
             self.store.write("run", identifier, current)
 
+    def _replace_inputs(self, plan_id, private, previous_external):
+        # The caller owns the state lock. Commit a sticky private refusal with
+        # the replacement, even if publishing the corresponding run later fails.
+        current = private["payload"]["arrangement"]["values"].get(
+            "setup::external_arrs", []
+        )
+        # Only creation can attest a clean history. An older input may
+        # already have lost a key that survives in the published metadata.
+        if previous_external != current and (
+            private.get("external_metadata_unsafe") is not False
+            or _unsafe_external_metadata(
+                self.store, plan_id, previous_external, current
+            )
+        ):
+            private["external_metadata_unsafe"] = True
+        self.store.write("inputs", plan_id, private)
+
     def operate(self, identifier, operation, *, action_id=None, values=None):
         operation_consents = {}
         if operation not in {
@@ -969,13 +1080,16 @@ class SetupCoordinator:
                                 for key in edits
                                 if saved.get(key) != merged.get(key)
                             }
+                            previous_external = saved.get("setup::external_arrs", [])
                             saved.clear()
                             saved.update(merged)
                             refresh_external_resources(record, private["payload"])
                             refresh_link_actions(
                                 record, private["payload"], self.configuration()
                             )
-                            self.store.write("inputs", record["plan_id"], private)
+                            self._replace_inputs(
+                                record["plan_id"], private, previous_external
+                            )
                             record["values"] = public_values(saved, schema)
                             record["revision"] = record.get("revision", 1) + 1
                             refresh_requirements(record, private["payload"])
@@ -1229,6 +1343,7 @@ class SetupCoordinator:
                 .setdefault("arrangement", {})
                 .setdefault("values", {})
             )
+            previous_external = values.get("setup::external_arrs", [])
             values.update(copy.deepcopy(minted))
             for key in _transient_keys(fields):
                 values.pop(key, None)
@@ -1244,7 +1359,7 @@ class SetupCoordinator:
             ):
                 for key in clear:
                     values.pop(key, None)
-            self.store.write("inputs", record["plan_id"], private)
+            self._replace_inputs(record["plan_id"], private, previous_external)
             record["values"] = public_values(values, fields)
             self.store.write("run", identifier, record)
             return copy.deepcopy(private["payload"])

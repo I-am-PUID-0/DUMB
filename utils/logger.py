@@ -612,18 +612,12 @@ class SubprocessLogger:
     def stop_logging_stdout(self, timeout=None):
         if self.stdout_thread:
             self.stop_event.set()
-            if timeout is None:
-                self.stdout_thread.join()
-            else:
-                self.stdout_thread.join(timeout=max(0.0, float(timeout)))
+            self.stdout_thread.join(timeout=timeout)
 
     def stop_monitoring_stderr(self, timeout=None):
         if self.stderr_thread:
             self.stop_event.set()
-            if timeout is None:
-                self.stderr_thread.join()
-            else:
-                self.stderr_thread.join(timeout=max(0.0, float(timeout)))
+            self.stderr_thread.join(timeout=timeout)
 
 
 class ConfigurationError(Exception):

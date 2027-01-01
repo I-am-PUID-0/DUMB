@@ -540,53 +540,84 @@ class UserManagementSecurityTests(unittest.TestCase):
                         user_management.get_dynamic_workers("/mnt/media"), 16
                     )
 
+    def test_controller_path_via_directory_alias_is_not_service_owned(self):
+        with tempfile.TemporaryDirectory() as work:
+            base = Path(work)
+            root = base / "config"
+            root.mkdir()
+            (root / "users.json").touch(mode=0o600)
+            link = base / "alias"
+            link.symlink_to(root)
+            with (
+                patch.object(user_management.controller_storage, "CONFIG_ROOT", root),
+                patch.object(os, "chown") as transfer,
+            ):
+                for path in (link / "users.json", root):
+                    ok, _ = user_management.chown_single(path, os.geteuid() + 1, 12345)
+                    self.assertFalse(ok)
+                transfer.assert_not_called()
+
     def test_chown_single_changes_symlink_ownership_without_following_target(self):
-        path = "/managed/link"
-        original = types.SimpleNamespace(
-            st_uid=10,
-            st_gid=20,
-            st_mode=stat.S_IFLNK | 0o777,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
-        repaired = types.SimpleNamespace(
-            st_uid=1000,
-            st_gid=1001,
-            st_mode=stat.S_IFLNK | 0o777,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, "target")
+            target.touch()
+            link = Path(tmp, "link")
+            link.symlink_to(target)
+            original = link.lstat()
+            before = target.stat()
+            uid, gid = original.st_uid + 1, original.st_gid + 1
 
-        with (
-            patch.object(user_management.os, "stat", side_effect=[original, repaired]),
-            patch.object(user_management.os, "chown") as chown,
-        ):
-            result = user_management.chown_single(path, 1000, 1001)
+            def verify(anchor, user, group):
+                self.assertEqual((user, group), (uid, gid))
+                self.assertTrue(os.path.samestat(os.stat(anchor), original))
+                self.assertTrue(stat.S_ISLNK(os.stat(anchor).st_mode))
 
-        self.assertEqual(result, (True, None))
-        chown.assert_called_once_with(path, 1000, 1001, follow_symlinks=False)
+            if os.geteuid() == 0:
+                self.assertTrue(user_management.chown_single(link, uid, gid)[0])
+                self.assertEqual((link.lstat().st_uid, link.lstat().st_gid), (uid, gid))
+            else:
+                with (
+                    patch.object(
+                        user_management.os, "chown", side_effect=verify
+                    ) as transfer,
+                    self.assertRaisesRegex(RuntimeError, "filesystem kept ownership"),
+                ):
+                    user_management.chown_single(link, uid, gid)
+                transfer.assert_called_once()
+            self.assertEqual(before, target.stat())
 
     def test_chown_single_verifies_requested_ownership_was_applied(self):
-        path = "/managed/file"
-        original = types.SimpleNamespace(
-            st_uid=10,
-            st_gid=20,
-            st_mode=stat.S_IFREG | 0o600,
-            st_ino=123,
-            st_dev=456,
-            st_nlink=1,
-        )
-
-        with (
-            patch.object(user_management.os, "stat", side_effect=[original, original]),
-            patch.object(user_management.os, "chown"),
-        ):
-            with self.assertRaisesRegex(
-                RuntimeError, "filesystem kept ownership 10:20"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "file")
+            path.touch()
+            with (
+                patch.object(user_management.os, "chown"),
+                self.assertRaisesRegex(RuntimeError, "filesystem kept ownership"),
             ):
-                user_management.chown_single(path, 1000, 1001)
+                user_management.chown_single(path, os.geteuid() + 1, os.getegid() + 1)
+
+    def test_chown_rejects_changed_entry_before_transfer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "original")
+            path.touch()
+            replacement = Path(tmp, "other")
+            replacement.touch()
+            real_open = os.open
+
+            def swap(name, flags, **kwargs):
+                replacement.replace(path)
+                return real_open(name, flags, **kwargs)
+
+            with (
+                patch.object(os, "open", side_effect=swap),
+                patch.object(os, "chown") as transfer,
+            ):
+                self.assertFalse(
+                    user_management.chown_single(
+                        path, os.geteuid() + 1, os.getegid() + 1
+                    )[0]
+                )
+                transfer.assert_not_called()
 
     def test_chown_recursive_does_not_walk_a_symlink_root(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -799,6 +830,172 @@ class UserManagementSecurityTests(unittest.TestCase):
                 healthy, stat_info.st_uid, stat_info.st_gid, 42
             )
 
+    def test_renamed_security_store_is_not_adopted_at_any_depth(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        for destination in ("renamed", "service/nested/renamed"):
+            with (
+                self.subTest(destination=destination),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                private = root / ".dumb-security"
+                private.mkdir(mode=0o700)
+                (private / marker.SECURITY_MARKER).touch(mode=0o600)
+                (private / "history.sqlite3").write_bytes(b"retained")
+                target = root / destination
+                target.parent.mkdir(parents=True, exist_ok=True)
+                private.rename(target)
+                (root / "ordinary").touch()
+                with (
+                    patch.object(marker, "_relocated", Event()),
+                    patch.object(user_management, "_chown_config_entry_at") as repair,
+                    patch.object(user_management.os, "fchown") as change,
+                ):
+                    ok, error = user_management.chown_startup_directory(
+                        str(root),
+                        os.geteuid(),
+                        os.getegid(),
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                    )
+                    self.assertTrue(ok, error)
+                    self.assertTrue(marker.relocated())
+                    repair.assert_not_called()
+                    change.assert_not_called()
+                    self.assertEqual(
+                        (target / "history.sqlite3").read_bytes(), b"retained"
+                    )
+
+    def test_security_marker_precedes_controller_dispatch_but_not_canonical_name(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        for destination in sorted(user_management.CONTROLLER_OWNED_CONFIG_ENTRIES):
+            with (
+                self.subTest(destination=destination),
+                tempfile.TemporaryDirectory() as tmp,
+                patch.object(marker, "_relocated", Event()),
+            ):
+                root = Path(tmp)
+                private = root / ".dumb-security"
+                private.mkdir(mode=0o700)
+                (private / marker.SECURITY_MARKER).touch(mode=0o600)
+                database = private / "history.sqlite3"
+                database.write_bytes(b"retained")
+                database.chmod(0o600)
+                before = database.stat()
+                target = private.rename(root / destination)
+                with (
+                    patch.object(
+                        user_management, "_repair_private_controller_tree"
+                    ) as legacy,
+                    patch.object(
+                        user_management, "validate_runtime_installations"
+                    ) as strict,
+                    patch.object(
+                        user_management, "_repair_controller_owned_tree"
+                    ) as generic,
+                    patch.object(
+                        user_management, "repair_infinidysk_v2_state"
+                    ) as migration,
+                    patch.object(user_management.os, "chown") as chown,
+                    patch.object(user_management.os, "fchown") as fchown,
+                ):
+                    ok, error = user_management.chown_startup_directory(
+                        str(root),
+                        os.geteuid(),
+                        os.getegid(),
+                        controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+                    )
+                    self.assertTrue(ok, error)
+                    for special in (legacy, strict, generic, migration, chown, fchown):
+                        special.assert_not_called()
+                self.assertEqual(marker.relocated(), destination != ".dumb-security")
+                retained = target / database.name
+                self.assertEqual(retained.stat(), before)
+                self.assertEqual(retained.read_bytes(), b"retained")
+
+    def test_nested_security_store_is_pruned_during_controller_repair(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", Event()),
+        ):
+            protected = Path(tmp) / "notice-preferences"
+            protected.mkdir(mode=0o700)
+            nested = protected / "relocated"
+            nested.mkdir(mode=0o700)
+            (nested / marker.SECURITY_MARKER).touch(mode=0o600)
+            # The ordinary controller parser rejects oversized state files.
+            # A marked store must not be read by that parser at any depth.
+            with (nested / "history.sqlite3").open("wb") as record:
+                record.truncate(9 * 1024 * 1024)
+            ok, error = user_management.chown_startup_directory(
+                tmp,
+                os.geteuid(),
+                os.getegid(),
+                controller_owned_entries=user_management.CONTROLLER_OWNED_CONFIG_ENTRIES,
+            )
+            self.assertTrue(ok, error)
+            self.assertTrue(marker.relocated())
+            self.assertEqual(
+                (nested / "history.sqlite3").stat().st_size, 9 * 1024 * 1024
+            )
+
+    def test_recursive_ownership_skips_relocated_security_records(self):
+        from threading import Event
+        from utils import security_storage_marker as marker
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", Event()),
+        ):
+            private = Path(tmp) / "renamed"
+            private.mkdir(mode=0o700)
+            (private / marker.SECURITY_MARKER).touch(mode=0o600)
+            (private / "history.sqlite3").touch(mode=0o600)
+            with patch.object(user_management.os, "chown") as change:
+                ok, error = user_management.chown_recursive(
+                    str(tmp), os.geteuid(), os.getegid()
+                )
+                self.assertTrue(ok, error)
+                self.assertTrue(marker.relocated())
+                self.assertEqual(
+                    user_management.chown_single(
+                        private, os.geteuid() + 1, os.getegid()
+                    ),
+                    (True, None),
+                )
+                change.assert_not_called()
+
+    def test_marker_never_follows_a_symbolic_link_or_accepts_shared_state(self):
+        from utils.security_storage_marker import SECURITY_MARKER, has_security_marker
+
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            marker = directory / SECURITY_MARKER
+            other = directory / "ordinary"
+            other.touch(mode=0o600)
+            fd = os.open(directory, os.O_DIRECTORY | os.O_RDONLY)
+            try:
+                marker.symlink_to(other)
+                self.assertFalse(has_security_marker(fd))
+                marker.unlink()
+                os.link(other, marker)
+                self.assertFalse(has_security_marker(fd))
+                other.unlink()
+                self.assertTrue(has_security_marker(fd))
+                marker.chmod(0o644)
+                self.assertFalse(has_security_marker(fd))
+                marker.chmod(0o600)
+                directory.chmod(0o755)
+                self.assertFalse(has_security_marker(fd))
+            finally:
+                os.close(fd)
+
     def test_startup_leaves_install_cache_to_controller_only(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             cache = Path(temp_dir, ".cache")
@@ -990,8 +1187,7 @@ class UserManagementSecurityTests(unittest.TestCase):
                 backups.mkdir(parents=True)
                 database = backups / "retained.sqlite"
                 database.write_bytes(b"retained service database")
-                before_bytes = database.read_bytes()
-                before_stat = database.stat()
+                before = database.stat(), database.read_bytes()
                 info = os.stat(root)
                 with (
                     patch.object(
@@ -1018,23 +1214,7 @@ class UserManagementSecurityTests(unittest.TestCase):
                 )
                 recursive.assert_not_called()
                 generic.assert_not_called()
-                after_bytes = database.read_bytes()
-                after_stat = database.stat()
-                self.assertEqual(before_bytes, after_bytes)
-                self.assertEqual(
-                    (
-                        before_stat.st_ino,
-                        before_stat.st_size,
-                        before_stat.st_mtime_ns,
-                        before_stat.st_ctime_ns,
-                    ),
-                    (
-                        after_stat.st_ino,
-                        after_stat.st_size,
-                        after_stat.st_mtime_ns,
-                        after_stat.st_ctime_ns,
-                    ),
-                )
+                self.assertEqual(before, (database.stat(), database.read_bytes()))
 
     def test_controller_owned_tree_rejects_symlink(self):
         with tempfile.TemporaryDirectory() as temp_dir:

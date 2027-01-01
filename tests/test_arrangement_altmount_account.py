@@ -363,6 +363,12 @@ class AltMountAccountTests(unittest.TestCase):
         self.authorized()
         self.propose()
         self.config["altmount"]["mount_type"] = "rclone"
+        stamp = "2025-03-04T05:06:07.123456789Z"
+        self.path.write_text(
+            self.path.read_text().replace(
+                "providers: []", f"providers:\n  - last_speed_test_time: {stamp}"
+            )
+        )
         self.assertTrue(self.call()["evidence"]["controlled_restart_required"])
         before = self.path.read_bytes()
         self.assertEqual("waiting_input", self.call(True)["execution"])
@@ -372,6 +378,7 @@ class AltMountAccountTests(unittest.TestCase):
             ("applied", "not_checked"), (result["execution"], result["verification"])
         )
         self.assertIn("# Keep native comment", self.path.read_text())
+        self.assertIn(stamp, self.path.read_text())
         self.assertEqual(0o600, self.path.stat().st_mode & 0o777)
         self.assertFalse(any(call[0] == "PATCH" for call in self.native.calls))
         self.assertEqual("passed", self.call()["verification"])

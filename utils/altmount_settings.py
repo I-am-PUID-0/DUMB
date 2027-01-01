@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from utils.altmount_yaml import load_altmount_yaml, repair_provider_times
 from utils.config_loader import CONFIG_MANAGER
 from utils.integration_result import (
     ActionResult,
@@ -36,6 +37,7 @@ from utils.integration_ownership import fingerprint, read_ownership, write_owner
 from utils.url_security import safe_request, safe_urlopen
 from utils.versions import Versions
 from utils.standalone_runtime import (
+    NativeReleaseUnavailable,
     StandaloneRuntimeError,
     _identity,
     install_native_release,
@@ -135,7 +137,7 @@ def _load_yaml(path: str) -> dict[str, Any]:
     if not os.path.isfile(path):
         return {}
     with open(path, "r", encoding="utf-8") as handle:
-        loaded = yaml.safe_load(handle) or {}
+        loaded = load_altmount_yaml(handle) or {}
     return loaded if isinstance(loaded, dict) else {}
 
 
@@ -410,17 +412,22 @@ def download_altmount_binary(
     target_bin: str,
     *,
     force=False,
+    resolved_release=None,
     install_state=None,
     cache=None,
     compatibility=None,
 ) -> tuple[bool, str | None]:
-    requested = versions.normalize_release_version(config.get("pinned_version"))
+    requested = versions.normalize_release_version(
+        resolved_release or config.get("pinned_version")
+    )
     owner, repository = config.get("repo_owner", "javi11"), config.get(
         "repo_name", "altmount"
     )
     architecture = downloader.get_architecture()
     captured = (
-        requested,
+        versions.normalize_release_version(config.get("pinned_version")),
+        config.get("release_version_enabled"),
+        config.get("release_version"),
         owner,
         repository,
         os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
@@ -434,6 +441,8 @@ def download_altmount_binary(
     def guard():
         current = (
             versions.normalize_release_version(config.get("pinned_version")),
+            config.get("release_version_enabled"),
+            config.get("release_version"),
             config.get("repo_owner", "javi11"),
             config.get("repo_name", "altmount"),
             os.path.realpath(config.get("config_dir") or os.path.dirname(target_bin)),
@@ -451,12 +460,12 @@ def download_altmount_binary(
         if tag == "latest":
             tag, error = downloader.get_latest_release(owner, repository, nightly=False)
             if not tag:
-                raise StandaloneRuntimeError(
+                raise NativeReleaseUnavailable(
                     error or "Failed to resolve latest AltMount release."
                 )
         release, error = downloader.fetch_github_release_info(owner, repository, tag)
         if error or not release:
-            raise StandaloneRuntimeError(
+            raise NativeReleaseUnavailable(
                 error or "Failed to fetch AltMount release information."
             )
         tag = release.get("tag_name") or tag
@@ -499,6 +508,7 @@ def download_altmount_binary(
         record = install_native_release(
             "altmount",
             target_bin,
+            process_name=config.get("process_name") or "AltMount",
             selector=source_selector,
             resolve=resolve,
             filename="altmount",
@@ -626,7 +636,7 @@ def sync_altmount_managed_config(config: dict) -> None:
         logger.warning("Could not read AltMount config for managed sync: %s", exc)
         return
 
-    changed = False
+    changed = repair_provider_times(data)
     mount_path = config.get("mount_path") or "/mnt/debrid/altmount"
     if data.get("mount_path") != mount_path:
         data["mount_path"] = mount_path

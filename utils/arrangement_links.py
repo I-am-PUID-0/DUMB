@@ -235,6 +235,7 @@ def _dispatch(
         )
     if family in {"prowlarr", "neutarr"} and (
         target.startswith("external_arr.")
+        or (family == "prowlarr" and target == "chaptarr")
         or (
             family == "prowlarr"
             and source + "::sync_level"
@@ -254,6 +255,12 @@ def _dispatch(
     ):
         from utils.arrangement_external_links import apply_external_link
 
+        if (
+            read_only
+            and target == "chaptarr"
+            and operation not in {"preview", "inspect", "recheck", "verify"}
+        ):
+            operation = "inspect"
         result = apply_external_link(
             action,
             config,
