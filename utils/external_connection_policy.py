@@ -138,3 +138,10 @@ def authorize(directory, principal, *, write):
         finally:
             os.close(child)
     return access, (policy_id, *identities)
+
+
+def authorize_snapshot_inspection(directory, principal):
+    """Authorize status reads without opening the enrollment or credential stores."""
+    access, policy_id = _policy(directory, principal)
+    access.require_inspect()
+    return access, policy_id
