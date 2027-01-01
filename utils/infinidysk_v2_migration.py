@@ -67,7 +67,14 @@ from utils.infinidysk_v2_proxy import (
     compatibility_auth_policy,
 )
 from utils.infinidysk_v2_subprocess import migration_process_cleanup_complete
-from utils.infinidysk_v2_support import generation, v1_data_root
+from utils.infinidysk_v2_importer import has_history_links, importer_version
+from utils.infinidysk_v2_support import (
+    LEGACY_IMPORTER,
+    V2_RELEASE,
+    generation,
+    has_v1_data,
+    v1_data_root,
+)
 from utils.infinidysk_v2_topology import associated_rclone, rclone_mount_path
 
 PROTOCOL = 1
@@ -585,6 +592,7 @@ class InfiniDyskV2MigrationManager:
             ),
             "status": state,
             "state": state,
+            "importer_version": importer_version(job.get("plan") or {}),
             "can_rollback": rollback,
             "rollback_unavailable_reason": (
                 LEGACY_RELEASE_RECOVERY
@@ -1233,7 +1241,7 @@ class InfiniDyskV2MigrationManager:
             capacity=report,
         )
 
-    def _plan(self, options, *, progress=None):
+    def _plan(self, options, *, progress=None, after_rehearsal=False):
         reporter = metadata_progress(progress)
 
         def report(stage, message):
@@ -1338,19 +1346,17 @@ class InfiniDyskV2MigrationManager:
             "postgres",
             "postgresql",
         }
-        if mode == "fresh" and has_data:
+        if mode == "fresh" and (has_data or has_v1_data(service)):
             blockers.append(
                 "Existing v1 data must use the guided migration; a fresh installation cannot bypass it."
             )
         if mode == "migrate" and not has_data:
             blockers.append("No managed v1 application database was found.")
-        if (
-            mount_backend == "rclone"
-            and mode == "migrate"
-            and len(inventory["mounts"]) != 1
-        ):
+        if mount_backend == "rclone" and len(inventory["mounts"]) != 1:
             blockers.append(
                 "Preserving rclone requires exactly one associated enabled managed mount."
+                if mode == "migrate"
+                else "Fresh rclone setup requires one enabled InfiniDysk rclone mount at the selected path. Configure it first or choose native FUSE."
             )
         if inventory["mounts"] and any(
             item["path"] != mount_path for item in inventory["mounts"]
@@ -1499,16 +1505,24 @@ class InfiniDyskV2MigrationManager:
             "checking_queue",
             "Checking the current v1 download queue. Services keep running.",
         )
-        observed_queue = (
-            observe_queue(
-                plan,
-                check=reporter.check_cancel,
-                scratch_root=self._directory(self.state_root / "queue-checks"),
-            )
-            if mode == "migrate"
-            else None
-        )
+        observed_queue = None
+        if mode == "migrate":
+            # The restored service can still be writing its WAL. Repeat only
+            # the read-only observation, never the conversion or restoration.
+            retry = after_rehearsal and provider == "sqlite"
+            for delay in ((0, 0.1, 0.3) if retry else (0,)):
+                reporter.check_cancel()
+                if delay:
+                    time.sleep(delay)
+                observed_queue = observe_queue(
+                    plan,
+                    check=reporter.check_cancel,
+                    scratch_root=self._directory(self.state_root / "queue-checks"),
+                )
+                if type((observed_queue or {}).get("history_links")) is bool:
+                    break
         plan["source_queue"] = public_queue(plan["options"], observed_queue)
+        history_links = (observed_queue or {}).get("history_links")
         queue_blocked = bool(
             observed_queue and observed_queue["count"] and not omit_queue
         )
@@ -1705,7 +1719,47 @@ class InfiniDyskV2MigrationManager:
                         retained_binding
                     )
                     binding["source"]["schema"] = retained_binding["terminal_migration"]
-                    plan["plan_fingerprint"] = _digest(binding)
+                    columns = (
+                        source_binding.get("tables", {})
+                        .get("public.DavItems", {})
+                        .get("columns")
+                    )
+                    if columns and all(
+                        isinstance(row, (list, tuple))
+                        and row
+                        and isinstance(row[0], str)
+                        for row in columns
+                    ):
+                        history_links = any(
+                            row[0] == "HistoryItemId" for row in columns
+                        )
+        if mode == "migrate":
+            # A failed live observation is not a legacy schema. Repeat this
+            # preflight on submission, before any service stops.
+            pin = None
+            if type(history_links) is bool:
+                pin = V2_RELEASE if history_links else LEGACY_IMPORTER
+            else:
+                plan["blockers"].append(
+                    "Could not verify the source schema for importer selection. Let database writes settle and preview again."
+                )
+            plan["target"]["importer_version"] = pin
+            binding["target"]["importer_version"] = pin
+            if pin and target_runtime.exists():
+                from utils.infinidysk_v2_prepared import verified_activation_runtime
+
+                if (
+                    not target_runtime.is_dir()
+                    or os.path.ismount(target_runtime)
+                    or (
+                        any(target_runtime.iterdir())
+                        and verified_activation_runtime(plan, target_service) != pin
+                    )
+                ):
+                    plan["blockers"].append(
+                        "The native program directory cannot be reused for this importer. Keep the retained program and recovery data. Review any previous job or choose an empty dedicated v2 runtime directory before previewing again."
+                    )
+        plan["plan_fingerprint"] = _digest(binding)
         plan["capacity"] = _unavailable_capacity()
         try:
             if queue_blocked:
@@ -1767,12 +1821,10 @@ class InfiniDyskV2MigrationManager:
                 "protocol": PROTOCOL,
                 "job_type": JOB_TYPE,
                 "runtime_generation": generation(service),
-                "mode": (
-                    "migrate"
-                    if (v1_data_root(service) / "db.sqlite").exists()
-                    or service.get("postgres_enabled")
-                    else "fresh"
+                "importer_version": (
+                    latest["importer_version"] if blocking else V2_RELEASE
                 ),
+                "mode": "migrate" if has_v1_data(service) else "fresh",
                 "current": {
                     "mount_backend": service.get("mount_backend") or "rclone",
                     "mount_path": current_mount,
@@ -1853,6 +1905,7 @@ class InfiniDyskV2MigrationManager:
                 "protocol": PROTOCOL,
                 "job_type": JOB_TYPE,
                 "ready": not plan["blockers"],
+                "importer_version": importer_version(plan),
                 "preview_token": token,
                 "expires_at": expires,
                 "preview_fingerprint": plan["plan_fingerprint"],
@@ -1865,6 +1918,7 @@ class InfiniDyskV2MigrationManager:
                 "current": current,
                 "target": {
                     "runtime_generation": "2",
+                    "importer_version": importer_version(plan),
                     "enabled": bool(plan["target"]["service"].get("enabled")),
                     "database_provider": "sqlite",
                     "mount_backend": plan["target"]["mount_backend"],
@@ -1944,13 +1998,17 @@ class InfiniDyskV2MigrationManager:
                     ),
                     *(
                         [
-                            "The retained rclone owner will use --links and --dir-cache-time=20s because generation 2 does not send the old directory-refresh notifications."
+                            "DUMB keeps rclone links and a 20-second directory cache. After activation, check the running release for optional directory refresh notifications."
                         ]
                         if plan["target"]["mount_backend"] == "rclone"
                         else []
                     ),
                     (
-                        "The v1 migration importer uses v2.0.0-beta.6, can read NNTP, and requires a real contained rehearsal."
+                        (
+                            f"The v1 migration importer uses {importer_version(plan)}, can read NNTP, and requires a real contained rehearsal."
+                            if importer_version(plan)
+                            else "Run a new preview to verify the v1 importer before migration."
+                        )
                         if plan["mode"] == "migrate"
                         else "Fresh setup installs the selected official InfiniDysk 2 release directly; it does not install v1 or use the v1 migration importer. Review the selected release's features and stability."
                     ),
@@ -2036,6 +2094,10 @@ class InfiniDyskV2MigrationManager:
 
     def _revalidate_reviewed_plan(self, plan, *, progress=None):
         current = self._plan(plan["options"], progress=progress)
+        # A capacity failure can also prevent the private schema observation.
+        # Report the actionable blocker before its secondary identity mismatch.
+        if current["blockers"]:
+            raise InfiniDyskV2MigrationError("; ".join(current["blockers"]))
         if (
             current["plan_fingerprint"]
             != plan.get("restored_plan_fingerprint", plan["plan_fingerprint"])
@@ -2045,8 +2107,6 @@ class InfiniDyskV2MigrationManager:
             raise InfiniDyskV2MigrationError(
                 "Configuration, runtime, source, mount or consumer identity changed; preview again."
             )
-        if current["blockers"]:
-            raise InfiniDyskV2MigrationError("; ".join(current["blockers"]))
 
     def rehearse(self, request):
         return self._start(dict(request), "rehearsal")
@@ -2215,9 +2275,12 @@ class InfiniDyskV2MigrationManager:
                 raise
             return {"job": self._public_job(job)}
 
-    def _progress(self, job, stage, message=None, **detail):
+    def _progress(
+        self, job, stage, message=None, *, finishing_rehearsal=False, **detail
+    ):
         with self._lock:
-            self._check_cancel(job)
+            if not finishing_rehearsal:
+                self._check_cancel(job)
             checkpoint(
                 job,
                 stage,
@@ -2440,6 +2503,7 @@ class InfiniDyskV2MigrationManager:
                 raise InfiniDyskV2MigrationError(
                     "The captured source schema is older than the v1.3 import floor."
                 )
+            history_links = has_history_links(connection)
             queue = sqlite_queue(
                 connection, identities=expected_queue is not None, check=check
             )
@@ -2488,6 +2552,7 @@ class InfiniDyskV2MigrationManager:
                 ).fetchone()[0]
         return {
             "terminal_migration": terminal,
+            "history_links": history_links,
             "queue_count": queued,
             "oidc_configured": oidc,
             "tables": counts,
@@ -3077,6 +3142,12 @@ class InfiniDyskV2MigrationManager:
             raise InfiniDyskV2MigrationError(
                 "The native import did not verify download-client credential preservation. Run a fresh rehearsal before cutover."
             )
+        if job["plan"].get("mode") == "migrate":
+            pin = importer_version(job["plan"])
+            if pin is None or receipt.get("importer_version", LEGACY_IMPORTER) != pin:
+                raise InfiniDyskV2MigrationError(
+                    "Native execution did not verify the reviewed importer version."
+                )
         protection = (
             "archive_recovery_verified"
             if job["plan"]["options"].get("reclaim_source_space")
@@ -3596,6 +3667,7 @@ class InfiniDyskV2MigrationManager:
         )
 
     def _run(self, job, *, activating=False):
+        rehearsal_restored = False
         worker = threading.current_thread()
         update_lock = getattr(self.updater, "updating", None)
         acquired = update_lock is not None and update_lock.acquire(blocking=False)
@@ -3661,22 +3733,47 @@ class InfiniDyskV2MigrationManager:
                     self._check_cancel(job)
             from utils.infinidysk_migration_admission import v2_migration_owner
 
+            def execution_progress(stage, message=None, **detail):
+                nonlocal rehearsal_restored
+                # The executor reports this boundary only after stopping the
+                # importer and restoring all retained owners. Cancellation at
+                # this very checkpoint must not stop those services again.
+                if (
+                    stage == "source_restored"
+                    and job["mode"] == "rehearsal"
+                    and job.get("accepted_import")
+                ):
+                    rehearsal_restored = True
+                # Keep cancellation latched while recording the actual restore
+                # and cleanup milestones. Only rehearsal_cleaned can complete
+                # cleanup_test. The receipt check below still stops promotion.
+                self._progress(
+                    job,
+                    stage,
+                    message,
+                    finishing_rehearsal=rehearsal_restored
+                    and stage
+                    in {"source_restored", "discarding_rehearsal", "rehearsal_cleaned"},
+                    **detail,
+                )
+
             job["execution_started"] = True
             self._write(self._job_path(job["job_id"]), job)
             with v2_migration_owner("major"):
                 receipt = operation(
-                    copy.deepcopy(job["plan"]),
-                    workspace,
-                    lambda stage, message=None, **detail: self._progress(
-                        job, stage, message, **detail
-                    ),
+                    copy.deepcopy(job["plan"]), workspace, execution_progress
                 )
-            self._check_cancel(job)
+            if job["mode"] != "rehearsal":
+                self._check_cancel(job)
             self._validate_receipt(job, receipt)
             if not job.get("accepted_import"):
                 raise InfiniDyskV2MigrationError(
                     "The executor did not pass native import acceptance."
                 )
+            if job["mode"] == "rehearsal":
+                if receipt.get("source_restored") is True:
+                    rehearsal_restored = True
+                self._check_cancel(job)
             if job["mode"] == "prepare" and not activating:
                 from utils.infinidysk_v2_prepared import PreparedMigration
 
@@ -3688,7 +3785,13 @@ class InfiniDyskV2MigrationManager:
                     raise InfiniDyskV2MigrationError(
                         "Rehearsal did not restore the original v1 service."
                     )
-                current = self._plan(job["plan"]["options"])
+                current = self._plan(
+                    job["plan"]["options"], progress=scan_reporter, after_rehearsal=True
+                )
+                if current["mode"] == "migrate" and importer_version(current) is None:
+                    raise InfiniDyskV2MigrationError(
+                        "The original service was restored, but its source schema could not be verified after rehearsal. Let writes settle and preview again."
+                    )
                 if current["plan_fingerprint"] != job["plan_fingerprint"]:
                     from utils.infinidysk_v2_space_control import restored_plan_matches
 
@@ -3774,6 +3877,10 @@ class InfiniDyskV2MigrationManager:
             elif self._possibly_exposed(job):
                 self._consumer_recovery().hold(job, error)
                 return
+            elif rehearsal_restored:
+                # The verified executor already restored v1. A stale or
+                # unreadable final plan must not stop the service a second time.
+                restored = True
             elif acquired and job.get("execution_started"):
                 try:
                     self._recovery_progress(

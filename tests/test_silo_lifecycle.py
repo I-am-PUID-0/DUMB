@@ -357,13 +357,8 @@ class SiloLifecycleTests(unittest.TestCase):
         self,
     ):
         for body in (b"OK", b"{}", b'{"status":"unknown"}', b'{"status":"starting"}'):
-            response = Mock(
-                status_code=200, headers={"content-type": "application/json"}
-            )
-            response.raw.read.return_value = body
-            response.__enter__ = Mock(return_value=response)
-            response.__exit__ = Mock(return_value=False)
-            with patch("utils.service_health.requests.request", return_value=response):
+            response = (200, "application/json", body)
+            with patch("utils.service_health._read_health", return_value=response):
                 result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                     "silo", "Silo Server", {"port": 8070}
                 )

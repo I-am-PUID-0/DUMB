@@ -4,7 +4,8 @@ import copy
 import tempfile
 import unittest
 
-from utils.arrangement_plan import coverage
+from utils.arrangement_external import external_resources
+from utils.arrangement_plan import coverage, refresh_external_resources
 from utils.arrangement_requirements import refresh_requirements
 from utils.arrangement_state import SetupCoordinator
 from tests.test_arrangement_plan_state import DEFAULTS
@@ -48,6 +49,234 @@ def actions():
 
 
 class ArrangementRequirementTests(unittest.TestCase):
+    def test_removed_external_connection_keeps_evidence_and_returns_for_fresh_check(
+        self,
+    ):
+        both = {
+            "arrangement": {
+                "values": {
+                    "setup::external_arrs": [
+                        {"id": "one", "service_key": "sonarr"},
+                        {"id": "two", "service_key": "radarr"},
+                    ],
+                    "external_arr.two::indexers": [{"name": "example"}],
+                }
+            }
+        }
+        one = copy.deepcopy(both)
+        one["arrangement"]["values"]["setup::external_arrs"].pop()
+        first = {
+            "id": "external_arr.one::external_ready",
+            "source": "external_arr.one",
+            "service_key": "sonarr",
+            "action": "external_ready",
+            "required": True,
+            "execution": "applied",
+            "verification": "failed",
+            "evidence": {"level": "adapter"},
+        }
+        second = {
+            "id": "external_arr.two::external_ready",
+            "source": "external_arr.two",
+            "service_key": "radarr",
+            "action": "external_ready",
+            "required": True,
+            "execution": "applied",
+            "verification": "passed",
+            "evidence": {"level": "adapter"},
+        }
+        indexers = {
+            "id": "external_arr.two::indexers",
+            "source": "external_arr.two",
+            "service_key": "radarr",
+            "action": "indexers",
+            "required": True,
+            "base_required": True,
+            "execution": "applied",
+            "verification": "passed",
+            "evidence": {"level": "adapter"},
+        }
+        unrelated = {
+            "id": "plex::account",
+            "source": "plex",
+            "service_key": "plex",
+            "action": "account",
+            "required": True,
+            "execution": "waiting_input",
+        }
+        record = {
+            "services": external_resources(both),
+            "actions": [first, second, indexers, unrelated],
+        }
+        refresh_external_resources(record, one)
+        refresh_requirements(record, one)
+        for action in (second, indexers):
+            self.assertFalse(action["required"])
+            self.assertEqual(action["execution"], "not_applicable")
+            self.assertEqual(action["verification"], "stale")
+            self.assertEqual(action["evidence"], {"level": "adapter"})
+        self.assertTrue(first["required"])
+        self.assertEqual(first["verification"], "failed")
+        self.assertTrue(unrelated["required"])
+        # Simulate persisted state loading with old required flags.
+        record = copy.deepcopy(record)
+        record["actions"][2]["required"] = True
+        refresh_requirements(record, one)
+        self.assertFalse(record["actions"][2]["required"])
+        refresh_external_resources(record, both)
+        refresh_requirements(record, both)
+        for action in record["actions"][1:3]:
+            self.assertTrue(action["required"])
+            self.assertEqual(action["execution"], "planned")
+            self.assertEqual(action["verification"], "stale")
+            self.assertEqual(action["evidence"], {"level": "adapter"})
+        self.assertEqual(record["actions"][0]["verification"], "failed")
+
+    def test_saved_registry_baseline_is_optional_when_no_connections_selected(self):
+        action = {
+            "id": "setup::external_registry",
+            "source": "setup",
+            "service_key": "setup",
+            "action": "external_registry",
+            "required": True,
+            "base_required": True,
+            "execution": "waiting_input",
+            "verification": "unavailable",
+            "input_keys": ["setup::external_arrs"],
+            "missing_inputs": ["setup::external_arrs"],
+        }
+        record = {"actions": [action]}
+        refresh_requirements(
+            record, {"arrangement": {"values": {"setup::external_arrs": []}}}
+        )
+        self.assertFalse(action["required"])
+        self.assertFalse(action["base_required"])
+        self.assertEqual(action["execution"], "not_applicable")
+        self.assertEqual(action["missing_inputs"], [])
+        refresh_requirements(
+            record,
+            {
+                "arrangement": {
+                    "values": {
+                        "setup::external_arrs": [{"id": "one", "service_key": "sonarr"}]
+                    }
+                }
+            },
+        )
+        self.assertTrue(action["required"])
+        self.assertEqual(action["execution"], "planned")
+        self.assertEqual(action["verification"], "stale")
+
+    def test_persisted_external_selection_rechecks_only_current_connections(self):
+        connections = [
+            {
+                "id": "one",
+                "service_key": "sonarr",
+                "url": "https://one.example.invalid",
+                "api_key": "fixture-one",
+            },
+            {
+                "id": "two",
+                "service_key": "radarr",
+                "url": "https://two.example.invalid",
+                "api_key": "fixture-two",
+            },
+        ]
+        calls = []
+        fail_one = False
+
+        def inspect(action, payload, operation):
+            calls.append(action["id"])
+            if fail_one and action["id"] == "external_arr.one::external_ready":
+                return {
+                    "execution": "failed",
+                    "verification": "failed",
+                    "evidence": {"level": "adapter", "fixture": "failed"},
+                }
+            return {
+                "execution": "already_present",
+                "verification": "passed",
+                "evidence": {"level": "adapter", "fixture": action["id"]},
+            }
+
+        def coordinator(directory):
+            return SetupCoordinator(
+                directory,
+                configuration=lambda: copy.deepcopy(DEFAULTS),
+                defaults=lambda: DEFAULTS,
+                start_services=lambda payload: None,
+                inspect_action=inspect,
+                discover_fields=lambda resource, config, payload: [],
+                autostart=False,
+            )
+
+        with tempfile.TemporaryDirectory() as directory:
+            manager = coordinator(directory)
+            try:
+                plan = manager.plan(
+                    {
+                        "core_services": [],
+                        "optional_services": [],
+                        "arrangement": {
+                            "values": {"setup::external_arrs": connections}
+                        },
+                    }
+                )
+                run = manager.start(plan["plan_id"], "external-selection")
+                identifier = run["run_id"]
+                manager.run_pending(identifier)
+                before = manager.get_run(identifier)
+                prior = next(
+                    a
+                    for a in before["actions"]
+                    if a["id"] == "external_arr.two::external_ready"
+                )
+                self.assertEqual(prior["verification"], "passed")
+                fail_one = True
+                calls.clear()
+                manager.operate(
+                    identifier,
+                    "recheck",
+                    values={"setup::external_arrs": connections[:1]},
+                )
+                manager.run_pending(identifier)
+                self.assertFalse(any(c.startswith("external_arr.two::") for c in calls))
+            finally:
+                manager.shutdown()
+            manager = coordinator(directory)
+            try:
+                saved = manager.get_run(identifier)
+                actions_by_id = {a["id"]: a for a in saved["actions"]}
+                row = actions_by_id["external_arr.two::external_ready"]
+                self.assertFalse(row["required"])
+                self.assertEqual(row["execution"], "not_applicable")
+                self.assertEqual(row["evidence"], prior["evidence"])
+                self.assertEqual(
+                    actions_by_id["external_arr.one::external_ready"]["verification"],
+                    "failed",
+                )
+                self.assertNotEqual(saved["status"], "complete")
+                self.assertLess(
+                    saved["coverage"]["denominator"], before["coverage"]["denominator"]
+                )
+                calls.clear()
+                manager.operate(
+                    identifier, "recheck", values={"setup::external_arrs": connections}
+                )
+                manager.run_pending(identifier)
+                selected = manager.get_run(identifier)
+                row = next(
+                    a
+                    for a in selected["actions"]
+                    if a["id"] == "external_arr.two::external_ready"
+                )
+                self.assertTrue(row["required"])
+                self.assertIn("external_arr.two::external_ready", calls)
+                self.assertEqual(row["verification"], "passed")
+                self.assertNotEqual(selected["status"], "complete")
+            finally:
+                manager.shutdown()
+
     def test_workflow_target_switch_drops_previous_provider_and_media_dependencies(
         self,
     ):
@@ -164,118 +393,6 @@ class ArrangementRequirementTests(unittest.TestCase):
         )
         self.assertEqual(coverage(record["actions"])["denominator"], 4)
         self.assertEqual([item["id"] for item in record["actions"]], identifiers)
-
-    def test_saved_external_registry_stale_baseline_can_be_deselected_and_reselected(
-        self,
-    ):
-        registry = {
-            "id": "setup::external_registry",
-            "source": "setup",
-            "service_key": "setup",
-            "action": "external_registry",
-            "required": True,
-            "base_required": True,
-            "automation": "after_input",
-            "execution": "waiting_input",
-            "verification": "unavailable",
-            "input_keys": ["setup::external_arrs", "setup::extra"],
-            "missing_inputs": ["setup::external_arrs"],
-        }
-        record = {"actions": [registry]}
-        payload = {"arrangement": {"values": {"setup::external_arrs": []}}}
-        refresh_requirements(record, payload)
-        self.assertFalse(registry["base_required"])
-        self.assertFalse(registry["required"])
-        self.assertEqual(registry["execution"], "not_applicable")
-        self.assertEqual(registry["missing_inputs"], [])
-        self.assertEqual(coverage(record["actions"])["denominator"], 0)
-        payload["arrangement"]["values"]["setup::external_arrs"] = [
-            {"name": "external"}
-        ]
-        refresh_requirements(record, payload)
-        self.assertTrue(registry["required"])
-        self.assertEqual(registry["execution"], "planned")
-        self.assertEqual(registry["missing_inputs"], ["setup::extra"])
-        self.assertNotIn("selection_not_applicable", registry)
-        self.assertEqual(coverage(record["actions"])["denominator"], 1)
-
-    def test_deselection_preserves_terminal_and_stale_adapter_evidence(self):
-        for execution, verification, evidence in (
-            ("applied", "passed", {"level": "adapter"}),
-            ("planned", "stale", {"level": "adapter"}),
-            ("waiting_input", "stale", None),
-        ):
-            with self.subTest(execution=execution, verification=verification):
-                action = {
-                    "id": "setup::external_registry",
-                    "action": "external_registry",
-                    "required": True,
-                    "base_required": True,
-                    "execution": execution,
-                    "verification": verification,
-                    "evidence": evidence,
-                }
-                refresh_requirements(
-                    {"actions": [action]},
-                    {"arrangement": {"values": {"setup::external_arrs": []}}},
-                )
-                self.assertFalse(action["required"])
-                self.assertEqual(action["execution"], execution)
-                self.assertEqual(action["verification"], verification)
-                self.assertEqual(action["evidence"], evidence)
-                self.assertNotIn("selection_not_applicable", action)
-
-    def test_recheck_repairs_saved_external_registry_without_running_unselected_adapter(
-        self,
-    ):
-        calls = []
-        with tempfile.TemporaryDirectory() as directory:
-
-            def inspect(action, payload, operation):
-                calls.append(action["action"])
-                return {"execution": "already_present", "verification": "passed"}
-
-            manager = SetupCoordinator(
-                directory,
-                configuration=lambda: copy.deepcopy(DEFAULTS),
-                defaults=lambda: DEFAULTS,
-                start_services=lambda payload: None,
-                inspect_action=inspect,
-                discover_fields=lambda resource, config, payload: [],
-                autostart=False,
-            )
-            try:
-                plan = manager.plan({"core_services": [], "optional_services": []})
-                run = manager.start(plan["plan_id"], "saved-registry-baseline")
-                manager.run_pending(run["run_id"])
-                saved = manager.get_run(run["run_id"])
-                registry = next(
-                    a for a in saved["actions"] if a["action"] == "external_registry"
-                )
-                registry.update(
-                    required=True,
-                    base_required=True,
-                    execution="waiting_input",
-                    verification="unavailable",
-                    missing_inputs=["setup::external_arrs"],
-                )
-                registry.pop("selection_not_applicable", None)
-                registry["evidence"] = None
-                manager.store.write("run", run["run_id"], saved)
-                calls.clear()
-                manager.operate(run["run_id"], "recheck")
-                manager.run_pending(run["run_id"])
-                updated = manager.get_run(run["run_id"])
-                registry = next(
-                    a for a in updated["actions"] if a["action"] == "external_registry"
-                )
-                self.assertFalse(registry["required"])
-                self.assertFalse(registry["base_required"])
-                self.assertEqual(registry["execution"], "not_applicable")
-                self.assertEqual(registry["missing_inputs"], [])
-                self.assertNotIn("external_registry", calls)
-            finally:
-                manager.shutdown()
 
     def test_accounts_or_workflow_intent_require_decypharr_nntp(self):
         for arrangement in (

@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 
 from utils.arrangement_http import ApiClient, ApiError
+from utils.service_instances import local_arr_options
 from utils.arrangement_external import target_options
 from utils.arrangement_connections import (
     _native,
@@ -33,13 +34,13 @@ def schema_fields(resource, config, payload):
     )
     if family == "prowlarr":
         allowed += ("sportarr",)
-    options = [
-        {"value": f"{key}.{name}", "label": f"{key.capitalize()} — {name}"}
-        for key in allowed
-        for name, entry in ((config.get(key) or {}).get("instances") or {}).items()
-        if isinstance(entry, dict) and entry.get("enabled")
-    ]
+    options = local_arr_options(config, allowed)
     options.extend(target_options(payload, allowed))
+    if family == "prowlarr":
+        from utils.chaptarr_prowlarr import eligible
+
+        if eligible(config):
+            options.append({"value": "chaptarr", "label": "Chaptarr"})
     if family == "cleanuparr" and (config.get("chaptarr") or {}).get("enabled"):
         options.append({"value": "chaptarr", "label": "Chaptarr"})
     policy_fields = []
@@ -58,7 +59,7 @@ def schema_fields(resource, config, payload):
                         ("fullSync", "Full synchronization"),
                     )
                 ],
-                "description": "An explicit policy choice can write indexer settings into selected Arr servers. Leaving it unset preserves existing policy; new external links start disabled.",
+                "description": "An explicit policy choice can write indexer settings into selected Arr servers. Leaving it unset preserves existing policy; new external links start disabled and a new selected Chaptarr link adds indexers only.",
             }
         )
     if family in {"neutarr", "cleanuparr"}:

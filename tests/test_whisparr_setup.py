@@ -1,3 +1,4 @@
+import os
 import hashlib
 from contextlib import nullcontext
 import io
@@ -308,6 +309,8 @@ class WhisparrSetupTests(unittest.TestCase):
                     ),
                 ),
                 patch.object(setup, "chown_single"),
+                patch.object(setup, "user_id", os.geteuid()),
+                patch.object(setup, "group_id", os.getegid()),
                 patch.object(setup, "_chown_recursive_if_needed"),
                 patch.object(setup, "apply_arr_postgres_config"),
             ):

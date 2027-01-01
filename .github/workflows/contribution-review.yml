@@ -1,0 +1,44 @@
+name: Contribution review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review, converted_to_draft]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: contribution-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evidence:
+    name: Contribution evidence (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never substitute the incoming PR's code for the trusted base policy.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/contribution-review.mjs
+            /scripts/contribution-review.test.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Read handoff from the PR metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! -s scripts/contribution-review.mjs ]]; then
+            echo "::warning::Base branch does not have the reviewer yet. Inspect this PR manually."
+            echo 'Contribution assessment unavailable on this base. Manual review required.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node --test scripts/contribution-review.test.mjs
+          node scripts/contribution-review.mjs

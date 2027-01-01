@@ -145,6 +145,12 @@ class ClydeBuildScopeTests(unittest.TestCase):
         )
         engine = calls["clyde_engine_build"]
         self.assertEqual(engine.kwargs["env"]["CGO_ENABLED"], "1")
+        self.assertEqual(engine.args[2][0], "/bin/bash")
+        self.assertEqual(
+            Path(engine.args[2][1]),
+            Path(setup.__file__).with_name("build_mount_helper.sh"),
+        )
+        self.assertEqual(engine.args[2][2:4], ["clyde", str(self.source / "engine")])
         self.assertEqual(engine.args[2][-1], "./cmd/clid-engine")
         self.assertEqual(
             engine.args[2][engine.args[2].index("-o") + 1],

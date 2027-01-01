@@ -16,7 +16,11 @@ import tempfile
 
 from utils.bazarr_paths import bazarr_data_directory
 from utils.download import Downloader
-from utils.prebuilt_runtime import PrebuiltRuntimeError, install_prebuilt_runtime
+from utils.prebuilt_runtime import (
+    PrebuiltReleaseUnavailable,
+    PrebuiltRuntimeError,
+    install_prebuilt_runtime,
+)
 from utils.python_runtime_cache import python_compatibility, prepare_python_payload
 from utils.runtime_artifacts import runtime_install_state
 from utils.service_postgres import service_postgres_enabled
@@ -321,14 +325,16 @@ def install_bazarr_runtime(
                     prerelease=tag == "prerelease",
                 )
                 if not tag:
-                    raise BazarrRuntimeError(
+                    raise PrebuiltReleaseUnavailable(
                         error or "Cannot resolve the Bazarr release."
                     )
             release, error = client.fetch_github_release_info(
                 selected["owner"], selected["repository"], tag
             )
             if not release:
-                raise BazarrRuntimeError(error or "Cannot read the Bazarr release.")
+                raise PrebuiltReleaseUnavailable(
+                    error or "Cannot read the Bazarr release."
+                )
             assets = [
                 asset
                 for asset in release.get("assets", [])
@@ -374,6 +380,7 @@ def install_bazarr_runtime(
         return install_prebuilt_runtime(
             "bazarr",
             canonical,
+            process_name=config.get("process_name") or "Bazarr",
             selector=selector,
             resolve=resolve,
             download=download,

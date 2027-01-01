@@ -23,6 +23,12 @@ from utils.dependencies import (
     get_media_protection_manager,
 )
 from api.routers.process import process_router
+from api.routers.security import security_router, start_monitor
+from api.routers.external_connections import external_connections_router
+from api.routers.external_mappings import external_mappings_router
+from api.routers.external_admin import external_admin_router
+from utils.security_audit import audit_request
+from api.routers.external_edits import edit_router
 from api.routers.cleanuparr import cleanuparr_router
 from api.routers.infinidysk_v2 import infinidysk_v2_router
 from api.routers.backup_storage import backup_storage_router
@@ -38,13 +44,16 @@ from api.routers.websocket_status import websocket_status_router
 from api.routers.auth import auth_router
 from api.routers.seerr_sync import seerr_sync_router
 from api.routers.ai import ai_router
+from api.routers.remote_nodes import node_router
 from api.routers.notifications import notifications_router
 from api.routers.authelia import authelia_router
 from api.routers.rclone_optimizer import rclone_optimizer_router
 from api.routers.media_protection import media_protection_router
+from api.routers.external_transfer import transfer_router
 from api.routers.preferences import preferences_router
 from api.routers.service_policies import service_policies_router
 from utils.config_loader import CONFIG_MANAGER
+from utils.managed_config_files import AuthenticationStorageError
 from utils.project_metadata import get_project_version
 from utils.runtime_paths import pyproject_file
 import threading
@@ -78,7 +87,13 @@ def _requires_namespace_mutation_reservation(method: str, path: str) -> bool:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    yield
+    await run_in_threadpool(start_monitor, app, CONFIG_MANAGER.file_path)
+    try:
+        yield
+    finally:
+        manager = getattr(app.state, "security", None)
+        if manager:
+            await run_in_threadpool(manager.close)
     shutdown_setup_coordinator()
     from utils.installation_backup import get_installation_backup_manager
 
@@ -140,6 +155,14 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    @app.exception_handler(AuthenticationStorageError)
+    async def authentication_storage_unavailable(_request, error):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": str(error)},
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.dependency_overrides[get_process_handler] = get_process_handler
     app.dependency_overrides[get_logger] = get_logger
     app.dependency_overrides[get_api_state] = get_api_state
@@ -159,7 +182,6 @@ def create_app() -> FastAPI:
     # its cleanup is queued behind other worker-pool work.
     admission_cleanups: set[asyncio.Task] = set()
 
-    @app.middleware("http")
     async def namespace_mutation_admission(request, call_next):
         """Serialize unsafe API work with full InfiniDysk namespace jobs.
 
@@ -265,6 +287,43 @@ def create_app() -> FastAPI:
                 with CancelScope(shield=True):
                     await asyncio.shield(cleanup)
 
+    # Preserve one middleware/task boundary for admission cancellation. An
+    # additional BaseHTTPMiddleware layer would change cleanup ownership.
+    @app.middleware("http")
+    async def admitted_request(request, call_next):
+        async def admitted(current):
+            return await namespace_mutation_admission(current, call_next)
+
+        return await audit_request(request, admitted)
+
+    # Node names may themselves be "activity" or "mappings". Match the
+    # literal namespace before the /{service_id}/... application routes.
+    app.include_router(
+        node_router,
+        prefix="/process/external-connections/nodes",
+        tags=["Remote agents"],
+    )
+    app.include_router(
+        external_connections_router,
+        prefix="/process/external-connections",
+        tags=["External connections"],
+    )
+    app.include_router(
+        external_mappings_router,
+        prefix="/process/external-connections",
+        tags=["External connections"],
+    )
+    app.include_router(
+        external_admin_router,
+        prefix="/process/external-connections/admin",
+        tags=["External connection administration"],
+    )
+    app.include_router(security_router, prefix="/security", tags=["Security"])
+    app.include_router(
+        edit_router,
+        prefix="/process/external-connections",
+        tags=["External connection edits"],
+    )
     app.include_router(auth_router, prefix="/auth", tags=["Authentication"])
     app.include_router(process_router, prefix="/process", tags=["Process Management"])
     app.include_router(
@@ -293,6 +352,11 @@ def create_app() -> FastAPI:
     app.include_router(config_router, prefix="/config", tags=["Configuration"])
     app.include_router(
         service_policies_router, prefix="/config", tags=["Service Policies"]
+    )
+    app.include_router(
+        transfer_router,
+        prefix="/process/external-connections/transfer",
+        tags=["External definitions"],
     )
     app.include_router(preferences_router, prefix="/preferences", tags=["Preferences"])
     app.include_router(health_router, prefix="/health", tags=["Health"])

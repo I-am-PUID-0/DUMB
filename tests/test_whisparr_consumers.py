@@ -1,3 +1,4 @@
+import os
 import ast
 import asyncio
 import copy
@@ -358,6 +359,8 @@ class WhisparrConsumerTests(unittest.TestCase):
                     setup, "_resolve_arr_install_dir", return_value=(str(runtime), True)
                 ),
                 patch.object(setup, "chown_single"),
+                patch.object(setup, "user_id", os.geteuid()),
+                patch.object(setup, "group_id", os.getegid()),
                 patch.object(setup, "_chown_recursive_if_needed"),
                 patch.object(setup, "apply_arr_postgres_config"),
             ):

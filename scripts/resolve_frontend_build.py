@@ -19,7 +19,7 @@ DEFAULT_REPOSITORY = "I-am-PUID-0/dmbdb"
 # Kept as a compatibility alias for callers that inspect the default API root.
 API_ROOT = f"https://api.github.com/repos/{DEFAULT_REPOSITORY}/"
 REPOSITORY_PART_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}")
-PINNED_FRONTEND_SHA = "93a7c113be7fe4fbada907cd703e5395ccb1a0fa"
+PINNED_FRONTEND_SHA = "af72489533ffde66e1be046abbf1024c23ca21a1"
 SOURCE_CHOICES = {
     "Latest release": "release",
     "dmbdb dev": "dev",
@@ -196,10 +196,76 @@ def resolve_frontend_build(
     }
 
 
+def stamp_dev_image(root, env):
+    """Bind the stock image template to the verified frontend of a paired dev build.
+
+    This build step runs before runtime-origin fingerprinting. It never reads
+    or modifies a saved installation, its environment, or an override tree.
+    """
+    if (
+        not env.get("DUMB_API_VERSION")
+        or env.get("DUMB_FRONTEND_REPOSITORY") != DEFAULT_REPOSITORY
+        or env.get("DUMB_FRONTEND_SOURCE_KIND") != "branch"
+        or env.get("DUMB_FRONTEND_REF") != "dev"
+    ):
+        return False
+
+    from utils.frontend_source import read_installed_frontend_source
+
+    root = Path(root).resolve(strict=True)
+    template = root / "utils/dumb_config.json"
+    runtime = root / "dumb/frontend"
+    if (
+        template.resolve(strict=True) != template
+        or not template.is_file()
+        or template.stat().st_nlink != 1
+        or runtime.resolve(strict=True) != runtime
+    ):
+        raise ValueError("Expected the image's own frontend and default template")
+
+    config = json.loads(template.read_bytes())
+    frontend = config["dumb"]["frontend"]
+    if (
+        frontend.get("enabled") is not True
+        or frontend.get("branch_enabled") is not False
+        or frontend.get("release_version_enabled") is not False
+        or frontend.get("commit_sha") != PINNED_FRONTEND_SHA
+        or frontend.get("config_dir") != "/dumb/frontend"
+        or frontend.get("command") != ["node", ".output/server/index.mjs"]
+        or f"{frontend.get('repo_owner')}/{frontend.get('repo_name')}"
+        != DEFAULT_REPOSITORY
+    ):
+        return False
+
+    expected = {
+        "schema_version": 1,
+        "repository": DEFAULT_REPOSITORY,
+        "source_kind": "branch",
+        "requested_ref": "dev",
+        "commit_sha": checked_sha(env.get("DUMB_FRONTEND_SHA")),
+        "package_version": env.get("DUMB_FRONTEND_PACKAGE_VERSION"),
+    }
+    if read_installed_frontend_source(runtime) != expected:
+        raise ValueError("Packaged frontend does not match the resolved dev build")
+    if frontend["commit_sha"] == expected["commit_sha"]:
+        return False
+
+    frontend["commit_sha"] = expected["commit_sha"]
+    template.write_text(
+        json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--validate-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--validate-only", action="store_true")
+    modes.add_argument("--stamp-dev-image", action="store_true")
     args = parser.parse_args()
+    if args.stamp_dev_image:
+        stamp_dev_image(Path("/"), os.environ)
+        return 0
     selection = {
         "source": os.environ.get("FRONTEND_SOURCE_INPUT") or "Exact commit",
         "commit": os.environ.get("FRONTEND_COMMIT_INPUT")

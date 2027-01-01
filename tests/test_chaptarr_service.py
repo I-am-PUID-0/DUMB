@@ -125,6 +125,16 @@ class ChaptarrServiceTests(unittest.TestCase):
             item for item in response["optional_services"] if item["key"] == "chaptarr"
         )
         self.assertEqual(service["service_options"]["port"], 8789)
+        self.assertEqual(service["service_options"]["core_service"], "")
+        self.assertEqual(
+            [
+                choice["value"]
+                for choice in service["service_option_choices"]["core_service"]
+            ],
+            ["", "decypharr", "infinidysk", "altmount"],
+        )
+        self.assertFalse(service["service_options"]["use_audiobookshelf"])
+        self.assertFalse(service["service_options"]["use_prowlarr"])
         self.assertEqual(service["service_options"]["config_dir"], "/chaptarr/config")
         self.assertIn("local", service["service_option_descriptions"]["config_dir"])
         self.assertFalse(service["service_options"]["branch_enabled"])
@@ -558,7 +568,7 @@ class ChaptarrServiceTests(unittest.TestCase):
         matches.assert_called_once_with(self.config["runtime_dir"], "branch:develop")
         online.assert_not_called()
 
-    def test_library_automation_tasks_stay_manual_and_no_hidden_dependencies(self):
+    def test_no_core_keeps_manual_book_tasks_and_no_hidden_dependencies(self):
         from utils.arrangement_catalog import (
             ARR_KEYS,
             MANUAL_TASKS,
@@ -754,25 +764,15 @@ class ChaptarrServiceTests(unittest.TestCase):
         self.assertEqual(version, "v0.9.1000")
 
     def test_native_healthcheck_uses_selected_service_port(self):
-        class Raw:
-            def read(self, amount, decode_content=True):
-                return b"OK"
-
-        response = Mock(
-            status_code=200, raw=Raw(), headers={"content-type": "text/plain"}
-        )
-        response.__enter__ = Mock(return_value=response)
-        response.__exit__ = Mock(return_value=False)
+        response = (200, "text/plain", b"OK")
         with patch(
-            "utils.service_health.requests.request", return_value=response
+            "utils.service_health._read_health", return_value=response
         ) as request:
             result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                 "chaptarr", "Chaptarr", {"port": 8790}
             )
         self.assertEqual(result["status"], "healthy")
-        self.assertEqual(
-            request.call_args.args[:2], ("GET", "http://127.0.0.1:8790/chaptarr/ping")
-        )
+        self.assertEqual(request.call_args.args, ("GET", 8790, "/chaptarr/ping"))
 
 
 if __name__ == "__main__":

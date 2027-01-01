@@ -11,7 +11,11 @@ from pathlib import Path
 from unittest import mock
 
 import yaml
-from utils.frontend_source import FrontendSourceError, frontend_archive_root
+from utils.frontend_source import (
+    FrontendSourceError,
+    frontend_archive_root,
+    write_frontend_source,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -29,6 +33,116 @@ def package_response(version="1.91.0"):
         "encoding": "base64",
         "content": base64.b64encode(json.dumps({"version": version}).encode()).decode(),
     }
+
+
+class PairedFrontendImageTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.template = self.root / "utils/dumb_config.json"
+        self.template.parent.mkdir()
+        self.original = (ROOT / "utils/dumb_config.json").read_bytes()
+        self.template.write_bytes(self.original)
+        self.runtime = self.root / "dumb/frontend"
+        self.entry = self.runtime / ".output/server/index.mjs"
+        self.entry.parent.mkdir(parents=True)
+        self.entry.write_text("// compiled frontend\n")
+        (self.runtime / "package.json").write_text('{"version":"1.99.0"}')
+        self.env = {
+            "DUMB_API_VERSION": "2.99.0",
+            "DUMB_FRONTEND_REPOSITORY": resolver.DEFAULT_REPOSITORY,
+            "DUMB_FRONTEND_SOURCE_KIND": "branch",
+            "DUMB_FRONTEND_REF": "dev",
+            "DUMB_FRONTEND_SHA": SHA,
+            "DUMB_FRONTEND_PACKAGE_VERSION": "1.99.0",
+        }
+        write_frontend_source(
+            self.runtime,
+            dict(
+                repository=resolver.DEFAULT_REPOSITORY,
+                source_kind="branch",
+                requested_ref="dev",
+                commit_sha=SHA,
+            ),
+        )
+
+    def test_later_dev_build_changes_only_the_stock_template_pin(self):
+        saved = self.root / "config/dumb_config.json"
+        saved.parent.mkdir()
+        saved.write_bytes(self.original)
+        self.assertTrue(resolver.stamp_dev_image(self.root, self.env))
+        self.assertFalse(resolver.stamp_dev_image(self.root, self.env))
+        self.assertEqual(
+            self.template.read_bytes(),
+            self.original.replace(resolver.PINNED_FRONTEND_SHA.encode(), SHA.encode()),
+        )
+        self.assertEqual(saved.read_bytes(), self.original)
+
+    def test_other_build_selections_do_not_stamp(self):
+        for change in (
+            {"DUMB_API_VERSION": ""},
+            {"DUMB_FRONTEND_SOURCE_KIND": "release"},
+            {"DUMB_FRONTEND_SOURCE_KIND": "commit"},
+            {"DUMB_FRONTEND_REF": "other"},
+            {"DUMB_FRONTEND_REPOSITORY": "example-fork/dmbdb"},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(resolver.stamp_dev_image(self.root, self.env | change))
+                self.assertEqual(self.template.read_bytes(), self.original)
+
+    def test_custom_templates_remain_untouched(self):
+        for change in (
+            {"commit_sha": ""},
+            {"commit_sha": TAG_SHA},
+            {"branch_enabled": True},
+            {"release_version_enabled": True},
+            {"repo_owner": "example-fork"},
+            {"repo_name": "other"},
+            {"config_dir": "/custom/dashboard"},
+            {"command": ["node", "custom.mjs"]},
+            {"enabled": False},
+        ):
+            with self.subTest(change=change):
+                config = json.loads(self.original)
+                config["dumb"]["frontend"].update(change)
+                raw = json.dumps(config).encode()
+                self.template.write_bytes(raw)
+                self.assertFalse(resolver.stamp_dev_image(self.root, self.env))
+                self.assertEqual(self.template.read_bytes(), raw)
+
+    def test_mismatched_or_modified_package_fails_closed_even_with_the_default_pin(
+        self,
+    ):
+        for change in (
+            {"DUMB_FRONTEND_SHA": resolver.PINNED_FRONTEND_SHA},
+            {"DUMB_FRONTEND_SHA": "not-a-commit"},
+            {"DUMB_FRONTEND_PACKAGE_VERSION": "1.99.1"},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                resolver.stamp_dev_image(self.root, self.env | change)
+        self.entry.write_text("// changed\n")
+        with self.assertRaises(ValueError):
+            resolver.stamp_dev_image(self.root, self.env)
+        self.assertEqual(self.template.read_bytes(), self.original)
+
+    def test_linked_template_cannot_write_outside_the_image(self):
+        destination = self.root / "settings"
+        self.template.rename(destination)
+        self.template.symlink_to(destination)
+        with self.assertRaises(ValueError):
+            resolver.stamp_dev_image(self.root, self.env)
+        self.assertEqual(destination.read_bytes(), self.original)
+
+    def test_image_stamp_runs_only_in_dev_after_copy_and_before_origins(self):
+        stage = (
+            (ROOT / "Dockerfile").read_text().split("FROM base AS final-stage", 1)[1]
+        )
+        before, dev = stage.split('RUN if [ -n "$DUMB_API_VERSION" ]; then', 1)
+        stamp, after = dev.split("\n    fi", 1)
+        self.assertIn("COPY . /./", before)
+        self.assertIn("/scripts/resolve_frontend_build.py --stamp-dev-image", stamp)
+        self.assertIn("/utils/runtime_origins.py", after)
 
 
 class FrontendBuildResolverTests(unittest.TestCase):
@@ -505,6 +619,10 @@ class FrontendImageWorkflowTests(unittest.TestCase):
             "dumb"
         ]["frontend"]
         self.assertEqual(frontend_config["commit_sha"], resolver.PINNED_FRONTEND_SHA)
+        self.assertIn(
+            "DUMB_FRONTEND_COMMIT_SHA=" + resolver.PINNED_FRONTEND_SHA,
+            (ROOT / ".env.example").read_text().splitlines(),
+        )
 
     def test_dev_tracking_and_announcement_include_each_frontend_source(self):
         job = self.workflow["jobs"]["announce-dev"]

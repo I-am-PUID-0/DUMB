@@ -416,22 +416,20 @@ class SiloServiceTests(unittest.TestCase):
             (503, "shutting_down", "unhealthy"),
         ):
             with self.subTest(status=status):
-                response = Mock(
-                    status_code=status_code,
-                    headers={"content-type": "application/json"},
+                response = (
+                    status_code,
+                    "application/json",
+                    json.dumps({"status": status}).encode(),
                 )
-                response.raw.read.return_value = json.dumps({"status": status}).encode()
-                response.__enter__ = Mock(return_value=response)
-                response.__exit__ = Mock(return_value=False)
                 with patch(
-                    "utils.service_health.requests.request", return_value=response
+                    "utils.service_health._read_health", return_value=response
                 ) as request:
                     result = ServiceHealthMonitor(cache_ttl_seconds=0).check(
                         "silo", "Silo Server", {"port": 18070}
                     )
                 self.assertEqual(result["status"], expected)
                 self.assertEqual(
-                    request.call_args.args[1], "http://127.0.0.1:18070/api/v1/ready"
+                    request.call_args.args, ("GET", 18070, "/api/v1/ready")
                 )
 
     def test_version_marker_uses_runtime_without_reading_persistent_data(self):

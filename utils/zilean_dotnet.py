@@ -5,10 +5,16 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from defusedxml import ElementTree as safe_xml
+from defusedxml.common import DefusedXmlException
 
 ZILEAN_TARGET_FRAMEWORK = "net10.0"
 KUBERNETES_CLIENT_MIN_VERSION = "17.0.14"
 OPENTELEMETRY_MIN_VERSION = "1.15.3"
+WASM_SERVER_MIN_VERSION = "10.0.16"
+YAMLDOTNET_MIN_VERSION = "18.1.2"
 _PROJECT_FILE_SUFFIXES = {".csproj", ".props", ".targets"}
 _TARGET_FRAMEWORK_ELEMENT = re.compile(
     r"(<TargetFrameworks?>)(.*?)(</TargetFrameworks?>)", re.DOTALL
@@ -83,21 +89,37 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", version))
 
 
-def _ensure_package_version(content: str, package: str, minimum: str) -> str:
-    pattern = re.compile(
-        rf'(<PackageVersion\s+Include="{re.escape(package)}"\s+Version=")([^"]+)("\s*/>)'
-    )
-    match = pattern.search(content)
-    if match:
-        if _version_key(match.group(2)) >= _version_key(minimum):
-            return content
-        return pattern.sub(rf"\g<1>{minimum}\g<3>", content, count=1)
+def _ensure_package_version(project: ET.Element, package: str, minimum: str) -> bool:
+    # Attribute order, whitespace and the choice of quotes are immaterial
+    # in MSBuild. Never count a commented example as a live declaration.
+    entries = [
+        entry
+        for entry in project.iter("PackageVersion")
+        if entry.get("Include", "").casefold() == package.casefold()
+    ]
+    if not entries:
+        group = next(
+            (g for g in project.findall("ItemGroup") if "Condition" not in g.attrib),
+            None,
+        )
+        if group is None:
+            group = ET.SubElement(project, "ItemGroup")
+        ET.SubElement(group, "PackageVersion", Include=package, Version=minimum)
+        return True
 
-    item_group = re.search(r"<ItemGroup>\s*", content)
-    if not item_group:
-        raise ValueError("Zilean Directory.Packages.props has no ItemGroup")
-    package_entry = f'    <PackageVersion Include="{package}" Version="{minimum}" />\n'
-    return content[: item_group.end()] + package_entry + content[item_group.end() :]
+    changed = False
+    for entry in entries:
+        child = entry.find("Version")
+        current = entry.get("Version") if child is None else child.text
+        if not current or not re.fullmatch(r"\d+(?:\.\d+){1,3}", current.strip()):
+            raise ValueError(f"Cannot verify the central version of {package}")
+        if _version_key(current) < _version_key(minimum):
+            if child is None:
+                entry.set("Version", minimum)
+            else:
+                child.text = minimum
+            changed = True
+    return changed
 
 
 def prepare_zilean_for_net10(source_dir: str | Path) -> list[Path]:
@@ -109,45 +131,39 @@ def prepare_zilean_for_net10(source_dir: str | Path) -> list[Path]:
     if not packages_path.is_file():
         raise ValueError(f"Zilean package properties file is missing: {packages_path}")
 
-    content = packages_path.read_text(encoding="utf-8")
-    updated = content
-    pinning_pattern = re.compile(
-        r"<CentralPackageTransitivePinningEnabled>.*?"
-        r"</CentralPackageTransitivePinningEnabled>",
-        re.DOTALL,
+    parser = safe_xml.DefusedXMLParser(
+        target=ET.TreeBuilder(insert_comments=True, insert_pis=True), forbid_dtd=True
     )
-    if pinning_pattern.search(updated):
-        updated = pinning_pattern.sub(
-            "<CentralPackageTransitivePinningEnabled>true"
-            "</CentralPackageTransitivePinningEnabled>",
-            updated,
-            count=1,
-        )
-    else:
-        project_tag = re.search(r"<Project>\s*", updated)
-        if not project_tag:
-            raise ValueError("Zilean Directory.Packages.props has no Project element")
-        property_group = (
-            "  <PropertyGroup>\n"
-            "    <CentralPackageTransitivePinningEnabled>true"
-            "</CentralPackageTransitivePinningEnabled>\n"
-            "  </PropertyGroup>\n"
-        )
-        updated = (
-            updated[: project_tag.end()] + property_group + updated[project_tag.end() :]
-        )
+    try:
+        project = safe_xml.parse(packages_path, parser=parser).getroot()
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise ValueError("Invalid Zilean Directory.Packages.props") from exc
+    if project.tag != "Project":
+        raise ValueError("Zilean Directory.Packages.props has no Project element")
+    pin = project.find("PropertyGroup/CentralPackageTransitivePinningEnabled")
+    if pin is None:
+        properties = ET.Element("PropertyGroup")
+        project.insert(0, properties)
+        pin = ET.SubElement(properties, "CentralPackageTransitivePinningEnabled")
+    changed = pin.text != "true"
+    pin.text = "true"
 
-    updated = _ensure_package_version(
-        updated, "KubernetesClient", KUBERNETES_CLIENT_MIN_VERSION
-    )
-    for package in (
-        "OpenTelemetry.Api",
-        "OpenTelemetry.Exporter.OpenTelemetryProtocol",
+    # Central transitive pinning also lifts the YAML parser pulled in by
+    # KubernetesClient without adding an unnecessary direct dependency.
+    for package, minimum in (
+        ("KubernetesClient", KUBERNETES_CLIENT_MIN_VERSION),
+        ("OpenTelemetry.Api", OPENTELEMETRY_MIN_VERSION),
+        ("OpenTelemetry.Exporter.OpenTelemetryProtocol", OPENTELEMETRY_MIN_VERSION),
+        ("Microsoft.AspNetCore.Components.WebAssembly.Server", WASM_SERVER_MIN_VERSION),
+        ("YamlDotNet", YAMLDOTNET_MIN_VERSION),
     ):
-        updated = _ensure_package_version(updated, package, OPENTELEMETRY_MIN_VERSION)
+        changed |= _ensure_package_version(project, package, minimum)
 
-    if updated != content:
-        packages_path.write_text(updated, encoding="utf-8")
+    if changed:
+        ET.indent(project, space="  ")
+        packages_path.write_text(
+            ET.tostring(project, encoding="unicode") + "\n", encoding="utf-8"
+        )
         if packages_path not in changed_files:
             changed_files.append(packages_path)
     return changed_files

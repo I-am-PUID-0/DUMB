@@ -519,7 +519,9 @@ class ServicePolicyEngineTests(unittest.TestCase):
             patch("utils.processes.threading.Thread") as thread,
             patch("utils.processes.notify_event") as notify,
         ):
-            handler._maybe_schedule_restart("Sonarr", "synthetic exit")
+            handler._maybe_schedule_restart(
+                "Sonarr", "synthetic failure", expected=handler.process_names["Sonarr"]
+            )
             self.assertTrue(handler.auto_restart_state["Sonarr"]["pending"])
             thread.call_args.kwargs["target"]()
         handler.stop_process.assert_not_called()

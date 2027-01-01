@@ -10,6 +10,7 @@ import stat
 import subprocess
 import hashlib
 
+from utils import external_connection_policy
 from utils.installation_backup_codec import compression_kind, estimated_stored_bytes
 
 from utils.backup_storage import mount_records, paths_overlap, require_local_path
@@ -59,6 +60,9 @@ FORBIDDEN_ROOTS = {
 }
 CONTROL_KEYS = {"dumb", "dumb_frontend"}
 EXCLUSIONS = [
+    {
+        "reason": "Security monitoring policy, history and installation identity stay local and are not restored from archives."
+    },
     {
         "reason": "Dated DUMB controller logs in the configured log folder under configuration are excluded."
     },
@@ -348,7 +352,10 @@ def collect_roots(config, config_path, state_root, storage):
     auth = os.environ.get("DUMB_AUTH_CONFIG_PATH") or "/config/users.json"
     if os.path.lexists(auth):
         candidates.append((auth, "authentication", False))
-    exclusions = [str(Path(state_root))]
+    # Do not export private telemetry or rewind policy, identity and record
+    # numbers when restoring an earlier controller snapshot.
+    security = Path(config_path).parent / ".dumb-security"
+    exclusions = [str(Path(state_root)), str(security)]
     declared_paths = {Path(os.path.abspath(raw)) for raw, _role, _link in candidates}
     declared_paths.add(Path(os.path.abspath(data_root)))
     profiles = []
@@ -418,6 +425,32 @@ def collect_roots(config, config_path, state_root, storage):
     # service is disabled or its persistence does not exist yet, and include
     # physical targets discovered through configured managed aliases.
     declared_paths.update(Path(path) for path in roots)
+    if any(
+        source == security or security in source.parents for source in declared_paths
+    ) or any(
+        not (Path(path) == security.parent and row["kind"] == "directory")
+        and paths_overlap(
+            path, security, first_leaf_object=row["kind"] in {"file", "symlink"}
+        )
+        for path, row in roots.items()
+    ):
+        raise InstallationArchiveError(
+            "Managed persistence overlaps private security state."
+        )
+    # Never archive controller-private enrollment, even through a bind alias.
+    private = external_connection_policy.ROOT
+    if any(private == item or private in item.parents for item in declared_paths) or (
+        os.path.lexists(private)
+        and any(
+            paths_overlap(
+                path, private, first_leaf_object=row["kind"] in {"file", "symlink"}
+            )
+            for path, row in roots.items()
+        )
+    ):
+        raise InstallationArchiveError(
+            "Managed persistence overlaps private external connections."
+        )
     for profile_path in profiles:
         for source in sorted(
             declared_paths, key=lambda path: (len(path.parts), str(path))

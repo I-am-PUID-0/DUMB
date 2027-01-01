@@ -26,6 +26,8 @@ from utils.installation_backup_codec import (
 )
 
 from utils.backup_storage import _directory, mount_records, require_local_path
+from utils.security_storage_marker import has_security_marker
+from utils.runtime_origins import RUNTIME_PATHS
 from utils.infinidysk_v2_archive import _BoundedTarInfo, ArchiveError as _TarSafetyError
 from utils.infinidysk_v2_inventory import (
     _open_directory,
@@ -47,6 +49,8 @@ from utils.installation_backup_limits import (
 
 FORMAT = "dumb-installation-backup"
 SCHEMA = 1
+IMAGE_PROGRAMS = frozenset(RUNTIME_PATHS[key] for key in ("cli_debrid", "zilean"))
+ZILEAN_DATA = "/data/zilean"
 MAX_METADATA = MAX_INSTALLATION_METADATA_BYTES
 MAX_RECORD = MAX_INSTALLATION_RECORD_BYTES
 FOOTER = "installation-manifest.jsonl"
@@ -347,6 +351,13 @@ def controller_log_only(path, name, expected):
         )
 
 
+def _reject_private_monitor(descriptor):
+    if has_security_marker(descriptor):
+        raise InstallationArchiveError(
+            "A selected source contains private security state. Restore the monitoring directory before backup."
+        )
+
+
 def source_rows(root, exclusions=(), *, content=False, content_progress=None):
     """Descriptor walk; never follows a link or enters a nested mount."""
     root_path = Path(root["path"])
@@ -379,17 +390,21 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
             and root_path.suffix.lower() not in LIBRARY_SIDECAR_SUFFIXES
         ):
             raise InstallationArchiveError(_unsupported_library_file(root_path))
-        if content and stat.S_ISREG(value.st_mode):
+        if stat.S_ISDIR(value.st_mode):
+            stack.append(_open_directory(root_path, Path(), 0, value))
+            _reject_private_monitor(stack[-1][0])
+        else:
             with open_leaf(root_path) as (parent, leaf):
-                first["sha256"] = (
-                    _content_hash(leaf, parent, value)
-                    if content_progress is None
-                    else _content_hash(leaf, parent, value, progress=content_progress)
-                )
+                _reject_private_monitor(parent)
+                if content and stat.S_ISREG(value.st_mode):
+                    first["sha256"] = (
+                        _content_hash(leaf, parent, value)
+                        if content_progress is None
+                        else _content_hash(
+                            leaf, parent, value, progress=content_progress
+                        )
+                    )
         yield first, root_path, list(_file_identity(value))
-        if not stat.S_ISDIR(value.st_mode):
-            return
-        stack.append(_open_directory(root_path, Path(), 0, value))
         while stack:
             descriptor, iterator, relative, depth = stack[-1]
             try:
@@ -443,7 +458,6 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
                         entry.name, descriptor, value, progress=content_progress
                     )
                 )
-            yield row, path, list(_file_identity(value))
             if stat.S_ISDIR(value.st_mode):
                 if depth + 1 > MAX_INSTALLATION_DEPTH:
                     raise InstallationArchiveError(
@@ -454,6 +468,8 @@ def source_rows(root, exclusions=(), *, content=False, content_progress=None):
                         entry.name, item_relative, depth + 1, value, descriptor
                     )
                 )
+                _reject_private_monitor(stack[-1][0])
+            yield row, path, list(_file_identity(value))
     except OSError as error:
         raise InstallationArchiveError(
             "A persistent tree could not be read completely."
@@ -477,6 +493,39 @@ def open_leaf(path):
         yield descriptor, path.name
     finally:
         os.close(descriptor)
+
+
+def image_program_digest(database, root, roots):
+    """Compare verified program rows without treating boot time as data."""
+
+    key = ("roots/" + root["id"]).encode()
+    generated = ()
+    if root["path"] == RUNTIME_PATHS["zilean"] and any(
+        item["path"] == ZILEAN_DATA
+        and item["kind"] == "directory"
+        and not item.get("link_only")
+        for item in roots
+    ):
+        link = key + b"/app/data"
+        entry = database.execute(
+            "SELECT payload FROM entries WHERE name=?", (link,)
+        ).fetchone()
+        if entry and json.loads(entry[0]).get("link") == ZILEAN_DATA:
+            # Startup creates this link in a fresh container, changing only
+            # its mtime and its immediate parent's mtime. Keep the target,
+            # owner, permissions, every file timestamp and all bytes bound.
+            generated = (key + b"/app", link)
+    digest = hashlib.sha256()
+    # The byte immediately following '/' is '0'. Bound the prefix to a
+    # single root, even when two root IDs share their leading digits.
+    for name, payload in database.execute(
+        "SELECT name,payload FROM entries WHERE name=? OR (name>=? AND name<?) ORDER BY name",
+        (key, key + b"/", key + b"0"),
+    ):
+        if name in generated:
+            payload = canonical(json.loads(payload) | {"mtime_ns": 0})
+        digest.update(payload + b"\n")
+    return digest.hexdigest()
 
 
 def inventory(
@@ -958,6 +1007,7 @@ def _inspect_archive(
     footer = False
     count = logical = 0
     root_sizes = {}
+    root_link_sha256 = {}
     controller_sha256 = {}
     root_ids = set()
     # The stored stream's closed size is exact for compressed and plain
@@ -1028,6 +1078,18 @@ def _inspect_archive(
                             "Invalid installation root inventory."
                         )
                     root_ids = {r.get("id") for r in roots if isinstance(r, dict)}
+                    # The configuration directory itself is a valid root, but
+                    # a retained private child would fail restore after downtime.
+                    # Reject it during streaming verification, before extraction.
+                    config_path = metadata.get("config_path")
+                    config_roots = {
+                        r.get("id")
+                        for r in roots
+                        if isinstance(r, dict)
+                        and isinstance(config_path, str)
+                        and isinstance(r.get("path"), str)
+                        and Path(r["path"]) == Path(config_path).parent
+                    }
                     if len(root_ids) != len(roots) or any(
                         not isinstance(x, str)
                         or not x.startswith("root_")
@@ -1079,6 +1141,14 @@ def _inspect_archive(
                     raise InstallationArchiveError(
                         "An unexpected installation member was found."
                     )
+                if (
+                    len(parts) > 2
+                    and parts[1] in config_roots
+                    and parts[2] == ".dumb-security"
+                ):
+                    raise InstallationArchiveError(
+                        "Archive contains private security state."
+                    )
                 if len(parts) == 2:
                     expected_root = next(
                         root for root in roots if root["id"] == parts[1]
@@ -1088,6 +1158,14 @@ def _inspect_archive(
                         if info.isdir()
                         else "symlink" if info.issym() else "file"
                     )
+                    if (
+                        actual_kind == "symlink"
+                        and metadata["schema_version"] == SCHEMA
+                    ):
+                        # Capture the verified literal link without exposing its target.
+                        root_link_sha256[parts[1]] = hashlib.sha256(
+                            os.fsencode(row["link"])
+                        ).hexdigest()
                     if expected_root.get("kind") != actual_kind:
                         raise InstallationArchiveError(
                             "An archive root type differs from its versioned inventory."
@@ -1242,6 +1320,15 @@ def _inspect_archive(
                     ns=(row["mtime_ns"], row["mtime_ns"]),
                     follow_symlinks=False,
                 )
+        # Additional restore proof only. The full manifest digest below still
+        # authenticates every original timestamp and all mutable settings.
+        programs = {
+            root["id"]: image_program_digest(database, root, metadata["roots"])
+            for root in metadata["roots"]
+            if metadata["schema_version"] == SCHEMA
+            and root.get("path") in IMAGE_PROGRAMS
+            and root["kind"] == "directory"
+        }
         digest = hashlib.sha256()
         for (payload,) in database.execute("SELECT payload FROM entries ORDER BY name"):
             digest.update(payload + b"\n")
@@ -1259,6 +1346,8 @@ def _inspect_archive(
             "entries": count,
             "logical_bytes": logical,
             "root_sizes": root_sizes,
+            **({"root_link_sha256": root_link_sha256} if root_link_sha256 else {}),
+            **({"runtime_sha256": programs} if programs else {}),
             "ledger_bytes": ledger_footprint(database),
             "controller_sha256": controller_sha256,
             "fingerprint": digest.hexdigest(),

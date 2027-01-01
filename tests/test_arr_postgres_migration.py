@@ -480,7 +480,11 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                     + [contract["sqlite_terminal_migration"]]
                 )
                 contract_details = {
-                    "tables": tuple(sorted(expected_tables)),
+                    "tables": (
+                        *contract["tables"],
+                        "__EFMigrationsHistory",
+                        "__EFMigrationsLock",
+                    ),
                     "foreign_keys": tuple(sorted(expected_foreign_keys)),
                     "migration_history": contract_history,
                     "migration_history_fingerprint": contract[
@@ -490,6 +494,16 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                 self.assertTrue(
                     _infinidysk_sqlite_contract_matches(
                         contract_details, contract["sqlite_schema_fingerprint"]
+                    )
+                )
+
+                # All schema and history fingerprints still match. A missing or
+                # unexpected new table alone must invalidate either generation.
+                swapped = set(contract_details["tables"]) ^ {"SetupWizardStates"}
+                self.assertFalse(
+                    _infinidysk_sqlite_contract_matches(
+                        {**contract_details, "tables": tuple(swapped)},
+                        contract["sqlite_schema_fingerprint"],
                     )
                 )
 
@@ -690,32 +704,127 @@ class ArrPostgresMigrationTests(unittest.TestCase):
         self.assertEqual(SUPPORTED_SERVICES["infinidysk"]["minimum_version"], (1, 2, 0))
         self.assertNotIn("exact_version", SUPPORTED_SERVICES["infinidysk"])
 
-    def test_latest_infini_contract_matches_v125_schema(self):
-        latest = INFINIDYSK_DATABASE_CONTRACTS[-1]
+    def test_infini_contract_retains_v125_schema(self):
+        legacy = next(c for c in INFINIDYSK_DATABASE_CONTRACTS if c["id"] == "v1.2.5")
 
-        self.assertEqual("v1.2.5", latest["id"])
-        self.assertEqual(51, latest["sqlite_migration_count"])
+        self.assertEqual(23, len(legacy["tables"]))
+        self.assertNotIn("SetupWizardStates", legacy["tables"])
+        self.assertEqual(51, legacy["sqlite_migration_count"])
         self.assertEqual(
             "20260824143000_Add-Generated-Symlink-Metadata",
-            latest["sqlite_terminal_migration"],
+            legacy["sqlite_terminal_migration"],
         )
         self.assertEqual(
-            latest["sqlite_terminal_migration"],
-            latest["postgres_migrations"][-1],
+            legacy["sqlite_terminal_migration"],
+            legacy["postgres_migrations"][-1],
         )
-        self.assertEqual(6, len(latest["postgres_migrations"]))
+        self.assertEqual(6, len(legacy["postgres_migrations"]))
         self.assertEqual(
             "9bce3501afceee53f435834ad703e1083a2d4f51c44bd16b6bb217a8d4d9955b",
-            latest["sqlite_migration_history_fingerprint"],
+            legacy["sqlite_migration_history_fingerprint"],
         )
         self.assertEqual(
             "42ade890f0f9394018630a3938c57d67acd0444b91acfaaca27289ed09fe80ae",
-            latest["sqlite_schema_fingerprint"],
+            legacy["sqlite_schema_fingerprint"],
         )
         self.assertEqual(
             "f9a845c95f4e218a0c3f36ea7eb1e14972f63a2ad6391382e3615d4cd0601902",
-            latest["postgres_schema_fingerprint"],
+            legacy["postgres_schema_fingerprint"],
         )
+
+    def test_infini_contract_matches_measured_v173_providers(self):
+        contract = INFINIDYSK_DATABASE_CONTRACTS[-1]
+        self.assertEqual("v1.7.3", contract["id"])
+        self.assertEqual(24, len(set(contract["tables"])))
+        self.assertIn("SetupWizardStates", contract["tables"])
+        self.assertEqual(58, contract["sqlite_migration_count"])
+        self.assertEqual(
+            "20260921210000_Add-Health-Alert-History-Lookup-Index",
+            contract["sqlite_terminal_migration"],
+        )
+        self.assertEqual(
+            "8291165495dff339414b2733c4cb2b5da16bb427f721c4efc1ff691296ced50f",
+            contract["sqlite_migration_history_fingerprint"],
+        )
+        self.assertEqual(
+            "8c47308188097e2d5c0cb4cb353746e9bbd02537f9586220083b105106947b5a",
+            contract["sqlite_schema_fingerprint"],
+        )
+        # The native db-contract.json uses newline-delimited migration IDs,
+        # unlike DUMB's JSON-encoded SQLite migration-history fingerprint.
+        history = contract["postgres_migrations"]
+        self.assertEqual(13, len(history))
+        self.assertEqual(
+            "841548ed6ffb81f67883f8085d76c9fab9b2eb27e517547a0bc88071cc5e77d4",
+            hashlib.sha256("\n".join(history).encode()).hexdigest(),
+        )
+        self.assertEqual(
+            "7ea8cef68769d1a9d5ed9de09daa1e1ace807d91667ae8820b3b0fb8399a64e6",
+            contract["postgres_schema_fingerprint"],
+        )
+
+        self.assertEqual(
+            "0779b35f905485931b0953f1c51f0444843f7db19d7b30646cb48fe008f623a2",
+            contract["postgres_columns_fingerprint"],
+        )
+
+    def test_infini_staged_catalog_rejects_missing_wizard_or_column_drift(self):
+        contract = INFINIDYSK_DATABASE_CONTRACTS[-1]
+        for reason, removed in (
+            ("application tables", {"SetupWizardStates"}),
+            ("column definitions", set()),
+        ):
+            with self.subTest(reason=reason):
+                connection = MagicMock()
+                cursor = connection.cursor.return_value.__enter__.return_value
+                cursor.fetchall.side_effect = [
+                    [(item,) for item in contract["postgres_migrations"]],
+                    [(name,) for name in sorted(set(contract["tables"]) - removed)],
+                    [],
+                    [],
+                ]
+                with (
+                    patch(
+                        "utils.arr_postgres_migration._postgres_table_columns",
+                        return_value={},
+                    ),
+                    self.assertRaisesRegex(ArrPostgresMigrationError, reason),
+                ):
+                    _validate_infinidysk_postgres_schema_connection(
+                        connection, "v1.7.3"
+                    )
+
+    def test_infini_import_rechecks_source_target_pair_before_truncate(self):
+        modern = INFINIDYSK_DATABASE_CONTRACTS[-1]
+        legacy = next(c for c in INFINIDYSK_DATABASE_CONTRACTS if c["id"] == "v1.2.5")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "copy.sqlite"
+            with sqlite3.connect(path) as source:
+                for name in modern["tables"]:
+                    source.execute(f'CREATE TABLE "{name}" (Id INTEGER PRIMARY KEY)')
+            target = MagicMock()
+            cursor = target.cursor.return_value.__enter__.return_value
+            cursor.fetchall.side_effect = [
+                [(item,) for item in legacy["postgres_migrations"]],
+                [(name,) for name in sorted(legacy["tables"])],
+                [],
+                [],
+            ]
+            with (
+                patch("utils.arr_postgres_migration._pg_connect", return_value=target),
+                patch(
+                    "utils.arr_postgres_migration._infinidysk_sqlite_contract",
+                    return_value=modern,
+                ),
+                self.assertRaisesRegex(
+                    ArrPostgresMigrationError, "v1.7.3 source, v1.2.5 target"
+                ),
+            ):
+                _prepare_target_for_import(path, {}, "stage", service_key="infinidysk")
+            self.assertFalse(
+                any("TRUNCATE" in str(c) for c in cursor.execute.call_args_list)
+            )
+            target.commit.assert_not_called()
 
     def test_infini_staged_postgres_contract_must_match_sqlite_source(self):
         connection = MagicMock()
@@ -2247,9 +2356,9 @@ class ArrPostgresMigrationTests(unittest.TestCase):
                     "imports": {
                         "main": {
                             "validated": False,
-                            "tables": 23,
-                            "primary_key_digests_validated": 23,
-                            "full_row_digests_validated": 23,
+                            "tables": 24,
+                            "primary_key_digests_validated": 24,
+                            "full_row_digests_validated": 24,
                             "foreign_keys_validated": 4,
                             "sequences_validated": 2,
                             "postgres_schema_fingerprint": (
@@ -2262,9 +2371,14 @@ class ArrPostgresMigrationTests(unittest.TestCase):
             self.persist_job(manager, payload)
             self.assertIsNone(manager._matching_rehearsal("InfiniDysk", binding))
 
-            payload["result"]["imports"]["main"]["validated"] = True
+            main = payload["result"]["imports"]["main"]
+            main["validated"] = True
+            main["full_row_digests_validated"] = 23
             manager._save(payload)
+            self.assertIsNone(manager._matching_rehearsal("InfiniDysk", binding))
 
+            main["full_row_digests_validated"] = 24
+            manager._save(payload)
             self.assertEqual(
                 manager._matching_rehearsal("InfiniDysk", binding)["job_id"],
                 payload["job_id"],

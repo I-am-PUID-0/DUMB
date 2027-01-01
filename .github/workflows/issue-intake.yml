@@ -8,7 +8,7 @@ on:
         required: true
         type: string
   issues:
-    types: [opened]
+    types: [opened, labeled, typed]
 
 permissions:
   contents: read
@@ -16,6 +16,15 @@ permissions:
 
 jobs:
   intake:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'issues' && (github.event.action == 'opened' ||
+        github.event.action == 'typed' ||
+        (github.event.action == 'labeled' && github.event.label.name == 'enhancement')))
+    concurrency:
+      group: issue-intake-${{ github.event.issue.number || inputs.issue_number }}
+      queue: max
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,4 +34,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
-        run: node scripts/issue-lifecycle.mjs intake
+          ISSUE_ACTION: ${{ github.event.action }}
+        run: |
+          case "$ISSUE_ACTION" in
+            labeled) node scripts/issue-lifecycle.mjs remind ;;
+            typed) node scripts/issue-lifecycle.mjs typed ;;
+            *) node scripts/issue-lifecycle.mjs intake ;;
+          esac

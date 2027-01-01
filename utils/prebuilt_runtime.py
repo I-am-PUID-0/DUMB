@@ -5,6 +5,7 @@ replace only their executable, and native probes always run a private copy.
 """
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -16,6 +17,13 @@ import stat
 import sysconfig
 import tempfile
 
+import requests
+
+from utils.major_updates import (
+    MajorUpdateRequired,
+    check_major_update,
+    retain_installed_major,
+)
 from utils.install_cache import InstallCache, install_cache_enabled, install_cache_root
 from utils.runtime_artifacts import (
     artifact_key,
@@ -35,6 +43,10 @@ from utils.transactional_install import (
 
 class PrebuiltRuntimeError(RuntimeError):
     """Preparation failed without authorizing a different runtime or data restore."""
+
+
+class PrebuiltReleaseUnavailable(PrebuiltRuntimeError):
+    """A release lookup failed, not an invalid or unverified candidate."""
 
 
 def prebuilt_compatibility():
@@ -383,6 +395,49 @@ def _cache_payload(cache, service, root, selector, identity, compatibility):
     return key, digest
 
 
+_MOVING_RELEASES = ("latest", "prerelease", "nightly", "")
+
+
+def _release_selection(selector):
+    """Separate just the active release field from its source and profile."""
+    if not isinstance(selector, str):
+        return None, None
+    if not selector.startswith("{"):
+        return selector, None
+    try:
+        source = json.loads(selector)
+    except ValueError:
+        return None, None
+    if not isinstance(source, dict):
+        return None, None
+    # Arr uses pin for the native channel and release for GitHub releases.
+    # AltMount and Traefik use version; all other fields must still agree.
+    if "pin" in source and not source.get("release"):
+        field = "pin"
+    elif source.get("pin"):
+        return None, None
+    else:
+        field = "release" if "release" in source else "version"
+    release = source.pop(field, None)
+    if not isinstance(release, str):
+        return None, None
+    return release, (field, source)
+
+
+def _accepted_pin(receipt, release, compatibility):
+    identity = receipt["identity"]
+    return bool(
+        release not in _MOVING_RELEASES
+        and identity.get("source_kind") == "release"
+        and any(
+            release.removeprefix("v") == identity.get(key, "").removeprefix("v")
+            for key in ("version", "release_tag")
+        )
+        and receipt["compatibility"] == compatibility
+        and receipt.get("artifact_manifest_sha256")
+    )
+
+
 def install_prebuilt_runtime(
     service_key,
     runtime_path,
@@ -390,6 +445,7 @@ def install_prebuilt_runtime(
     selector,
     resolve,
     download,
+    process_name=None,
     probe,
     force=False,
     before_activate=None,
@@ -414,6 +470,38 @@ def install_prebuilt_runtime(
     compatibility = compatibility or prebuilt_compatibility()
     receipt = state.read(service_key, target)
     selected = receipt is not None and receipt["selector"] == selector
+    resolved = None
+    release, source = _release_selection(selector)
+    if receipt and not force and not selected and release in _MOVING_RELEASES:
+        previous, previous_source = _release_selection(receipt["selector"])
+        same_source = previous is not None and previous_source == source
+        try:
+            resolved = dict(resolve())
+        except (
+            PrebuiltReleaseUnavailable,
+            ConnectionError,
+            TimeoutError,
+            requests.ConnectionError,
+            requests.Timeout,
+        ):
+            # A failed lookup after unpinning must not strand a verified program.
+            # Never treat a change of repository, channel or profile as an unpin.
+            if not same_source or not _accepted_pin(receipt, previous, compatibility):
+                raise
+            selected = True
+        else:
+            selected = retain_installed_major(
+                process_name or service_key,
+                receipt["identity"].get("version"),
+                resolved.get("version"),
+            )
+            if selected and not same_source:
+                raise PrebuiltRuntimeError(
+                    "The new release source requires a major upgrade; review it before switching."
+                )
+        if selected:
+            # Preserve the original receipt and every byte/configuration check.
+            selector = receipt["selector"]
     name = filename or target.name
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
         raise PrebuiltRuntimeError("Invalid runtime executable name.")
@@ -564,8 +652,15 @@ def install_prebuilt_runtime(
             shutil.rmtree(candidate)
             candidate.mkdir(mode=0o700)
         identity = (
-            dict(receipt["identity"]) if selected and not force else dict(resolve())
+            dict(receipt["identity"])
+            if selected and not force
+            else resolved or dict(resolve())
         )
+        if force:
+            check_major_update(
+                (receipt or {}).get("identity", {}).get("version"),
+                identity.get("version"),
+            )
         RuntimeInstallState.validate_target(
             service_key, selector, identity, compatibility
         )
@@ -678,7 +773,7 @@ def install_prebuilt_runtime(
             raise PrebuiltRuntimeError(
                 "Runtime activation failed and rollback is incomplete; preserve recovery files."
             ) from error
-        if isinstance(error, PrebuiltRuntimeError):
+        if isinstance(error, (PrebuiltRuntimeError, MajorUpdateRequired)):
             raise
         raise PrebuiltRuntimeError(str(error)) from error
     finally:

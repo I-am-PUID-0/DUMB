@@ -479,6 +479,38 @@ class RecoveryBootTests(unittest.TestCase):
             handler.start_auto_restart_monitor.assert_not_called()
             ns["_start_recovery_control_plane"].assert_called_once()
 
+    def test_relocated_monitor_is_detected_before_private_repair_without_boot_hold(
+        self,
+    ):
+        from utils import security_storage_marker as marker
+        from utils import user_management
+
+        ns, _, _, manager, users, _, _ = self.namespace()
+        users.PRIVATE_CONTROLLER_CONFIG_ENTRIES = {"notice-preferences"}
+        users._repair_private_controller_tree = (
+            user_management._repair_private_controller_tree
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(marker, "_relocated", threading.Event()),
+        ):
+            manager.file_path = str(Path(tmp) / "config.json")
+            store = Path(tmp) / "notice-preferences"
+            store.mkdir(mode=0o700)
+            (store / marker.SECURITY_MARKER).touch(mode=0o600)
+            history = store / "history.sqlite3"
+            history.write_bytes(b"retained")
+            before = history.stat()
+            with (
+                patch.object(os, "fchown") as chown,
+                patch.object(os, "fchmod") as chmod,
+            ):
+                self.assertIsNone(ns["_repair_boot_controller_state"](manager))
+                chown.assert_not_called()
+                chmod.assert_not_called()
+            self.assertTrue(marker.relocated())
+            self.assertEqual(history.stat(), before)
+
     def test_safe_directory_hardening_does_not_create_a_recovery_hold(self):
         from utils import user_management
 
@@ -593,6 +625,58 @@ class RecoveryBootTests(unittest.TestCase):
         )
         handler.start_auto_restart_monitor.assert_called_once()
         self.assertIsNone(controller.boot_error)
+
+    def test_external_switch_is_verified_before_normal_startup(self):
+        for verified in (False, True):
+            with self.subTest(verified=verified):
+                ns, controller, handler, manager, _, events, _ = self.namespace()
+                for name in (
+                    "ensure_metrics_postgres_config",
+                    "configure_chaptarr_postgres_runtime",
+                    "configure_cleanuparr_postgres_runtime",
+                    "_apply_global_port_reservations",
+                    "_collect_mount_paths",
+                    "_apply_mount_waits",
+                    "_apply_prowlarr_waits",
+                    "_collect_arr_ping_waits",
+                    "_apply_waits_to_service",
+                    "_build_plex_wait_entries",
+                    "_build_media_wait_entries",
+                    "configure_arr_postgres_runtime",
+                    "configure_service_postgres_runtime",
+                ):
+                    ns[name] = Mock(return_value=False)
+                ns["_repair_boot_controller_state"] = Mock(return_value=None)
+                ns["_start_control_plane_and_preinstall"] = Mock(side_effect=StopBoot)
+                ns["_start_recovery_control_plane"] = Mock()
+                native = ModuleType("utils.infinidysk_v2_postgres_startup")
+                started = frozenset({"PostgreSQL", "InfiniDysk"})
+
+                def recover(*args):
+                    events.append("verify")
+                    if not verified:
+                        raise ValueError("private fixture")
+                    return started
+
+                native.resume_external_cutover = Mock(side_effect=recover)
+                with patch.dict(sys.modules, {native.__name__: native}):
+                    if verified:
+                        with self.assertRaises(StopBoot):
+                            ns["main"]()
+                    else:
+                        ns["main"]()
+                native.resume_external_cutover.assert_called_once_with(handler, manager)
+                if verified:
+                    self.assertEqual(events[-2:], ["verify", "scheduler"])
+                    self.assertEqual(handler.recovered_provider_processes, started)
+                    ns["_start_recovery_control_plane"].assert_not_called()
+                else:
+                    controller.start_scheduler.assert_not_called()
+                    ns["_start_control_plane_and_preinstall"].assert_not_called()
+                    self.assertEqual(events[-2:], ["verify", "wait"])
+                    reason = ns["_start_recovery_control_plane"].call_args.args[2]
+                    self.assertIn("retry verification", reason)
+                    self.assertNotIn("private fixture", reason)
 
     def test_recovery_uses_installed_frontend_and_never_applies_saved_selectors(self):
         ns, _, handler, manager, _, _, _ = self.namespace()

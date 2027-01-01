@@ -326,6 +326,43 @@
             "grace_period_seconds": {
               "type": "number"
             },
+            "pressure": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "enter_percent": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 100
+                },
+                "exit_percent": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 99
+                },
+                "max_defer_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "startup_budget_seconds": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 3600
+                },
+                "defer_updates": {
+                  "type": "boolean"
+                },
+                "sabnzbd_limit_kib": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1048576
+                }
+              },
+              "additionalProperties": false
+            },
             "services": {
               "type": "array",
               "items": {
@@ -360,6 +397,11 @@
                   },
                   "grace_period_seconds": {
                     "type": "number"
+                  },
+                  "startup_budget_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600
                   }
                 },
                 "required": [
@@ -6143,6 +6185,44 @@
     "chaptarr": {
       "type": "object",
       "properties": {
+        "core_service": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "",
+            "decypharr",
+            "infinidysk",
+            "altmount",
+            null
+          ],
+          "description": "Select one download service for guided setup. Leave empty for manual Chaptarr configuration."
+        },
+        "audiobook_category": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "ebook_category": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+        },
+        "audiobook_root": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "ebook_root": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "use_audiobookshelf": {
+          "type": "boolean"
+        },
+        "use_prowlarr": {
+          "type": "boolean"
+        },
         "enabled": {
           "type": "boolean"
         },

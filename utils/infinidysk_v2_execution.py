@@ -32,6 +32,8 @@ from utils.infinidysk_v2_fuse import (
     validate_fuse_prerequisites,
 )
 from utils.infinidysk_v2_history import prepare_history_guard, remove_history_guard
+from utils.infinidysk_v2_importer import importer_version, verified_importer
+from utils.infinidysk_v2_support import LEGACY_IMPORTER, V2_RELEASE
 from utils.infinidysk_v2_runtime import (
     build_v2_environment,
     configure_v2_runtime,
@@ -1061,6 +1063,9 @@ class InfiniDyskV2Executor:
 
     def _execute(self, plan, workspace, progress, *, cutover, prepare=False):
         uid, gid = self._execution_ids()
+        pin = importer_version(plan)
+        if plan["mode"] != "fresh" and pin is None:
+            raise ContainedImportError("The reviewed native importer is unsupported.")
         was_running = self._quiesce(plan, progress)
         progress(
             "source_stopped",
@@ -1111,11 +1116,23 @@ class InfiniDyskV2Executor:
                 snapshot["source_database"], plan["source"]["service"].get("env") or {}
             )
             validate_target_sab_override(source_key, service.get("env") or {})
-        installer = (
-            install_v2_runtime
-            if plan["mode"] == "migrate"
-            else install_selected_v2_runtime
-        )
+        installer = install_selected_v2_runtime
+        install_options = {}
+        if (
+            pin is not None
+            and "importer_version" in plan["target"]
+            and (snapshot.get("source_schema") or {}).get("history_links")
+            is not (pin == V2_RELEASE)
+        ):
+            raise ContainedImportError(
+                "The captured source no longer supports the reviewed native importer. Recheck the source and preview again."
+            )
+        if pin == LEGACY_IMPORTER:
+            installer = install_v2_runtime
+        elif pin == V2_RELEASE:
+            install_options["qualified_import"] = True
+        else:
+            install_options["replace_verified"] = True
         # Fresh jobs are admitted only from generation 1 with empty final native
         # data. _quiesce already verified source/child shutdown and mount removal;
         # no candidate worker has started. Only this boundary may replace a
@@ -1124,9 +1141,9 @@ class InfiniDyskV2Executor:
             self.handler,
             plan["source"]["process_name"],
             service,
-            **({"replace_verified": True} if plan["mode"] == "fresh" else {}),
+            **install_options,
         )
-        if not success:
+        if not success or (pin == V2_RELEASE and not verified_importer(service)):
             raise ContainedImportError(
                 "The pinned native runtime could not be installed safely."
                 if plan["mode"] == "migrate"
@@ -1331,6 +1348,8 @@ class InfiniDyskV2Executor:
             "report": report,
             "native_report_private": report_text,
         }
+        if pin is not None:
+            receipt["importer_version"] = pin
         if plan.get("options", {}).get("omit_queued_downloads"):
             receipt["queue_omission_verified"] = True
         # The manager independently verifies original hashes and this receipt.
@@ -1389,6 +1408,19 @@ class InfiniDyskV2Executor:
 
     def activate(self, plan, workspace, progress, receipt):
         """Publish an already accepted, stopped candidate without another import."""
+        if plan["mode"] != "fresh":
+            pin = importer_version(plan)
+            if (
+                not pin
+                or receipt.get("importer_version", LEGACY_IMPORTER) != pin
+                or (
+                    pin == V2_RELEASE
+                    and not verified_importer(plan["target"]["service"])
+                )
+            ):
+                raise ContainedImportError(
+                    "The accepted native importer changed before activation. Restore the retained source."
+                )
         progress("activating", "Activating the accepted InfiniDysk 2 installation.")
         candidate = Path(workspace["candidate_data"])
         snapshot = workspace.get("snapshot") or {}

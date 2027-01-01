@@ -139,8 +139,12 @@ class NativeSigninPreferencesTests(unittest.TestCase):
     def test_legacy_and_migration_namespaces_and_contexts_remain_untouched(self):
         originals = []
         for store in (
-            legacy.NoticePreferencesStore(self.config, persistence_work=nullcontext),
-            CleanuparrNoticePreferencesStore(self.config, persistence_work=nullcontext),
+            legacy.NoticePreferencesStore(
+                self.config, clock=lambda: 1000, persistence_work=nullcontext
+            ),
+            CleanuparrNoticePreferencesStore(
+                self.config, clock=lambda: 1000, persistence_work=nullcontext
+            ),
         ):
             snapshot = store.get(self.principal)
             with self.assertRaises(legacy.NoticePreferencesError):

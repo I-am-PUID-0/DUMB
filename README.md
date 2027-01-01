@@ -174,6 +174,9 @@ stacks, including:
 - Embedded service UIs with optional Traefik and Cloudflare access tooling
 - Optional DUMB-managed Authelia identity provider with DUMB and Traefik Proxy
   Admin OIDC linking plus reusable Traefik ForwardAuth protection
+- Optional, authenticated Security dashboard with scoped live activity, history,
+  integrity checks, audit events and findings. Monitoring is off by default;
+  sampling is not a complete record of access or network traffic.
 - Metrics, database-health diagnostics, alerts, notifications, and operator
   migration or repair utilities
 

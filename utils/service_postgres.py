@@ -16,13 +16,16 @@ from urllib.parse import quote
 
 import yaml
 
+from utils.altmount_yaml import load_altmount_yaml
 from utils.download import Downloader
 from utils.global_logger import logger
 from utils.infinidysk_postgres_contracts import (
     INFINIDYSK_DATABASE_CONTRACTS as _INFINIDYSK_DATABASE_CONTRACTS,
     INFINIDYSK_TRANSIENT_SCHEMA_OBJECTS,
+    infinidysk_import_matches_contract,
 )
 from utils.private_files import atomic_write_private_text
+from utils.managed_config_files import read_config, restrict_config, write_config
 
 SERVICE_POSTGRES_KEYS = ("altmount", "bazarr", "infinidysk", "pulsarr", "seerr", "silo")
 _INFINIDYSK_MIGRATION_CONTEXT = threading.local()
@@ -32,9 +35,6 @@ _INFINIDYSK_AUTHORIZATION_FORMAT = "dumb.infinidysk-postgres-cutover"
 _INFINIDYSK_AUTHORIZATION_VERSION = 1
 _INFINIDYSK_POSTGRES_MIN_VERSION = (1, 2, 0)
 _INFINIDYSK_POSTGRES_BASELINE_COMMIT = "8c960ffc39fc85fdf9166aafd6cb2846878ec3c2"
-_INFINIDYSK_TABLE_COUNT = 23
-_INFINIDYSK_FOREIGN_KEY_COUNT = 4
-_INFINIDYSK_IDENTITY_COUNT = 2
 _MAX_MIGRATION_RECORD_BYTES = 2 * 1024 * 1024
 _MAX_AUTHORIZATION_BYTES = 16 * 1024
 _MIGRATION_JOB_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -722,14 +722,7 @@ def _authorization_from_completed_job(payload: dict) -> dict | None:
             not binding.get("database_contract")
             or binding.get("database_contract") == database_contract["id"]
         )
-        and main_import.get("postgres_schema_fingerprint")
-        == database_contract["postgres_schema_fingerprint"]
-        and main_import.get("validated") is True
-        and main_import.get("tables") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("primary_key_digests_validated") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("full_row_digests_validated") == _INFINIDYSK_TABLE_COUNT
-        and main_import.get("foreign_keys_validated") == _INFINIDYSK_FOREIGN_KEY_COUNT
-        and main_import.get("sequences_validated") == _INFINIDYSK_IDENTITY_COUNT
+        and infinidysk_import_matches_contract(main_import, database_contract)
         and binding.get("service_key") == "infinidysk"
         and binding.get("source_schema_fingerprint")
         and binding.get("source_path_fingerprint")
@@ -1638,9 +1631,8 @@ def apply_service_postgres_config(
             return False
         data = {}
         try:
-            with open(config_file, "r", encoding="utf-8") as handle:
-                loaded = yaml.safe_load(handle) or {}
-                data = loaded if isinstance(loaded, dict) else {}
+            loaded = load_altmount_yaml(read_config(config_file)) or {}
+            data = loaded if isinstance(loaded, dict) else {}
         except (OSError, yaml.YAMLError) as exc:
             logger.warning("Could not update AltMount database config: %s", exc)
             return False
@@ -1664,16 +1656,11 @@ def apply_service_postgres_config(
         if not enabled and database_config.pop("dsn", None) is not None:
             changed = True
         if changed:
-            temporary = f"{config_file}.tmp"
-            with open(temporary, "w", encoding="utf-8") as handle:
-                yaml.safe_dump(data, handle, sort_keys=False)
-            try:
-                stat = os.stat(config_file)
-                os.chmod(temporary, stat.st_mode & 0o777)
-                os.chown(temporary, stat.st_uid, stat.st_gid)
-            except OSError:
-                pass
-            os.replace(temporary, config_file)
+            write_config(
+                config_file, yaml.safe_dump(data, sort_keys=False), private=True
+            )
+        elif enabled:
+            restrict_config(config_file, private=True)
         return changed
 
     env = service.setdefault("env", {})

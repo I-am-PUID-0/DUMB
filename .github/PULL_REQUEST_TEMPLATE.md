@@ -1,3 +1,17 @@
+Refs #NUMBER
+Scope: TODO
+Companions: TODO
+Tested SHA: TODO
+Checks: make verify: pending
+Blockers: TODO
+
+<!-- Keep those six lines first. Replace NUMBER or use Refs I-am-PUID-0/DUMB#123.
+Use plain text and bare URLs only. No Markdown, HTML, square brackets or hidden characters.
+Use underscores inside words only. Supply the full commit from git rev-parse HEAD.
+For each key choose pass, fail, blocked, skipped or pending. Drafts may use focused.
+Explain companion work or why none. State blockers or None. Put details below.
+Never use closing keywords. Leave completion trailers to maintainers. -->
+
 ## Summary
 
 Describe the change clearly and concisely.
@@ -26,10 +40,6 @@ Describe what you tested and how.
 - [ ] Checked local hooks with `make check-hooks` or described equivalent checks for a custom Git setup
 - [ ] `make verify` passes inside the DUMB devcontainer
 - [ ] `make security` passes when security-sensitive files changed
-
-## Related Issues
-
-Use `Refs #123` for related issues, not auto-closing keywords. For a completing change, include a standalone `Issue-ready: #123` line with the real issue number. Preserve it in the final squash trailer (see CONTRIBUTING.md).
 
 ## Checklist
 

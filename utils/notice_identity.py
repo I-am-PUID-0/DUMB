@@ -41,6 +41,8 @@ def update_notice_preference_key(status, process_entry=None):
             "target": target,
             "target_kind": _text(status.get("configured_target_kind")),
         }
+        if kind == "available" and _text(status.get("major_update_version")):
+            identity["major"] = _text(status["major_update_version"])
         if kind == "applied":
             applied = status.get("applied_at")
             if type(applied) is not int or applied <= 0:

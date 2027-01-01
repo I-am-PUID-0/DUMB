@@ -1,65 +1,63 @@
-// Measurement only: no job may use this recommendation as a condition.
+// Only reduce a verified dev PR merge diff. Unknown input must never narrow CI.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
-const rules = [
-  [/^(?:README|CONTRIBUTING|SUPPORT)\.md$/, 'Contributor documentation and links'],
-  [/^\.github\/workflows\/(?:issue-intake|dev-version)\.yml$/, 'Workflow validation'],
-  [/^\.github\/workflows\/issue-intake\.yml$|^scripts\/issue-lifecycle(?:\.test)?\.mjs$/, 'Issue lifecycle tests'],
-  [/^(?:scripts\/dev-version\/|tests\/test_dev_version_[\w.-]+\.py$|\.github\/workflows\/dev-version\.yml$)/, 'Dev version automation and Python workflow contracts'],
-];
+const quick = new Set([
+  'README.md', 'CONTRIBUTING.md', 'SUPPORT.md', 'AGENTS.md',
+  '.github/PULL_REQUEST_TEMPLATE.md',
+  '.github/ISSUE_TEMPLATE/1-bug.yml', '.github/ISSUE_TEMPLATE/2-feature.yml',
+  '.github/ISSUE_TEMPLATE/3-help.yml', '.github/ISSUE_TEMPLATE/config.yml',
+  'scripts/issue-lifecycle.mjs', 'scripts/issue-lifecycle.test.mjs',
+  'scripts/community.mjs', 'scripts/community.test.mjs',
+  'scripts/delivery-board.mjs', 'scripts/delivery-board.test.mjs',
+]);
 
-export function plan(files) {
-  const suites = new Set();
-  if (!files.length) return 'Full CI (empty diff)';
-  for (const path of files) {
-    const matches = rules.filter(([pattern]) => pattern.test(path));
-    // Control characters and unfamiliar paths must never narrow coverage.
-    if (!matches.length || /[\x00-\x1f\x7f]/.test(path)) return 'Full CI (unclassified or shared paths)';
-    for (const [, suite] of matches) suites.add(suite);
-  }
-  return [...suites].sort().join('; ');
+export function plan(paths) {
+  if (!paths.length) return 'full';
+  if (paths.every(path => quick.has(path))) return 'quick';
+  return 'full';
 }
 
 function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+  return execFileSync('git', args, {
+    encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
 }
 
-export function observe(env, read = git) {
+export function route(env, read = git) {
   const { GITHUB_EVENT_NAME, GITHUB_SHA, PR_BASE, PR_HEAD, GITHUB_BASE_REF } = env;
-  if (GITHUB_EVENT_NAME !== 'pull_request' || GITHUB_BASE_REF !== 'dev') {
-    return 'Full CI (non-integration PR or trusted run)';
-  }
-  if (![GITHUB_SHA, PR_BASE, PR_HEAD].every(sha => /^[0-9a-f]{40}$/.test(sha))) {
-    return 'Full CI (missing revision)';
-  }
+  if (GITHUB_EVENT_NAME !== 'pull_request' || GITHUB_BASE_REF !== 'dev' ||
+      env.FORCE_FULL !== 'false' ||
+      ![GITHUB_SHA, PR_BASE, PR_HEAD].every(sha => /^[0-9a-f]{40}$/.test(sha))) return 'full';
   try {
-    // Measure the actual merge result, not a moving branch, abbreviated API
-    // response or last commit. Treat renames as removal + addition.
-    if (read('show', '-s', '--format=%P', GITHUB_SHA).trim() !== PR_BASE + ' ' + PR_HEAD) {
-      return 'Full CI (merge parents changed)';
+    if (read('show', '-s', '--format=%P', GITHUB_SHA).trim() !== PR_BASE + ' ' + PR_HEAD) return 'full';
+    // Raw records include file modes. Accept normal file additions/edits only;
+    // renames have a deletion side. Never parse a truncated or quoted path.
+    const tokens = read('diff', '--raw', '--no-abbrev', '--no-renames', '-z', PR_BASE, GITHUB_SHA, '--').split('\0');
+    if (tokens.pop() !== '' || tokens.length % 2) return 'full';
+    const paths = [];
+    for (let i = 0; i < tokens.length; i += 2) {
+      if (!/^:(?:000000|100644) 100644 [a-f0-9]{40} [a-f0-9]{40} [AM]$/.test(tokens[i])) return 'full';
+      paths.push(tokens[i + 1]);
     }
-    const paths = read('diff', '--name-only', '--no-renames', '-z', PR_BASE, GITHUB_SHA, '--');
-    const files = paths.split('\0');
-    if (files.pop() !== '') return 'Full CI (incomplete diff)';
-    return plan(files) + ' (' + files.length + ' changed paths)';
+    return plan(paths);
   } catch {
-    return 'Full CI (diff unavailable)';
+    return 'full';
   }
 }
 
 if (import.meta.main) {
-  // Never include potentially untrusted file names in a workflow command or report.
-  const report = [
-    '### Change routing (observation only)',
-    '',
-    '**Proposed:** ' + observe(process.env),
-    '',
-    '**Scheduled:** Python 3.11 and 3.12, issue lifecycle and dev version automation. No checks skipped by routing.',
-    '',
-    'See CI gate for actual job outcomes.',
-    '',
-  ].join('\n');
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report);
-  else console.log(report);
+  const profile = route(process.env);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'profile=' + profile + '\n');
+  const details = {
+    full: 'Complete Python matrix, system dependencies, runtime and ownership tests.',
+    quick: 'Both Python versions: dependencies, metadata, hooks, formatting, lint, compile and security. Runtime suites omitted.',
+  };
+  const report = '### CI coverage: ' + profile + '\n\n' + details[profile] +
+    '\n\nVersion automation runs independently. Use the full-ci label for full PR coverage.\n';
+  console.log(report);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    try { appendFileSync(process.env.GITHUB_STEP_SUMMARY, report); }
+    catch { console.warn('Could not write the coverage summary.'); }
+  }
 }

@@ -268,6 +268,10 @@ def project_configuration(
             if instance:
                 raise ValueError("This service does not support named instances.")
             target = block
+        if key == "chaptarr":
+            from utils.chaptarr_connections import validate_options
+
+            options = validate_options(target, options)
         target.update(
             {k: copy.deepcopy(v) for k, v in options.items() if v is not None}
         )
@@ -734,6 +738,10 @@ def public_schema(fields):
 
 def refresh_external_resources(record, payload):
     from utils.arrangement_external import external_resources
+    from utils.arrangement_requirements import (
+        mark_selection_not_applicable,
+        restore_selection,
+    )
 
     external = external_resources(payload)
     previous = {r["id"] for r in record.get("services", []) if r.get("external")}
@@ -742,17 +750,13 @@ def refresh_external_resources(record, payload):
         r for r in record.get("services", []) if not r.get("external")
     ] + external
     by_id = {item["id"]: item for item in record["actions"]}
+    values = (payload.get("arrangement") or {}).get("values") or {}
     for item in record["actions"]:
-        if item.get("source") in previous - selected:
-            item.update(
-                required=False,
-                execution="declined",
-                verification="stale",
-                evidence=None,
-                retryable=False,
-                next_retry_at=None,
-                reason="This external server was removed from the accepted arrangement.",
-            )
+        source = item.get("source", "")
+        if source.startswith("external_arr.") and source not in selected:
+            mark_selection_not_applicable(item)
+        elif source in selected:
+            restore_selection(item, values)
     for resource in external:
         for name, label, required in (
             ("external_ready", "Verify the external server and authorization", True),
@@ -775,7 +779,6 @@ def refresh_external_resources(record, payload):
                     required=required,
                     execution="planned",
                     verification="stale",
-                    evidence=None,
                 )
         _extend_resource(
             record["actions"], [], resource, {}, payload, {}, planning=False
@@ -1130,7 +1133,7 @@ def build_plan(
         "external_registry",
         "Manage external Arr connections",
         automation="after_input",
-        required=False,  # Current selection is reconciled by refresh_requirements().
+        required=False,  # Reconciled from the current selection.
         fields=["setup::external_arrs"],
         reason="Keep external credentials protected and choose write authorization separately from discovery.",
     )
@@ -1223,7 +1226,71 @@ def build_plan(
             )
             == "local_only"
         )
+        replaced = set()
+        provider = ""
+        if key == "chaptarr":
+            from utils.chaptarr_connections import selected_core
+            from utils.chaptarr_library import schema_fields as book_fields
+
+            provider = selected_core(cfg)
+            if provider:
+                fields.extend(book_fields(resource, cfg))
+                actions.append(
+                    action(
+                        resource,
+                        f"provider.{provider}",
+                        f"Connect Chaptarr to {SERVICE_NAMES[provider]}",
+                        automation="automatic",
+                        target=provider,
+                        reason="Test and add the selected book download client and its separate audio and ebook categories. Preserve existing clients and import policies.",
+                        prerequisites=[install["id"]],
+                    )
+                )
+                from utils.chaptarr_connections import managed_book_root
+
+                replaced.add("library")
+                roots = [
+                    cfg.get(key)
+                    for key in ("audiobook_root", "ebook_root")
+                    if cfg.get(key)
+                ]
+                destination = (
+                    ", ".join(dict.fromkeys(roots))
+                    if roots
+                    else managed_book_root(proposed, cfg)
+                )
+                actions.append(
+                    action(
+                        resource,
+                        "book_roots",
+                        "Set up Chaptarr book folders",
+                        automation="after_input",
+                        prerequisites=[install["id"]],
+                        reason=f"Use {destination} with native profiles. New roots do not monitor existing books. Existing roots and policies are preserved.",
+                    )
+                )
+                if cfg.get("use_audiobookshelf"):
+                    replaced.add("audiobookshelf")
+                    actions.append(
+                        action(
+                            resource,
+                            "book_notifications",
+                            "Connect Chaptarr to Audiobookshelf",
+                            automation="after_input",
+                            prerequisites=[f"{rid}::book_roots"],
+                            reason="Match the selected roots to existing book library folders and verify the native import notification. No scan or import is requested.",
+                        )
+                    )
         for task, label, instructions, required in MANUAL_TASKS.get(key, ()):
+            if task in replaced:
+                continue
+            if key == "chaptarr" and task == "indexers" and provider:
+                label = "Verify book indexers"
+                instructions = (
+                    "Select Chaptarr in the intended Prowlarr instance's Arr assignments and check its synced book indexers."
+                    if cfg.get("use_prowlarr")
+                    else "Choose and verify your book indexers in Chaptarr."
+                )
             if aiostreams_local_only and task == "addons":
                 continue
             automation = (
@@ -1591,6 +1658,11 @@ def build_plan(
                 or key == "prowlarr"
                 or r["service_key"] in {"radarr", "sonarr"}
             ]
+            if key == "prowlarr":
+                from utils.chaptarr_prowlarr import eligible
+
+                if eligible(proposed):
+                    options.append({"value": "chaptarr", "label": "Chaptarr"})
             fields.append(
                 _field(
                     resource,
@@ -1709,8 +1781,14 @@ def build_plan(
             "postgres_connection",
         }:
             item["previewable"] = True
+        if item["service_key"] == "chaptarr" and (
+            item["action"].startswith("provider.")
+            or item["action"] in {"book_roots", "book_notifications"}
+        ):
+            item["previewable"] = True
         versioned = (
             item["action"].startswith("provider.")
+            or item["action"] in {"book_roots", "book_notifications"}
             or item["action"]
             in {
                 "nntp",
@@ -1792,7 +1870,7 @@ def build_plan(
     }
     from utils.arrangement_link_actions import refresh_link_actions
 
-    refresh_link_actions(record, payload, proposed)
+    refresh_link_actions(record, payload, proposed, previous_config=current)
     from utils.arrangement_infinidysk import adapt_plan
 
     adapt_plan(record, current, proposed, payload)

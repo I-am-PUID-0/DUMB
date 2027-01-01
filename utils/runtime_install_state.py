@@ -251,10 +251,24 @@ def _branch(value):
 
 
 def _identity(service, value):
+    fields = IDENTITY_FIELDS
+    if service == "audiobookshelf" and isinstance(value, dict):
+        client = {"client_release", "client_sha256"}
+        if client.intersection(value) or str(value.get("version", "")).startswith("3."):
+            if (
+                not str(value.get("version", "")).startswith("3.")
+                or not re.fullmatch(
+                    r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?",
+                    str(value.get("client_release", "")),
+                )
+                or not _HASH.fullmatch(str(value.get("client_sha256", "")))
+            ):
+                return False
+            fields = fields | client
     if (
         not isinstance(value, dict)
         or not value
-        or set(value) - IDENTITY_FIELDS
+        or set(value) - fields
         or not all(_text(item, 2048, empty=True) for item in value.values())
     ):
         return False

@@ -162,6 +162,28 @@ class BazarrRuntimeTests(unittest.TestCase):
             "retained operator database", (self.data / "bazarr.db").read_text()
         )
 
+    def test_unpin_keeps_accepted_program_and_reports_configured_instance(self):
+        self.config.update(
+            process_name="Bazarr Family",
+            release_version_enabled=True,
+            release_version=self.version,
+        )
+        self.install()
+        old = self.receipt()
+        self.config["release_version_enabled"] = False
+        self.version = "v2.0.0"
+        with patch("utils.dependencies.get_api_state") as api:
+            result = self.install()
+        self.assertEqual("reused", result["runtime_cache_status"])
+        name, status = api.return_value.set_update_status.call_args.args
+        self.assertEqual("Bazarr Family", name)
+        self.assertEqual(self.version, status["major_update_version"])
+        shutil.rmtree(self.runtime)
+        self.client.get_latest_release.side_effect = lambda *a, **kw: (None, "offline")
+        self.client.fetch_with_retries.side_effect = AssertionError("no download")
+        self.assertEqual("restored", self.install()["runtime_cache_status"])
+        self.assertEqual(old["identity"], self.receipt()["identity"])
+
     def test_private_program_and_dependencies_restore_offline_without_pip_or_latest(
         self,
     ):

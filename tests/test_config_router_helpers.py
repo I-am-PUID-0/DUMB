@@ -1458,6 +1458,42 @@ class ConfigRouterHelperTests(unittest.TestCase):
         self.assertEqual(postgres["password"], "rotated")
         self.assertEqual(manager.saved_process_names, ["PostgreSQL"])
 
+    def test_altmount_service_editor_preserves_timestamp_text_in_file_and_updates(self):
+        stamp = "2025-03-04T05:06:07.123456789+05:30"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "custom.yaml"
+            path.write_text(f"providers:\n  - last_speed_test_time: {stamp}\n")
+            manager = types.SimpleNamespace(
+                config={
+                    "altmount": {"process_name": "Custom", "config_file": str(path)}
+                }
+            )
+
+            def edit(updates=None):
+                return asyncio.run(
+                    config_router.handle_service_config(
+                        types.SimpleNamespace(service_name="Custom", updates=updates),
+                        logger=_Logger(),
+                    )
+                )
+
+            with (
+                patch.object(config_router, "CONFIG_MANAGER", manager),
+                patch.object(config_router, "resolve_path", side_effect=Path),
+                patch.object(config_router, "record_config_change"),
+            ):
+                edit({"mount_type": "none"})
+                edit(f"extra: {stamp}\n")
+                result = edit()["config"]
+                self.assertEqual(result["providers"][0]["last_speed_test_time"], stamp)
+                self.assertEqual(result["extra"], stamp)
+                self.assertEqual(result["mount_type"], "none")
+
+                # Other services still use the standard safe constructor.
+                path.write_text(f"extra: {stamp}\n")
+                _, other, _ = config_router.load_config_file(path)
+                self.assertNotIsInstance(other["extra"], str)
+
     def test_load_config_file_uses_safe_yaml_parser(self):
         created = []
 

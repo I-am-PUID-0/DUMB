@@ -1,6 +1,7 @@
 """Active native updates remain separate from pinned migration qualification."""
 
 from contextlib import contextmanager
+import gzip
 import hashlib
 import importlib
 import io
@@ -13,6 +14,8 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler
 
 from utils import infinidysk_v2_releases as releases
 from utils import infinidysk_v2_runtime as runtime
@@ -50,7 +53,13 @@ class NativeReleaseTests(unittest.TestCase):
         self.tag = "v2.0.0-beta.10"
         self.commit = "a" * 40
         self.uid, self.gid = max(1, os.geteuid()), max(1, os.getegid())
-        values = {"data_root": str(self.root), "puid": self.uid, "pgid": self.gid}
+        self.dumb = {}
+        values = {
+            "data_root": str(self.root),
+            "puid": self.uid,
+            "pgid": self.gid,
+            "dumb": self.dumb,
+        }
         manager = SimpleNamespace(
             file_path=str(self.root / "dumb_config.json"),
             get=lambda key, section=None: values.get(key),
@@ -70,7 +79,12 @@ class NativeReleaseTests(unittest.TestCase):
             "version.txt": (version or self.tag).encode(),
             "commit.txt": (commit or self.commit).encode(),
         }
-        with tarfile.open(fileobj=output, mode="w:gz") as archive:
+        # Metadata and the download may be constructed on different clock
+        # ticks. The same release must always have the same archive digest.
+        with (
+            gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as compressed,
+            tarfile.open(fileobj=compressed, mode="w") as archive,
+        ):
             for name, data in files.items():
                 member = tarfile.TarInfo(f"{prefix}/{name}")
                 member.size = len(data)
@@ -154,6 +168,108 @@ class NativeReleaseTests(unittest.TestCase):
                 self.service, plan or self.plan(content), uid=self.uid, gid=self.gid
             ) as value:
                 yield value
+
+    def test_only_direct_github_metadata_requests_receive_the_configured_token(self):
+        self.dumb["github_token"] = "fixture-only"
+        for path in (
+            "/releases?per_page=100&page=1",
+            "/releases/tags/" + self.tag,
+            "/git/ref/tags/" + self.tag,
+            "/git/tags/" + self.commit,
+        ):
+            with (
+                self.subTest(path=path),
+                patch.object(
+                    releases.urllib.request,
+                    "urlopen",
+                    return_value=Response(b"{}", releases.API + path),
+                ) as opened,
+            ):
+                releases._json(path)
+                request = opened.call_args.args[0]
+                self.assertEqual(
+                    request.get_header("Authorization"), "token fixture-only"
+                )
+                self.assertEqual(
+                    request.get_header("Accept"), "application/vnd.github+json"
+                )
+                redirect = HTTPRedirectHandler().redirect_request(
+                    request, None, 302, "Found", {}, "https://example.invalid/redirect"
+                )
+                self.assertFalse(redirect.has_header("Authorization"))
+
+        archive = self.archive()
+        plan = self.plan(archive)
+        with patch.object(
+            releases.urllib.request, "urlopen", return_value=Response(archive)
+        ) as opened:
+            releases._download(plan, self.root / "archive")
+            opened.assert_called_once_with(plan["archive_url"], timeout=60)
+
+    def test_unconfigured_or_blank_token_keeps_metadata_requests_anonymous(self):
+        for value in (None, "", "   "):
+            self.dumb["github_token"] = value
+            with (
+                self.subTest(value=value),
+                patch.object(
+                    releases.urllib.request,
+                    "urlopen",
+                    return_value=Response(b"[]", releases.API),
+                ) as opened,
+            ):
+                self.assertEqual(releases._json("/releases"), [])
+                self.assertFalse(opened.call_args.args[0].has_header("Authorization"))
+
+    def test_rate_limits_are_distinct_from_forbidden_and_never_echo_error_data(self):
+        self.dumb["github_token"] = "fixture-only"
+        for status, headers, body, expected in (
+            (
+                403,
+                {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000"},
+                b"",
+                "2027-01-15 08:00:00 UTC",
+            ),
+            (429, {"Retry-After": "45"}, b"", "45 seconds"),
+            (
+                403,
+                {"Retry-After": "60", "X-RateLimit-Remaining": "9"},
+                b"",
+                "60 seconds",
+            ),
+            (
+                403,
+                {},
+                b'{"message":"You have exceeded a secondary rate limit."}',
+                "GitHub API rate limit",
+            ),
+            (
+                429,
+                {"X-RateLimit-Reset": "9" * 100, "Retry-After": "private"},
+                b"",
+                "GitHub API rate limit",
+            ),
+            (
+                403,
+                {"X-RateLimit-Remaining": "9", "X-RateLimit-Reset": "1800000000"},
+                b"",
+                "unavailable or invalid",
+            ),
+            (500, {"Retry-After": "20"}, b"", "unavailable or invalid"),
+        ):
+            failure = HTTPError(
+                releases.API, status, "private", headers, io.BytesIO(body + b"private")
+            )
+            with (
+                self.subTest(status=status, headers=headers),
+                patch.object(releases.urllib.request, "urlopen", side_effect=failure),
+            ):
+                with self.assertRaises(releases.NativeReleaseError) as caught:
+                    releases._json("/releases")
+                message = str(caught.exception)
+                self.assertIn(expected, message)
+                self.assertNotIn("private", message)
+                self.assertNotIn("fixture-only", message)
+                self.assertTrue(failure.closed)
 
     def test_latest_v2_is_semantic_and_excludes_drafts_and_other_major_versions(self):
         batch = [

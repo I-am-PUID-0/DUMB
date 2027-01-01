@@ -23,6 +23,7 @@ import yaml
 
 from utils.setup_storage import setup_directory
 from utils.arrangement_http import ApiClient, ApiError
+from utils.service_instances import local_arr_options
 from utils.arrangement_adoption import preview as adoption_preview
 from utils.arrangement_external import (
     resolve_target,
@@ -278,12 +279,7 @@ def schema_fields(resource, config, payload):
     # this consumer adapter's Radarr/Sonarr-only choices.
     if family not in SUPPORTED | {"profilarr"}:
         return []
-    arrs = [
-        {"value": f"{arr}.{key}", "label": f"{arr.capitalize()} — {key}"}
-        for arr in ARR_FAMILIES
-        for key, inst in ((_config(config, arr).get("instances")) or {}).items()
-        if isinstance(inst, dict) and inst.get("enabled")
-    ]
+    arrs = local_arr_options(config, ARR_FAMILIES)
     arrs.extend(target_options(payload, ARR_FAMILIES))
     fields = []
     if family != "profilarr":

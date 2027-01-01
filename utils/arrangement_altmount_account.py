@@ -16,6 +16,7 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
+from utils.altmount_yaml import altmount_yaml_parser
 from utils.arrangement_adoption import preview
 from utils.arrangement_http import ApiClient, ApiError
 from utils.arrangement_providers import (
@@ -235,7 +236,9 @@ def _native(action, config):
         raise ProviderInputError(
             "Wait for a regular bounded AltMount native configuration."
         )
-    parser, document = _load_document(path.read_text())
+    parser, document = _load_document(
+        path.read_text(), parser=altmount_yaml_parser(round_trip=True)
+    )
     section = document.get("webdav")
     if not isinstance(section, dict):
         raise UnsupportedProviderVersion(

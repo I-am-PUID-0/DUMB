@@ -40,7 +40,10 @@ from psycopg2.extras import execute_values
 from utils.arr_postgres import apply_arr_postgres_config, arr_postgres_database_names
 from utils.infinidysk_postgres_contracts import (
     INFINIDYSK_DATABASE_CONTRACTS,
+    INFINIDYSK_POSTGRES_FOREIGN_KEYS,
+    INFINIDYSK_POSTGRES_IDENTITIES,
     INFINIDYSK_TRANSIENT_SCHEMA_OBJECTS,
+    infinidysk_import_matches_contract,
 )
 from utils.infinidysk_migration_admission import (
     ACTIVE_NAMESPACE_MIGRATION_BLOCKER,
@@ -97,31 +100,7 @@ INFINIDYSK_POSTGRES_SCHEMA_FINGERPRINT = _INFINIDYSK_CURRENT_DATABASE_CONTRACT[
 INFINIDYSK_POSTGRES_MIGRATIONS = _INFINIDYSK_CURRENT_DATABASE_CONTRACT[
     "postgres_migrations"
 ]
-INFINIDYSK_POSTGRES_TABLES = (
-    "Accounts",
-    "ArticleMissCacheEntries",
-    "BlobCleanupItems",
-    "ConfigItems",
-    "DavCleanupItems",
-    "DavItems",
-    "DavMultipartFiles",
-    "DavNzbFiles",
-    "DavRarFiles",
-    "HealthCheckResults",
-    "HealthCheckStats",
-    "HistoryCleanupItems",
-    "HistoryItems",
-    "IndexerApiHits",
-    "ListSources",
-    "NzbBlobCleanupItems",
-    "NzbNames",
-    "NzbResolutionGroups",
-    "Par2RepairJobs",
-    "QueueItems",
-    "QueueNzbContents",
-    "WantedItems",
-    "WatchdogEntries",
-)
+INFINIDYSK_POSTGRES_TABLES = _INFINIDYSK_CURRENT_DATABASE_CONTRACT["tables"]
 INFINIDYSK_POSTGRES_FUNCTIONS = (
     "fn_QueueItems_AddNzbBlobCleanup",
     "fn_HistoryItems_Delete_AddNzbBlobCleanup",
@@ -164,12 +143,6 @@ INFINIDYSK_POSTGRES_TRIGGER_BINDINGS = {
         "fn_HealthCheckResults_Stats",
     ),
 }
-INFINIDYSK_POSTGRES_FOREIGN_KEYS = (
-    "FK_DavMultipartFiles_DavItems_Id",
-    "FK_DavNzbFiles_DavItems_Id",
-    "FK_DavRarFiles_DavItems_Id",
-    "FK_QueueNzbContents_QueueItems_Id",
-)
 INFINIDYSK_POSTGRES_FOREIGN_KEY_LAYOUTS = {
     "FK_DavMultipartFiles_DavItems_Id": (
         "DavMultipartFiles",
@@ -196,10 +169,6 @@ INFINIDYSK_POSTGRES_FOREIGN_KEY_LAYOUTS = {
         ("Id",),
     ),
 }
-INFINIDYSK_POSTGRES_IDENTITIES = (
-    ("IndexerApiHits", "Id"),
-    ("WatchdogEntries", "Id"),
-)
 INFINIDYSK_AUXILIARY_SQLITE_STORES = (
     "metrics.sqlite",
     "warden.db",
@@ -436,7 +405,7 @@ def _infinidysk_application_health(
     process_name: str,
     instance: dict[str, Any],
 ) -> tuple[bool, str]:
-    """Require the managed process plus both official v1.2 readiness endpoints."""
+    """Require the managed process plus both official v1 readiness endpoints."""
 
     if api_state is None:
         return False, "DUMB process health is unavailable."
@@ -769,7 +738,7 @@ def _infinidysk_sqlite_schema_details(path: Path) -> dict[str, Any] | None:
             'ORDER BY "MigrationId"'
         ).fetchall()
         foreign_keys = []
-        for child_table in INFINIDYSK_POSTGRES_TABLES:
+        for (child_table,) in table_rows:
             escaped_table = child_table.replace('"', '""')
             for row in connection.execute(
                 f'PRAGMA foreign_key_list("{escaped_table}")'
@@ -836,19 +805,17 @@ def _infinidysk_sqlite_contract(
     if not details:
         return None
     migration_history = details.get("migration_history", ())
-    expected_tables = set(INFINIDYSK_POSTGRES_TABLES) | {
-        "__EFMigrationsHistory",
-        "__EFMigrationsLock",
-    }
     if (
-        set(details.get("tables", ())) != expected_tables
-        or set(details.get("foreign_keys", ()))
+        set(details.get("foreign_keys", ()))
         != _infinidysk_expected_sqlite_foreign_keys()
     ):
         return None
+    tables = set(details.get("tables", ()))
     for contract in INFINIDYSK_DATABASE_CONTRACTS:
         if (
             schema_fingerprint == contract["sqlite_schema_fingerprint"]
+            and tables
+            == {*contract["tables"], "__EFMigrationsHistory", "__EFMigrationsLock"}
             and len(migration_history) == contract["sqlite_migration_count"]
             and migration_history
             and migration_history[-1] == contract["sqlite_terminal_migration"]
@@ -1923,7 +1890,8 @@ def build_arr_postgres_preflight(
             "pass" if terminal_ok else "fail",
             (
                 "InfiniDysk SQLite matches DUMB's supported database contract: "
-                "23 application tables, both EF metadata tables, and the audited "
+                f"{len(matched_contract['tables'])} application tables, both EF "
+                "metadata tables, and the audited "
                 f"{source_database_contract} schema fingerprint."
                 if terminal_ok
                 else "InfiniDysk SQLite has missing, extra, or changed schema data. "
@@ -2416,13 +2384,22 @@ def _prepare_target_for_import(
             raise ArrPostgresMigrationError(_sqlite_recovery_message(recovery_tables))
         target = _pg_connect(postgres_config, database)
         source_tables = _sqlite_tables(source, excluded_tables)
-        if service_key == "infinidysk" and set(source_tables) != set(
-            INFINIDYSK_POSTGRES_TABLES
-        ):
-            raise ArrPostgresMigrationError(
-                "InfiniDysk SQLite must contain exactly the 23 application tables "
-                "in DUMB's supported database contract."
+        if service_key == "infinidysk":
+            # Recheck the actual import copy and destination, including a cloned
+            # cutover target, before any TRUNCATE. Matching table counts alone
+            # cannot distinguish the three historical 23-table contracts.
+            contract = _infinidysk_sqlite_contract(
+                _infinidysk_sqlite_schema_details(sqlite_path),
+                _sqlite_schema_fingerprint(
+                    sqlite_path, set(INFINIDYSK_TRANSIENT_TABLES)
+                ),
             )
+            if not contract or set(source_tables) != set(contract["tables"]):
+                raise ArrPostgresMigrationError(
+                    "InfiniDysk SQLite import must include exactly the application "
+                    "tables in its audited database contract."
+                )
+            _validate_infinidysk_postgres_schema_connection(target, contract["id"])
         missing = [
             table
             for table in source_tables
@@ -2455,7 +2432,7 @@ def _prepare_target_for_import(
                     asymmetric_tables.append(table)
             if asymmetric_tables:
                 raise ArrPostgresMigrationError(
-                    "InfiniDysk SQLite and official v1.2 PostgreSQL column sets "
+                    "InfiniDysk SQLite and official v1 PostgreSQL column sets "
                     "differ for: " + ", ".join(asymmetric_tables[:10])
                 )
         _validate_public_table_resolution(target, source_tables)
@@ -2668,7 +2645,7 @@ def _validate_postgres_foreign_keys(
     actual_names = {entry["name"] for entry in specs}
     if expected_names and actual_names != set(expected_names):
         raise ArrPostgresMigrationError(
-            "PostgreSQL foreign-key catalog does not match InfiniDysk v1.2."
+            "PostgreSQL foreign-key catalog does not match InfiniDysk v1."
         )
     if any(not entry["validated"] for entry in specs):
         raise ArrPostgresMigrationError(
@@ -2689,7 +2666,7 @@ def _validate_postgres_foreign_keys(
             )
             if actual_layout != expected_layout:
                 raise ArrPostgresMigrationError(
-                    "InfiniDysk PostgreSQL foreign-key columns do not match v1.2.0."
+                    "InfiniDysk PostgreSQL foreign-key columns do not match the v1 contract."
                 )
 
     validated = []
@@ -3125,11 +3102,23 @@ def _validate_infinidysk_postgres_schema_connection(
             f"({expected_contract_id} source, {contract['id']} target). Install the "
             "InfiniDysk runtime matching the source database before migrating."
         )
-    if tables != tuple(sorted(INFINIDYSK_POSTGRES_TABLES)):
+    if tables != tuple(sorted(contract["tables"])):
         raise ArrPostgresMigrationError(
-            "InfiniDysk PostgreSQL must contain exactly 23 supported application "
-            "tables."
+            "InfiniDysk PostgreSQL application tables do not match the audited "
+            f"{contract['id']} database contract."
         )
+    if "postgres_columns_fingerprint" in contract:
+        columns = {
+            table: _postgres_table_columns(connection, table) for table in tables
+        }
+        fingerprint = hashlib.sha256(
+            json.dumps(columns, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        if fingerprint != contract["postgres_columns_fingerprint"]:
+            raise ArrPostgresMigrationError(
+                "InfiniDysk PostgreSQL column definitions do not match the audited "
+                "database contract."
+            )
     if functions != tuple(sorted(INFINIDYSK_POSTGRES_FUNCTIONS)):
         raise ArrPostgresMigrationError(
             "InfiniDysk PostgreSQL trigger functions do not match the supported "
@@ -3840,7 +3829,7 @@ def _prepare_service_schema(
         runtime_command, runtime_error = _infinidysk_runtime_command(instance)
         if not runtime_command:
             raise ArrPostgresMigrationError(
-                "InfiniDysk v1.2 PostgreSQL runtime artifacts are missing. "
+                "InfiniDysk v1 PostgreSQL runtime artifacts are missing. "
                 f"{runtime_error or ''}".strip()
             )
         _ensure_private_directory(staging_config_path)
@@ -3872,12 +3861,12 @@ def _prepare_service_schema(
             success, error = result, None
         if not success:
             raise ArrPostgresMigrationError(
-                "InfiniDysk v1.2 failed to initialize its isolated PostgreSQL schema."
+                "InfiniDysk v1 failed to initialize its isolated PostgreSQL schema."
             ) from (RuntimeError(str(error)) if error else None)
         _wait_for_schema_helper(process_handler, helper_name)
         if process_handler.returncode != 0:
             raise ArrPostgresMigrationError(
-                "InfiniDysk v1.2 --db-migration failed in the isolated staging "
+                "InfiniDysk v1 --db-migration failed in the isolated staging "
                 "environment. Check the InfiniDysk service logs."
             )
 
@@ -4640,18 +4629,9 @@ class ArrPostgresMigrationManager:
                     == database_contract["adapter_schema"]
                     and result.get("postgres_schema_fingerprint")
                     == database_contract["postgres_schema_fingerprint"]
-                    and result.get("postgres_schema_fingerprint")
-                    == main_import.get("postgres_schema_fingerprint")
-                    and main_import.get("validated") is True
-                    and main_import.get("tables") == len(INFINIDYSK_POSTGRES_TABLES)
-                    and main_import.get("primary_key_digests_validated")
-                    == len(INFINIDYSK_POSTGRES_TABLES)
-                    and main_import.get("full_row_digests_validated")
-                    == len(INFINIDYSK_POSTGRES_TABLES)
-                    and main_import.get("foreign_keys_validated")
-                    == len(INFINIDYSK_POSTGRES_FOREIGN_KEYS)
-                    and main_import.get("sequences_validated")
-                    == len(INFINIDYSK_POSTGRES_IDENTITIES)
+                    and infinidysk_import_matches_contract(
+                        main_import, database_contract
+                    )
                     and (
                         not source_contract_file_required
                         or (
@@ -5498,18 +5478,11 @@ class ArrPostgresMigrationManager:
                 postgres_database_contract_file = (schema_catalog or {}).get(
                     "database_contract_file"
                 )
+                contract = _infinidysk_contract_for_binding(payload.get("binding"))
                 if (
-                    main_result.get("validated") is not True
-                    or main_result.get("tables") != len(INFINIDYSK_POSTGRES_TABLES)
-                    or main_result.get("primary_key_digests_validated")
-                    != len(INFINIDYSK_POSTGRES_TABLES)
-                    or main_result.get("full_row_digests_validated")
-                    != len(INFINIDYSK_POSTGRES_TABLES)
-                    or main_result.get("foreign_keys_validated")
-                    != len(INFINIDYSK_POSTGRES_FOREIGN_KEYS)
-                    or main_result.get("sequences_validated")
-                    != len(INFINIDYSK_POSTGRES_IDENTITIES)
-                    or not postgres_schema_fingerprint
+                    contract is None
+                    or not infinidysk_import_matches_contract(main_result, contract)
+                    or postgres_adapter_schema != contract["adapter_schema"]
                     or postgres_schema_fingerprint != expected_schema_fingerprint
                 ):
                     raise ArrPostgresMigrationError(

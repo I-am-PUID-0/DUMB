@@ -317,6 +317,107 @@ class SetupHttpContractTests(unittest.TestCase):
         self.assertEqual(status, 200, run)
         return plan, run
 
+    def test_external_arr_selection_through_http_retains_evidence_and_selected_failure(
+        self,
+    ):
+        rows = [
+            {
+                "id": "one",
+                "service_key": "sonarr",
+                "url": "https://one.example.invalid",
+                "api_key": "fixture-one",
+            },
+            {
+                "id": "two",
+                "service_key": "radarr",
+                "url": "https://two.example.invalid",
+                "api_key": "fixture-two",
+            },
+        ]
+        calls = []
+        fail_one = False
+
+        def inspect(action, payload, operation):
+            calls.append(action["id"])
+            if fail_one and action["id"] == "external_arr.one::external_ready":
+                return {
+                    "execution": "failed",
+                    "verification": "failed",
+                    "evidence": {"level": "adapter", "fixture": "failed"},
+                }
+            return {
+                "execution": "already_present",
+                "verification": "passed",
+                "evidence": {"level": "adapter", "fixture": action["id"]},
+            }
+
+        self.coordinator.start_services = lambda payload: None
+        self.coordinator.inspect_action = inspect
+        self.coordinator.apply_action = inspect
+        _, run = self.create_run(
+            {
+                "core_services": [],
+                "optional_services": [],
+                "arrangement": {"values": {"setup::external_arrs": rows}},
+            }
+        )
+        path = "/runs/" + run["run_id"]
+        self.coordinator.run_pending(run["run_id"])
+        status, original = self.request("GET", path)
+        self.assertEqual(status, 200)
+        prior = next(
+            a
+            for a in original["actions"]
+            if a["id"] == "external_arr.two::external_ready"
+        )
+        self.assertEqual(prior["verification"], "passed")
+        fail_one = True
+        calls.clear()
+        status, result = self.request(
+            "POST",
+            path + "/actions/setup::external_registry",
+            {"operation": "recheck", "values": {"setup::external_arrs": rows[:1]}},
+        )
+        self.assertEqual(status, 200, result)
+        self.coordinator.run_pending(run["run_id"])
+        status, result = self.request("POST", path + "/recheck")
+        self.assertEqual(status, 200, result)
+        self.coordinator.run_pending(run["run_id"])
+        status, deselected = self.request("GET", path)
+        self.assertEqual(status, 200)
+        by_id = {a["id"]: a for a in deselected["actions"]}
+        removed = by_id["external_arr.two::external_ready"]
+        self.assertFalse(removed["required"])
+        self.assertEqual(removed["execution"], "not_applicable")
+        self.assertEqual(removed["evidence"], prior["evidence"])
+        self.assertEqual(
+            by_id["external_arr.one::external_ready"]["verification"], "failed"
+        )
+        self.assertNotEqual(deselected["status"], "complete")
+        self.assertLess(
+            deselected["coverage"]["denominator"], original["coverage"]["denominator"]
+        )
+        self.assertFalse(any(c.startswith("external_arr.two::") for c in calls))
+        self.assertNotIn("fixture-two", json.dumps(deselected))
+        calls.clear()
+        status, result = self.request(
+            "POST",
+            path + "/actions/setup::external_registry",
+            {"operation": "recheck", "values": {"setup::external_arrs": rows}},
+        )
+        self.assertEqual(status, 200, result)
+        self.coordinator.run_pending(run["run_id"])
+        status, result = self.request("POST", path + "/recheck")
+        self.assertEqual(status, 200, result)
+        self.coordinator.run_pending(run["run_id"])
+        status, restored = self.request("GET", path)
+        self.assertEqual(status, 200)
+        row = next(a for a in restored["actions"] if a["id"] == removed["id"])
+        self.assertTrue(row["required"])
+        self.assertEqual(row["verification"], "passed")
+        self.assertIn(row["id"], calls)
+        self.assertNotEqual(restored["status"], "complete")
+
     def test_coordinator_constructor_storage_failures_are_safe_retryable_503(self):
         self.app.dependency_overrides.pop(setup_router.get_setup_coordinator)
         marker = "private-credential-must-not-appear"
